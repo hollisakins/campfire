@@ -1,9 +1,11 @@
 import 'server-only';
 
 import type { SupabaseClient } from '@supabase/supabase-js';
+import type { Database, Json } from "@/lib/supabase/database.types";
 import { getRequestPrincipal } from '@/lib/auth/identity';
 import { drPagesAccess, drPagesMode } from '@/lib/dr-pages';
 import { createClient } from '@/lib/supabase/server';
+import { releaseDataReadable } from '@/lib/server/release-data';
 import type { TreeNode } from '@/lib/catalog-query/tree';
 
 /**
@@ -11,7 +13,8 @@ import type { TreeNode } from '@/lib/catalog-query/tree';
  * functions and nothing else (supabase/AGENTS.md, "Release schemas"):
  *
  *   release   `release_query` / `release_summary`, as the viewer's client or
- *             the anonymous one: a release is public and the same for everyone;
+ *             the anonymous one: a release is the same for everyone (signed
+ *             out only while its data is served signed out);
  *   snapshot  `snapshot_query` / `snapshot_summary`, as the signed-in viewer:
  *             the snapshot's row rules decide which programs they read.
  *
@@ -41,7 +44,6 @@ export interface SourceSummary {
   observations: (Row & { observation: string; program_slug: string })[];
   fields: string[];
   gratings: string[];
-  bands: string[];
   totals: Record<string, number | string | null>;
 }
 
@@ -72,7 +74,7 @@ export class SourceNotFound extends Error {}
 
 const PAGE = 1000;
 
-function reader(supabase: SupabaseClient, kind: 'release' | 'snapshot', tag: string): SchemaReader {
+function reader(supabase: SupabaseClient<Database>, kind: 'release' | 'snapshot', tag: string): SchemaReader {
   const queryFn = kind === 'release' ? 'release_query' : 'snapshot_query';
   const summaryFn = kind === 'release' ? 'release_summary' : 'snapshot_summary';
   const neighborsFn = kind === 'release' ? 'release_neighbors' : 'snapshot_neighbors';
@@ -82,8 +84,9 @@ function reader(supabase: SupabaseClient, kind: 'release' | 'snapshot', tag: str
     const { data, error } = await supabase.rpc(queryFn, {
       p_tag: tag,
       p_table: table,
-      p_tree: options.tree ?? null,
-      p_sort: options.sort ?? null,
+      // NULL is the SQL default; the generated Args types omit null.
+      p_tree: (options.tree ?? null) as Json,
+      p_sort: (options.sort ?? null) as string,
       p_direction: options.direction ?? 'asc',
       p_limit: options.limit ?? 50,
       p_after: null,
@@ -114,7 +117,7 @@ function reader(supabase: SupabaseClient, kind: 'release' | 'snapshot', tag: str
     },
     async neighbors(table, options) {
       const { data, error } = await supabase.rpc(neighborsFn, {
-        p_tag: tag, p_table: table, p_tree: options.tree ?? null, p_sort: options.sort ?? null,
+        p_tag: tag, p_table: table, p_tree: (options.tree ?? null) as Json, p_sort: (options.sort ?? null) as string,
         p_direction: options.direction ?? 'asc', p_name_col: options.nameCol, p_name: options.name,
       });
       if (error) {
@@ -131,7 +134,7 @@ function reader(supabase: SupabaseClient, kind: 'release' | 'snapshot', tag: str
         const s = data as Partial<SourceSummary>;
         return {
           programs: s.programs ?? [], observations: s.observations ?? [], fields: s.fields ?? [],
-          gratings: s.gratings ?? [], bands: s.bands ?? [], totals: s.totals ?? {},
+          gratings: s.gratings ?? [], totals: s.totals ?? {},
         };
       })();
       return summary;
@@ -140,13 +143,15 @@ function reader(supabase: SupabaseClient, kind: 'release' | 'snapshot', tag: str
 }
 
 export type OpenResult =
-  | { ok: true; reader: SchemaReader; supabase: SupabaseClient }
+  | { ok: true; reader: SchemaReader; supabase: SupabaseClient<Database> }
   | { ok: false; status: 401 | 404 };
 
 /**
  * The reader for a source address, for whoever is asking:
- *   - a release follows the release pages' flag (`NEXT_PUBLIC_DR_PAGES`): a
- *     signed-out visitor reads it when the flag is `public`;
+ *   - a release's data needs an account: a signed-out visitor reads it only
+ *     where the release pages are public (`NEXT_PUBLIC_DR_PAGES`) and the
+ *     database serves it signed out (`releaseDataReadable`, the switch
+ *     `release_query` reads for anon too);
  *   - a snapshot needs an account, and never a share-link one.
  * Whether the tag is a release with a schema is the database's answer to the
  * first query (`SourceNotFound`).
@@ -164,7 +169,7 @@ export async function openReader(kind: string, tag: string): Promise<OpenResult>
     if (!principal) return { ok: false, status: 401 };
     return { ok: true, reader: reader(principal.supabase, 'snapshot', tag), supabase: principal.supabase };
   }
-  if (access === 'sign-in') return { ok: false, status: 401 };
+  if (access === 'sign-in' || !(await releaseDataReadable(principal !== null))) return { ok: false, status: 401 };
   const supabase = principal?.supabase ?? (await createClient());
   return { ok: true, reader: reader(supabase, 'release', tag), supabase };
 }

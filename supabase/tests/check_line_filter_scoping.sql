@@ -47,11 +47,11 @@ DECLARE
   r       RECORD;
 BEGIN
   -- Fixtures ------------------------------------------------------------------
-  INSERT INTO programs (slug, program_name, is_public) VALUES
+  INSERT INTO programs (program_slug, program_name, is_public) VALUES
     ('zzz_lf_pub',  'Line Filter Test Public',  true),
     ('zzz_lf_prop', 'Line Filter Test Private', false);
 
-  INSERT INTO observations (name, program_slug, jwst_program_id, field) VALUES
+  INSERT INTO observations (observation, program_slug, jwst_program_id, field) VALUES
     ('lf_obs_pub',  'zzz_lf_pub',  9983, 'zzz_lf_field'),
     ('lf_obs_prop', 'zzz_lf_prop', 9984, 'zzz_lf_field');
 
@@ -67,7 +67,7 @@ BEGIN
 
   -- Every object is inspected at z = 5 with quality 3; the fits below record
   -- the same (version, quality, z) except the stale one.
-  INSERT INTO objects (object_id, field, ra, dec, programs, observations, has_published_spectrum,
+  INSERT INTO objects (object_name, field, ra, dec, programs, observations, has_published_spectrum,
                        redshift_inspected, redshift_quality) VALUES
     ('TEST-LF-PUB',   'zzz_lf_field', 150.00, 2.00, '{zzz_lf_pub}',             '{lf_obs_pub}',             true,  5.0, 3),
     ('TEST-LF-DUAL',  'zzz_lf_field', 150.01, 2.00, '{zzz_lf_pub}',             '{lf_obs_pub}',             true,  5.0, 3),
@@ -76,14 +76,14 @@ BEGIN
     ('TEST-LF-PROP',  'zzz_lf_field', 150.04, 2.00, '{zzz_lf_prop}',            '{lf_obs_prop}',            true,  5.0, 3),
     ('TEST-LF-MIXED', 'zzz_lf_field', 150.05, 2.00, '{zzz_lf_pub,zzz_lf_prop}', '{lf_obs_pub,lf_obs_prop}', true,  5.0, 3);
 
-  SELECT id INTO v_pub   FROM objects WHERE object_id = 'TEST-LF-PUB';
-  SELECT id INTO v_dual  FROM objects WHERE object_id = 'TEST-LF-DUAL';
-  SELECT id INTO v_stale FROM objects WHERE object_id = 'TEST-LF-STALE';
-  SELECT id INTO v_draft FROM objects WHERE object_id = 'TEST-LF-DRAFT';
-  SELECT id INTO v_prop  FROM objects WHERE object_id = 'TEST-LF-PROP';
-  SELECT id INTO v_mixed FROM objects WHERE object_id = 'TEST-LF-MIXED';
+  SELECT object_id INTO v_pub   FROM objects WHERE object_name = 'TEST-LF-PUB';
+  SELECT object_id INTO v_dual  FROM objects WHERE object_name = 'TEST-LF-DUAL';
+  SELECT object_id INTO v_stale FROM objects WHERE object_name = 'TEST-LF-STALE';
+  SELECT object_id INTO v_draft FROM objects WHERE object_name = 'TEST-LF-DRAFT';
+  SELECT object_id INTO v_prop  FROM objects WHERE object_name = 'TEST-LF-PROP';
+  SELECT object_id INTO v_mixed FROM objects WHERE object_name = 'TEST-LF-MIXED';
 
-  INSERT INTO targets (target_id, field, ra, dec, program_slug, observation, object_id) VALUES
+  INSERT INTO targets (target_name, field, ra, dec, program_slug, observation, object_id) VALUES
     ('test-lf-pub',     'zzz_lf_field', 150.00, 2.00, 'zzz_lf_pub',  'lf_obs_pub',  v_pub),
     ('test-lf-dual',    'zzz_lf_field', 150.01, 2.00, 'zzz_lf_pub',  'lf_obs_pub',  v_dual),
     ('test-lf-stale',   'zzz_lf_field', 150.02, 2.00, 'zzz_lf_pub',  'lf_obs_pub',  v_stale),
@@ -91,7 +91,7 @@ BEGIN
     ('test-lf-prop',    'zzz_lf_field', 150.04, 2.00, 'zzz_lf_prop', 'lf_obs_prop', v_prop),
     ('test-lf-mixed-a', 'zzz_lf_field', 150.05, 2.00, 'zzz_lf_pub',  'lf_obs_pub',  v_mixed),
     ('test-lf-mixed-b', 'zzz_lf_field', 150.05, 2.00, 'zzz_lf_prop', 'lf_obs_prop', v_mixed);
-  INSERT INTO spectra (target_id, grating, fits_path, signal_to_noise, exposure_time, deploy_status) VALUES
+  INSERT INTO spectra (target_name, grating, fits_path, signal_to_noise, exposure_time, deploy_status) VALUES
     ('test-lf-pub',     'PRISM', '/tmp/lf_pub_prism.fits',     10.0, 1000.0, 'published'),
     ('test-lf-dual',    'PRISM', '/tmp/lf_dual_prism.fits',    10.0, 1000.0, 'published'),
     ('test-lf-dual',    'G395M', '/tmp/lf_dual_g395m.fits',    10.0, 1000.0, 'published'),
@@ -106,8 +106,8 @@ BEGIN
   -- z_used / z_quality / object_version match the object (not stale) except
   -- for the stale fixture, which was measured at z = 4.
   FOR r IN
-    SELECT s.id AS spectrum_id, s.target_id, s.grating, t.program_slug, t.observation,
-           o.id AS oid, o.object_id, o.version, o.redshift_quality,
+    SELECT s.spectrum_id, s.target_name, s.grating, t.program_slug, t.observation,
+           o.object_id AS oid, o.object_name, o.version, o.redshift_quality,
            c.snr, c.z_used
     FROM (VALUES
       ('/tmp/lf_pub_prism.fits',     10.0, 5.0),
@@ -120,21 +120,21 @@ BEGIN
       ('/tmp/lf_mixed_b_prism.fits', 12.0, 5.0)
     ) AS c(fits_path, snr, z_used)
     JOIN spectra s ON s.fits_path = c.fits_path
-    JOIN targets t ON t.target_id = s.target_id
-    JOIN objects o ON o.id = t.object_id
+    JOIN targets t ON t.target_name = s.target_name
+    JOIN objects o ON o.object_id = t.object_id
   LOOP
     PERFORM public.line_fits_upsert(jsonb_build_array(jsonb_build_object(
-      'spectrum_id', r.spectrum_id, 'target_id', r.target_id, 'grating', r.grating,
+      'spectrum_id', r.spectrum_id, 'grating', r.grating,
       'program_slug', r.program_slug, 'observation', r.observation,
       'z_used', r.z_used, 'z_source', 'inspected', 'z_quality', r.redshift_quality,
-      'object_id', r.object_id, 'object_version', r.version, 'n_lines', 1, 'n_detected', 1,
+      'fit_object_name', r.object_name, 'object_version', r.version, 'n_lines', 1, 'n_detected', 1,
       'lines', jsonb_build_object('CIII1908', jsonb_build_object(
         'component', 'doublet', 'wave_rest', 1907.7,
         'flux', r.snr * 1e-19, 'flux_err', 1e-19, 'snr', r.snr)),
       'fit_version', 'test')));
   END LOOP;
 
-  IF (SELECT count(*) FROM lines l JOIN spectra s ON s.id = l.spectrum_id
+  IF (SELECT count(*) FROM lines l JOIN spectra s ON s.spectrum_id = l.spectrum_id
       WHERE s.fits_path LIKE '/tmp/lf\_%' AND l.line = 'CIII1908') <> 8 THEN
     RAISE EXCEPTION 'fixture: trigger did not unnest 8 line rows';
   END IF;
@@ -243,13 +243,13 @@ BEGIN
   IF v_count <> 2 OR jsonb_array_length(v_json) <> 2 THEN
     RAISE EXCEPTION 'paginated objects snr >= 5: want 2 rows, got count=% rows=%', v_count, v_json;
   END IF;
-  IF v_json -> 0 ->> 'object_id' <> 'TEST-LF-PUB' OR v_json -> 1 ->> 'object_id' <> 'TEST-LF-DUAL' THEN
+  IF v_json -> 0 ->> 'object_name' <> 'TEST-LF-PUB' OR v_json -> 1 ->> 'object_name' <> 'TEST-LF-DUAL' THEN
     RAISE EXCEPTION 'paginated objects sorted by line_snr desc: wrong order: %', v_json;
   END IF;
   IF EXISTS (SELECT 1 FROM jsonb_array_elements(v_json) e(row) WHERE (e.row ->> 'line_snr')::float8 < 5) THEN
     RAISE EXCEPTION 'paginated objects: a row displays a Line S/N outside the window that admitted it: %', v_json;
   END IF;
-  SELECT e.row INTO v_row FROM jsonb_array_elements(v_json) e(row) WHERE e.row ->> 'object_id' = 'TEST-LF-DUAL';
+  SELECT e.row INTO v_row FROM jsonb_array_elements(v_json) e(row) WHERE e.row ->> 'object_name' = 'TEST-LF-DUAL';
   IF abs((v_row ->> 'line_snr')::float8 - 8.0) > 1e-9 THEN
     RAISE EXCEPTION 'paginated objects: two-spectrum row displays the wrong aggregate: %', v_row;
   END IF;
@@ -264,13 +264,13 @@ BEGIN
       p_sort_column    => 'line_snr',
       p_sort_direction => 'asc'
     );
-  IF v_count <> 3 OR v_json -> 0 ->> 'object_id' <> 'TEST-LF-MIXED'
+  IF v_count <> 3 OR v_json -> 0 ->> 'object_name' <> 'TEST-LF-MIXED'
      OR abs((v_json -> 0 ->> 'line_snr')::float8 - 2.0) > 1e-9 THEN
     RAISE EXCEPTION 'paginated objects unwindowed: want 3 rows with mixed first at S/N 2: count=% rows=%', v_count, v_json;
   END IF;
 
   -- get_filtered_object_ids agrees (it sorts through the same join).
-  v_text := ARRAY(SELECT object_id FROM public.get_filtered_object_ids(
+  v_text := ARRAY(SELECT object_name FROM public.get_filtered_object_ids(
       p_program_slugs  => c_pub,
       p_fields         => ARRAY['zzz_lf_field'],
       p_line           => 'CIII1908',
@@ -290,7 +290,7 @@ BEGIN
       p_line_snr_min  => 5
     );
   IF v_count <> 2 OR EXISTS (SELECT 1 FROM jsonb_array_elements(v_json) e(row)
-                             WHERE e.row ->> 'target_id' NOT IN ('test-lf-pub', 'test-lf-dual')) THEN
+                             WHERE e.row ->> 'target_name' NOT IN ('test-lf-pub', 'test-lf-dual')) THEN
     RAISE EXCEPTION 'paginated spectra snr >= 5: want the pub and dual/G395M spectra: count=% rows=%', v_count, v_json;
   END IF;
 

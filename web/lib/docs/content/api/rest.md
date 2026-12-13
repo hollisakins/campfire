@@ -4,6 +4,10 @@ HTTP access without the Python client. The endpoints are under `https://campfire
 
 The REST API serves the live catalog. A data release is read from its own files: see [Data releases](#data-releases).
 
+## Client versions
+
+The API refuses requests from Python clients older than the enforced minimum with status 426. `GET /api/v1/version` needs no authentication and reports the latest and minimum client versions (`latest`, `minimum`, `enforced_minimum`) and the version of the catalog model the database serves (`catalog_model`).
+
 ## Authentication
 
 Requests carry an API key, or an access token from the login flow, as a bearer token:
@@ -18,8 +22,6 @@ API keys are generated at [/profile/api-keys](/profile/api-keys). Every account 
 These answer without a key:
 
 - `GET /api/v1/version`;
-- `GET /api/v1/dr/{tag}/files`, as long as the release pages are open to signed-out visitors;
-- `GET /api/dr/bundle` and `GET /api/dr/table` (outside `/api/v1`), which serve a release's archive and tables;
 - the login endpoints under `/api/v1/auth/`.
 
 A request that sends a key must send a valid one: an invalid key is refused with `401`, never treated as anonymous.
@@ -51,7 +53,7 @@ Objects (one row per sky position, across programs), filtered.
 | `inspected_only` | boolean | Only inspected objects |
 | `needs_review` | boolean | Only objects marked as needing review |
 | `has_photometry` | boolean | Only objects matched to a photometric catalog |
-| `search` | string | Text search on the object ID and its target IDs |
+| `search` | string | Text search on the object name and its target names |
 | `ra`, `dec`, `radius` | float | Cone search: center in degrees, radius in arcseconds. `ra` and `dec` alone set the position the `distance` column and sort measure from |
 | `line` | string | An emission line (a stand-alone line such as `Halpha` or `OIII5007`, or a doublet total such as `CIII1908`, `OII3727`, `SII6725`). Adds its S/N as the `line_snr` column; an unknown name is a `400` |
 | `line_snr_min`, `line_snr_max` | float | Range of that line's S/N |
@@ -66,7 +68,7 @@ Objects (one row per sky position, across programs), filtered.
 | `cursor` | string | The previous page's `pagination.next_cursor` (see [Pagination](#pagination)) |
 | `count` | boolean | Count the matching rows (`true`) or not (`false`). Default: counted on the first page only |
 | `offset` | int | Deprecated positional offset |
-| `sort` | string | `object_id` (default), `ra`, `dec`, `redshift`, `redshift_quality`, `field`, `n_targets`, `n_spectra`, `max_snr`, `max_exposure_time`, `photo_z`, `distance`, `line_snr`, `band_mag`, `band_snr`, or `line_snr:<line>`, `band_mag:<band>`, `band_snr:<band>` for one of the `line_columns` / `band_columns` |
+| `sort` | string | `object_name` (default), `ra`, `dec`, `redshift`, `redshift_quality`, `field`, `n_targets`, `n_spectra`, `max_snr`, `max_exposure_time`, `photo_z`, `distance`, `line_snr`, `band_mag`, `band_snr`, or `line_snr:<line>`, `band_mag:<band>`, `band_snr:<band>` for one of the `line_columns` / `band_columns` |
 | `sort_dir` | string | `asc` (default) or `desc` |
 
 **Response:**
@@ -75,7 +77,8 @@ Objects (one row per sky position, across programs), filtered.
 {
   "data": [
     {
-      "object_id": "J141934.14+525238.7",
+      "object_id": 48213,
+      "object_name": "J141934.14+525238.7",
       "field": "egs",
       "ra": 214.89225,
       "dec": 52.87742,
@@ -84,7 +87,7 @@ Objects (one row per sky position, across programs), filtered.
       "gratings": ["G140H", "G140M", "G235H", "G395H", "G395M", "PRISM"],
       "n_spectra": 12,
       "member_targets": [
-        {"target_id": "capers_egs_p3_11585", "program_slug": "capers", "observation": "capers_egs_p3", "redshift_auto": 6.68}
+        {"target_name": "capers_egs_p3_11585", "program_slug": "capers", "observation": "capers_egs_p3"}
       ]
     }
   ],
@@ -104,7 +107,7 @@ Spectra, one row per spectrum, filtered. It takes the parameters of `/objects` e
 | `dq_flags_include_all` | int | Spectra with all of these bits |
 | `dq_flags_exclude` | int | Spectra with none of these bits |
 
-Each row has `spectrum_id`, `target_id`, `object_id`, `grating`, `filter`, `fits_path`, `signal_to_noise`, `exposure_time`, `redshift_auto`, `dq_flags`, among others. Sort columns: `target_id`, `spectrum_id` (default), `field`, `observation`, `program_slug`, `ra`, `dec`, `redshift`, `redshift_quality`, `redshift_auto`, `signal_to_noise`, `exposure_time`, `grating`, `distance`, `line_snr`, `band_mag`, `band_snr` and the `line_snr:<line>` forms. Paging is the same as for `/objects`.
+Each row has `spectrum_id`, `spectrum_name`, `target_name`, `parent_object_name`, `grating`, `filter`, `fits_path`, `signal_to_noise`, `exposure_time`, `redshift_auto`, `dq_flags`, among others. Sort columns: `target_name`, `spectrum_name` (default), `field`, `observation`, `program_slug`, `ra`, `dec`, `redshift`, `redshift_quality`, `redshift_auto`, `signal_to_noise`, `exposure_time`, `grating`, `distance`, `line_snr`, `band_mag`, `band_snr` and the `line_snr:<line>` forms. Paging is the same as for `/objects`.
 
 ### Predicate trees (`q`)
 
@@ -157,7 +160,7 @@ A spectrum as JSON, for plotting.
 
 | Parameter | Type | Description |
 |---|---|---|
-| `spectrum_id` | string | Spectrum ID |
+| `spectrum_name` | string | Spectrum name |
 | `path` | string | Or the spectrum's `fits_path` |
 
 **Response:**
@@ -182,7 +185,7 @@ The template fit of a spectrum's automatic redshift.
 
 | Parameter | Type | Description |
 |---|---|---|
-| `target_id` | string | Target ID |
+| `target_name` | string | Target name |
 | `grating` | string | Grating |
 | `filter` | string | NIRSpec filter, needed only when the target was observed with the grating in two filters |
 | `path` | string | Or the spectrum's `fits_path` |
@@ -252,7 +255,7 @@ A color PNG cutout centered on an object, North up, without shutters.
 
 | Parameter | Type | Description |
 |---|---|---|
-| `object_id` | string | Object ID (required) |
+| `object_name` | string | Object name (required) |
 | `fov` | float | Field of view, arcsec (default 5, from 1 to 30) |
 | `size` | int | Image size in pixels (default: the mosaic's resolution; from 16 to 2048) |
 
@@ -292,7 +295,7 @@ The MSA shutters near an object, as JSON outlines.
 
 | Parameter | Type | Description |
 |---|---|---|
-| `object_id` | string | Object ID (required) |
+| `object_name` | string | Object name (required) |
 | `fov` | float | Search radius, arcsec (default 5, from 1 to 30) |
 
 ---
@@ -306,7 +309,7 @@ The values the filters take.
 ```json
 {
   "programs": [
-    {"slug": "capers", "program_name": "CAPERS", "pi_name": "M. Dickinson", "is_public": true}
+    {"program_slug": "capers", "program_name": "CAPERS", "pi_name": "M. Dickinson", "is_public": true}
   ],
   "fields": ["cosmos", "egs", "uds"],
   "gratings": ["PRISM", "G395M"],
@@ -357,9 +360,9 @@ The releases you can read (published and retired), newest first.
 
 ### GET /dr/{tag}/files
 
-A release's record and its catalog files, with short-lived addresses: the files `campfire pull ... --dr` reads. It answers without a key as long as the release pages are open to signed-out visitors.
+A release's record, its catalog files and its archive, with short-lived addresses: the archive is what `campfire pull ... --dr` reads.
 
-The response carries the release's `tag`, `scope`, `field`, `version_label`, `state`, dates, `doi`, `concept_doi`, `authors`, `counts` and `programs`, `complete` (every file is ready), and `files`: for each file its `stream` (`objects`, `spectra`, `line_fits`, `photometry`, `manifest`), `scope`, `sha256`, `size`, `rows` and `url`. The files are gzipped JSON Lines. For reading a release by hand, the ECSV and FITS tables below are simpler.
+The response carries the release's `tag`, `scope`, `field`, `version_label`, `state`, dates, `doi`, `concept_doi`, `authors`, `counts` and `programs`, `complete` (every file is ready), `bundle` (the archive's `url`, `sha256` and `size_bytes`), and `files`: for each file its `stream` (`objects`, `spectra`, `line_fits`, `manifest`), `scope`, `sha256`, `size`, `rows` and `url`. The files are gzipped JSON Lines. For reading a release by hand, the ECSV and FITS tables below are simpler.
 
 ### GET /api/dr/bundle
 
@@ -367,7 +370,7 @@ The response carries the release's `tag`, `scope`, `field`, `version_label`, `st
 https://campfire-jwst.org/api/dr/bundle?tag=nirspec-26.12
 ```
 
-Redirects to the release's archive (a `.tar.gz` of its tables, documentation, citation, file list and `download.sh`). No key. See [Data Releases](/docs/releases).
+Redirects to the release's archive (a `.tar.gz` of its tables, documentation, citation and file list). It needs an account, signed in or with a key. See [Data Releases](/docs/releases).
 
 ### GET /api/dr/table
 
@@ -375,7 +378,7 @@ Redirects to the release's archive (a `.tar.gz` of its tables, documentation, ci
 https://campfire-jwst.org/api/dr/table?tag=nirspec-26.12&stream=objects
 ```
 
-Redirects to one table of the release as a gzipped ECSV file. `stream` is the table's name (`objects`, `spectra`, `line_fits`, `lines`, `photometry`, `photometry_bands`, `photometry_pz`, `programs`, `observations`, `pointings`, `shutters`, `files`; for an imaging release `mosaics`, `mosaic_inputs`, `files`). No key.
+Redirects to one table of the release as a gzipped ECSV file. `stream` is the table's name (`objects`, `spectra`, `line_fits`, `lines`, `programs`, `observations`, `pointings`, `shutters`, `files`; for an imaging release `mosaics`, `mosaic_inputs`, `fields`, `files`). It needs an account, as the archive does.
 
 ### POST /identify
 
@@ -401,7 +404,7 @@ Adds objects to, or removes them from, one of your own tags. Only tags you creat
 {
   "list": "yourname/lrd-candidates",
   "action": "add",
-  "object_ids": ["J141934.14+525238.7", "J100023.14+021530.8"]
+  "object_names": ["J141934.14+525238.7", "J100023.14+021530.8"]
 }
 ```
 
@@ -409,7 +412,7 @@ Adds objects to, or removes them from, one of your own tags. Only tags you creat
 |---|---|---|
 | `list` | string | Tag slug |
 | `action` | string | `add` or `remove` |
-| `object_ids` | string[] | Object IDs, at most 1000 per request |
+| `object_names` | string[] | Object names, at most 1000 per request |
 
 **Response:**
 
@@ -424,7 +427,7 @@ Adds objects to, or removes them from, one of your own tags. Only tags you creat
 }
 ```
 
-Every ID sent appears in exactly one list: `changed` (tagged or untagged by this request), `unchanged` (already tagged, or did not carry the tag), `conflict` (not tagged: another object at exactly the same position already carries the tag), or `not_found` (unknown, or outside your access). Repeating a request is harmless.
+Every name sent appears in exactly one list: `changed` (tagged or untagged by this request), `unchanged` (already tagged, or did not carry the tag), `conflict` (not tagged: another object at exactly the same position already carries the tag), or `not_found` (unknown, or outside your access). Repeating a request is harmless.
 
 Errors carry a `code`: `not_owner` (403, the tag is not yours), `cannot_comment` (403, the account cannot edit tags), `list_not_found` (404), `bad_request` (400).
 
@@ -437,7 +440,7 @@ Errors carry a `code`: `not_owner` (403, the tag is not yours), `cannot_comment`
 The latest version of the Python client and the oldest version the server still supports. No key.
 
 ```json
-{"latest": "1.0.0", "minimum": "1.0.0"}
+{"latest": "2.0.0", "minimum": "2.0.0", "enforced_minimum": "2.0.0", "catalog_model": {"major": 1, "minor": 0}}
 ```
 
 ---
@@ -493,4 +496,5 @@ Refreshes an access token.
 | 401 | Missing or invalid credentials |
 | 403 | No access to the resource |
 | 404 | Not found, or not readable by you |
+| 426 | Python client too old |
 | 500 | Server error |

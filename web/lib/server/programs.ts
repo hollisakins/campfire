@@ -12,7 +12,7 @@ import { getAccessContext } from '@/lib/auth/access-context';
 import type { Pointing } from '@/lib/types';
 
 export interface ProgramOverview {
-  slug: string;
+  program_slug: string;
   program_name: string | null;
   pi_name: string | null;
   description: string | null;
@@ -127,9 +127,9 @@ export async function getProgramsOverview(): Promise<ProgramsOverviewResult> {
     const explicitAccessSlugs = new Set((accessResult.data || []).map(a => a.program_slug));
 
     const programs: ProgramOverview[] = (data || [])
-      .filter((p: ProgramOverview) => p.is_public || explicitAccessSlugs.has(p.slug))
+      .filter((p: ProgramOverview) => p.is_public || explicitAccessSlugs.has(p.program_slug))
       .map((p: ProgramOverview) => ({
-        slug: p.slug,
+        program_slug: p.program_slug,
         program_name: p.program_name,
         pi_name: p.pi_name,
         description: p.description,
@@ -175,7 +175,7 @@ export async function getProgramDetail(programSlug: string): Promise<ProgramDeta
 
     // Find the specific program
     const programData = (overviewResult.data || []).find(
-      (p: ProgramOverview) => p.slug === programSlug
+      (p: ProgramOverview) => p.program_slug === programSlug
     );
 
     if (!programData) {
@@ -188,7 +188,7 @@ export async function getProgramDetail(programSlug: string): Promise<ProgramDeta
     }
 
     const program: ProgramOverview = {
-      slug: programData.slug,
+      program_slug: programData.program_slug,
       program_name: programData.program_name,
       pi_name: programData.pi_name,
       description: programData.description,

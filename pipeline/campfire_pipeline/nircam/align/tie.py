@@ -257,20 +257,25 @@ def _link(x, y, group, radius_mas):
     labels, counts = np.unique(group, return_counts=True)
     for g in labels[np.argsort(-counts, kind='stable')]:
         idx = np.where(group == g)[0]
-        if len(sx):
-            mx, my = sx / sn, sy / sn
-            d, j = cKDTree(np.c_[mx, my]).query(np.c_[x[idx], y[idx]])
+        # only the sources near the group can take its points: a group is one
+        # exposure or one unit, a small part of a large field, and searching
+        # every source of the field for each group made the link quadratic
+        mx, my = sx / np.maximum(sn, 1.0), sy / np.maximum(sn, 1.0)
+        near = np.where((mx > x[idx].min() - radius_mas)
+                        & (mx < x[idx].max() + radius_mas)
+                        & (my > y[idx].min() - radius_mas)
+                        & (my < y[idx].max() + radius_mas))[0] if len(sx) else []
+        if len(near):
+            d, j = cKDTree(np.c_[mx[near], my[near]]).query(
+                np.c_[x[idx], y[idx]])
+            j = near[j]
             ok = d < radius_mas
-            # one point per source within a group: keep the nearest
-            order = np.argsort(d)
-            taken = np.zeros(len(sx), bool)
+            # one point per source within a group: the nearest takes it
+            order = np.argsort(d, kind='stable')
+            order = order[ok[order]]
+            _, first = np.unique(j[order], return_index=True)
             win = np.zeros(len(idx), bool)
-            for i in order:
-                if not ok[i]:
-                    break
-                if not taken[j[i]]:
-                    taken[j[i]] = True
-                    win[i] = True
+            win[order[first]] = True
             src[idx[win]] = j[win]
             np.add.at(sx, j[win], x[idx[win]])
             np.add.at(sy, j[win], y[idx[win]])
@@ -338,7 +343,6 @@ def _solve_axis(p, meas, star, cat, wt, ws, wc, want_errors=False):
     shift of the row's detector where there is one.
     """
     from scipy.sparse import coo_matrix
-    from scipy.sparse.linalg import splu
 
     nu, ns, nq, nstar = p.nu, p.ns, len(p.q_src), len(p.pm_sig)
     nd = p.nd
@@ -405,19 +409,69 @@ def _solve_axis(p, meas, star, cat, wt, ws, wc, want_errors=False):
     # A unit, source or band position that nothing constrains keeps its start
     # value (zero correction; an unconstrained position is dropped later).
     N.setdiag(N.diagonal() + 1e-9)
-    lu = splu(N)
-    sol = lu.solve(A.T @ b)
-    err = None
-    if want_errors:
-        err = np.empty(3 * nu)
-        for i in range(3 * nu):
-            e = np.zeros(n_unk)
-            e[i] = 1.0
-            err[i] = np.sqrt(max(lu.solve(e)[i], 0.0))
+    # Source positions and star proper-motion errors: unknowns that, within one
+    # filter, share no row with another of their kind
+    elim = np.r_[np.arange(3 * nu, 3 * nu + ns), np.arange(3 * nu + ns + nq, cd)]
+    sol, err = _solve_normal(N, A.T @ b, elim if not nq else None, 3 * nu,
+                             want_errors)
+    if err is not None:
         err = err.reshape(nu, 3)
     return (sol[:3 * nu].reshape(nu, 3), sol[3 * nu:3 * nu + ns],
             sol[3 * nu + ns:3 * nu + ns + nq], err, sol[3 * nu + ns + nq:cd],
             sol[cd:])
+
+
+def _solve_normal(N, rhs, elim=None, n_err=0, want_errors=False):
+    """Solve the normal equations ``N x = rhs``; with *want_errors*, also the
+    formal errors of the first *n_err* unknowns (square roots of the diagonal
+    of ``N^-1``).
+
+    *elim* names unknowns whose block of ``N`` is diagonal (in one filter: the
+    source positions and the stars' proper-motion errors, which share no row
+    with another of their kind). They are eliminated exactly first, and the
+    rest (the units' maps and the detectors' shifts) solved from the much
+    smaller Schur complement, which is what keeps the tie of thousands of
+    exposures to minutes: the full factorization grows much faster than the
+    number of exposures (a 4,000-exposure tie spent 80 % of 7.5 minutes in
+    it). The block of ``N^-1`` of the kept unknowns is the inverse of the
+    complement, so the errors come from it too. Without *elim*, or when that
+    block is not diagonal, ``N`` is factorized whole.
+    """
+    from scipy.sparse import diags
+    from scipy.sparse.linalg import splu
+
+    n = N.shape[0]
+    if elim is not None and len(elim):
+        keep = np.setdiff1d(np.arange(n), elim)
+        N = N.tocsr()
+        Nee = N[elim][:, elim]
+        d = Nee.diagonal()
+        if (Nee - diags(d)).count_nonzero() == 0 and np.all(d > 0) and \
+                np.all(keep[:n_err] == np.arange(n_err)):
+            dinv = 1.0 / d
+            Nke = N[keep][:, elim]
+            S = (N[keep][:, keep] - Nke @ diags(dinv) @ Nke.T).tocsc()
+            lu = splu(S)
+            xk = lu.solve(rhs[keep] - Nke @ (dinv * rhs[elim]))
+            sol = np.empty(n)
+            sol[keep] = xk
+            sol[elim] = dinv * (rhs[elim] - Nke.T @ xk)
+            err = None
+            if want_errors and n_err:
+                eye = np.zeros((len(keep), n_err))
+                eye[np.arange(n_err), np.arange(n_err)] = 1.0
+                err = np.sqrt(np.maximum(np.diagonal(lu.solve(eye)), 0.0))
+            return sol, err
+    lu = splu(N.tocsc())
+    sol = lu.solve(rhs)
+    err = None
+    if want_errors and n_err:
+        err = np.empty(n_err)
+        for i in range(n_err):
+            e = np.zeros(n)
+            e[i] = 1.0
+            err[i] = np.sqrt(max(lu.solve(e)[i], 0.0))
+    return sol, err
 
 
 def _solve(p, use_src=None, want_errors=False, label='tie', min_detector_ties=15):
@@ -678,16 +732,37 @@ def tie_field(exposures, refcat, *, field_name='', config=None):
         pm_sig = (np.hypot(perr('pmra_err'), perr('pmdec_err')) / np.sqrt(2.0)
                   + float(cfg['sig_pm_floor']))
         from astropy.time import Time
+        # Only the stars that can reach a unit are moved to its epoch: those
+        # within its sources' bounds, padded by the largest proper motion
+        # times the largest time from the catalog epoch (moving every star of
+        # a large field to every unit's epoch grew as units x stars).
+        sx0, sy0 = _project(np.asarray(stars['RA'], float),
+                            np.asarray(stars['DEC'], float), ra0, dec0)
+        pm_tot = np.hypot(pmra[star], pmdec[star])
+        mjds = np.array([u['mjd'] for u in unit_info], float)
+        span = 0.0
+        if np.isfinite(mjds).any() and len(stars):
+            years = Time(mjds[np.isfinite(mjds)], format='mjd').jyear
+            span = max(abs(years.max() - epoch[star].min()),
+                       abs(years.min() - epoch[star].max()))
+        pad = (float(np.max(pm_tot)) * span if len(stars) else 0.0) \
+            + 2.0 * cfg['star_radius'] * 1e3
         for i, u in enumerate(unit_info):
             if not np.isfinite(u['mjd']) or not len(stars):
                 continue
-            at = propagate_to_epoch(stars, u['mjd'])
-            gx, gy = _project(np.asarray(at['RA'], float), np.asarray(at['DEC'], float),
-                              ra0, dec0)
             mine = np.where(U['unit'] == i)[0]
             if not len(mine):
                 continue
-            d, j = cKDTree(np.c_[gx, gy]).query(np.c_[U['x'][mine], U['y'][mine]])
+            ux, uy = U['x'][mine], U['y'][mine]
+            cand = np.where((sx0 > ux.min() - pad) & (sx0 < ux.max() + pad)
+                            & (sy0 > uy.min() - pad) & (sy0 < uy.max() + pad))[0]
+            if not len(cand):
+                continue
+            at = propagate_to_epoch(stars[cand], u['mjd'])
+            gx, gy = _project(np.asarray(at['RA'], float), np.asarray(at['DEC'], float),
+                              ra0, dec0)
+            d, jl = cKDTree(np.c_[gx, gy]).query(np.c_[ux, uy])
+            j = cand[jl]
             ok = d < cfg['star_radius'] * 1e3
             m = mine[ok]
             is_star_obs[m] = True
@@ -700,8 +775,8 @@ def tie_field(exposures, refcat, *, field_name='', config=None):
                                     + cfg['sig_detection'] ** 2 / U['n'][m]))
             S['star'].append(j[ok])
             S['dt'].append(dt)
-            S['dx'].append(U['x'][m] - gx[j[ok]])
-            S['dy'].append(U['y'][m] - gy[j[ok]])
+            S['dx'].append(U['x'][m] - gx[jl[ok]])
+            S['dy'].append(U['y'][m] - gy[jl[ok]])
         stationary = refcat[~star]
     else:
         stationary = refcat

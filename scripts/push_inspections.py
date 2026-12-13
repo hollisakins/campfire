@@ -237,12 +237,12 @@ def fetch_active_objects(supabase) -> list[dict]:
         resp = (
             supabase.table("objects")
             .select(
-                "id, object_id, field, ra, dec, "
+                "object_id, object_name, field, ra, dec, "
                 "redshift_auto, redshift_inspected, redshift_quality, "
                 "is_active, version"
             )
             .eq("is_active", True)
-            .order("id")
+            .order("object_id")
             .range(offset, offset + PAGE_SIZE - 1)
             .execute()
         )
@@ -365,7 +365,7 @@ def process_inspections(supabase, input_path: Path, jwt_secret: str,
         if disagrees and not is_trusted:
             stats["disagreement"] += 1
             disagreements.append({
-                "object_id": obj["object_id"],
+                "object_name": obj["object_name"],
                 "field": obj["field"],
                 "ra": entry["ra"],
                 "dec": entry["dec"],
@@ -376,7 +376,7 @@ def process_inspections(supabase, input_path: Path, jwt_secret: str,
                 "msa_ids": "|".join(map(str, entry["ids"])),
             })
             print(
-                f"  [{obj['object_id']}] DISAGREE z_input={z:.6f} vs "
+                f"  [{obj['object_name']}] DISAGREE z_input={z:.6f} vs "
                 f"z_auto={z_auto:.6f} (Δz={abs(z - z_auto):.4f}) — flagged"
             )
             continue
@@ -409,7 +409,7 @@ def process_inspections(supabase, input_path: Path, jwt_secret: str,
             else "auto-pinned"
         )
         print(
-            f"  [{obj['object_id']}] anthony={z:.6f} auto={z_auto} {delta_str} "
+            f"  [{obj['object_name']}] anthony={z:.6f} auto={z_auto} {delta_str} "
             f"→ {label} ({pin_str}){' [DRY RUN]' if dry_run else ''}"
         )
 
@@ -422,7 +422,7 @@ def process_inspections(supabase, input_path: Path, jwt_secret: str,
                     "last_inspected_at": now,
                     "last_inspected_by_uuid": inspector_uuid,
                 })
-                .eq("id", obj["id"])
+                .eq("object_id", obj["object_id"])
                 .execute()
             )
 
@@ -471,7 +471,7 @@ def process_inspections(supabase, input_path: Path, jwt_secret: str,
         with open(path, "w", newline="") as f:
             w = csv.DictWriter(
                 f,
-                fieldnames=["object_id", "field", "ra", "dec",
+                fieldnames=["object_name", "field", "ra", "dec",
                             "z_input", "z_auto", "delta_z",
                             "programs", "msa_ids"],
             )

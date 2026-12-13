@@ -1,6 +1,6 @@
 // Shared request handling for the science cutout routes (epic #337, Phase 5):
 // `/api/v1/cutout/fits` and `/api/v1/cutout/figure`. Both are coordinate+field
-// addressed (unlike the object_id display route), accept EITHER a Bearer
+// addressed (unlike the object_name display route), accept EITHER a Bearer
 // API-key/JWT or the browser's cookie session (so the cutout GUI hits the same
 // canonical endpoints), and resolve bands through `resolveFieldScienceSource`.
 

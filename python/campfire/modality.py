@@ -94,7 +94,7 @@ SPECTROSCOPY = Modality("spectroscopy", "spec", {
     "nirspec": {
         "spectra": ProductKind(("nirspec_spec",), final=True),
         "exposures": ProductKind(("nirspec_spectrum_exposure",)),
-        "rates": ProductKind(("nirspec_rate",), pullable=False),
+        "rates": ProductKind(("nirspec_rate",)),
     },
 })
 

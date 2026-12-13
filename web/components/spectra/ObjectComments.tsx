@@ -12,8 +12,8 @@ import type { CommentWithUser } from '@/lib/types';
 import { MessageSquare, Send } from 'lucide-react';
 
 interface MemberTarget {
-  id: number;
-  target_id: string;
+  target_id: number;
+  target_name: string;
 }
 
 interface AggregatedComment extends CommentWithUser {
@@ -35,23 +35,23 @@ export const ObjectComments: React.FC<ObjectCommentsProps> = ({ objectDbId, memb
 
   const [newComment, setNewComment] = useState('');
   const [selectedTargetId, setSelectedTargetId] = useState<string>(
-    memberTargets.length === 1 ? String(memberTargets[0].id) : ''
+    memberTargets.length === 1 ? String(memberTargets[0].target_id) : ''
   );
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
   const isSingleton = memberTargets.length === 1;
 
-  // Lookup map: target DB id -> display ID
+  // Lookup map: target key -> target name
   const targetDisplayMap = useMemo(() => {
     const map: Record<number, string> = {};
     for (const m of memberTargets) {
-      map[m.id] = m.target_id;
+      map[m.target_id] = m.target_name;
     }
     return map;
   }, [memberTargets]);
 
-  const memberDbIds = useMemo(() => memberTargets.map(m => m.id), [memberTargets]);
+  const memberDbIds = useMemo(() => memberTargets.map(m => m.target_id), [memberTargets]);
 
   // The comment read was prod's single most expensive query shape: 346
   // comments exist across 42 k objects, yet every object view ran the
@@ -97,7 +97,7 @@ export const ObjectComments: React.FC<ObjectCommentsProps> = ({ objectDbId, memb
         ...c,
         user_profile: profiles?.find(p => p.user_id === c.user_id) || null,
         source_target_display_id: c.target_id ? (targetDisplayMap[c.target_id] || null) : null,
-      }));
+      })) as unknown as AggregatedComment[];
     },
   });
 
@@ -184,8 +184,8 @@ export const ObjectComments: React.FC<ObjectCommentsProps> = ({ objectDbId, memb
               >
                 <option value="">General</option>
                 {memberTargets.map(m => (
-                  <option key={m.id} value={String(m.id)}>
-                    {m.target_id}
+                  <option key={m.target_id} value={String(m.target_id)}>
+                    {m.target_name}
                   </option>
                 ))}
               </select>

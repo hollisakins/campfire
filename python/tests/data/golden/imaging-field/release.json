@@ -22,7 +22,7 @@
   },
   "format_version": 1,
   "frozen_at": "2026-12-01T00:00:00Z",
-  "install": "pip install campfire-jwst==1.0.0",
+  "install": "pip install campfire-jwst==2.0.0",
   "jwst_program_ids": [],
   "license": "CC-BY-4.0",
   "license_url": "https://creativecommons.org/licenses/by/4.0/",
@@ -34,16 +34,16 @@
     {
       "file": "tables/files.ecsv",
       "fits": "tables/files.fits",
-      "fits_sha256": "sha256:eacad16ae36be7616d8501ea5509d61105c872ff8f268371d6b312ace4928891",
+      "fits_sha256": "sha256:e6db0fcae6b58b5e25bb7603e1aea9522e0c832a784d41dc89668a05813c25bf",
       "rows": 19,
-      "sha256": "sha256:51a68eae8ff27f61abf20293269c057b12c68e2cef5d5f96250976d77d433ad4"
+      "sha256": "sha256:4b68ba33bd9a5465ea25cdbb22261c57cd9333d38604724728690aa271f29986"
     },
     {
       "file": "tables/mosaics.ecsv",
       "fits": "tables/mosaics.fits",
-      "fits_sha256": "sha256:7ed9ab50592f055ef8303777bffd09bdb833826c1c8b16d0e5e97a443cf4c62a",
+      "fits_sha256": "sha256:84584367f177476a387b51623338d66ad3028d506211d80667a397e6972ccc73",
       "rows": 4,
-      "sha256": "sha256:2e81518dc9dbf1173f434fc76d70697bbfca5aa853080c9105b36a14b8abe5c5"
+      "sha256": "sha256:edf5864a4fae5d7cd8039f862014769d965d96774e92869d431f7430db32a545"
     },
     {
       "file": "tables/mosaic_inputs.ecsv",
@@ -51,6 +51,13 @@
       "fits_sha256": "sha256:d00230c5ab11d5501d43870ed836cf09f2efda2a4da70b8d1a8313e7f6753cde",
       "rows": 17,
       "sha256": "sha256:7ee4b9d4e4a41306d7cf801e31d2a484a237515f9b0952c4df7002461ded855c"
+    },
+    {
+      "file": "tables/fields.ecsv",
+      "fits": "tables/fields.fits",
+      "fits_sha256": "sha256:50e7b4c4c2fd6830f93f0380168f2f4d63e1b6bf261ad9c8d67e8dc69ff000ec",
+      "rows": 1,
+      "sha256": "sha256:7686abd6ea0e78a2d277cd6295a0a91109516030fdf5687a22aa47a844493df2"
     }
   ],
   "tag": "a2744-v0.1",

@@ -8,7 +8,7 @@ The same steps, with their output, are in the notebook [`quickstart.ipynb`](http
 
 ## Without an account
 
-The data releases need no account and no CAMPFIRE software: each release's archive holds its tables and a script that downloads its data files. See [Data Releases](/docs/releases). The steps below use the live archive and need a free account; see [Getting Started](/docs/getting-started) for creating one and for access to proprietary programs.
+A data release's page can be read without an account. Its tables and files need one, but a release already downloaded is read with no account and no network. See [Data Releases](/docs/releases). The steps below use the live archive and need a free account; see [Getting Started](/docs/getting-started) for creating one and for access to proprietary programs.
 
 ---
 
@@ -87,11 +87,11 @@ The options are listed in the [CLI Reference](/docs/api/cli#downloading-files).
 
 Three things to know:
 
-1. **`query_objects` and `query_spectra`.** An *object* is one sky position, with its redshift, redshift quality and tags. A *spectrum* is one extraction at that position, with its `spectrum_id`, `grating` and data quality flags. An object usually has several spectra, from several gratings and programs.
+1. **`query_objects` and `query_spectra`.** An *object* is one sky position, with its redshift, redshift quality and tags. A *spectrum* is one extraction at that position, with its `spectrum_name`, `grating` and data quality flags. An object usually has several spectra, from several gratings and programs.
 
-2. **`Object` has everything attached.** `cf.get_object(object_id)` returns an `Object` whose `.spectra` is a `SpectrumCollection` that can be filtered like a numpy array, and whose `.photometry` is a `Photometry` (or `None`).
+2. **`Object` has everything attached.** `cf.get_object(object_name)` returns an `Object` whose `.spectra` is a `SpectrumCollection` that can be filtered like a numpy array, and whose `.photometry` is a `Photometry` (or `None`).
 
-3. **`SpectrumData` holds the arrays.** `spec.open()` (or `cf.open_spectrum(spectrum_id)`) reads the FITS file from disk when it is downloaded, and otherwise downloads it and keeps it.
+3. **`SpectrumData` holds the arrays.** `spec.open()` (or `cf.open_spectrum(spectrum_name)`) reads the FITS file from disk when it is downloaded, and otherwise downloads it and keeps it.
 
 ---
 
@@ -106,13 +106,13 @@ high_z = cf.query_objects(
     inspected_only=True,
 )
 print(f"Found {len(high_z)} high-z galaxies")
-high_z['object_id', 'field', 'redshift', 'redshift_quality', 'max_snr'][:5]
+high_z['object_name', 'field', 'redshift', 'redshift_quality', 'max_snr'][:5]
 ```
 
 ```
 Found 2366 high-z galaxies
 
-     object_id      field  redshift redshift_quality     max_snr
+    object_name     field  redshift redshift_quality     max_snr
 ------------------- ----- --------- ---------------- ----------------
 J001348.33-301914.6 a2744 10.206251                4  7.7858099937439
 J001348.47-301935.7 a2744  7.425598                4 33.1221122741699
@@ -155,7 +155,7 @@ print(obj.spectra)
 
 ```
 SpectrumCollection (12 spectra)
-spectrum_id                        grating      SNR  exp_time  local
+spectrum_name                      grating      SNR  exp_time  local
 --------------------------------------------------------------------
 c3po_p2_g140m_f100lp_46403         G140M       11.3     47268      Y
 c3po_p2_g395m_f290lp_46403         G395M      184.6     36764      Y
@@ -217,8 +217,8 @@ The client uses the local catalog and downloaded files when it has them, and the
 |---|---|---|
 | `cf.query_objects()`, `query_spectra()` | Every matching row, from SQLite | One page of the API, 1000 rows by default |
 | `cf.iter_objects()`, `iter_spectra()` | SQLite | The API, page by page |
-| `cf.get_object(id)`, `cf.get_spectrum(id)` | SQLite | A search of the API (an object without its spectra and photometry) |
-| `cf.open_spectrum(id)` | The downloaded file | Downloads the file and keeps it |
+| `cf.get_object(name)`, `cf.get_spectrum(name)` | SQLite | A search of the API (an object without its spectra and photometry) |
+| `cf.open_spectrum(name)` | The downloaded file | Downloads the file and keeps it |
 
 `cf.is_local` says whether a local catalog is used, and `cf.last_synced` when it was last synced. `remote=True` sends a query to the API even when a local catalog is open, for example to check that the local copy is current.
 
@@ -226,7 +226,7 @@ The client uses the local catalog and downloaded files when it has them, and the
 
 ## Where to go next
 
-- [Recipes](/docs/api/recipes): selecting a sample by tag, cross-matching, calibration and stacking, large samples, cutouts for a paper, photometry over a spectrum, getting a release without an account, and citing what you used.
+- [Recipes](/docs/api/recipes): selecting a sample by tag, cross-matching, calibration and stacking, large samples, cutouts for a paper, photometry over a spectrum, getting a data release, and citing what you used.
 - [Python Client](/docs/api/python-client): every method and parameter.
 - [CLI Reference](/docs/api/cli): the `campfire` command, with every download option.
 - [Data Releases](/docs/releases): getting and citing a release.

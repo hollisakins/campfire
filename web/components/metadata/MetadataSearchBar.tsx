@@ -78,14 +78,14 @@ export const MetadataSearchBar: React.FC<MetadataSearchBarProps> = ({
       if (out.length >= MAX_RESULTS * 3) break;
       if (
         matches(p.program_name, q) ||
-        matches(p.slug, q) ||
+        matches(p.program_slug, q) ||
         p.jwst_pids.some((pid) => matches(pid, q))
       ) {
         out.push({
           kind: 'program',
-          label: p.program_name || p.slug,
-          sublabel: `${p.slug}${p.pi_name ? ` · PI ${p.pi_name}` : ''}`,
-          programSlug: p.slug,
+          label: p.program_name || p.program_slug,
+          sublabel: `${p.program_slug}${p.pi_name ? ` · PI ${p.pi_name}` : ''}`,
+          programSlug: p.program_slug,
         });
       }
     }

@@ -62,7 +62,7 @@ export async function getListsForObject(objectId: number): Promise<{
     return { memberships: [], error: error.message };
   }
 
-  return { memberships: data ?? [] };
+  return { memberships: (data ?? []) as (ObjectListMember & { list: ObjectList })[] };
 }
 
 /**
@@ -89,10 +89,10 @@ export async function getAvailableLists(): Promise<{
     return { lists: [], error: error.message };
   }
 
-  const lists: ObjectList[] = (data ?? []).map(list => ({
+  const lists = (data ?? []).map(list => ({
     ...list,
     shared_role: shareRoles.get(list.id) ?? null,
-  }));
+  })) as ObjectList[];
 
   return { lists };
 }
@@ -341,7 +341,7 @@ export async function createList(
     return { error: error.message };
   }
 
-  return { list: data };
+  return { list: data as ObjectList };
 }
 
 /**
@@ -475,7 +475,7 @@ export async function getListsOverview(): Promise<{
       creator_name: list.created_by ? nameMap.get(list.created_by) ?? null : null,
       shared_role: shareRoles.get(list.id) ?? null,
     };
-  });
+  }) as ObjectListOverview[];
 
   return { lists };
 }
@@ -524,12 +524,12 @@ export async function getListBySlug(
 
   const { object_list_members: countArr, ...listFields } = listData;
   const totalMembers = countArr?.[0]?.count ?? 0;
-  const list: ObjectListOverview = {
+  const list = {
     ...listFields,
     member_count: totalMembers,
     creator_name: listFields.created_by ? nameMap.get(listFields.created_by) ?? null : null,
     shared_role: (shareResult.data?.role as ListShareRole | undefined) ?? null,
-  };
+  } as ObjectListOverview;
 
   // Fetch paginated members with joined object data. NOTE: n_spectra / max_snr
   // are NOT read off the objects row — those stored aggregates are computed
@@ -540,7 +540,7 @@ export async function getListBySlug(
   const offset = (page - 1) * pageSize;
   const { data: membersData, error: membersError } = await supabase
     .from('object_list_members')
-    .select('*, object:objects(id, object_id, field, ra, dec, redshift, redshift_quality)')
+    .select('*, object:objects(object_id, object_name, field, ra, dec, redshift, redshift_quality)')
     .eq('list_id', list.id)
     .order('added_at', { ascending: false })
     .range(offset, offset + pageSize - 1);
@@ -553,7 +553,7 @@ export async function getListBySlug(
   // from member targets + spectra, which RLS filters to accessible programs
   // (mirrors object_scoped_aggregates()). One extra query for the page.
   const memberObjectIds = (membersData ?? [])
-    .map(m => (m.object as { id: number } | null)?.id)
+    .map(m => m.object?.object_id)
     .filter((id): id is number => id != null);
 
   const scopedAgg = new Map<number, { n_spectra: number; max_snr: number | null }>();
@@ -576,10 +576,9 @@ export async function getListBySlug(
   }
 
   const members: ObjectListMemberWithObject[] = (membersData ?? []).map(m => {
-    const obj = m.object as { id: number } | null;
-    if (!obj) return { ...m, object: null } as ObjectListMemberWithObject;
-    const agg = scopedAgg.get(obj.id) ?? { n_spectra: 0, max_snr: null };
-    return { ...m, object: { ...obj, n_spectra: agg.n_spectra, max_snr: agg.max_snr } } as ObjectListMemberWithObject;
+    if (!m.object) return { ...m, object: null } as ObjectListMemberWithObject;
+    const agg = scopedAgg.get(m.object.object_id) ?? { n_spectra: 0, max_snr: null };
+    return { ...m, object: { ...m.object, n_spectra: agg.n_spectra, max_snr: agg.max_snr } } as ObjectListMemberWithObject;
   });
 
   return {
@@ -619,7 +618,7 @@ export async function getMyLists(): Promise<{
       member_count: object_list_members?.[0]?.count ?? 0,
       creator_name: null, // Own lists, no need to show creator name
     };
-  });
+  }) as ObjectListOverview[];
 
   return { lists };
 }
@@ -667,7 +666,7 @@ export async function getListShares(listId: number): Promise<{
       ...s,
       username: profileMap.get(s.user_id)?.username ?? null,
       full_name: profileMap.get(s.user_id)?.full_name ?? null,
-    })),
+    })) as ObjectListShareWithUser[],
   };
 }
 

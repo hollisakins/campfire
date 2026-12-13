@@ -899,32 +899,23 @@
 
 [romanwfi.apply_mask]
 
-[romanwfi.align]
-    # Keys not set here are [nircam.align]'s: the align phase is NIRCam's.
-    #
-    # Off by default. A Level 2 file carries the WCS romancal's tweakreg tied
-    # to Gaia, and the combine uses it as delivered. A field turns the phase
-    # on, and names its catalog, in [<field>.romanwfi.align] (absolute /
-    # reference, files in the field's astrometric-catalog directory, as for
-    # NIRCam).
-    enabled = false
-    # The differential velocity aberration re-pivot rewrites a JWST WCS; the
-    # WFI's WCS applies one aberration scale about the focal plane's centre.
-    dva_repivot = false
-    # Detection. The PSF is undersampled (FWHM 0.6-1.5 detector pixels), so a
-    # star at the limit covers a handful of pixels.
+[romanwfi.detect]
+    # Sources detected on each exposure once, for every field (inside bkg;
+    # roman/steps/detect.py): what a field's tie works from. A process step,
+    # so a field cannot override it.
+    snr_thresh = 3.0
+    # The PSF is undersampled (FWHM 0.6-1.5 detector pixels), so a star at
+    # the limit covers a handful of pixels.
     minarea = 5
-    # One exposure is up to eighteen detectors read at once; they are fitted
-    # as one body, then each with enough sources on its own.
-    pool_modules = true
-    # Each exposure is fitted to the catalog on its own. An exposure is a
-    # pointing of its own with thousands of sources over its detectors; tying
-    # the exposures of a visit by shifts first ("visit") assumes they differ
-    # by a shift, and left 6 mas on a test with a different roll per exposure.
-    pool = "exposure"
+    deblend_nthresh = 32
+    deblend_cont = 0.001
+    snr_min = 10.0
+    centroid_sigma = 1.5
+    edge = 8
+    fwhm = 1.5
 
-    # Detection FWHM in detector pixels (0.11"): the PSF and the pixel.
-    [romanwfi.align.psf_fwhm_by_filter]
+    # Kernel FWHM in detector pixels (0.11"): the PSF and the pixel.
+    [romanwfi.detect.fwhm_by_filter]
         f062 = 1.2
         f087 = 1.2
         f106 = 1.3
@@ -934,20 +925,67 @@
         f184 = 1.7
         f213 = 1.9
 
+[romanwfi.align]
+    # On by default: every exposure is checked against the field's catalog
+    # of Gaia stars. `cfpipe romanwfi refcat` makes it (<field>_gaia_dr4.ecsv
+    # in the field's astrometric-catalog directory; it needs the network,
+    # align does not), or a field names its own in [<field>.romanwfi.align]
+    # (absolute / reference, as for NIRCam). With enabled = false the Level 2 WCS is used
+    # as delivered, unchecked.
+    #
+    # method = "detector" (roman/align.py): each detector of each exposure is
+    # fitted on its own to the catalog's stars at its epoch, from the
+    # Level 2 WCS. An exposure that cannot be fitted keeps its Level 2 WCS,
+    # with a warning at align and at every combine. method = "tie"
+    # (roman/tie.py): the exposures of a filter are tied to each other, a
+    # map per visit and a shift per detector, from every source they share.
+    # The result is kept with the field, never on the shared exposures. Only
+    # `enabled`, `method`, the catalog keys and the two tables below apply;
+    # keys not set here are [nircam.align]'s.
+    enabled = true
+    method = "detector"
+
+    [romanwfi.align.detector]
+        # Detections used: this S/N or more, and no saturated or unusable
+        # pixel in the core (steps/detect.py).
+        snr_min = 30.0
+        # arcsec. A Level 2 WCS wrong by less than search_radius is found
+        # and corrected; a detection is matched to a star within
+        # match_radius of it once that offset is known.
+        search_radius = 1.0
+        match_radius = 0.1
+        # Stars for a shift and a 2 x 2 matrix; below that a shift alone,
+        # down to min_shift; below that the Level 2 WCS is kept.
+        min_general = 20
+        min_shift = 5
+        # mas per star and axis: a fit scattering more is not used.
+        max_rms = 12.0
+        # mas: a Level 2 WCS further than this from the catalog is reported
+        # (and corrected).
+        warn_offset = 20.0
+        clip = 3.0
+
     [romanwfi.align.tie]
-        # A shift per detector on top of the visit's map is NIRCam's
-        # short-wavelength mode.
-        detector_shift = "none"
+        # A linear map per visit and a shift of its own per detector: where
+        # the eighteen detectors sit against each other is not taken as known.
+        detector_shift = "all"
 
 [romanwfi.outlier]
     # The chip pass (imaging/outlier.py). snr and scale are the two-pass
     # thresholds of the stcal test. The ramp fit of the Level 2 file has
     # already removed most cosmic rays; what is left is what it missed and
     # what moves between dithers.
-    # "filter": one pass per program, each exposure drizzled once; "visit":
-    # NIRCam's per-visit pass.
-    scope = "filter"
-    # Temporary directory of the outlier pass (default: the work directory).
+    # "block": on the projection region's own grid at the detector's scale,
+    # in blocks of block_cells x block_cells sky cells. An exposure is
+    # compared with every exposure of its program that overlaps it, whatever
+    # tiles the run is for, and its flags are the same whatever the block;
+    # it is flagged again when one of those exposures changes. "filter": one
+    # pass per program on one grid, each exposure drizzled once (a grid the
+    # size of the field); "visit": NIRCam's per-visit pass.
+    scope = "block"
+    block_cells = 8
+    # Temporary directory of the outlier pass (default: $CAMPFIRE_SCRATCH/tmp
+    # when set, otherwise the work directory).
     scratch_dir = ""
     good_bits = "~DO_NOT_USE"
     pixfrac = 1.0
@@ -962,15 +1000,32 @@
     mode = "tile"
     compress_context = true
     write_context = true
-    # Half the detector pixel: the scale of the mission's own mosaics.
-    pixel_scale = "55mas"
+    # On a field's own tiles (a JWST field): 2 x 2 NIRCam 30 mas pixels, so
+    # the grids nest; set [<field>.romanwfi.resample].pixel_scale to change
+    # it. A Roman sky cell is always 55 mas, half the detector pixel, the
+    # scale of the mission's own mosaics (Field.tile_pixel_scale).
+    pixel_scale = "60mas"
+    # Sky cells are drizzled in blocks of up to block_cells x block_cells
+    # cells and cut apart (imaging/blocks.py): each exposure is read and
+    # mapped once per block, not once per cell. A cell is the same whatever
+    # the block; a block of 4 x 4 holds about 10 GB of arrays. Cells carry no
+    # context image.
+    block_cells = 4
     mosaic_name = "mosaic_romanwfi_[filter]_[field_name]_[pixel_scale]_[tile]"
     pixfrac = 1
     kernel = "square"
     # Mosaic background subtraction: NIRCam's recipe and values (lengths in
     # mosaic pixels).
     background_subtract = true
-    keep_pre_bkgsub = true
+    # A mosaic's files. Its planes are written as separate files
+    # (_sci, _err, _wht, _srcmask, _exp). keep_i2d keeps the _i2d.fits they
+    # are cut from, keep_pre_bkgsub a copy of it from before the background
+    # subtraction. Unset, both are kept for a field's own tiles and neither
+    # for a sky cell (a survey has a great many); set them to decide for
+    # both. Cells never carry a context image (write_context).
+    # keep_i2d = false
+    # keep_pre_bkgsub = false
+    min_sky_boxes = 25    # fewer usable sky boxes: the cell gets no files (0: keep all)
     crop_to_coverage = true
     ring_radius_in = 80
     ring_width = 4

@@ -3,6 +3,7 @@ import { createHash } from 'crypto';
 import { createGzip } from 'zlib';
 import { DeleteObjectCommand, PutObjectCommand } from '@aws-sdk/client-s3';
 import type { SupabaseClient } from '@supabase/supabase-js';
+import type { Database, Json } from "@/lib/supabase/database.types";
 import { createServiceClient } from '@/lib/supabase/service';
 import { imagingProductTypes } from '@/lib/imaging-instruments';
 import { getOsnWriteBucket, getOsnWriteClient } from '@/lib/storage';
@@ -57,7 +58,7 @@ const PAGE_SIZE: Record<SyncStreamName, number> = {
 };
 
 async function buildStreamFile(
-  supabase: SupabaseClient,
+  supabase: SupabaseClient<Database>,
   stream: SyncStreamName,
   publicPrograms: string[],
 ): Promise<{ body: Buffer; rows: number }> {
@@ -102,7 +103,7 @@ async function buildStreamFile(
 
 /** Delete a snapshot's files (best effort) and its row. */
 async function dropSnapshot(
-  supabase: SupabaseClient,
+  supabase: SupabaseClient<Database>,
   row: { id: number; files: SyncSnapshotFile[] | null },
 ): Promise<void> {
   const s3 = getOsnWriteClient();
@@ -117,13 +118,13 @@ async function dropSnapshot(
   await supabase.from('sync_snapshots').delete().eq('id', row.id);
 }
 
-async function prune(supabase: SupabaseClient): Promise<void> {
+async function prune(supabase: SupabaseClient<Database>): Promise<void> {
   const { data: ready } = await supabase
     .from('sync_snapshots')
     .select('id, files')
     .eq('status', 'ready')
     .order('id', { ascending: false });
-  for (const row of (ready ?? []).slice(SYNC_SNAPSHOT_KEEP)) await dropSnapshot(supabase, row);
+  for (const row of (ready ?? []).slice(SYNC_SNAPSHOT_KEEP)) await dropSnapshot(supabase, row as unknown as Parameters<typeof dropSnapshot>[1]);
 
   // Failed builds, including abandoned ones sync_snapshot_begin retired
   // (still `building` 15 min after creation; maxDuration is 5 min). A live
@@ -132,7 +133,7 @@ async function prune(supabase: SupabaseClient): Promise<void> {
     .from('sync_snapshots')
     .select('id, files')
     .eq('status', 'failed');
-  for (const row of dead ?? []) await dropSnapshot(supabase, row);
+  for (const row of dead ?? []) await dropSnapshot(supabase, row as unknown as Parameters<typeof dropSnapshot>[1]);
 
   // Deletion journal: keep everything since the oldest snapshot still kept
   // (/api/v1/sync/deletions answers 410 before that), nothing older.
@@ -194,7 +195,7 @@ export async function GET(request: NextRequest) {
         rows,
       });
       // Recorded as each file lands, so a failed build's uploads can be pruned.
-      await supabase.from('sync_snapshots').update({ files }).eq('id', snap.id);
+      await supabase.from('sync_snapshots').update({ files: files as unknown as NonNullable<Json> }).eq('id', snap.id);
       console.log(
         `sync-snapshot ${snap.id}: ${stream} ${rows} rows, ${body.length} B gz, ${Date.now() - ts} ms`,
       );
@@ -204,7 +205,7 @@ export async function GET(request: NextRequest) {
     // meanwhile must fail loudly, not report a snapshot that is not there.
     const { data: marked, error: readyError } = await supabase
       .from('sync_snapshots')
-      .update({ status: 'ready', completed_at: new Date().toISOString(), files })
+      .update({ status: 'ready', completed_at: new Date().toISOString(), files: files as unknown as NonNullable<Json> })
       .eq('id', snap.id)
       .eq('status', 'building')
       .select('id');

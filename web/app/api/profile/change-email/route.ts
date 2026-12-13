@@ -61,25 +61,6 @@ export async function POST(request: NextRequest) {
       );
     }
 
-    // Log the email change attempt
-    const ip_address = request.headers.get('x-forwarded-for') || request.headers.get('x-real-ip') || 'unknown';
-    const user_agent = request.headers.get('user-agent') || 'unknown';
-
-    const { error: logError } = await supabase
-      .from('email_change_log')
-      .insert({
-        user_id: user.id,
-        old_email: currentEmail,
-        new_email: newEmail.toLowerCase(),
-        ip_address,
-        user_agent,
-      });
-
-    if (logError) {
-      console.error('Error logging email change:', logError);
-      // Don't fail the request if logging fails
-    }
-
     return NextResponse.json({
       success: true,
       message: 'Verification emails sent. Please check both your current and new email addresses.',

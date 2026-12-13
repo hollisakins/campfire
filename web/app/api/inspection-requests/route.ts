@@ -93,7 +93,7 @@ export async function POST(request: NextRequest) {
       username: profile?.username || 'unknown',
       email: user.email || 'unknown',
       message,
-      created_at: inserted.created_at,
+      created_at: inserted.created_at as string,
     });
   } catch (err) {
     console.error('Inspection request notification failed:', err);

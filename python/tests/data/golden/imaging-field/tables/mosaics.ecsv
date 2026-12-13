@@ -9,10 +9,10 @@
 # - {"name":"filter","datatype":"string","description":"Filter of the mosaic."}
 # - {"name":"pixel_scale","datatype":"string","description":"Pixel scale of the mosaic (e.g. 30mas)."}
 # - {"name":"epoch","datatype":"string","description":"Epoch of a single-epoch mosaic. Empty for the mosaic of all epochs."}
-# - {"name":"sci_path","datatype":"string","description":"Path of the science image (files.path)."}
-# - {"name":"err_path","datatype":"string","description":"Path of the uncertainty image (files.path)."}
-# - {"name":"wht_path","datatype":"string","description":"Path of the weight image (files.path)."}
-# - {"name":"srcmask_path","datatype":"string","description":"Path of the source mask (files.path)."}
+# - {"name":"sci_path","datatype":"string","description":"Path of the science image (in a release, files.path)."}
+# - {"name":"err_path","datatype":"string","description":"Path of the uncertainty image (in a release, files.path)."}
+# - {"name":"wht_path","datatype":"string","description":"Path of the weight image (in a release, files.path)."}
+# - {"name":"srcmask_path","datatype":"string","description":"Path of the source mask (in a release, files.path)."}
 # - {"name":"size_bytes","unit":"byte","datatype":"int64","description":"Size of the mosaic's files together, as they download."}
 # meta: {"release":"a2744-v0.1","table":"mosaics","data_model":"imaging-field/1"}
 # schema: astropy-2.0

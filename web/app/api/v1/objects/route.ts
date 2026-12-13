@@ -2,7 +2,9 @@ import { NextRequest, NextResponse } from 'next/server';
 import { bandFilterRpcParams, distanceReference, getAccessiblePrograms, invalidLineParam, isAdminUser, isMeasurementSort, lineFilterRpcParams, measurementColumnsRpcParams, parseCSV, parseTreeParam, resolveListIds, treeRejection } from '@/lib/api-helpers';
 import { apiFilterTree } from '@/lib/catalog-query/api-params';
 import { createServiceClient } from '@/lib/supabase/server';
+import type { Database, Json } from '@/lib/supabase/database.types';
 import { authenticateApiRequest } from '@/lib/api-auth';
+import { upgradeSortColumn, upgradeTree } from '@/lib/column-aliases';
 import { rejectReleaseParam } from '@/lib/server/bearer-release';
 import {
   cursorFingerprint,
@@ -100,15 +102,16 @@ export async function GET(request: NextRequest) {
     const includeCount = parseIncludeCount(searchParams, cursor !== null);
     const page = Math.floor(offset / limit) + 1;
 
-    // Sort
+    // Sort. An old sort name (`object_id`, the name sort before the rename)
+    // reads as the new one.
     const validSortColumns = [
-      'object_id', 'ra', 'dec', 'redshift', 'redshift_quality', 'field',
+      'object_name', 'ra', 'dec', 'redshift', 'redshift_quality', 'field',
       'n_targets', 'n_spectra', 'max_snr', 'max_exposure_time', 'photo_z', 'distance',
       'line_snr', 'band_mag', 'band_snr',
     ];
-    const sortColumn = searchParams.get('sort') || 'object_id';
+    const sortColumn = upgradeSortColumn(searchParams.get('sort') || 'object_name');
     const sortDirection = searchParams.get('sort_dir') || 'asc';
-    const finalSortColumn = validSortColumns.includes(sortColumn) || isMeasurementSort(sortColumn) ? sortColumn : 'object_id';
+    const finalSortColumn = validSortColumns.includes(sortColumn) || isMeasurementSort(sortColumn) ? sortColumn : 'object_name';
 
     const lineError = invalidLineParam(searchParams);
     if (lineError) {
@@ -123,7 +126,10 @@ export async function GET(request: NextRequest) {
     if (q.error) {
       return NextResponse.json({ error: q.error }, { status: 400 });
     }
-    const tree = apiFilterTree(searchParams, 'objects', q.tree, {
+    // Old column names in `q` (objects.id, objects.object_id as the name)
+    // read as the new ones.
+    const qTree = q.tree ? (upgradeTree(q.tree, 'objects') as Record<string, unknown>) : null;
+    const tree = apiFilterTree(searchParams, 'objects', qTree, {
       programs: filterPrograms,
       listIds: await resolveListIds(supabase, parseCSV(searchParams.get('lists')), userId),
     });
@@ -147,10 +153,10 @@ export async function GET(request: NextRequest) {
       ...lineFilterRpcParams(searchParams),
       ...bandFilterRpcParams(searchParams),
       ...measurementColumnsRpcParams(searchParams),
-    };
+    } as Database['public']['Functions']['get_filtered_objects_paginated']['Args'];
     const reference = distanceReference(searchParams);
     const { data, error } = tree.tree
-      ? await supabase.rpc('catalog_query_objects', { p_tree: tree.tree, ...common, ...reference })
+      ? await supabase.rpc('catalog_query_objects', { p_tree: tree.tree as Json, ...common, ...reference })
       : await supabase.rpc('get_filtered_objects_paginated', common);
 
     const rejected = treeRejection(error);
@@ -187,7 +193,7 @@ export async function GET(request: NextRequest) {
       }
     }
 
-    const objects: Record<string, unknown>[] = result.targets || [];
+    const objects: Record<string, unknown>[] = (result.targets || []) as Record<string, unknown>[];
     return NextResponse.json(
       { data: objects, pagination },
       { headers },

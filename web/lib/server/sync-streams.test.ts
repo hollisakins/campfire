@@ -37,7 +37,7 @@ const base: SyncPageRequest = {
 describe('fetchSyncPage', () => {
   it('maps the objects stream and returns its rows, counts and tombstones', async () => {
     const { client, calls } = fakeRpc([
-      { data: [{ objects: [{ object_id: 'a' }], total_count: 7, total_accessible_count: 9, deleted_ids: [3] }] },
+      { data: [{ objects: [{ object_name: 'a' }], total_count: 7, total_accessible_count: 9, deleted_ids: [3] }] },
     ]);
     const { page } = await fetchSyncPage(client, 'objects', { ...base, after: 'J1' });
     expect(calls[0].fn).toBe('get_objects_for_sync');
@@ -48,9 +48,9 @@ describe('fetchSyncPage', () => {
       p_limit: 5000,
       p_include_counts: true,
       p_include_unpublished: false,
-      p_after_object_id: 'J1',
+      p_after_object_name: 'J1',
     });
-    expect(page).toEqual({ rows: [{ object_id: 'a' }], total: 7, totalAccessible: 9, deletedIds: [3] });
+    expect(page).toEqual({ rows: [{ object_name: 'a' }], total: 7, totalAccessible: 9, deletedIds: [3] });
   });
 
   it('sends the objects extras filter only in extras mode', async () => {
@@ -61,7 +61,7 @@ describe('fetchSyncPage', () => {
 
   it('reads photometry / line-fit rows from their own fields, with no accessible count', async () => {
     const { client, calls } = fakeRpc([
-      { data: [{ photometry_records: [{ id: 1 }], total_count: 1 }] },
+      { data: [{ photometry_records: [{ match_id: 1 }], total_count: 1 }] },
       { data: [{ line_fit_records: [{ spectrum_id: 2 }], total_count: 1 }] },
     ]);
     const phot = await fetchSyncPage(client, 'photometry', { ...base, after: 10 });
@@ -69,7 +69,7 @@ describe('fetchSyncPage', () => {
     expect(calls.map((c) => c.fn)).toEqual(['get_photometry_for_sync', 'get_line_fits_for_sync']);
     expect(calls[0].args.p_after_id).toBe(10);
     expect('p_user_id' in calls[0].args).toBe(false);
-    expect(phot.page?.rows).toEqual([{ id: 1 }]);
+    expect(phot.page?.rows).toEqual([{ match_id: 1 }]);
     expect(phot.page?.totalAccessible).toBeNull();
     expect(lines.page?.rows).toEqual([{ spectrum_id: 2 }]);
   });

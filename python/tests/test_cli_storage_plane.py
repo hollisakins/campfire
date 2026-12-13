@@ -179,7 +179,7 @@ def test_verify_scopes_the_local_scan_by_modality(tmp_path, monkeypatch):
                                         'miri_mosaic', 'miri_mosaic_manifest', 'miri_align_catalog',
                                         'miri_exposure', 'miri_expmap'}
     assert spec['observations'] == ['o1'] and spec['deep'] is True
-    assert set(spec['product_types']) == {'nirspec_spec', 'nirspec_spectrum_exposure'}
+    assert set(spec['product_types']) == {'nirspec_spec', 'nirspec_spectrum_exposure', 'nirspec_rate'}
     assert whole['product_types'] is None and whole['observations'] is None and whole['fields'] is None
 
 

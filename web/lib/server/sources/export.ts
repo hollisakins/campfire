@@ -18,7 +18,7 @@ const PAGE = 500;
 type Cell = string | number | boolean | null | undefined;
 
 const OBJECT_COLUMNS: [string, (r: SpectrumTarget) => Cell][] = [
-  ['object_id', (r) => r.target_id],
+  ['object_name', (r) => r.target_name],
   ['field', (r) => r.field],
   ['ra', (r) => r.ra],
   ['dec', (r) => r.dec],
@@ -31,13 +31,12 @@ const OBJECT_COLUMNS: [string, (r: SpectrumTarget) => Cell][] = [
   ['gratings', (r) => (r.gratings ?? []).join(' ')],
   ['max_snr', (r) => r.max_snr],
   ['max_exposure_time', (r) => r.max_exposure_time],
-  ['photo_z', (r) => r.photo_z],
 ];
 
 const SPECTRUM_COLUMNS: [string, (r: SpectrumTarget) => Cell][] = [
-  ['spectrum_id', (r) => r.spectra[0]?.spectrum_id],
-  ['target_id', (r) => r.target_id],
-  ['object_id', (r) => r.parent_object_id],
+  ['spectrum_name', (r) => r.spectra[0]?.spectrum_name],
+  ['target_name', (r) => r.target_name],
+  ['object_name', (r) => r.parent_object_name],
   ['program', (r) => r.program_slug],
   ['observation', (r) => r.observation],
   ['field', (r) => r.field],

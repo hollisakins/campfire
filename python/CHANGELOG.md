@@ -17,6 +17,123 @@ pip install campfire-jwst==X.Y.Z
 
 ## Unreleased
 
+- `query_lines()` on a release read with proprietary data has the
+  `release_part` column, as `query_spectra()` and `query_objects()` do.
+- `Campfire.sync()` checks the server's catalog model before it rebuilds an
+  older local catalog, and a rebuild stops if the old database cannot be read.
+- Data releases carry no photometry. The matches of objects to photometric
+  catalogs, their fluxes and photometric redshifts, and the P(z) curves are
+  not CAMPFIRE's own products: they stay in the live catalog (`campfire sync`,
+  `cf.get_object(name).photometry`), and neither a release's tables nor its
+  proprietary data hold them. On `Campfire(dr=TAG)` an object has no
+  photometry and a `has_photometry` filter is refused. Admins:
+  `campfire dr freeze`, `dr build` and `dr release` no longer take
+  `--photometry`.
+
+- A data release can be pulled with its proprietary data. Signed in,
+  `campfire pull spec --dr TAG` also fetches the programs you have access to
+  that were proprietary when the release was frozen: the same rows the portal
+  shows with "Include proprietary data". In that release they remain visible
+  only to users with access, even after the programs become public. An
+  account with no such program gets the public release only. The proprietary
+  data is named on its own line and kept beside the release, and
+  `--public-only` pulls the public release only. `Campfire(dr=TAG)` reads
+  both, with a `release_part` column (`public` or `proprietary`) on every
+  row; `Campfire(dr=TAG, public_only=True)` reads the public release only.
+  `cite()` names the proprietary programs on a line of their own. An expired
+  login or a failed answer stops the pull and keeps the proprietary data
+  fetched before.
+
+- Data releases need a CAMPFIRE account:
+  `campfire pull spec --dr TAG` and `campfire dr list` need `campfire login`
+  and say so when you are not logged in. A release already pulled is opened
+  and cited with no login and no network. `campfire pull spec --dr TAG` now
+  downloads the release's bundle (its tables, data model and checksums,
+  verified file by file) instead of per-table export files.
+  A pulled release keeps the tables and columns of its own data model:
+  `Campfire(dr=TAG)` opens it after a client upgrade with no network,
+  rebuilding its local store from the kept bundle, and a release of a data
+  model the client does not read is refused with both versions named. A
+  pulled release now cites with its authors, offline. The release itself
+  holds only its public tables; proprietary data is kept beside it (see
+  above). A release pulled with an earlier client needs one
+  `campfire pull spec --dr TAG` to be read.
+
+- A release bundle no longer carries `download.sh`. Its `README.md` ends with
+  the commands that fetch the data files with an account: `pip install
+  campfire-jwst`, `campfire login`, then `campfire pull spec --dr TAG --all`
+  (or `campfire pull im --dr TAG --all` for an imaging release).
+
+- Data releases (admins): a release is not published while its page has no
+  text or still has a TODO line of the draft. `campfire dr release` and
+  `campfire dr publish` stop before the DOI is reserved and say to run
+  `campfire dr page push TAG DIR`; the database refuses it too. The page of a
+  published release can still be edited, but not back to a TODO line.
+
+- The client now knows which version of the catalog's tables it was written
+  for. `campfire sync` compares it with the one the server serves and stops,
+  before touching the local catalog, when they differ, saying whether to
+  upgrade; `campfire deploy` declares it when it takes its lease, so the
+  database refuses a client built for other tables before anything is
+  written. When the server refuses a client as too old, every command now
+  says so in one message with the upgrade command, instead of an HTTP error,
+  and login and token refresh now report the real client version (they sent
+  `0.1.0`).
+- Deploy (admins): `campfire deploy` writes the renamed catalog tables and
+  needs a database that has them. `campfire deploy slits` is gone (the slit
+  table no longer exists). `campfire deploy objects split --move` takes
+  target names, and `--object` / `--into` take an object's name or its
+  integer key. `campfire deploy remove` refuses when spectra of the
+  observation were inspected (reviewed at the last inspection, DQ-flagged,
+  an unpublished spectrum that existed when its object was last inspected,
+  or any spectrum of an inspected object with no record of what its
+  inspection covered) unless `--force`.
+- Removed: `campfire deploy zfit`. A re-run redshift fit reaches the catalog
+  with the observation's full deploy (`campfire deploy --obs OBS`), which
+  also recomputes the objects' redshifts.
+
+- **Breaking: the client follows the catalog's renamed keys.** `<thing>_id`
+  is now always the integer key and `<thing>_name` the text name; there are no
+  aliases for the old names, whose meaning changed. `Object.object_id` is the
+  integer and `Object.object_name` the name; `Spectrum` has `spectrum_id`
+  (integer), `spectrum_name`, `object_id` (integer), `object_name` and
+  `target_name` (was `target_id`); `SpectrumCollection` adds `spectrum_name`,
+  `object_name` and `target_name` (was `target_id`); `SpectrumData.spectrum_id`
+  is now `spectrum_name` (`from_fits(spectrum_name=...)`); `Photometry.flux_unit`
+  is gone (fluxes are uJy). `get_object`, `get_spectrum`, `open_spectrum`,
+  `get_spectrum_data`, `get_redshift_fit_data`, `get_cutout`, `get_shutters`,
+  `get_shutters_region` and `plot_cutout` take the name (`object_name=` /
+  `spectrum_name=` by keyword). `query_lines` takes `target_names=` and
+  `object_names=` (the object the fitted redshift came from). `stack_spectra`
+  and `calibrate_and_stack` take `object_name=`, and a stack is named
+  `stack:<object_name>:<grating>`. `tag_objects` / `untag_objects` take object
+  names, or a table with an `object_name` column. `query_objects` and
+  `query_spectra` sort by `object_name` / `spectrum_name` by default, and their
+  tables, like `meta/*.csv` and `query_lines`, carry the new column names
+  (`object_id`, `object_name`, `spectrum_id`, `spectrum_name`, `target_name`,
+  `member_target_names`, `fit_object_name`); `objects.csv` no longer has
+  `observations`, `member_target_ids` or `staleness_reason`. In
+  `campfire.imaging`, `plot_cutout(target_names=...)` and
+  `shutters_to_ds9_region(target_names=..., object_name=...)` take the
+  object's member target names (what a shutter names) in place of
+  `object_id=` / `target_object_id=`, and shutter positions are `ra` / `dec`.
+  `campfire tag add|remove SLUG OBJECT_NAMES`. A provenance file is now
+  `campfire-provenance/2` (`spectrum_name`, `object_name`); files written by
+  earlier clients still load. Requires the server release with the renamed
+  `/api/v1`.
+- The local catalog (`meta/campfire.db`) is rebuilt on the first sync after
+  upgrading: the record of downloaded and pushed files is kept, and the sync
+  is a full one. A local catalog of another version is no longer deleted.
+  Emission lines and photometry bands are tables of their own in it (`lines`,
+  `photometry`).
+- A corrupt or cut-short gzipped download (a mosaic) is reported as a failed
+  download, and no partial file is left behind.
+
+## v1.0.0 — 2026-12-10
+
+- `campfire pull spec --products rates` fetches the archive's stage-1 rate
+  files; they were push-only until now. Like exposures, rates are indexed on
+  demand for the selection and placed under `products/nirspec/<obs>/`.
 - `campfire sync` no longer misses file updates that another reducer deployed
   between your last sync and your own next `campfire deploy`. The storage walk
   used the newest row in the local mirror as its cursor, and a deploy writes

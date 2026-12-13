@@ -103,7 +103,7 @@ campfire pull --provenance paper.campfire.json # the files a provenance file rec
 | `--program NAME` | spec | Programs (slugs) |
 | `--field NAME` | spec, im | Fields |
 | `--all` | spec, im | Everything you can read |
-| `--products A,B` | spec, im | spec: `spectra` (default), `exposures`; im: `mosaics` (default), `exposures`, `expmaps` |
+| `--products A,B` | spec, im | spec: `spectra` (default), `exposures`, `rates`; im: `mosaics` (default), `exposures`, `expmaps` |
 | `--instrument NAME` | spec, im | Only these instruments (default: all) |
 | `--grating NAME` | spec | Only spectra of these gratings |
 | `--filters NAME` | im | Only these filters |
@@ -164,13 +164,17 @@ campfire pull spec --dr nirspec-26.12 --all
 campfire pull im --dr cosmos-27.01 --field cosmos --filters f444w
 ```
 
-It takes the selection options of a live pull. A release holds final products only, so `--products` accepts `spectra` or `mosaics` only. Every file is checked against the release's sha256, and a pull that stops resumes where it left off. The release's directory holds:
+It takes the selection options of a live pull. A release holds final products only, so `--products` accepts `spectra` or `mosaics` only. Every file is checked against the release's sha256, and a pull that stops resumes where it left off.
+
+If you have access to a program that was proprietary when the release was frozen (even if it is public now), the pull also gives its data beside the release, named on its own line. `campfire pull spec --dr TAG --public-only` leaves it out.
+
+The release's directory holds:
 
 ```
 dr/<tag>/
 ├── README.md            # the release's citation, and how to open it
 ├── release.json         # the release's record
-├── exports/             # the release's catalog files, as downloaded
+├── bundle/              # the release's archive, as downloaded
 ├── meta/campfire.db     # the release's catalog, read by Campfire(dr=tag)
 └── products/            # the data files, at the same paths as in the live tree
 ```
@@ -241,14 +245,14 @@ Adds objects to, or removes them from, a tag you created:
 
 ```bash
 campfire tag add yourname/high-z J141934.14+525238.7 J100023.14+021530.8
-campfire tag add yourname/high-z --from-file ids.txt      # one object ID per line
+campfire tag add yourname/high-z --from-file names.txt    # one object name per line
 campfire tag remove yourname/high-z J100023.14+021530.8
 ```
 
 | Option | Description |
 |---|---|
-| `--from-file FILE` | Read object IDs from a file, one per line (`-` for standard input, `#` starts a comment) |
-| `--json` | Print the IDs changed, unchanged, in conflict and not found as JSON |
+| `--from-file FILE` | Read object names from a file, one per line (`-` for standard input, `#` starts a comment) |
+| `--json` | Print the names changed, unchanged, in conflict and not found as JSON |
 
 Tags are created in the [portal](/nirspec/tags), where shared and community tags are also edited. Editing tags needs an account that may create tags; a group account cannot.
 
@@ -276,7 +280,7 @@ Catalog: 146 observations (last synced 2026-12-01 14:30)
 Disk usage: 868.4 MB
 ```
 
-`FINALS` counts the downloaded spectra and mosaics against those available.
+`FINALS` counts the downloaded spectra against those available.
 
 ### `campfire verify`
 
@@ -337,7 +341,8 @@ high_z = objects[objects['redshift'] > 3.0]
 
 | Column | Type | Description |
 |---|---|---|
-| `object_id` | str | Object name, from its coordinates |
+| `object_id` | int | Numeric identifier of the object |
+| `object_name` | str | Object name, from its coordinates |
 | `field` | str | Field (cosmos, uds, egs, ...) |
 | `ra`, `dec` | float | Coordinates (ICRS, degrees) |
 | `redshift` | float | Adopted redshift: the inspected one when there is one, else the automatic one |
@@ -345,14 +350,14 @@ high_z = objects[objects['redshift'] > 3.0]
 | `redshift_inspected` | float | Redshift set at visual inspection |
 | `redshift_quality` | int | 0 (not inspected), 1 (impossible to determine), 2 (tentative), 3 (probable), 4 (secure) |
 | `n_targets`, `n_spectra` | int | Numbers of targets and spectra |
-| `programs`, `gratings`, `observations` | str | Lists, separated by semicolons |
-| `member_target_ids` | str | Target IDs, separated by semicolons |
+| `programs`, `gratings` | str | Lists, separated by semicolons |
+| `member_target_names` | str | Target names, separated by semicolons |
 | `max_snr`, `max_exposure_time` | float | Highest S/N and longest exposure time (s) among the spectra |
 | `has_photometry` | bool | Whether the object is matched to a photometric catalog |
 | `photo_z`, `photo_z_err_lo`, `photo_z_err_hi` | float | Photometric redshift of the match |
 | `last_inspected_at`, `last_inspected_by` | str | Time of the last inspection and the inspector's name |
 | `needs_review` | bool | An object of quality 1–3 whose spectra changed since its last inspection |
-| `last_data_change_at`, `staleness_reason` | str | Bookkeeping columns, no longer filled |
+| `last_data_change_at` | str | Bookkeeping column, no longer filled |
 
 Tags are not in `objects.csv`: use `cf.query_objects(tags=[...])` or `cf.get_tags()` in Python.
 
@@ -360,9 +365,11 @@ Tags are not in `objects.csv`: use `cf.query_objects(tags=[...])` or `cf.get_tag
 
 | Column | Type | Description |
 |---|---|---|
-| `spectrum_id` | str | Spectrum ID: observation, grating, filter and MSA ID |
-| `target_id` | str | Target ID: observation and MSA ID |
-| `object_id` | str | The object's name |
+| `spectrum_id` | int | Numeric identifier of the spectrum |
+| `spectrum_name` | str | Spectrum name: observation, grating, filter and MSA ID |
+| `target_name` | str | Target name: observation and MSA ID |
+| `object_id` | int | Numeric identifier of the object |
+| `object_name` | str | The object's name |
 | `grating` | str | Grating (PRISM, G140M, G235M, G395M, ...) |
 | `filter` | str | NIRSpec filter (CLEAR, F070LP, F100LP, F170LP, F290LP) |
 | `fits_path` | str | The file's storage key |
@@ -376,7 +383,7 @@ Tags are not in `objects.csv`: use `cf.query_objects(tags=[...])` or `cf.get_tag
 | `program_slug`, `observation`, `field` | str | Program, observation and field |
 | `local_path` | str | Path of the downloaded file under `products/`, if downloaded |
 
-**photometry.csv** has one row per object and photometric catalog: `object_id`, `field`, `catalog_name`, `catalog_id`, `match_distance_arcsec`, `photo_z`, `photo_z_err_lo`, `photo_z_err_hi`, then `f_<band>` and `e_<band>` for each band, in µJy.
+**photometry.csv** has one row per object and photometric catalog: `object_id`, `object_name`, `field`, `catalog_name`, `catalog_id`, `match_distance_arcsec`, `photo_z`, `photo_z_err_lo`, `photo_z_err_hi`, then `f_<band>` and `e_<band>` for each band, in µJy.
 
 **lines.csv** has one row per fitted spectrum: the fit's redshift, kinematics and versions, then `f_<line>`, `e_<line>` (flux and uncertainty, erg s⁻¹ cm⁻²), `ew_<line>`, `ewe_<line>` (rest-frame equivalent width and uncertainty, Å) and `flag_<line>` for each line.
 

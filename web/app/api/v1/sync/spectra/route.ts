@@ -16,7 +16,7 @@ import { resolveSnapshotExtras } from '@/lib/server/sync-snapshot';
  * Query parameters:
  * - updated_since: ISO 8601 timestamp (only return spectra updated after this)
  * - limit: page size (default 1000)
- * - after: keyset cursor — spectrum_id of the previous page's last row (#103).
+ * - after: keyset cursor — spectrum_name of the previous page's last row (#103).
  *          O(log N + limit) per page. The only pagination since T2-F (#511):
  *          a non-zero `offset` is refused with 400 and an upgrade message
  *          (client floor 0.5.0, see /api/v1/version).

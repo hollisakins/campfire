@@ -2,6 +2,7 @@
 
 import { createServerClient } from '@supabase/ssr';
 import { cookies } from 'next/headers';
+import type { Database } from "./database.types";
 import { publicSupabaseCookieName, serverSupabaseUrl } from '@/lib/supabase/url';
 
 // The service-role client lives in ./service (no next/headers import) and is
@@ -13,7 +14,7 @@ export const createClient = async () => {
   const supabaseUrl = serverSupabaseUrl();
   const supabaseAnonKey = process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY!;
 
-  return createServerClient(supabaseUrl, supabaseAnonKey, {
+  return createServerClient<Database>(supabaseUrl, supabaseAnonKey, {
     // The cookie is named after the PUBLIC url (the browser wrote it), not
     // after whatever url this client transports over.
     cookieOptions: { name: publicSupabaseCookieName() },

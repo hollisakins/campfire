@@ -42,11 +42,11 @@ class SpectrumData:
         FITS primary header as a dict.
     grating : str
         Grating name (e.g., 'PRISM', 'G395M').
-    spectrum_id : str
-        Stable per-spectrum identifier (matches ``spectra.spectrum_id`` in
-        the catalog, e.g. 'ember_cosmos_p1_prism_clear_920424'). For a
-        stacked output this may be a synthetic ID like
-        ``'stack:<object_id>:PRISM'``.
+    spectrum_name : str
+        The spectrum's name (matches ``spectra.spectrum_name`` in the
+        catalog, e.g. 'ember_cosmos_p1_prism_clear_920424'). For a stacked
+        output this may be a synthetic name like
+        ``'stack:<object_name>:PRISM'``.
     fits_path : str or None
         Local file path if loaded from disk, None if from API.
     fnu_units : str
@@ -78,7 +78,7 @@ class SpectrumData:
     fnu_err: np.ndarray
     header: dict
     grating: str
-    spectrum_id: str
+    spectrum_name: str
     flam: Optional[np.ndarray] = dc_field(default=None, repr=False)
     flam_err: Optional[np.ndarray] = dc_field(default=None, repr=False)
     fits_path: Optional[str] = None
@@ -126,7 +126,7 @@ class SpectrumData:
         wmin = self.wavelength.min() if n > 0 else 0
         wmax = self.wavelength.max() if n > 0 else 0
         return (
-            f"SpectrumData({self.spectrum_id}, {self.grating}, "
+            f"SpectrumData({self.spectrum_name}, {self.grating}, "
             f"{n} pixels, {wmin:.2f}-{wmax:.2f} μm)"
         )
 
@@ -184,7 +184,7 @@ class SpectrumData:
             ax.set_ylabel("f_λ (erg/s/cm²/Å)")
         else:
             ax.set_ylabel("f_ν (μJy)")
-        ax.set_title(f"{self.spectrum_id}  {self.grating}")
+        ax.set_title(f"{self.spectrum_name}  {self.grating}")
 
         return ax
 
@@ -258,15 +258,15 @@ class SpectrumData:
         )
 
     @staticmethod
-    def _parse_spectrum_id_from_filename(filename: str) -> str:
-        """Extract spectrum_id from a CAMPFIRE FITS filename.
+    def _parse_spectrum_name_from_filename(filename: str) -> str:
+        """Extract the spectrum name from a CAMPFIRE FITS filename.
 
-        Mirrors the server-side generated `spectra.spectrum_id` column:
+        Mirrors the server-side generated `spectra.spectrum_name` column:
         strips the leading directory and the trailing `_spec.fits` suffix.
 
         Examples
         --------
-        >>> SpectrumData._parse_spectrum_id_from_filename(
+        >>> SpectrumData._parse_spectrum_name_from_filename(
         ...     'ember_cosmos_p1_prism_clear_920424_spec.fits')
         'ember_cosmos_p1_prism_clear_920424'
         """
@@ -275,7 +275,7 @@ class SpectrumData:
         return stem
 
     @classmethod
-    def from_fits(cls, fits_path: str, spectrum_id: str = "", grating: str = "") -> "SpectrumData":
+    def from_fits(cls, fits_path: str, spectrum_name: str = "", grating: str = "") -> "SpectrumData":
         """Create a SpectrumData from a local FITS file.
 
         Reads the SPEC1D extension (HDU 1) from a CAMPFIRE pipeline
@@ -286,8 +286,8 @@ class SpectrumData:
         ----------
         fits_path : str
             Path to the FITS file.
-        spectrum_id : str, optional
-            Spectrum ID. If not provided, parsed from the FITS filename.
+        spectrum_name : str, optional
+            Spectrum name. If not provided, parsed from the FITS filename.
         grating : str, optional
             Grating name. If not provided, read from the GRATING header.
 
@@ -372,9 +372,9 @@ class SpectrumData:
                 flam = None
                 flam_err = None
 
-            if not spectrum_id:
+            if not spectrum_name:
                 filename = header.get("FILENAME", Path(fits_path).name)
-                spectrum_id = cls._parse_spectrum_id_from_filename(filename)
+                spectrum_name = cls._parse_spectrum_name_from_filename(filename)
             if not grating:
                 grating = header.get("GRATING", "unknown")
 
@@ -386,7 +386,7 @@ class SpectrumData:
             flam_err=flam_err,
             header=header,
             grating=grating,
-            spectrum_id=spectrum_id,
+            spectrum_name=spectrum_name,
             fits_path=fits_path,
         )
 
@@ -496,8 +496,6 @@ class Photometry:
         Flux error for each band (microjansky).
     wavelength : np.ndarray
         Effective wavelength for each band (microns).
-    flux_unit : str
-        Unit string (typically 'uJy').
     catalog : str
         Source catalog name.
     catalog_id : str or None
@@ -516,7 +514,6 @@ class Photometry:
     flux: np.ndarray
     flux_err: np.ndarray
     wavelength: np.ndarray
-    flux_unit: str = "uJy"
     catalog: str = ""
     catalog_id: Optional[str] = None
     match_distance_arcsec: Optional[float] = None
@@ -573,29 +570,30 @@ class Photometry:
         Parameters
         ----------
         record : dict
-            A row from ``LocalStore.query_photometry()`` (or similar) with
-            a ``photometry`` key containing a dict of ``{band: {flux, flux_err, wav}}``.
+            A cross-match from ``LocalStore.get_photometry_for_object()`` (or
+            ``query_photometry()``) with a ``bands`` list of its photometry
+            rows (``band``, ``flux``, ``flux_err``, ``wav``, ...; fluxes in uJy).
         """
-        phot_data = record.get("photometry") or {}
-        bands_dict = phot_data.get("bands", {}) if isinstance(phot_data, dict) else {}
-
         # Sort bands by wavelength
-        band_items = sorted(
-            bands_dict.items(),
-            key=lambda kv: kv[1].get("wav", 0) or 0,
+        band_rows = sorted(
+            [b for b in record.get("bands") or [] if isinstance(b, dict)],
+            key=lambda b: b.get("wav", 0) or 0,
         )
 
-        band_names = [k for k, _ in band_items]
-        flux = np.array([v.get("flux", np.nan) for _, v in band_items])
-        flux_err = np.array([v.get("flux_err", np.nan) for _, v in band_items])
-        wavelength = np.array([v.get("wav", np.nan) for _, v in band_items])
+        def value(b, key):
+            v = b.get(key)
+            return np.nan if v is None else v
+
+        band_names = [b.get("band") for b in band_rows]
+        flux = np.array([value(b, "flux") for b in band_rows], dtype=float)
+        flux_err = np.array([value(b, "flux_err") for b in band_rows], dtype=float)
+        wavelength = np.array([value(b, "wav") for b in band_rows], dtype=float)
 
         return cls(
             bands=band_names,
             flux=flux,
             flux_err=flux_err,
             wavelength=wavelength,
-            flux_unit=phot_data.get("flux_unit", "uJy") if isinstance(phot_data, dict) else "uJy",
             catalog=record.get("catalog_name", "") or "",
             catalog_id=record.get("catalog_id"),
             match_distance_arcsec=record.get("match_distance_arcsec"),
@@ -613,16 +611,20 @@ class Photometry:
 class Spectrum:
     """Catalog metadata for a single spectrum.
 
-    This is the catalog row — spectrum_id, grating, SNR, etc. Call
+    This is the catalog row — spectrum_name, grating, SNR, etc. Call
     ``.open()`` to load the actual wavelength/flux arrays as a
     :class:`SpectrumData`.
 
     Attributes
     ----------
-    spectrum_id : str
-        Stable per-spectrum identifier.
-    object_id : str
-        Parent object ID.
+    spectrum_id : int or None
+        The spectrum's numeric identifier in this catalog.
+    spectrum_name : str
+        The spectrum's name (stable per-spectrum identifier).
+    object_id : int or None
+        Numeric identifier of the parent object.
+    object_name : str
+        The parent object's name.
     grating : str
         Grating name (e.g. 'PRISM', 'G395M').
     program : str or None
@@ -631,8 +633,8 @@ class Spectrum:
         Observation name (e.g. ``'ember_cosmos_p1'``).
     field : str or None
         Field name (e.g. ``'cosmos'``, ``'uds'``).
-    target_id : str or None
-        Per-program target identifier this spectrum was extracted for.
+    target_name : str or None
+        Name of the per-program target this spectrum was extracted for.
     signal_to_noise : float or None
         Peak signal-to-noise ratio.
     exposure_time : float or None
@@ -663,13 +665,15 @@ class Spectrum:
         Local relative path to the downloaded FITS file (None if not downloaded).
     """
 
-    spectrum_id: str
-    object_id: str
+    spectrum_id: Optional[int]
+    spectrum_name: str
+    object_id: Optional[int]
+    object_name: str
     grating: str
     program: Optional[str] = None
     observation: Optional[str] = None
     field: Optional[str] = None
-    target_id: Optional[str] = None
+    target_name: Optional[str] = None
     signal_to_noise: Optional[float] = None
     exposure_time: Optional[float] = None
     cfpipe_version: Optional[str] = None
@@ -694,9 +698,9 @@ class Spectrum:
             raise RuntimeError(
                 "No client attached. Use cf.get_object() to get Spectrum "
                 "instances with .open() support, or call "
-                "cf.open_spectrum(spectrum_id) directly."
+                "cf.open_spectrum(spectrum_name) directly."
             )
-        return self._opener(self.spectrum_id)
+        return self._opener(self.spectrum_name)
 
     @property
     def data(self) -> SpectrumData:
@@ -735,7 +739,7 @@ class Spectrum:
         snr = f", SNR={self.signal_to_noise:.1f}" if self.signal_to_noise else ""
         cf = f", {self.cfpipe_version}" if self.cfpipe_version else ""
         dl = " ✓" if self.downloaded else ""
-        return f"Spectrum({self.spectrum_id}, {self.grating}{snr}{cf}{dl})"
+        return f"Spectrum({self.spectrum_name}, {self.grating}{snr}{cf}{dl})"
 
 
 # ---------------------------------------------------------------------------
@@ -765,12 +769,20 @@ class SpectrumCollection:
         return np.array([s.spectrum_id for s in self._spectra])
 
     @property
+    def spectrum_name(self) -> np.ndarray:
+        return np.array([s.spectrum_name for s in self._spectra])
+
+    @property
     def object_id(self) -> np.ndarray:
         return np.array([s.object_id for s in self._spectra])
 
     @property
-    def target_id(self) -> np.ndarray:
-        return np.array([s.target_id for s in self._spectra])
+    def object_name(self) -> np.ndarray:
+        return np.array([s.object_name for s in self._spectra])
+
+    @property
+    def target_name(self) -> np.ndarray:
+        return np.array([s.target_name for s in self._spectra])
 
     @property
     def grating(self) -> np.ndarray:
@@ -899,8 +911,10 @@ class SpectrumCollection:
         rows = [
             {
                 "spectrum_id": s.spectrum_id,
+                "spectrum_name": s.spectrum_name,
+                "target_name": s.target_name,
                 "object_id": s.object_id,
-                "target_id": s.target_id,
+                "object_name": s.object_name,
                 "program": s.program,
                 "observation": s.observation,
                 "field": s.field,
@@ -925,11 +939,11 @@ class SpectrumCollection:
         if n == 0:
             return "SpectrumCollection(empty)"
 
-        sid_width = max(max(len(s.spectrum_id) for s in self._spectra), len("spectrum_id"))
+        sid_width = max(max(len(s.spectrum_name) for s in self._spectra), len("spectrum_name"))
         grat_width = max(max(len(s.grating) for s in self._spectra), len("grating"))
 
         header = (
-            f"{'spectrum_id':<{sid_width}}  {'grating':<{grat_width}}"
+            f"{'spectrum_name':<{sid_width}}  {'grating':<{grat_width}}"
             f"  {'SNR':>7}  {'exp_time':>8}  {'local':>5}"
         )
         sep = "-" * len(header)
@@ -940,7 +954,7 @@ class SpectrumCollection:
             exp = f"{s.exposure_time:8.0f}" if s.exposure_time is not None else "       -"
             dl = "    Y" if s.downloaded else "    -"
             lines.append(
-                f"{s.spectrum_id:<{sid_width}}  {s.grating:<{grat_width}}"
+                f"{s.spectrum_name:<{sid_width}}  {s.grating:<{grat_width}}"
                 f"  {snr}  {exp}  {dl}"
             )
 
@@ -962,8 +976,10 @@ class Object:
 
     Attributes
     ----------
-    object_id : str
-        Sky-object identifier.
+    object_id : int or None
+        The object's numeric identifier in this catalog.
+    object_name : str
+        The object's name (IAU-style, e.g. ``'J001402.86-302218.7'``).
     ra : float
         Right ascension (degrees).
     dec : float
@@ -1001,7 +1017,8 @@ class Object:
         Photometric measurements, or None if not available.
     """
 
-    object_id: str
+    object_id: Optional[int]
+    object_name: str
     ra: float
     dec: float
     field: str = ""
@@ -1027,7 +1044,7 @@ class Object:
         z = f"z={self.redshift:.4f}, " if self.redshift is not None else ""
         gratings = ", ".join(self.spectra.gratings) if self.spectra else ""
         parts = [
-            f"Object({self.object_id}, {z}{self.field})",
+            f"Object({self.object_name}, {z}{self.field})",
             f"  {self.n_spectra} spectra ({gratings})",
         ]
         if self.tags:
@@ -1051,24 +1068,28 @@ class Object:
             Row from ``LocalStore.get_object()`` / ``query_objects()`` with a
             ``spectra`` list of per-spectrum dicts.
         opener : callable, optional
-            Callable ``(spectrum_id) -> SpectrumData`` used for
+            Callable ``(spectrum_name) -> SpectrumData`` used for
             ``Spectrum.open()``. Typically ``client.open_spectrum``.
         photometry_record : dict, optional
-            Photometry row from ``LocalStore.query_photometry()``; pass
-            ``None`` to leave :attr:`photometry` unset.
+            Cross-match with its ``bands`` from
+            ``LocalStore.get_photometry_for_object()``; pass ``None`` to leave
+            :attr:`photometry` unset.
         """
         spectra_dicts = d.get("spectra") or []
-        obj_id = d.get("object_id", "")
+        obj_id = d.get("object_id")
+        obj_name = d.get("object_name") or ""
 
         spectra = [
             Spectrum(
-                spectrum_id=s.get("spectrum_id") or "",
-                object_id=s.get("object_id") or obj_id,
+                spectrum_id=s.get("spectrum_id"),
+                spectrum_name=s.get("spectrum_name") or "",
+                object_id=s.get("object_id") if s.get("object_id") is not None else obj_id,
+                object_name=s.get("object_name") or obj_name,
                 grating=s.get("grating", ""),
                 program=s.get("program") or s.get("program_slug"),
                 observation=s.get("observation"),
                 field=s.get("field"),
-                target_id=s.get("target_id"),
+                target_name=s.get("target_name"),
                 signal_to_noise=s.get("signal_to_noise"),
                 exposure_time=s.get("exposure_time"),
                 cfpipe_version=s.get("cfpipe_version"),
@@ -1089,6 +1110,7 @@ class Object:
 
         return cls(
             object_id=obj_id,
+            object_name=obj_name,
             ra=d.get("ra", 0.0) or 0.0,
             dec=d.get("dec", 0.0) or 0.0,
             field=d.get("field", "") or "",

@@ -108,13 +108,13 @@ def sample_objects_response():
     """Sample response from /api/v1/objects endpoint.
 
     One object with inspection state + embedded spectra (each with
-    spectrum_id, dq_flags, and per-spectrum redshift_auto).
+    spectrum_id, spectrum_name, dq_flags, and per-spectrum redshift_auto).
     """
     return {
         "data": [
             {
-                "id": 1,
-                "object_id": "CAMPFIRE-J023629.63-053243.2",
+                "object_id": 1,
+                "object_name": "CAMPFIRE-J023629.63-053243.2",
                 "field": "uds",
                 "ra": 34.12345,
                 "dec": -5.67890,
@@ -132,14 +132,13 @@ def sample_objects_response():
                 "has_photometry": False,
                 "is_active": True,
                 "member_targets": [
-                    {"target_id": "ember_uds_p4_123456", "program_slug": "ember-uds", "observation": "ember_uds_p4"}
+                    {"target_name": "ember_uds_p4_123456", "program_slug": "ember-uds", "observation": "ember_uds_p4"}
                 ],
-                "member_target_ids": ["ember_uds_p4_123456"],
                 "spectra": [
                     {
-                        "id": 1,
-                        "spectrum_id": "ember_uds_p4_prism_clear_123456",
-                        "target_id": "ember_uds_p4_123456",
+                        "spectrum_id": 1,
+                        "spectrum_name": "ember_uds_p4_prism_clear_123456",
+                        "target_name": "ember_uds_p4_123456",
                         "grating": "PRISM",
                         "fits_path": "ember_uds_p4/ember_uds_p4_PRISM_CLEAR_123456_spec.fits",
                         "signal_to_noise": 15.5,
@@ -147,9 +146,9 @@ def sample_objects_response():
                         "dq_flags": 0,
                     },
                     {
-                        "id": 2,
-                        "spectrum_id": "ember_uds_p4_g395m_f290lp_123456",
-                        "target_id": "ember_uds_p4_123456",
+                        "spectrum_id": 2,
+                        "spectrum_name": "ember_uds_p4_g395m_f290lp_123456",
+                        "target_name": "ember_uds_p4_123456",
                         "grating": "G395M",
                         "fits_path": "ember_uds_p4/ember_uds_p4_G395M_F290LP_123456_spec.fits",
                         "signal_to_noise": 8.2,
@@ -173,10 +172,10 @@ def sample_spectra_response():
     return {
         "data": [
             {
-                "id": 1,
-                "spectrum_id": "ember_uds_p4_prism_clear_123456",
-                "target_id": "ember_uds_p4_123456",
-                "object_id": "CAMPFIRE-J023629.63-053243.2",
+                "spectrum_id": 1,
+                "spectrum_name": "ember_uds_p4_prism_clear_123456",
+                "target_name": "ember_uds_p4_123456",
+                "parent_object_name": "CAMPFIRE-J023629.63-053243.2",
                 "grating": "PRISM",
                 "fits_path": "ember_uds_p4/ember_uds_p4_PRISM_CLEAR_123456_spec.fits",
                 "signal_to_noise": 15.5,
@@ -201,8 +200,8 @@ def sample_metadata_response():
     """Sample response from /api/v1/metadata endpoint."""
     return {
         "programs": [
-            {"program_id": 1, "program_name": "EMBER-UDS", "pi_name": "Jane Doe", "is_public": True},
-            {"program_id": 2, "program_name": "CAPERS", "pi_name": "John Smith", "is_public": False},
+            {"program_slug": "ember-uds", "program_name": "EMBER-UDS", "pi_name": "Jane Doe", "is_public": True},
+            {"program_slug": "capers", "program_name": "CAPERS", "pi_name": "John Smith", "is_public": False},
         ],
         "fields": ["COSMOS", "UDS", "EGS"],
         "gratings": ["PRISM", "G140M", "G235M", "G395M"],

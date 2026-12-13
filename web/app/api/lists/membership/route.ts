@@ -8,7 +8,7 @@ export interface ListsMembershipResponse {
 }
 
 /**
- * GET /api/lists/membership?object=<objects.id>
+ * GET /api/lists/membership?object=<objects.object_id>
  *
  * Every list the viewer can see, flagged with whether the object is a member
  * — the object page's tag section reads this on mount. A GET route rather

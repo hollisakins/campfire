@@ -177,11 +177,17 @@ def test_the_seed_snapshot_dumps_and_restores_to_the_same_rows():
     had = _query(f"SELECT count(*) FROM dr_index_schemas WHERE tag = '{TAG}' AND kind = 'snapshot';") != '0'
     try:
         built = dr_snapshot.build_snapshot(client, TAG, rebuild=True)
-        assert built['schema'] == SCHEMA and len(built['rows']) == 11 and built['rows']['shutters'] > 0
+        assert built['schema'] == SCHEMA and len(built['rows']) == 9 and built['rows']['shutters'] > 0
+        # a release and its proprietary data carry no photometry
+        assert not {'catalog_matches', 'photometry'} & set(built['rows'])
         first = _content()
         assert int(first['spectra'].split()[1]) == int(_query(f"SELECT count(*) FROM dr_spectra WHERE tag = '{TAG}';"))
         record = dr_snapshot.dump_snapshot(client, bucket, 'data', TAG, page_rows=50)
-        assert {n: t['rows'] for n, t in record['tables'].items()} == {n: int(v.split()[1]) for n, v in first.items()}
+        # the dump holds the nine catalog tables; the per-program rows and
+        # mismatches are derived from them when the restore seals
+        derived = {'object_program_aggregates', 'object_aggregate_mismatches'}
+        assert set(first) - set(record['tables']) == derived
+        assert {n: t['rows'] for n, t in record['tables'].items()} == {n: int(v.split()[1]) for n, v in first.items() if n not in derived}
         assert dr_snapshot.drop_snapshot(client, TAG) == [SCHEMA]
         assert _query(f"SELECT count(*) FROM pg_namespace WHERE nspname = '{SCHEMA}';") == '0'
         dr_snapshot.restore_snapshot(client, bucket, 'data', TAG, load_rows=50)
@@ -191,6 +197,7 @@ def test_the_seed_snapshot_dumps_and_restores_to_the_same_rows():
         assert refused.returncode != 0 and 'permission denied' in refused.stderr
         refused = run_sql(f"DELETE FROM {SCHEMA}.spectra;")
         assert refused.returncode != 0 and 'sealed data release' in refused.stderr
+        # one policy per table: the nine and the two derived ones
         assert _query(f"SELECT count(*) FROM pg_policies WHERE schemaname = '{SCHEMA}';") == '11'
     finally:
         if not had:

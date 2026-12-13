@@ -30,9 +30,9 @@ DECLARE
   r        RECORD;
 BEGIN
   -- Fixtures ------------------------------------------------------------------
-  INSERT INTO programs (slug, program_name, is_public) VALUES
+  INSERT INTO programs (program_slug, program_name, is_public) VALUES
     ('zzz_ls_pub', 'List Scoping Test Public', true);
-  INSERT INTO observations (name, program_slug, jwst_program_id, field) VALUES
+  INSERT INTO observations (observation, program_slug, jwst_program_id, field) VALUES
     ('ls_obs_pub', 'zzz_ls_pub', 9971, 'zzz_ls_field');
 
   INSERT INTO auth.users (id, email) VALUES
@@ -46,12 +46,12 @@ BEGIN
     (c_grant, 'zzz-ls-grantee', 'ZZZ LS Grantee', false, true, true),
     (c_admin, 'zzz-ls-admin',   'ZZZ LS Admin',   true,  true, true);
 
-  INSERT INTO objects (object_id, field, ra, dec, programs, observations, has_published_spectrum) VALUES
+  INSERT INTO objects (object_name, field, ra, dec, programs, observations, has_published_spectrum) VALUES
     ('TEST-LS-1', 'zzz_ls_field', 151.00, 2.50, '{zzz_ls_pub}', '{ls_obs_pub}', true);
-  SELECT id INTO v_obj FROM objects WHERE object_id = 'TEST-LS-1';
-  INSERT INTO targets (target_id, field, ra, dec, program_slug, observation, object_id, has_published_spectrum) VALUES
+  SELECT object_id INTO v_obj FROM objects WHERE object_name = 'TEST-LS-1';
+  INSERT INTO targets (target_name, field, ra, dec, program_slug, observation, object_id, has_published_spectrum) VALUES
     ('test-ls-1', 'zzz_ls_field', 151.00, 2.50, 'zzz_ls_pub', 'ls_obs_pub', v_obj, true);
-  INSERT INTO spectra (target_id, grating, fits_path, signal_to_noise, exposure_time, deploy_status) VALUES
+  INSERT INTO spectra (target_name, grating, fits_path, signal_to_noise, exposure_time, deploy_status) VALUES
     ('test-ls-1', 'PRISM', '/tmp/ls_1_prism.fits', 10.0, 1000.0, 'published');
 
   INSERT INTO object_lists (name, slug, visibility, created_by) VALUES
@@ -94,7 +94,7 @@ BEGIN
       INTO v_got
       FROM public.get_objects_for_sync(p_program_slugs => c_pub, p_user_id => r.viewer) s,
            jsonb_array_elements(s.objects) o
-     WHERE o ->> 'object_id' = 'TEST-LS-1';
+     WHERE o ->> 'object_name' = 'TEST-LS-1';
     IF v_got IS DISTINCT FROM r.want THEN
       RAISE EXCEPTION 'get_objects_for_sync as service role, %: lists % (want %)', r.label, v_got, r.want;
     END IF;

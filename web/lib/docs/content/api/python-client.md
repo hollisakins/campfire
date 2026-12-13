@@ -7,9 +7,9 @@ The client needs a free account (`campfire login`, or an API key), except to rea
 The two main queries:
 
 - **`query_objects`**: one row per object (sky position), with its redshift, redshift quality and tags, and aggregates over its spectra (`max_snr`, `n_spectra`). Use it to select a sample.
-- **`query_spectra`**: one row per spectrum, with `spectrum_id`, `grating`, `fits_path`, `dq_flags` and the pipeline versions. Use it to reach individual files.
+- **`query_spectra`**: one row per spectrum, with `spectrum_name`, `grating`, `fits_path`, `dq_flags` and the pipeline versions. Use it to reach individual files.
 
-`cf.get_object(object_id)` returns one object with its spectra and photometry attached, as an [`Object`](#object).
+`cf.get_object(object_name)` returns one object with its spectra and photometry attached, as an [`Object`](#object).
 
 This page is organized by topic:
 
@@ -31,7 +31,7 @@ This page is organized by topic:
 ## Initialization
 
 ```python
-Campfire(base_url=None, data_dir=None, auto_refresh=True, dr=None)
+Campfire(base_url=None, data_dir=None, auto_refresh=True, dr=None, public_only=False)
 ```
 
 | Parameter | Type | Default | Description |
@@ -40,6 +40,7 @@ Campfire(base_url=None, data_dir=None, auto_refresh=True, dr=None)
 | `data_dir` | str or Path | None | Local data directory. Defaults to `$CAMPFIRE_ROOT`, else `~/campfire`. |
 | `auto_refresh` | bool | True | Refresh the login token automatically when it expires. |
 | `dr` | str | None | A data release's tag. The client then reads that release from `<data_dir>/dr/<tag>/` and nothing else; see [Reading a data release](#reading-a-data-release). |
+| `public_only` | bool | False | With `dr`: read the public release only, without the proprietary data pulled beside it. |
 
 When `<data_dir>/meta/campfire.db` exists (written by `campfire sync` or `cf.sync()`), queries are answered from that local catalog. Otherwise they go to the API, with a warning. The client reads and writes spectra under `<data_dir>/products/`, the directory the CAMPFIRE pipeline also writes to, so spectra reduced or downloaded there are not downloaded again.
 
@@ -78,12 +79,14 @@ print(cf.release['doi'])
 secure = cf.query_objects(redshift_quality=[4], gratings=['PRISM'])
 lines = cf.query_lines(min_quality=3)
 prism = cf.query_spectra(redshift_quality=[4], gratings=['PRISM'])
-spec = cf.open_spectrum(prism[0]['spectrum_id'])    # from the release's own files
+spec = cf.open_spectrum(prism[0]['spectrum_name'])  # from the release's own files
 
 print(cf.cite())
 ```
 
 The release is read from `<data_dir>/dr/<tag>/` only; the client never falls back to the live archive. Tables it returns carry `meta['channel'] == 'dr'` and `meta['release'] == tag` (on the live catalog, `meta['channel'] == 'live'`).
+
+If the release was pulled signed in, with access to programs that were proprietary when it was frozen, that proprietary data is kept beside the release and read with it. Every row then has a `release_part` column, `public` or `proprietary`. `Campfire(dr=tag, public_only=True)` reads the public release alone.
 
 ### `cite()`
 
@@ -91,15 +94,15 @@ The release is read from `<data_dir>/dr/<tag>/` only; the client never falls bac
 cf.cite(programs=None)
 ```
 
-Returns the release's citation: its authors, the month and year it was published, its name and its DOI, as given on the release's page and in its `CITATION.txt`. On the live catalog there is no citation, and `cite()` says to write a provenance file (`campfire provenance`) instead. See [Citing a release](/docs/releases#citing-a-release).
+Returns the release's citation: its authors, the month and year it was published, its name and its DOI, as given on the release's page and in its `CITATION.txt`. Proprietary data read with the release is named on a separate line, by its programs and the pipeline versions they were reduced with. On the live catalog there is no citation, and `cite()` says to write a provenance file (`campfire provenance`) instead. See [Citing a release](/docs/releases#citing-a-release).
 
 ### What a release refuses
 
 A client opened with `dr=` raises `DRModeError` for anything only the live archive answers:
 
 - `sync()` and `download()` (a release's files are downloaded with `campfire pull ... --dr`);
-- a query with `remote=True` or `q=`;
-- `get_object()` or `get_spectrum()` of an ID the release does not hold;
+- a query with `remote=True`, `q=` or `has_photometry=` (a release carries no photometry);
+- `get_object()` or `get_spectrum()` of a name the release does not hold;
 - `open_spectrum()` of a spectrum whose file is not downloaded;
 - `get_spectrum_data()` and `get_redshift_fit_data()`;
 - cutouts and shutter outlines (`get_cutout`, `get_fits_cutout`, `get_cutout_figure`, `get_shutters`, `get_shutters_region`, `plot_cutout`), which are rendered from the live mosaics;
@@ -180,11 +183,11 @@ cf.query_objects(
     inspected_only=None,     # bool
     staleness=None,          # bool: objects marked as needing review (local catalog only)
     has_photometry=None,     # bool
-    search=None,             # str: text search on the object ID
+    search=None,             # str: text search on the object name
     cone_search=None,        # (ra, dec, radius_arcsec), degrees and arcseconds
     limit=None,              # int: no limit locally; 1000 by default through the API
     offset=0,                # int: deprecated positional offset (API only)
-    sort='object_id',        # str: sort column
+    sort='object_name',      # str: sort column
     sort_dir='asc',          # 'asc' or 'desc'
     remote=False,            # bool: query the API even with a local catalog
     cursor=None,             # str: next page through the API
@@ -246,11 +249,11 @@ cf.query_spectra(
     cfpipe_version=None,     # str or list[str]: pipeline versions
     crds_context=None,       # str or list[str], e.g. 'jwst_1464.pmap'
     reduced_after=None,      # str: ISO 8601 date; spectra reduced on or after it
-    sort='spectrum_id',
+    sort='spectrum_name',
 )
 ```
 
-Columns: `spectrum_id`, `target_id`, `object_id`, `grating`, `filter`, `fits_path`, `signal_to_noise`, `exposure_time`, `cfpipe_version`, `crds_context`, `jwst_version`, `date_obs`, `reduced_at`, `redshift_auto`, `dq_flags`, `program_slug`, `observation`, `field`, `local_path`.
+Columns: `spectrum_id`, `spectrum_name`, `target_name`, `object_id`, `object_name`, `grating`, `filter`, `fits_path`, `signal_to_noise`, `exposure_time`, `cfpipe_version`, `crds_context`, `jwst_version`, `date_obs`, `reduced_at`, `redshift_auto`, `dq_flags`, `program_slug`, `observation`, `field`, `local_path`.
 
 The pipeline version, CRDS context, `jwst` version, observation date and reduction time are those of each spectrum's FITS file, so a sample can be restricted to one calibration without opening any file. `cfpipe_version`, `crds_context` and `reduced_after` are applied in SQL to a local catalog; through the API they filter the returned page only, so sync first to filter the whole catalog. `obj.spectra.provenance()` summarizes the versions and contexts of a set of spectra and says whether they differ.
 
@@ -262,21 +265,21 @@ good = cf.query_spectra(
     inspected_only=True,
     dq_flags=~DQFlags.CONTAMINATION & ~DQFlags.LOW_SNR,
 )
-spec = cf.open_spectrum(good[0]['spectrum_id'])
+spec = cf.open_spectrum(good[0]['spectrum_name'])
 ```
 
 ### `query_lines()`
 
 ```python
-cf.query_lines(observations=None, gratings=None, programs=None, target_ids=None,
-               object_ids=None, min_quality=None, exclude_stale=None, wide=True)
+cf.query_lines(observations=None, gratings=None, programs=None, target_names=None,
+               object_names=None, min_quality=None, exclude_stale=None, wide=True)
 ```
 
 The emission-line catalog: one row per fitted spectrum, measured at the object's inspected redshift by the pipeline's line fitter. Read from the local catalog only (`sync()` first, or a release).
 
 | Parameter | Description |
 |---|---|
-| `observations`, `gratings`, `programs`, `target_ids`, `object_ids` | Filters |
+| `observations`, `gratings`, `programs`, `target_names`, `object_names` | Filters |
 | `min_quality` | Keep fits whose inspected redshift quality is at least this (2 tentative, 3 probable, 4 secure). The pipeline fits objects of quality 3 and 4 by default. |
 | `exclude_stale` | Leave out fits made before the object's redshift or the spectrum changed. Default `False` on the live catalog, `True` on a release. |
 | `wide` | `True` (default): one column per line and quantity (`f_Halpha`, `e_Halpha`, `ew_Halpha`, `ewe_Halpha`, `flag_Halpha`, ...), as in `meta/lines.csv`. `False`: the lines of each fit in a `lines` column of dicts. |
@@ -289,7 +292,7 @@ Return every matching row, one at a time. They take the filters of `query_object
 
 ```python
 for row in cf.iter_objects(redshift_range=(2.0, 4.0)):
-    print(row['object_id'], row['redshift'])
+    print(row['object_name'], row['redshift'])
 
 all_lrds = list(cf.iter_objects(tags=['lrd']))
 ```
@@ -298,7 +301,7 @@ With a local catalog they read it directly. Through the API they follow the curs
 
 ### `get_object()` and `get_spectrum()`
 
-One record by ID, or `None` when there is none.
+One record by name, or `None` when there is none.
 
 ```python
 obj = cf.get_object('J141934.14+525238.7')                 # Object, with .spectra and .photometry
@@ -326,7 +329,7 @@ print(obj)
 
 | Attribute | Type | Description |
 |---|---|---|
-| `object_id`, `field`, `ra`, `dec` | | Name and position (degrees) |
+| `object_id`, `object_name`, `field`, `ra`, `dec` | | Numeric ID, name and position (degrees) |
 | `redshift`, `redshift_auto`, `redshift_inspected` | float | Adopted, automatic and inspected redshifts |
 | `redshift_quality` | int | 0 (not inspected), 1 (impossible to determine), 2 (tentative), 3 (probable), 4 (secure) |
 | `programs`, `tags` | list[str] | Program slugs and tag slugs |
@@ -345,13 +348,13 @@ first = obj.spectra[0]                                   # one Spectrum
 prism = obj.spectra[obj.spectra.grating == 'PRISM']      # boolean mask
 high_snr = obj.spectra[obj.spectra.signal_to_noise > 10]
 
-obj.spectra.spectrum_id      # numpy array of str
+obj.spectra.spectrum_name    # numpy array of str
 obj.spectra.signal_to_noise  # numpy array of float
 obj.spectra.gratings         # sorted list of the distinct gratings
 
 tbl = obj.spectra.to_table()
 for s in obj.spectra:
-    print(s.spectrum_id, s.grating, s.downloaded)
+    print(s.spectrum_name, s.grating, s.downloaded)
 ```
 
 ### `Spectrum`
@@ -360,7 +363,7 @@ One catalog row. `.open()` (or `.data`) loads its FITS file as a [`SpectrumData`
 
 ```python
 s = obj.spectra[0]
-s.spectrum_id, s.grating, s.signal_to_noise, s.dq_flags, s.downloaded
+s.spectrum_name, s.grating, s.signal_to_noise, s.dq_flags, s.downloaded
 
 spec = s.open()       # SpectrumData
 s.plot()              # quick-look plot, the same as s.open().plot()
@@ -393,7 +396,7 @@ phot.to_table()
 ### `open_spectrum()`
 
 ```python
-spec = cf.open_spectrum(spectrum_id)
+spec = cf.open_spectrum(spectrum_name)
 ```
 
 Opens a spectrum as a `SpectrumData`. A downloaded file is read from disk; otherwise the file is downloaded and kept in the data directory, so the next call reads it from disk.
@@ -409,7 +412,7 @@ Opens a spectrum as a `SpectrumData`. A downloaded file is read from disk; other
 | `fnu_units`, `flam_units`, `wave_units` | str | Unit strings |
 | `header` | dict | FITS primary header |
 | `grating` | str | Grating |
-| `spectrum_id` | str | Spectrum ID |
+| `spectrum_name` | str | Spectrum name |
 | `fits_path` | str or None | Local file, when read from disk |
 
 ```python
@@ -450,7 +453,7 @@ fig.savefig('cutout.pdf')   # the shutter outlines stay vectors in a PDF
 
 | Parameter | Type | Default | Description |
 |---|---|---|---|
-| `object_id` | str | | Object ID |
+| `object_name` | str | | Object name |
 | `fov` | float | 5.0 | Field of view, arcsec |
 | `size` | int | None | Image size in pixels (default: the mosaic's resolution) |
 | `shutters` | bool or str | True | `True` or `'all'`: every MSA shutter nearby. `'target'`: the object's shutters only. `False`: none. |
@@ -478,16 +481,17 @@ from campfire.imaging import plot_cutout
 
 path = cf.get_cutout('J141934.14+525238.7', fov=3.2)       # path to the PNG
 data = cf.get_shutters('J141934.14+525238.7', fov=3.2)     # shutter outlines
-plot_cutout(path, shutters=data, object_id='J141934.14+525238.7', fov=3.2, ax=ax)
+targets = cf.get_object('J141934.14+525238.7').spectra.target_name
+plot_cutout(path, shutters=data, target_names=targets, fov=3.2, ax=ax)
 ```
 
 ### `get_shutters_region()`
 
 ```python
-cf.get_shutters_region(object_id, fov=5.0, output=None, cache=True)
+cf.get_shutters_region(object_name, fov=5.0, output=None, cache=True)
 ```
 
-Writes the shutter outlines near an object as a DS9 region file and returns its path: the object's slitlets in green, labeled with their target ID, other shutters in gray, and stuck-closed shutters in dashed red.
+Writes the shutter outlines near an object as a DS9 region file and returns its path: the object's slitlets in green, labeled with their target name, other shutters in gray, and stuck-closed shutters in dashed red.
 
 ### `get_fits_cutout()`
 
@@ -565,7 +569,7 @@ stacked = stack_spectra(
     [s.open() for s in prism],
     method='weighted_mean',   # 'weighted_mean', 'median' or 'mean'
     # wavelength_grid=None,   # default: the grid of the input with the most pixels
-    object_id=obj.object_id,
+    object_name=obj.object_name,
 )
 stacked.plot()
 ```
@@ -582,7 +586,7 @@ result = calibrate_and_stack(
     photometry=obj.photometry,
     method='chebyshev',
     stacking_method='weighted_mean',
-    object_id=obj.object_id,
+    object_name=obj.object_name,
 )
 
 result.spectrum         # SpectrumData, the stack
@@ -611,13 +615,13 @@ Interactive Plotly figures. They need the `plotting` extra (`pip install "campfi
 from campfire import Campfire, plot_spectrum, plot_redshift_fit, plot_spectrum_simple
 
 cf = Campfire()
-spectrum_id = 'capers_egs_p3_prism_clear_11585'
-data = cf.get_spectrum_data(spectrum_id)
+spectrum_name = 'capers_egs_p3_prism_clear_11585'
+data = cf.get_spectrum_data(spectrum_name)
 
 fig = plot_spectrum(data, redshift=6.69, show_emission_lines=True)   # 2D spectrum, profile and 1D spectrum
 fig.show()
 
-fit = cf.get_redshift_fit_data(spectrum_id)
+fit = cf.get_redshift_fit_data(spectrum_name)
 fig = plot_redshift_fit(fit, spectrum_data=data)
 fig.show()
 
@@ -625,7 +629,7 @@ fig = plot_spectrum_simple(data, redshift=6.69)                       # 1D spect
 fig.show()
 ```
 
-`get_spectrum_data(spectrum_id)` returns `{wave, fnu, fnu_err, snr_2d, n_spatial, n_wave, profile, profile_fit, profile_pix}`. `get_redshift_fit_data(spectrum_id)` returns `{redshift, chi2_min, confidence, z_grid, chi2_grid, model_wave, model_fnu}`.
+`get_spectrum_data(spectrum_name)` returns `{wave, fnu, fnu_err, snr_2d, n_spatial, n_wave, profile, profile_fit, profile_pix}`. `get_redshift_fit_data(spectrum_name)` returns `{redshift, chi2_min, confidence, z_grid, chi2_grid, model_wave, model_fnu}`.
 
 ```python
 from campfire import convert_flux_units, get_emission_lines, EMISSION_LINES
@@ -675,7 +679,7 @@ encode_flags(['CHIP_GAP', 'CONTAMINATION'], 'dq_flags')  # 3
 
 ```python
 cf.get_metadata()      # {'programs': [...], 'fields': [...], 'gratings': [...], 'observations': [...]}
-cf.get_programs()      # Table: slug, program_name, pi_name, is_public
+cf.get_programs()      # Table: program_slug, program_name, pi_name, is_public
 cf.get_fields()        # ['cosmos', 'uds', ...]
 cf.get_gratings()      # ['PRISM', 'G395M', ...]
 cf.get_observations()  # ['ceers1', ...]
@@ -692,14 +696,14 @@ Tags are created in the portal, and editing them needs an account that may creat
 
 ```python
 sample = cf.query_objects(redshift_range=(6, 9), redshift_quality=[3, 4])
-result = cf.tag_objects('yourname/high-z', sample)      # a table, a list of IDs, or one ID
+result = cf.tag_objects('yourname/high-z', sample)      # a table, a list of names, or one name
 # {'tag': 'yourname/high-z', 'action': 'add',
 #  'changed': [...], 'unchanged': [...], 'conflict': [...], 'not_found': [...]}
 
 cf.untag_objects('yourname/high-z', ['J100023.14+021530.8'])
 ```
 
-`changed` lists the objects this call tagged (or untagged), `unchanged` those already in that state, and `not_found` the IDs that are unknown or outside your access. `conflict` is normally empty: it lists objects not tagged because another object at exactly the same position already carries the tag. Only your own tags can be edited from Python; shared and community tags are edited in the portal.
+`changed` lists the objects this call tagged (or untagged), `unchanged` those already in that state, and `not_found` the names that are unknown or outside your access. `conflict` is normally empty: it lists objects not tagged because another object at exactly the same position already carries the tag. Only your own tags can be edited from Python; shared and community tags are edited in the portal.
 
 ---
 

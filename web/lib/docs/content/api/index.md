@@ -6,7 +6,8 @@ CAMPFIRE data can be read in five ways besides the portal: a data release's arch
 
 | Access | Needs |
 |---|---|
-| A data release: its page under [Releases](/releases), its archive (tables, documentation, citation and `download.sh`) and its data files | Nothing. No account. |
+| A data release: its page under [Releases](/releases) | Nothing. No account. |
+| A data release's archive (tables, documentation and citation) and its data files | A free account, with `campfire login` or an API key. |
 | The [public SQL login](/docs/api/sql) to the catalog of public programs and to each spectroscopic release's tables | Nothing. No account. |
 | The [CLI](/docs/api/cli), the [Python client](/docs/api/python-client) and the [REST API](/docs/api/rest) | A free account, with `campfire login` or an API key. Every account reads the public programs. |
 | Data of a proprietary program | An account with access to that program, usually given by an access code. See [Getting Started](/docs/getting-started). |
@@ -19,7 +20,7 @@ If you make use of proprietary data in CAMPFIRE, consult the PIs of the program.
 
 | | What it gives you | Use it to |
 |---|---|---|
-| **[Data releases](/docs/releases)** | A frozen, citable version of the catalog or of a field's mosaics, with a DOI. Tables in ECSV and FITS, every data file with its checksum, and `download.sh` | Get and cite data for a paper. No account and no CAMPFIRE software needed |
+| **[Data releases](/docs/releases)** | A frozen, citable version of the catalog or of a field's mosaics, with a DOI. Tables in ECSV and FITS, and every data file with its checksum | Get and cite data for a paper |
 | **[SQL](/docs/api/sql)** | Read-only Postgres access to the public catalog and to each spectroscopic release | Select samples with SQL from psql, pandas, DuckDB or TOPCAT |
 | **[CLI](/docs/api/cli)** (`campfire`) | A local copy of the catalog, bulk downloads of spectra and mosaics, releases with `--dr`, citations and provenance | Download data once, then work with your own scripts |
 | **[Python client](/docs/api/python-client)** (`Campfire`) | Queries, spectra as arrays, cutouts, calibration and stacking, plotting; a release with `Campfire(dr=tag)` | Analysis in a notebook or a script |
@@ -45,7 +46,7 @@ pip install "campfire-jwst[all]"
 
 ## First steps
 
-Without an account, start from a release: see [Data Releases](/docs/releases).
+Without an account, start from the public SQL login: see [SQL Access](/docs/api/sql).
 
 With an account:
 
@@ -67,7 +68,7 @@ print(obj)
 #   Photometry(25 bands, UNICORN EGS v0.98)
 
 obj.spectra[0].plot()              # quick-look plot with matplotlib
-cf.plot_cutout(obj.object_id)      # NIRCam color cutout with the MSA shutters
+cf.plot_cutout(obj.object_name)    # NIRCam color cutout with the MSA shutters
 ```
 
 [Getting Started](/docs/api/getting-started) goes through these steps with figures, and [Recipes](/docs/api/recipes) has complete examples.

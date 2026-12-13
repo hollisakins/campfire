@@ -14,6 +14,8 @@ import copy
 import io
 from datetime import datetime, timezone
 
+from campfire.dr_page import page_problem
+
 from . import golden
 from .fakes import FakePostgrest, _api_error
 
@@ -270,6 +272,9 @@ class ReleaseDb:
         if r['state'] != 'withdrawn':
             if r['state'] != 'ready':
                 _refuse(f"release {self.tag} is {r['state']} (publish needs ready)")
+            problem = page_problem(self.tag, r.get('page_md'))
+            if problem:
+                _refuse(problem)
             if d is None:
                 _refuse(f"release {self.tag} has no publish record")
             if d['checks_passed'] is not True:

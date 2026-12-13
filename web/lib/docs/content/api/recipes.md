@@ -1,6 +1,6 @@
 # Recipes
 
-Complete examples. Recipes 1 to 6 use the Python client and assume you have run `campfire login` and `cf.sync()` (see [Getting Started](/docs/api/getting-started)). Recipe 7 needs no account, and recipe 8 covers citation.
+Complete examples. Recipes 1 to 6 use the Python client and assume you have run `campfire login` and `cf.sync()` (see [Getting Started](/docs/api/getting-started)). Recipe 7 gets a data release, and recipe 8 covers citation.
 
 Where an object is needed, the examples use **RUBIES-EGS-49140** (`J141934.14+525238.7`), a little red dot at z = 6.69 with public spectra.
 
@@ -10,7 +10,7 @@ Where an object is needed, the examples use **RUBIES-EGS-49140** (`J141934.14+52
 - [4. Iterate over a large sample](#4-iterate-over-a-large-sample)
 - [5. Publication-quality cutout](#5-publication-quality-cutout)
 - [6. Photometry over a spectrum](#6-photometry-over-a-spectrum)
-- [7. Get a data release without an account](#7-get-a-data-release-without-an-account)
+- [7. Get a data release](#7-get-a-data-release)
 - [8. Cite what you used](#8-cite-what-you-used)
 
 ---
@@ -32,11 +32,11 @@ lrds = cf.query_objects(
 print(f"{len(lrds)} secure-z LRDs")
 
 # The observations these objects were observed in, PRISM spectra only
-observations = sorted({o for row in lrds for o in row['observations'] if o})
+observations = sorted(set(cf.query_spectra(tags=['lrd'], redshift_quality=['secure'])['observation']))
 cf.download(observations=observations, gratings=['PRISM'])
 ```
 
-`row['observations']` is a list of observation names. `cf.open_spectrum(spectrum_id)` now reads these spectra from disk.
+`cf.open_spectrum(spectrum_name)` now reads these spectra from disk.
 
 To download the files that were replaced on the server after a later `cf.sync()`:
 
@@ -79,7 +79,7 @@ matched = sep < 1 * u.arcsec
 
 matches = Table({
     'external_id'      : external['id'][matched],
-    'campfire_id'      : campfire_egs['object_id'][idx[matched]],
+    'campfire_name'    : campfire_egs['object_name'][idx[matched]],
     'separation_arcsec': sep[matched].to(u.arcsec).value.round(3),
     'redshift'         : campfire_egs['redshift'][idx[matched]],
 })
@@ -106,7 +106,7 @@ result = calibrate_and_stack(
     photometry=obj.photometry,
     method='chebyshev',               # 'chebyshev' (default) or 'flat'
     stacking_method='weighted_mean',  # 'weighted_mean', 'median' or 'mean'
-    object_id=obj.object_id,
+    object_name=obj.object_name,
 )
 
 result.spectrum         # SpectrumData: the stack
@@ -149,7 +149,7 @@ for row in cf.iter_spectra(
         break
 ```
 
-`cf.open_spectrum(row['spectrum_id'])` then opens each spectrum. To read many spectra, download them first with `cf.download()`, so that they are read from disk.
+`cf.open_spectrum(row['spectrum_name'])` then opens each spectrum. To read many spectra, download them first with `cf.download()`, so that they are read from disk.
 
 ---
 
@@ -189,7 +189,8 @@ from campfire.imaging import plot_cutout
 fig, ax = plt.subplots(figsize=(5, 5))
 path = cf.get_cutout('J141934.14+525238.7', fov=3.2)      # path to the PNG
 data = cf.get_shutters('J141934.14+525238.7', fov=3.2)    # shutter outlines
-plot_cutout(path, shutters=data, object_id='J141934.14+525238.7',
+plot_cutout(path, shutters=data,
+            target_names=cf.get_object('J141934.14+525238.7').spectra.target_name,
             fov=3.2, ax=ax)
 ```
 
@@ -222,7 +223,7 @@ ax.set(xlabel='Wavelength (μm)',
        ylabel=r'$f_\nu$ (μJy)',
        xscale='log',
        xlim=(0.4, 6.0),
-       title=f'{obj.object_id}, z = {obj.redshift:.3f}')
+       title=f'{obj.object_name}, z = {obj.redshift:.3f}')
 ax.legend()
 ```
 
@@ -232,21 +233,23 @@ If the photometry lies above or below the spectrum throughout, [recipe 3](#3-cal
 
 ---
 
-## 7. Get a data release without an account
+## 7. Get a data release
 
-A release's archive holds its tables and a script that downloads its data files with `curl`. No account and no CAMPFIRE software are needed. The tag is the last part of the address of the release's page (`/releases/nirspec-26.12`).
+A release's archive holds its tables, and the Python client downloads its data files. Both need a CAMPFIRE account (any account). The tag is the last part of the address of the release's page (`/releases/nirspec-26.12`). Download the archive from the release's page, then:
 
 ```bash
-curl -L "https://campfire-jwst.org/api/dr/bundle?tag=nirspec-26.12" | tar xz
+tar xzf campfire-nirspec-26.12.tar.gz
 cd campfire-nirspec-26.12
 sha256sum -c SHA256SUMS                 # check the archive (macOS: shasum -a 256 -c SHA256SUMS)
-sh download.sh -n 'nirspec/ceers1/*'    # list the files of one observation
-sh download.sh 'nirspec/ceers1/*'       # download them, each checked against its sha256
+pip install campfire-jwst
+campfire login
+campfire pull spec --dr nirspec-26.12 --obs ceers1   # the files of one observation, each checked against its sha256
 ```
 
 The tables are in `tables/`, as ECSV and FITS. Select spectra in the tables, then read the downloaded files:
 
 ```python
+from pathlib import Path
 from astropy.table import Table, join
 from campfire import SpectrumData
 
@@ -261,8 +264,9 @@ prism = join(prism, secure['object_id', 'redshift'], keys='object_id', metadata_
 spec_files = files[files['product_type'] == 'nirspec_spec']
 prism = join(prism, spec_files['spectrum_name', 'path'], keys='spectrum_name', metadata_conflicts='silent')
 
+products = Path('~/campfire/dr/nirspec-26.12/products').expanduser()   # where campfire pull puts them
 for row in prism:
-    spec = SpectrumData.from_fits(row['path'])   # after download.sh has fetched it
+    spec = SpectrumData.from_fits(products / row['path'])
     print(row['spectrum_name'], row['redshift'], spec.wavelength.min(), spec.wavelength.max())
 ```
 

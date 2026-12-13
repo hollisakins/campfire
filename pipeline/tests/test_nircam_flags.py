@@ -123,14 +123,34 @@ def test_step_flags_are_kept_until_the_canonical_changes(tmp_path):
     assert not flags.has_step(work_dir, canon, 'CFP_OUT')
     flags.write_plane(work_dir, canon, 'OUT', out, 'x')
 
-    # Canonical rewritten (re-processed, re-aligned, mask changed) -> reset, so
-    # the combine derives the flags again.
+    # Canonical rewritten with the same content (made again after a purge):
+    # the flags and their FLAGID are kept, so no mosaic input goes stale.
+    entry = input_entry(canon, flags_dir=work_dir)
+    _write_canonical(canon)
     st = os.stat(canon)
     os.utime(canon, ns=(st.st_atime_ns, st.st_mtime_ns + 10_000_000_000))
     f.prepare_flags('f444w', fuse_spike=True)
-    assert not flags.has_step(work_dir, canon, 'CFP_OUT')
-    assert flags.read_plane(work_dir, canon, 'OUT') is None
+    assert flags.has_step(work_dir, canon, 'CFP_OUT')
+    assert file_unchanged(canon, entry, flags_dir=work_dir)
+    f.prepare_flags('f444w', fuse_spike=True)       # now on the fast path
+    assert file_unchanged(canon, entry, flags_dir=work_dir)
+
+    # Canonical rewritten with new content (re-processed, re-aligned, mask
+    # changed) -> reset, so the combine derives the flags again.
+    for change in (dict(sci=np.ones((4, 4), np.float32)),
+                   dict(cfmask=np.eye(4))):
+        flags.write_plane(work_dir, canon, 'OUT', out, 'x')
+        _write_canonical(canon, **change)
+        f.prepare_flags('f444w', fuse_spike=True)
+        assert not flags.has_step(work_dir, canon, 'CFP_OUT')
+        assert flags.read_plane(work_dir, canon, 'OUT') is None
     assert f.get_exposure_files('f444w', work=True, with_step='CFP_OUT') == []
+    _write_canonical(canon, cfmask=np.eye(4))
+    with fits.open(canon, mode='update') as hdul:
+        hdul['SCI'].header['CRVAL1'] = 150.001          # re-aligned
+    flags.write_plane(work_dir, canon, 'OUT', out, 'x')
+    f.prepare_flags('f444w', fuse_spike=True)
+    assert flags.has_step(work_dir, canon, 'CFP_OUT') is False
 
 
 def test_bad_pixel_flags_reset_the_outlier_flags(tmp_path):
@@ -252,3 +272,18 @@ def test_bad_pixel_step_clears_the_cached_outlier_stamp(tmp_path, monkeypatch):
     config = {'nircam': {'bad_pixel': {'enabled': True}}}
     orchestrate._run_bad_pixel(f, config, 'f444w', 1, False, status)
     assert status.has(canon, 'CFP_BPIX') and not status.has(canon, 'CFP_OUT')
+
+
+def test_a_changed_noise_model_resets_the_flags(tmp_path):
+    f = _make_field(tmp_path)
+    canon = os.path.join(f.filter_dir('f444w'), f'{_ROOT}.fits')
+    _write_canonical(canon)
+    with fits.open(canon, mode='update') as hdul:
+        hdul.append(fits.ImageHDU(np.ones((4, 4), np.float32), name='VAR_RNOISE'))
+    work_dir = f.filter_dir('f444w', work=True)
+    f.prepare_flags('f444w')
+    flags.write_plane(work_dir, canon, 'OUT', np.zeros((4, 4), np.uint32), 'x')
+    with fits.open(canon, mode='update') as hdul:      # variance rescaled only
+        hdul['VAR_RNOISE'].data = hdul['VAR_RNOISE'].data * 1.7
+    f.prepare_flags('f444w')
+    assert not flags.has_step(work_dir, canon, 'CFP_OUT')

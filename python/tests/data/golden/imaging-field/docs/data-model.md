@@ -1,6 +1,6 @@
 # Data model: imaging-field/1
 
-Every table of the release, as ECSV and FITS (`tables/<table>.ecsv`, `tables/<table>.fits`). In the ECSV an empty field is a missing value; in the FITS a missing float is NaN, a missing integer the column's TNULL, a missing boolean the null of a FITS logical. A list is a comma-separated string. Tables join on the columns named in each description.
+Every table of the release, as ECSV and FITS (`tables/<table>.ecsv`, `tables/<table>.fits`). In the ECSV an empty field is a missing value; in the FITS a missing float is NaN, a missing integer the column's TNULL, a missing boolean the null of a FITS logical. A list is a comma-separated string of its values, and a timestamp an ISO 8601 date and time with its UTC offset. Tables join on the columns named in each description.
 
 ## files
 
@@ -10,7 +10,7 @@ Key: `path`.
 
 | Column | Type | Unit | Description |
 |---|---|---|---|
-| `path` | string |  | Path of the file within the release: the key of this table. download.sh saves the file there. |
+| `path` | string |  | Path of the file within the release: the key of this table. |
 | `url` | string |  | Address the file downloads from, signed out. Empty while the release's copy is not made. |
 | `size_bytes` | int64 | byte | Size of the file as it downloads. |
 | `sha256` | string |  | sha256 (hex) of the file as it downloads. Empty for a compressed mosaic whose download checksum is not recorded. |
@@ -22,10 +22,11 @@ Key: `path`.
 | `component` | string |  | Part of the release the file belongs to (nirspec, or <instrument>/<field> for an imaging instrument's files of the field). |
 | `science_hash` | string |  | sha256 of the science content, for spectrum and line-fit FITS files (spectra.science_hash). |
 | `stamped` | bool |  | True when the file's FITS header carries the release name (CMPFRDR); its bytes then differ from the file as reduced (spectra.file_hash) by that one header card. |
+| `decompressed_sha256` | string |  | sha256 (hex) of the file once decompressed, for a file stored gzipped (a mosaic): the hash fixed when the release was frozen, against which the decompressed file is verified. Empty for a file that is not stored gzipped. |
 
 ## mosaics
 
-One row per mosaic: one filter of one instrument on one tile at one pixel scale (and epoch), with the path of each of its images in the files table. An epoch whose mosaic is the mosaic of all epochs has a row of its own that names the same files.
+One row per mosaic: one filter of one instrument on one tile at one pixel scale (and epoch), with the path of each of its images (in a release, a path of the files table). An epoch whose mosaic is the mosaic of all epochs has a row of its own that names the same files.
 
 Key: `instrument`, `field`, `tile`, `filter`, `pixel_scale`, `epoch`.
 
@@ -38,10 +39,10 @@ Key: `instrument`, `field`, `tile`, `filter`, `pixel_scale`, `epoch`.
 | `filter` | string |  | Filter of the mosaic. |
 | `pixel_scale` | string |  | Pixel scale of the mosaic (e.g. 30mas). |
 | `epoch` | string |  | Epoch of a single-epoch mosaic. Empty for the mosaic of all epochs. |
-| `sci_path` | string |  | Path of the science image (files.path). |
-| `err_path` | string |  | Path of the uncertainty image (files.path). |
-| `wht_path` | string |  | Path of the weight image (files.path). |
-| `srcmask_path` | string |  | Path of the source mask (files.path). |
+| `sci_path` | string |  | Path of the science image (in a release, files.path). |
+| `err_path` | string |  | Path of the uncertainty image (in a release, files.path). |
+| `wht_path` | string |  | Path of the weight image (in a release, files.path). |
+| `srcmask_path` | string |  | Path of the source mask (in a release, files.path). |
 | `size_bytes` | int64 | byte | Size of the mosaic's files together, as they download. |
 
 ## mosaic_inputs
@@ -67,4 +68,22 @@ Key: `instrument`, `field`, `tile`, `filter`, `pixel_scale`, `epoch`, `exposure`
 | `calibration_context` | string |  | Reference-file context the exposure was calibrated with (for JWST, the CRDS context). Empty when the calibration records none. |
 | `mosaic_pipeline_version` | string |  | CAMPFIRE pipeline version that built the mosaic. |
 | `manifest_path` | string |  | Path of the mosaic's manifest file, which holds the full record (files.path). |
+
+## fields
+
+One row per imaging field with a published mosaic: its center and the filters, tiles and epochs of its mosaics. Joins to mosaics on field.
+
+Key: `field`.
+
+| Column | Type | Unit | Description |
+|---|---|---|---|
+| `field` | string |  | Field name: the key of this table. mosaics.field refers to it. |
+| `display_name` | string |  | Display name of the field. |
+| `ra` | float64 | deg | Right ascension of the field center (ICRS). |
+| `dec` | float64 | deg | Declination of the field center (ICRS). |
+| `filters` | list of string |  | Filters of the field's mosaics. |
+| `tiles` | list of string |  | Tiles of the field (mosaics.tile). |
+| `epochs` | list of string |  | Epochs of the field (mosaics.epoch). |
+| `jwst_program_ids` | list of int64 |  | JWST program numbers (STScI) of the field's imaging. |
+| `coverage_area_arcmin2` | float64 | arcmin2 | Area of the sky the field's mosaics cover. |
 

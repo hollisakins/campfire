@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "campfire-layout"
-version = "0.8.0"
+version = "1.0.0"
 description = "The single authority for the CAMPFIRE directory/key contract (paths, storage keys, key↔path bijection, tree lifecycle)."
 readme = "README.md"
 requires-python = ">=3.11"

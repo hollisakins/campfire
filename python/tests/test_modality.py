@@ -48,17 +48,17 @@ def test_an_unknown_product_or_instrument_is_a_usage_error():
     assert resolve_instruments(IMAGING, ()) == ['nircam', 'miri']
 
 
-def test_rates_are_pushed_but_not_pulled():
+def test_rates_are_pulled_and_pushed():
+    assert resolve_products(SPECTROSCOPY, ['nirspec'], ('rates',), verb='pull') == ['rates']
     assert resolve_products(SPECTROSCOPY, ['nirspec'], ('rates',), verb='push') == ['rates']
-    with pytest.raises(click.UsageError, match='rates cannot be pulled'):
-        resolve_products(SPECTROSCOPY, ['nirspec'], ('rates',), verb='pull')
+    assert SPECTROSCOPY.pull_types(['rates']) == ['nirspec_rate']
 
 
 def test_migration_hint_offers_both_modalities_for_a_bare_field():
     hint = migration_hint('pull', ['--field', 'nep', '--intermediate'])
-    assert 'campfire pull spec --field nep --products spectra,exposures' in hint
+    assert 'campfire pull spec --field nep --products spectra,exposures,rates' in hint
     assert 'campfire pull im --field nep --products mosaics,exposures,expmaps' in hint
-    # push carries rates in the spectroscopy rewrite (push can send them)
+    # both verbs carry rates in the spectroscopy rewrite
     assert '--products spectra,exposures,rates' in migration_hint('push', ['--obs', 'x', '--intermediate'])
 
 

@@ -5,6 +5,7 @@ import {
   type S3Client,
 } from '@aws-sdk/client-s3';
 import type { SupabaseClient } from '@supabase/supabase-js';
+import type { Database } from "@/lib/supabase/database.types";
 import { imagingProductTypes } from '@/lib/imaging-instruments';
 import { archiveKey, parseKey, toCanonicalKey } from '@/lib/layout';
 
@@ -76,7 +77,7 @@ export interface LiveRow {
   observation: string | null;
   field?: string | null;
   filter?: string | null;
-  spectrum_id: string | null;
+  spectrum_name: string | null;
   program_slug: string | null;
   deployment_id: number | null;
   cfpipe_version: string | null;
@@ -111,7 +112,7 @@ function isRetainableRow(row: LiveRow, c: RetainCandidate): boolean {
  */
 export async function planRetain(
   candidates: RetainCandidate[],
-  supabase: SupabaseClient,
+  supabase: SupabaseClient<Database>,
 ): Promise<RetainDecision[]> {
   const canonicalByKey = new Map<string, string | null>();
   for (const c of candidates) {
@@ -130,7 +131,7 @@ export async function planRetain(
       supabase
         .from('storage_objects')
         .select(
-          'id, storage_key, content_hash, size_bytes, stored_size_bytes, content_type, product_type, instrument, observation, field, filter, spectrum_id, program_slug, deployment_id, cfpipe_version, updated_at',
+          'id, storage_key, content_hash, size_bytes, stored_size_bytes, content_type, product_type, instrument, observation, field, filter, spectrum_name, program_slug, deployment_id, cfpipe_version, updated_at',
         )
         .in('storage_key', chunk)
         .eq('status', 'active')
@@ -187,7 +188,7 @@ export type RetainOutcome =
 export interface RetainDeps {
   s3: S3Client;
   bucket: string;
-  supabase: SupabaseClient;
+  supabase: SupabaseClient<Database>;
   actorId?: string | null;
   now?: () => Date;
 }
@@ -251,7 +252,7 @@ export async function executeRetain(
     observation: row.observation,
     field: row.field ?? null,
     filter: row.filter ?? null,
-    spectrum_id: row.spectrum_id,
+    spectrum_name: row.spectrum_name,
     program_slug: row.program_slug,
     deployment_id: row.deployment_id,
     cfpipe_version: row.cfpipe_version,
@@ -300,8 +301,9 @@ export async function executeRetain(
   try {
     await supabase.rpc('log_deploy_event', {
       p_action: 'archive',
-      p_actor: deps.actorId ?? null,
-      p_observation: row.observation,
+      // NULL is the SQL default; the generated Args type omits null.
+      p_actor: (deps.actorId ?? null) as string,
+      p_observation: row.observation as string,
       p_affected_count: 1,
       p_metadata: { live_key: row.storage_key, archive_key: ak, content_hash: row.content_hash, copied },
     });

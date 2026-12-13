@@ -6,6 +6,7 @@
 // one observation the figure routes refuse anyway — get no overlay at all.
 
 import type { SupabaseClient } from '@supabase/supabase-js';
+import type { Database } from "@/lib/supabase/database.types";
 
 /** Widest field of view (arcsec) the shutter overlay is drawn for. Beyond
  *  this a 0.2″ shutter is well under a pixel on a default panel, and the
@@ -17,10 +18,10 @@ export const SHUTTER_OVERLAY_MAX_FOV_ARCSEC = 120;
 export const SHUTTER_OVERLAY_MAX_ROWS = 4000;
 
 export interface FigureShutter {
-  object_id: string;
+  target_name: string;
   observation: string;
-  center_ra: number;
-  center_dec: number;
+  ra: number;
+  dec: number;
   position_angle: number;
   shutter_state: 'source' | 'open' | 'stuck_closed';
   aperture_width_arcsec: number;
@@ -35,7 +36,7 @@ export interface FigureShutter {
  * field; ordered so the overlay is stable between renders.
  */
 export async function fetchShuttersInBox(
-  supabase: SupabaseClient,
+  supabase: SupabaseClient<Database>,
   args: { field: string; ra: number; dec: number; halfArcsec: number; includeUnpublished: boolean },
 ): Promise<FigureShutter[]> {
   const { field, ra, dec, includeUnpublished } = args;
@@ -45,16 +46,15 @@ export async function fetchShuttersInBox(
   let query = supabase
     .from('shutters')
     .select(
-      'object_id, observation, center_ra, center_dec, position_angle, shutter_state, ' +
-        'aperture_width_arcsec, aperture_height_arcsec',
+      'target_name, observation, ra, dec, position_angle, shutter_state, aperture_width_arcsec, aperture_height_arcsec',
     )
     .eq('field', field)
-    .gte('center_ra', ra - dRa)
-    .lte('center_ra', ra + dRa)
-    .gte('center_dec', dec - dDec)
-    .lte('center_dec', dec + dDec)
+    .gte('ra', ra - dRa)
+    .lte('ra', ra + dRa)
+    .gte('dec', dec - dDec)
+    .lte('dec', dec + dDec)
     .order('observation')
-    .order('object_id')
+    .order('target_name')
     .order('shutter_idx')
     .limit(SHUTTER_OVERLAY_MAX_ROWS);
   if (!includeUnpublished) query = query.eq('has_published_spectrum', true);
@@ -69,13 +69,13 @@ export async function fetchShuttersInBox(
  * whatever else happens to share the field of view. Falls back to the
  * in-view set when the registry has no rows for the field.
  */
-export async function fetchFieldObservations(supabase: SupabaseClient, field: string): Promise<string[]> {
+export async function fetchFieldObservations(supabase: SupabaseClient<Database>, field: string): Promise<string[]> {
   const { data, error } = await supabase
     .from('observations')
-    .select('name')
+    .select('observation')
     .eq('field', field)
     .is('retired_at', null)
-    .order('name');
+    .order('observation');
   if (error) throw new Error(`observations query failed for field ${field}: ${error.message}`);
-  return (data ?? []).map((r) => (r as { name: string }).name);
+  return (data ?? []).map((r) => r.observation);
 }

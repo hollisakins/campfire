@@ -11,12 +11,12 @@ from typing import Optional
 import requests
 
 from ..auth.tokens import TokenManager
-from ..exceptions import AuthenticationError
+from ..exceptions import AuthenticationError, ClientTooOld
 
-# The User-Agent version. Sourced from the package so the server sees the
-# real client release (this used to be a stale hard-coded "0.2.0", which made
-# the header useless for telling keyset clients from offset clients — T2-F).
-from .._version import __version__
+# The User-Agent names the real client release (it used to be a stale
+# hard-coded "0.2.0", which made the header useless for telling keyset clients
+# from offset clients — T2-F); the server's client floor reads it too.
+from .._version import USER_AGENT
 
 # Default API URL
 DEFAULT_BASE_URL = "https://campfire-jwst.org/api/v1"
@@ -68,7 +68,7 @@ class APISession:
         # Create session
         self._session = requests.Session()
         self._session.headers.update({
-            "User-Agent": f"campfire-python/{__version__}",
+            "User-Agent": USER_AGENT,
         })
         self._update_auth_header()
 
@@ -127,13 +127,23 @@ class APISession:
             URL path relative to base_url (e.g., '/objects'), or an absolute URL.
         **kwargs
             Passed to ``requests.Session.request()``.
+
+        Raises
+        ------
+        ClientTooOld
+            When the server answers 426 (this client is below its floor).
         """
         self._ensure_valid_token()
         if path.startswith("http"):
             url = path
         else:
             url = f"{self.base_url}{path}"
-        return self._session.request(method, url, **kwargs)
+        response = self._session.request(method, url, **kwargs)
+        # 426: the server refuses this release as older than its floor. Every
+        # route answers so, and no caller can do anything with it but stop.
+        if response.status_code == 426:
+            raise ClientTooOld.from_response(response)
+        return response
 
     def get(self, path: str, **kwargs) -> requests.Response:
         """Authenticated GET request."""

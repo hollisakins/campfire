@@ -39,7 +39,10 @@ from .migrate import LayoutMigrator, apply_migration, plan_migration
 from .paths import (
     Roots,
     cache_path,
+    base_root,
     campfire_root,
+    campfire_scratch,
+    scratch_work_dir,
     dir_for,
     dr_dir,
     dr_relpath,
@@ -71,7 +74,7 @@ __all__ = [
     "PRODUCTS", "ProductSpec", "get", "is_archivable",
     "ALIGN_CATALOG_PREFIX", "MOSAIC_MANIFEST_SUFFIX",
     # paths
-    "Roots", "roots", "campfire_root", "dir_for", "local_path", "local_relpath",
+    "Roots", "roots", "base_root", "campfire_root", "campfire_scratch", "scratch_work_dir", "dir_for", "local_path", "local_relpath",
     "nircam_work_dir", "imaging_work_dir", "dr_dir", "dr_relpath", "is_dr_tag",
     "reference_dir", "shared_reference_dir", "raw_dir", "raw_path", "cache_path",
     "glob_pattern",

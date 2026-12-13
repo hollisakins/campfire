@@ -1,5 +1,6 @@
 import 'server-only';
 import type { SupabaseClient } from '@supabase/supabase-js';
+import type { Database, Json } from "@/lib/supabase/database.types";
 import type { FilterOptions } from '@/lib/actions/filter-params';
 import { selectionNodes } from '@/lib/catalog-query/legacy';
 import { selectionParams, type SelectionParams } from '@/lib/catalog-query/selection';
@@ -39,7 +40,7 @@ export function treeRejection(error: { code?: string; message?: string } | null 
  * with nothing to select on (a column toggle alone) is unrestricted: null ids.
  */
 export async function matchFilterIds(
-  supabase: SupabaseClient,
+  supabase: SupabaseClient<Database>,
   root: TreeRoot,
   filters: Partial<FilterOptions> | undefined,
   programSlugs: string[],
@@ -49,10 +50,11 @@ export async function matchFilterIds(
   if (!tree) return { ids: null };
   const { data, error } = await supabase.rpc('catalog_match_ids', {
     p_root: root,
-    p_tree: tree,
+    p_tree: tree as unknown as Json,
     p_program_slugs: programSlugs,
     p_include_unpublished: false,
-    p_viewer_id: viewerId,
+    // NULL is the SQL default (anonymous); the generated Args type omits null.
+    p_viewer_id: viewerId as string,
   });
   if (error) {
     return { ids: [], error: treeRejection(error) ?? error.message };
@@ -68,7 +70,7 @@ export async function matchFilterIds(
  * those its order reads where it does not (`sortParams`).
  */
 export async function resolveSelection(
-  supabase: SupabaseClient,
+  supabase: SupabaseClient<Database>,
   root: TreeRoot,
   filters: Partial<FilterOptions> | undefined,
   programSlugs: string[],

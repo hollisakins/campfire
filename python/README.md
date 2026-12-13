@@ -127,15 +127,25 @@ campfire dr list                                  # the releases you may read
 campfire pull spec --dr DR2026.1                  # the release's catalog into dr/DR2026.1/, then a listing
 campfire pull spec --dr DR2026.1 --obs ember_uds_p4  # its frozen spectra for a selection (--program / --field / --all)
 campfire pull im --dr DR2026.1 --field cosmos     # its frozen mosaics
+campfire pull spec --dr DR2026.1 --public-only    # the public release only, without proprietary data
 campfire identify spectra/*.fits                  # what each file is: "in DR2026.1, still current", ...
 campfire cite DR2026.1 [--obs X | --program P]    # the citation sentence for the release as you read it
 ```
 
 A release pull never touches the live tree or the live mirror: the catalog
-goes to `dr/<tag>/meta/campfire.db` (built from the release's export files,
-verified against the server's hashes) and the bytes, the archived copies the
-release names, to `dr/<tag>/products/`, verified against the release manifest
-and resumable at file granularity. `campfire identify` hashes a file (whole-file
+goes to `dr/<tag>/meta/campfire.db` (built from the release's bundle, verified
+against its checksums) and the bytes to `dr/<tag>/products/`, verified against
+the release's file list and resumable at file granularity. The data of a
+release needs a CAMPFIRE account: run `campfire login`
+first (any account reads a published release; `campfire dr list` and
+`campfire pull --dr` say so when you are not logged in). A release already
+pulled is read with no login and no network. The pull also
+fetches the release's proprietary data: the programs you have access to that
+were proprietary when the release was frozen, as the portal shows them to you.
+In that release they remain visible only to users with access, even after the
+programs become public. They are named on their own line and kept beside the
+release in `dr/<tag>/proprietary/`; they are not part of the public release.
+`campfire identify` hashes a file (whole-file
 sha256, plus the science hash when the pipeline is installed), looks the hashes
 up in every store on this machine and then on the server under your program
 scope, and answers in one line per file; `--offline` skips the server.
@@ -168,7 +178,8 @@ campfire dr doi nirspec-v1.0 [DOI]           # show, or set / correct on a relea
 Publishing is a sequence (reserve the DOI, build the bundle with it, check,
 review, deposit, activate), recorded step by step: stopped anywhere, the same
 command goes on from the first step that is not done, and a release never gets
-a second DOI.
+a second DOI. It starts only once the release's page is written: some text,
+and no TODO line of the draft left (`campfire dr page push TAG DIR`).
 
 At the review the command stops and writes the proposed Zenodo record to
 `./<tag>-zenodo/` (`--review-dir DIR`): `description.md`, the description in
@@ -276,19 +287,19 @@ spectra = cf.query_spectra(gratings=['PRISM'])
 lrds = cf.query_objects(tags=['lrd', 'blagn'])
 
 # Tag objects with one of your own tags (created in the portal)
-cf.tag_objects('yourname/high-z', objects)      # a table, a list of ids, or one id
+cf.tag_objects('yourname/high-z', objects)      # a table, a list of names, or one name
 cf.untag_objects('yourname/high-z', ['CAMPFIRE-J095850.12+021234.5'])
 
 # Download FITS files
 cf.download(observations=['ember_uds_p4'], gratings=['PRISM'])
 
-# Open a spectrum by spectrum_id (local FITS if downloaded, API fallback otherwise)
+# Open a spectrum by its name (local FITS if downloaded, API fallback otherwise)
 spec = cf.open_spectrum('ember_uds_p4_prism_clear_123456')
 print(spec.wavelength.shape, spec.fnu.shape)
 
 # Iterate over all matching objects (cursor pagination — flat cost per page)
 for obj in cf.iter_objects(tags=['lrd']):
-    print(obj['object_id'], obj['redshift'])
+    print(obj['object_name'], obj['redshift'])
 
 # Or page by hand: the table's meta carries the next cursor
 page = cf.query_objects(fields=['cosmos'], limit=500, remote=True)
@@ -321,7 +332,7 @@ obj.photometry.to_table()       # astropy Table
 ### Spectra view
 
 `query_spectra` is the flat per-spectrum query. Each row has
-`spectrum_id`, `target_id`, `object_id`, `grating`, `fits_path`,
+`spectrum_id`, `spectrum_name`, `target_name`, `object_id`, `object_name`, `grating`, `fits_path`,
 `dq_flags`, and `redshift_auto`. Inspection filters
 (`redshift_range`, `redshift_quality`, `inspected_only`) join through
 the parent object.
@@ -337,7 +348,7 @@ good = cf.query_spectra(
 )
 
 # Open one
-spec = cf.open_spectrum(good[0]['spectrum_id'])
+spec = cf.open_spectrum(good[0]['spectrum_name'])
 ```
 
 ### Flag Filtering
@@ -399,7 +410,7 @@ if result['stale_count'] > 0:
 
 ### Data releases
 
-A data release is a frozen, citable snapshot of the published catalog
+A data release is a frozen, citable copy of the published catalog
 (format: `python/dr-format-v1.md`). Once pulled (`campfire pull spec --dr DR2026.1`,
 which lands the release under `$CAMPFIRE_ROOT/dr/DR2026.1/`), a client opened on
 it reads that store and nothing else: no login, no network, no silent fallback to
@@ -410,20 +421,28 @@ predicate tree `q=`, `sync()`, `download()`, cutouts) raises `DRModeError`.
 from campfire import Campfire
 dr = Campfire(dr="DR2026.1")
 dr.release["doi"], dr.release["frozen_at"]
-dr.cite()                                    # "CAMPFIRE DR2026.1 (doi:...), plus program ember reduced with ..."
+dr.cite()                                    # the release's citation: authors, date, name, DOI
 t = dr.query_objects(redshift_range=(5, 7))
 t.meta["channel"], t.meta["release"]        # "dr", "DR2026.1" (a live table says "live")
 dr.query_lines()                             # stale fits dropped by default on a release
 dr.open_spectrum("rubies_uds3_prism_12345")  # from dr/DR2026.1/products/, never the API
 ```
 
-Objects in several of your programs are merged into one row with the aggregates
-(`n_spectra`, `gratings`, …) recomputed over the spectra the release holds for
-you; `file_hash` is the hash of the file the release hands out (the stamped
-archive copy when there is one). `campfire.dr_store.load_release(session, tag)`
-is the loader `pull --dr` runs: it keeps the export files, verifies them against
-the server's hashes, and rebuilds the store from them when the file set or the
-client's schema changed.
+A release holds its public tables, with the columns of its own data model. It
+carries no photometry: the photometric catalogs and photometric redshifts stay
+in the live catalog, so on a release `get_object()` gives an object no
+photometry and a `has_photometry` filter raises `DRModeError`.
+`files.sha256` is the hash of the file the release hands out (the stamped copy
+when there is one), and `spectra.file_hash` the hash of the file as reduced.
+`campfire.dr_store.load_release(session, tag)` is the
+loader `pull --dr` runs: it keeps the bundle, verifies it against the server's
+hash and its `SHA256SUMS`, and builds the store from it. A store built by
+another client version is rebuilt from the kept bundle when it is opened, with
+no network. When the release's proprietary data has been pulled to this machine
+(`campfire.dr_member`), the client reads it beside the public release, each row
+saying which it is from (`release_part`: `public` or `proprietary`), and
+`cite()` names those programs on a line of their own;
+`Campfire(dr="DR2026.1", public_only=True)` opens the public release only.
 
 ### Plotting
 
@@ -450,14 +469,14 @@ fig.savefig('cutout.pdf')  # vector shutter overlay in PDF
 Control which shutters are shown:
 
 ```python
-cf.plot_cutout('obj_id', fov=3.2, shutters='target', ax=ax)  # target only
-cf.plot_cutout('obj_id', fov=3.2, shutters=False, ax=ax)     # no shutters
+cf.plot_cutout('obj_name', fov=3.2, shutters='target', ax=ax)  # target only
+cf.plot_cutout('obj_name', fov=3.2, shutters=False, ax=ax)     # no shutters
 ```
 
 Customize shutter style — use `"box"` (default) or `"corners"` (JADES-style L-shaped marks):
 
 ```python
-cf.plot_cutout('obj_id', fov=3.2, ax=ax, shutter_style={
+cf.plot_cutout('obj_name', fov=3.2, ax=ax, shutter_style={
     "target": {"marker": "corners", "edgecolor": "cyan"},
     "other": {"marker": "corners", "edgecolor": "white", "linewidth": 0.5},
 })
@@ -468,9 +487,9 @@ For full control, fetch data separately and use `plot_cutout` directly:
 ```python
 from campfire.imaging import plot_cutout
 
-path = cf.get_cutout('obj_id', fov=3.2)       # cached PNG
-data = cf.get_shutters('obj_id', fov=3.2)     # cached JSON
-plot_cutout(path, shutters=data, object_id='obj_id', fov=3.2, ax=ax)
+path = cf.get_cutout('obj_name', fov=3.2)       # cached PNG
+data = cf.get_shutters('obj_name', fov=3.2)     # cached JSON
+plot_cutout(path, shutters=data, target_names=cf.get_object('obj_name').spectra.target_name, fov=3.2, ax=ax)
 ```
 
 ### Calibration & stacking
@@ -490,12 +509,12 @@ result.plot()                  # diagnostic plot
 
 # Stack already-loaded SpectrumData
 stacked = stack_spectra([s.open() for s in prism], method='weighted_mean',
-                        object_id=obj.object_id)
+                        object_name=obj.object_name)
 
 # Combined: per-spectrum calibrate → resample → stack
 combined = calibrate_and_stack(prism, photometry=obj.photometry,
                                method='chebyshev', stacking_method='weighted_mean',
-                               object_id=obj.object_id)
+                               object_name=obj.object_name)
 combined.plot()
 ```
 
@@ -514,7 +533,7 @@ Campfire.query_spectra() → one row per spectrum (fits_path, dq_flags)
 Campfire.iter_objects()  → cursor-paginated stream of matching objects
 Campfire.iter_spectra()  → cursor-paginated stream of matching spectra
 Campfire.get_object()    → Object dataclass with .spectra + .photometry
-Campfire.open_spectrum() → opens local FITS by spectrum_id (or downloads on demand)
+Campfire.open_spectrum() → opens local FITS by spectrum_name (or downloads on demand)
 Campfire.plot_cutout()   → NIRCam RGB cutout with vector shutter overlay
 Campfire.get_cutout()    → cached PNG cutout
 Campfire.get_shutters()  → cached shutter geometry JSON

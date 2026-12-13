@@ -10,12 +10,13 @@
 
 import { createClient as createSupabaseClient, type SupabaseClient } from '@supabase/supabase-js';
 import { serverSupabaseUrl } from '@/lib/supabase/url';
+import type { Database } from "./database.types";
 
 /**
  * Create a Supabase client with the service role key for privileged
  * server-side operations. Bypasses RLS: callers own the authorization.
  */
-export const createServiceClient = (): SupabaseClient => {
+export const createServiceClient = (): SupabaseClient<Database> => {
   const supabaseUrl = serverSupabaseUrl();
   const serviceRoleKey = process.env.SUPABASE_SERVICE_ROLE_KEY!;
 
@@ -23,7 +24,7 @@ export const createServiceClient = (): SupabaseClient => {
     throw new Error('SUPABASE_SERVICE_ROLE_KEY is not configured');
   }
 
-  return createSupabaseClient(supabaseUrl, serviceRoleKey, {
+  return createSupabaseClient<Database>(supabaseUrl, serviceRoleKey, {
     auth: {
       autoRefreshToken: false,
       persistSession: false,

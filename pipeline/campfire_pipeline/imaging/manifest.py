@@ -58,6 +58,32 @@ def compute_file_hash(filepath):
     str
         Hex digest prefixed with ``sha256:``.
     """
+    # One read per file per process: the outlier pass writes a manifest per
+    # visit, each listing every input of the program's pass, and the tiles of
+    # a mosaic share inputs; hashing each time read every exposure once per
+    # manifest (20 times over on 25 Roman exposures). A rewritten file has a
+    # new size or modification time (every save replaces the file).
+    key = _hash_key(filepath)
+    if key is not None and key in _HASH_MEMO:
+        return _HASH_MEMO[key]
+    digest = _compute_file_hash(filepath)
+    if key is not None:
+        _HASH_MEMO[key] = digest
+    return digest
+
+
+_HASH_MEMO = {}
+
+
+def _hash_key(filepath):
+    try:
+        st = os.stat(filepath)
+    except OSError:
+        return None
+    return (os.path.realpath(filepath), st.st_size, st.st_mtime_ns)
+
+
+def _compute_file_hash(filepath):
     h = hashlib.sha256()
     # do_not_scale_image_data: hash the raw stored bytes regardless of
     # BZERO/BSCALE/BLANK. memmap=False: the arrays are read in full anyway,
@@ -372,10 +398,15 @@ RESAMPLE_NON_PIXEL_KEYS = {
     'mosaic_name': 'the file name',
     'compress_context': 'how the CON extension is stored',
     'write_context': 'whether the CON extension is written',
+    'block_cells': 'how many sky cells are drizzled at once; a cell is the '
+                   'same from any block (imaging/blocks.py)',
     'blendheaders': 'header keywords only',
     'keep_pre_bkgsub': 'keeps a rollback copy',
+    'keep_i2d': 'which files are kept',
     'crop_to_coverage': 'same pixels as the full-image path',
     'split_extensions': 'which files are written',
+    'min_sky_boxes': 'whether a sky cell gets files at all; recorded on the '
+                     'manifest of one that does not',
     'plot': 'plots', 'plot_downsample': 'plots',
     'thumbnail_max_dim': 'preview images', 'quicklook_max_dim': 'preview images',
     # scales the background settings of BKGSUB_PIXEL_DEFAULTS per filter
@@ -591,6 +622,9 @@ def create_manifest(mosaic_name, field, filtname, tile, pixel_scale,
         'config': _json_safe(provenance.get('config')),
         'tile_def': tile_def,
         'alignment': _json_safe(provenance.get('alignment')),
+        # set by a field that plans its tiles (roman/plan.py): what the
+        # planner tells a current tile by
+        'plan_token': _json_safe(provenance.get('plan_token')),
         'software': software_versions(reduction_version),
         'outputs': [],
     }
@@ -609,6 +643,19 @@ def record_outputs(manifest_path, output_paths):
     if outputs == manifest.get('outputs'):
         return
     manifest['outputs'] = outputs
+    write_manifest(manifest, manifest_path)
+
+
+def record_empty(manifest_path, info):
+    """Record on a sky cell's manifest that it was left without files: too
+    little usable sky to fit its background (*info*: what was counted and
+    the floor). Its ``outputs`` stay empty; ``empty`` tells it from a build
+    that did not finish."""
+    manifest = load_manifest(manifest_path)
+    if manifest is None:
+        return
+    manifest['empty'] = _json_safe(info)
+    manifest['outputs'] = []
     write_manifest(manifest, manifest_path)
 
 

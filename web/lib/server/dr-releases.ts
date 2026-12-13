@@ -1,6 +1,7 @@
 import 'server-only';
 
 import type { SupabaseClient } from '@supabase/supabase-js';
+import type { Database } from "@/lib/supabase/database.types";
 import type { RequestPrincipal } from '@/lib/auth/identity';
 import { createClient } from '@/lib/supabase/server';
 import { createServiceClient } from '@/lib/supabase/service';
@@ -33,11 +34,13 @@ import {
  * read runs under the database's policies: a signed-in viewer as themselves
  * (published releases for everyone, every state for admins), a signed-out
  * visitor (`NEXT_PUBLIC_DR_PAGES=public`) as `anon`, which the policies show
- * what the public SQL login sees of a published or retired release: its row,
- * its docs, its mosaic index, and the manifest rows no program owns.
+ * a published or retired release's page: its row, its docs and errata, and
+ * of the manifest the page's figures; its mosaic index, field rows and other
+ * files only while the database serves a release's data signed out
+ * (`release_data_signed_out()`, lib/server/release-data.ts).
  */
 export interface ReleaseViewer {
-  supabase: SupabaseClient;
+  supabase: SupabaseClient<Database>;
   signedIn: boolean;
 }
 
@@ -61,7 +64,7 @@ const RELEASE_COLUMNS =
  * (published and retired releases) so they read the same for admins and readers; the admin page lists every
  * state RLS shows it.
  */
-export async function listReleases(supabase: SupabaseClient, opts: { publishedOnly?: boolean } = {}): Promise<DrReleaseRow[]> {
+export async function listReleases(supabase: SupabaseClient<Database>, opts: { publishedOnly?: boolean } = {}): Promise<DrReleaseRow[]> {
   let q = supabase.from('dr_releases').select(RELEASE_COLUMNS);
   if (opts.publishedOnly) q = q.in('state', [...READABLE_RELEASE_STATES]);
   const { data, error } = await q
@@ -72,7 +75,7 @@ export async function listReleases(supabase: SupabaseClient, opts: { publishedOn
   return (data as DrReleaseRow[] | null) ?? [];
 }
 
-export async function getRelease(supabase: SupabaseClient, tag: string): Promise<DrReleaseRow | null> {
+export async function getRelease(supabase: SupabaseClient<Database>, tag: string): Promise<DrReleaseRow | null> {
   const { data, error } = await supabase
     .from('dr_releases')
     .select(RELEASE_COLUMNS)
@@ -103,32 +106,20 @@ export interface ImagingShape {
 }
 
 /**
- * Filters and tiles per release tag, from the frozen mosaic index, read as
- * the viewer. "N mosaics" (the freeze's file count) says little: a mosaic is
- * four files, and what a reader asks is which filters and tiles there are.
- * A filter is an (instrument, filter) pair.
+ * Filters and tiles per release tag, counted from the frozen mosaic index by
+ * `dr_imaging_shapes` for whoever may read the release's row (the counts a
+ * release's page shows, signed out too; the index itself is the release's
+ * data). "N mosaics" (the freeze's file count) says little: a mosaic is four
+ * files, and what a reader asks is which filters and tiles there are. A
+ * filter is an (instrument, filter) pair.
  */
-export async function fetchImagingShapes(supabase: SupabaseClient, tags: string[]): Promise<Map<string, ImagingShape>> {
+export async function fetchImagingShapes(supabase: SupabaseClient<Database>, tags: string[]): Promise<Map<string, ImagingShape>> {
   const out = new Map<string, ImagingShape>();
   if (tags.length === 0) return out;
-  const { data, error } = await supabase
-    .from('dr_mosaics')
-    .select('tag, instrument, filter, tile')
-    .in('tag', tags)
-    .eq('deploy_status', 'published')
-    .limit(10000);
-  if (error) throw new Error(`dr_mosaics lookup failed: ${error.message}`);
-  const sets = new Map<string, { filters: Set<string>; tiles: Set<string>; instruments: Set<string> }>();
-  for (const row of (data as { tag: string; instrument: string | null; filter: string; tile: string }[] | null) ?? []) {
-    const s = sets.get(row.tag) ?? { filters: new Set<string>(), tiles: new Set<string>(), instruments: new Set<string>() };
-    const instrument = row.instrument ?? 'nircam';
-    s.filters.add(`${instrument}/${row.filter}`);
-    s.tiles.add(row.tile);
-    s.instruments.add(instrument);
-    sets.set(row.tag, s);
-  }
-  for (const [tag, s] of sets) {
-    out.set(tag, { filters: s.filters.size, tiles: s.tiles.size, instruments: sortImagingInstruments(s.instruments) });
+  const { data, error } = await supabase.rpc('dr_imaging_shapes', { p_tags: tags });
+  if (error) throw new Error(`dr_imaging_shapes failed: ${error.message}`);
+  for (const row of data ?? []) {
+    out.set(row.tag, { filters: row.filters, tiles: row.tiles, instruments: sortImagingInstruments(row.instruments ?? []) });
   }
   return out;
 }
@@ -140,7 +131,7 @@ export interface ReleaseDoc {
 }
 
 /** The release's own docs pages, in order, read as the viewer. */
-export async function listReleaseDocs(supabase: SupabaseClient, tag: string): Promise<ReleaseDoc[]> {
+export async function listReleaseDocs(supabase: SupabaseClient<Database>, tag: string): Promise<ReleaseDoc[]> {
   const { data, error } = await supabase.from('dr_docs').select('slug, title').eq('tag', tag).order('position');
   if (error) throw new Error(`dr_docs lookup failed: ${error.message}`);
   return (data as ReleaseDoc[] | null) ?? [];
@@ -148,7 +139,7 @@ export async function listReleaseDocs(supabase: SupabaseClient, tag: string): Pr
 
 /** One of the release's docs pages, or null. */
 export async function getReleaseDoc(
-  supabase: SupabaseClient, tag: string, slug: string,
+  supabase: SupabaseClient<Database>, tag: string, slug: string,
 ): Promise<(ReleaseDoc & { markdown: string; updated_at: string | null }) | null> {
   const { data, error } = await supabase
     .from('dr_docs').select('slug, title, markdown, updated_at').eq('tag', tag).eq('slug', slug).maybeSingle();
@@ -169,7 +160,7 @@ export async function getReleaseNotice(viewer: ReleaseViewer, tag: string): Prom
 }
 
 /** The release's dated errata, newest first, read as the viewer. */
-export async function listReleaseErrata(supabase: SupabaseClient, tag: string): Promise<ReleaseErratum[]> {
+export async function listReleaseErrata(supabase: SupabaseClient<Database>, tag: string): Promise<ReleaseErratum[]> {
   const { data, error } = await supabase
     .from('dr_errata').select('dated, body').eq('tag', tag)
     .order('dated', { ascending: false }).order('id', { ascending: false });
@@ -182,7 +173,7 @@ export async function listReleaseErrata(supabase: SupabaseClient, tag: string): 
  * loaded and sealed. Read from the public registry (`public.releases`), which
  * names the sealed schema of a published or retired release, as the viewer.
  */
-export async function releaseBrowsable(supabase: SupabaseClient, tag: string): Promise<boolean> {
+export async function releaseBrowsable(supabase: SupabaseClient<Database>, tag: string): Promise<boolean> {
   const { data, error } = await supabase.from('releases').select('schema_name').eq('tag', tag).maybeSingle();
   if (error) throw new Error(`releases lookup failed: ${error.message}`);
   return typeof (data as { schema_name?: unknown } | null)?.schema_name === 'string';

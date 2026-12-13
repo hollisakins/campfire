@@ -57,7 +57,7 @@ export async function GET() {
     }
 
     // Get inviter names
-    const inviterIds = [...new Set(invites?.map(i => i.invited_by).filter(Boolean))];
+    const inviterIds = [...new Set(invites?.map(i => i.invited_by).filter(Boolean) as string[])];
     let inviterProfiles: Record<string, string> = {};
 
     if (inviterIds.length > 0) {

@@ -588,13 +588,13 @@
       "name": "romanwfi_exposure",
       "instrument": "romanwfi",
       "tree": "products",
-      "lifecycle": "cloud-backed-product",
+      "lifecycle": "regenerable",
       "bucket": null,
       "scope_keys": [
-        "field",
+        "pid",
         "filt"
       ],
-      "subdir": "romanwfi/{field}/{filt}",
+      "subdir": "romanwfi/exposures/{pid}/{filt}",
       "filename": null,
       "suffix": ".fits",
       "legacy_prefix": null,
@@ -606,13 +606,13 @@
       "name": "romanwfi_exposure_preview",
       "instrument": "romanwfi",
       "tree": "products",
-      "lifecycle": "cloud-backed-product",
+      "lifecycle": "regenerable",
       "bucket": null,
       "scope_keys": [
-        "field",
+        "pid",
         "filt"
       ],
-      "subdir": "romanwfi/{field}/{filt}",
+      "subdir": "romanwfi/exposures/{pid}/{filt}",
       "filename": null,
       "suffix": "_preview.png",
       "legacy_prefix": null,
@@ -624,15 +624,33 @@
       "name": "romanwfi_exposure_full",
       "instrument": "romanwfi",
       "tree": "products",
-      "lifecycle": "cloud-backed-product",
+      "lifecycle": "regenerable",
       "bucket": null,
       "scope_keys": [
-        "field",
+        "pid",
         "filt"
       ],
-      "subdir": "romanwfi/{field}/{filt}",
+      "subdir": "romanwfi/exposures/{pid}/{filt}",
       "filename": null,
       "suffix": "_full.png",
+      "legacy_prefix": null,
+      "mirrored": true,
+      "scheme_invariant": false,
+      "compressed_suffixes": []
+    },
+    {
+      "name": "romanwfi_exposure_sources",
+      "instrument": "romanwfi",
+      "tree": "products",
+      "lifecycle": "regenerable",
+      "bucket": null,
+      "scope_keys": [
+        "pid",
+        "filt"
+      ],
+      "subdir": "romanwfi/exposures/{pid}/{filt}",
+      "filename": null,
+      "suffix": "_cat.fits",
       "legacy_prefix": null,
       "mirrored": true,
       "scheme_invariant": false,
@@ -964,6 +982,23 @@
         "field"
       ],
       "subdir": "romanwfi/{field}/masks",
+      "filename": null,
+      "suffix": null,
+      "legacy_prefix": null,
+      "mirrored": true,
+      "scheme_invariant": false,
+      "compressed_suffixes": []
+    },
+    {
+      "name": "romanwfi_align",
+      "instrument": "romanwfi",
+      "tree": "reference",
+      "lifecycle": "user-state",
+      "bucket": null,
+      "scope_keys": [
+        "field"
+      ],
+      "subdir": "romanwfi/{field}/align",
       "filename": null,
       "suffix": null,
       "legacy_prefix": null,

@@ -100,7 +100,7 @@ export async function getUserApiKeys(): Promise<ApiKeysResult> {
     }
 
     return {
-      keys: keys || [],
+      keys: (keys || []) as ApiKey[],
     };
   } catch (error) {
     console.error('Error fetching API keys:', error);

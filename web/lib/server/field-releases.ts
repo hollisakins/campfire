@@ -1,6 +1,7 @@
 import 'server-only';
 
 import type { SupabaseClient } from '@supabase/supabase-js';
+import type { Database } from "@/lib/supabase/database.types";
 import { changedInVersions, releaseReadable, type ReleaseFileHash } from '@/lib/dr-releases';
 import { IMAGING_INSTRUMENTS } from '@/lib/imaging-instruments';
 
@@ -60,7 +61,7 @@ const CHANGELOG_PAGE = 1000;
  * all), newest first. `deployments` is readable by every signed-in account.
  */
 export async function loadFieldLiveChanges(
-  supabase: SupabaseClient,
+  supabase: SupabaseClient<Database>,
   field: string,
   since: string | null,
 ): Promise<FieldLiveChange[]> {
@@ -117,7 +118,7 @@ interface Row {
 }
 
 export async function loadFieldReleases(
-  supabase: SupabaseClient,
+  supabase: SupabaseClient<Database>,
   field: string,
   tag: string | null,
 ): Promise<FieldReleasesResponse> {

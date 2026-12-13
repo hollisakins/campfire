@@ -65,8 +65,8 @@ export async function PATCH(
   // else edited and what values they wrote.
   const { data: current, error: fetchError } = await supabase
     .from('objects')
-    .select('id, version, redshift_inspected, redshift_quality, is_active, last_inspected_at, last_inspected_by')
-    .eq('id', objectDbId)
+    .select('object_id, version, redshift_inspected, redshift_quality, is_active, last_inspected_at, last_inspected_by')
+    .eq('object_id', objectDbId)
     .single();
 
   if (fetchError || !current) {
@@ -140,7 +140,7 @@ export async function PATCH(
   const { data: updated, error: updateError } = await supabase
     .from('objects')
     .update(updates)
-    .eq('id', objectDbId)
+    .eq('object_id', objectDbId)
     .eq('version', expected_version)  // belt-and-suspenders against TOCTOU
     .select()
     .single();
@@ -160,7 +160,7 @@ export async function PATCH(
     const { data: latest } = await supabase
       .from('objects')
       .select('version, redshift_inspected, redshift_quality, last_inspected_at, last_inspected_by')
-      .eq('id', objectDbId)
+      .eq('object_id', objectDbId)
       .maybeSingle();
     const conflicting_user: string | null = latest?.last_inspected_by ?? null;
     return NextResponse.json(

@@ -55,7 +55,7 @@ BEGIN
 
   -- 4.
   FOREACH t IN ARRAY ARRAY['dr_spectra', 'dr_targets', 'dr_objects', 'dr_line_fits', 'dr_lines',
-                           'dr_catalog_matches', 'dr_photometry', 'dr_filter_options',
+                           'dr_filter_options',
                            'dr_programs', 'dr_observations', 'dr_shutters'] LOOP
     SELECT string_agg(pol.policyname || ' (' || array_to_string(pol.roles, ',') || '): ' || pol.qual, '; ') INTO bad
     FROM pg_policies pol WHERE pol.schemaname = 'public' AND pol.tablename = t
@@ -80,8 +80,8 @@ BEGIN
   PERFORM set_config('request.jwt.claims', json_build_object('sub', usr, 'role', 'authenticated')::text, true);
   SET LOCAL ROLE authenticated;
   SELECT (SELECT count(*) FROM dr_spectra) + (SELECT count(*) FROM dr_objects) + (SELECT count(*) FROM dr_targets)
-       + (SELECT count(*) FROM dr_line_fits) + (SELECT count(*) FROM dr_lines) + (SELECT count(*) FROM dr_catalog_matches)
-       + (SELECT count(*) FROM dr_photometry) + (SELECT count(*) FROM dr_filter_options) INTO n_set;
+       + (SELECT count(*) FROM dr_line_fits) + (SELECT count(*) FROM dr_lines)
+       + (SELECT count(*) FROM dr_filter_options) INTO n_set;
   RESET ROLE;
   IF n_set <> 0 THEN RAISE EXCEPTION 'a reader reads % frozen spectroscopy rows', n_set; END IF;
   IF (SELECT count(*) FROM dr_spectra WHERE tag = 'DR-seed') = 0 THEN RAISE EXCEPTION 'seed: DR-seed has no frozen spectra'; END IF;
