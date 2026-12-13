@@ -112,6 +112,11 @@ def _get(session, tag: str, path: str, params: Optional[dict] = None):
     return resp.json()
 
 
+def _unexpected(tag: str) -> DRLoadError:
+    return DRLoadError(f"The server sent an unexpected answer while sending proprietary data for release {tag}. "
+                       f"Run the pull again.")
+
+
 def _pages(session, tag: str, table: str, tree: Optional[dict]) -> list[dict]:
     """Every row of *table* the caller reads that *tree* selects, page by page."""
     rows: list[dict] = []
@@ -126,9 +131,11 @@ def _pages(session, tag: str, table: str, tree: Optional[dict]) -> list[dict]:
         if page is None:
             raise DRLoadError(f"The server stopped responding while sending proprietary data for release {tag}. "
                               f"Run the pull again.")
-        rows += [{k: v for k, v in r.items() if k not in _DROP} for r in page.get('rows') or []]
+        if not isinstance(page, dict) or not isinstance(page.get('rows'), list):
+            raise _unexpected(tag)   # not a page: never taken as "no more rows"
+        rows += [{k: v for k, v in r.items() if k not in _DROP} for r in page['rows']]
         after = page.get('next')
-        if after is None or not page.get('rows'):
+        if after is None or not page['rows']:
             return rows
 
 
@@ -218,6 +225,10 @@ def fetch_part(session, tag: str, root: Path, public_programs, *, frozen_at: Opt
     ``fetched.json`` record; None (and no part kept) when the release has no
     snapshot or the caller reads no program of it beyond *public_programs*."""
     summary = _get(session, tag, f'/dr/{tag}/snapshot')
+    # only a 404 or a summary that lists the caller's programs says "nothing
+    # for this caller"; any other answer leaves the kept data as it is
+    if summary is not None and not (isinstance(summary, dict) and isinstance(summary.get('programs'), list)):
+        raise _unexpected(tag)
     programs = proprietary_programs(summary, set(public_programs)) if summary else []
     if not programs:
         remove_part(root)
