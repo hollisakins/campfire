@@ -65,7 +65,7 @@ CROSS JOIN LATERAL (
 WHERE o.is_public AND o.is_active AND o.has_published_spectrum AND a.n_spectra > 0;
 ALTER VIEW "catalog"."objects" OWNER TO "postgres";
 COMMENT ON VIEW "catalog"."objects" IS 'One row per object: a sky position observed by one or more spectra, with the collaboration''s redshift for it.';
-COMMENT ON COLUMN "catalog"."objects"."object_id" IS 'Numeric identifier: the key of this table. spectra.object_id, lines.object_id, catalog_matches.object_id and photometry.object_id refer to it. Only valid within this catalog; not intended for long-term reference.';
+COMMENT ON COLUMN "catalog"."objects"."object_id" IS 'Numeric identifier: the key of this table. Other tables refer to it by object_id. Only valid within this catalog; not intended for long-term reference.';
 COMMENT ON COLUMN "catalog"."objects"."object_name" IS 'Coordinate-based object name. spectra.object_name, line_fits.fit_object_name and lines.fit_object_name refer to it.';
 COMMENT ON COLUMN "catalog"."objects"."field" IS 'Field the object is in.';
 COMMENT ON COLUMN "catalog"."objects"."ra" IS 'Right ascension (ICRS). [deg]';
@@ -365,9 +365,9 @@ WHERE o.is_public AND o.is_active AND o.has_published_spectrum
               WHERE t.object_id = o.object_id AND s.is_public AND s.deploy_status = 'published')
 ORDER BY m.catalog_name, p.band, (p.wav IS NULL), p.match_id;
 ALTER VIEW "catalog"."photometry_bands" OWNER TO "postgres";
-COMMENT ON VIEW "catalog"."photometry_bands" IS 'One row per band of each photometric catalog in this catalog: the wavelength its fluxes (photometry.band; in a release, also the <band>_flux columns of photometry_wide) are measured at. Joins to catalog_matches on catalog_name.';
+COMMENT ON VIEW "catalog"."photometry_bands" IS 'One row per band of each photometric catalog in this catalog: the wavelength its fluxes (photometry.band) are measured at. Joins to catalog_matches on catalog_name.';
 COMMENT ON COLUMN "catalog"."photometry_bands"."catalog_name" IS 'Photometric catalog, with its version (catalog_matches.catalog_name).';
-COMMENT ON COLUMN "catalog"."photometry_bands"."band" IS 'Band (photometry.band). In a release, also the prefix of its <band>_flux and <band>_flux_err columns in the photometry_wide table.';
+COMMENT ON COLUMN "catalog"."photometry_bands"."band" IS 'Band (photometry.band).';
 COMMENT ON COLUMN "catalog"."photometry_bands"."wav" IS 'Effective wavelength of the band. [um]';
 COMMENT ON COLUMN "catalog"."photometry_bands"."wav_min" IS 'Short-wavelength edge of the band. [um]';
 COMMENT ON COLUMN "catalog"."photometry_bands"."wav_max" IS 'Long-wavelength edge of the band. [um]';
@@ -559,19 +559,17 @@ FROM (VALUES ('objects'::text, ARRAY['spectroscopy/1']::text[], 1::integer, 'One
              ('spectra', ARRAY['spectroscopy/1'], 2, 'One row per spectrum: one target observed with one grating in one observation.', ARRAY['spectrum_id'], ARRAY['catalog', 'release']),
              ('line_fits', ARRAY['spectroscopy/1'], 3, 'One row per emission-line fit of a spectrum: the redshift it was made at and its global results. The lines themselves are in the lines table. Joins to spectra on spectrum_id.', ARRAY['spectrum_id'], ARRAY['catalog', 'release']),
              ('lines', ARRAY['spectroscopy/1'], 4, 'One row per emission line of a line fit. Joins to line_fits and to spectra on spectrum_id.', ARRAY['spectrum_id', 'line'], ARRAY['catalog', 'release']),
-             ('catalog_matches', ARRAY['spectroscopy/1'], 5, 'One row per match of an object to a source of an external photometric catalog. Its fluxes are in the photometry table, one row per band.', ARRAY['match_id'], ARRAY['catalog', 'release']),
-             ('photometry', ARRAY['spectroscopy/1'], 6, 'One row per band of each match of an object to a source of an external photometric catalog: that catalog''s flux in the band. Joins to catalog_matches on match_id; the band''s wavelengths are in photometry_bands (catalog_matches.catalog_name, band).', ARRAY['match_id', 'band'], ARRAY['catalog', 'release']),
-             ('photometry_bands', ARRAY['spectroscopy/1'], 7, 'One row per band of each photometric catalog in this catalog: the wavelength its fluxes (photometry.band; in a release, also the <band>_flux columns of photometry_wide) are measured at. Joins to catalog_matches on catalog_name.', ARRAY['catalog_name', 'band'], ARRAY['catalog', 'release']),
-             ('photometry_wide', ARRAY['spectroscopy/1'], 8, 'One row per match of an object to a source of an external photometric catalog, with that catalog''s photometry.', ARRAY['match_id'], ARRAY['release']),
-             ('photometry_pz', ARRAY['spectroscopy/1'], 9, 'One row per photometry match that has a photometric-redshift fit from its catalog: the probability curve P(z) and the best-fit template at a fixed resolution. Joins to catalog_matches on match_id. The two list columns hold numbers, comma-separated.', ARRAY['match_id'], ARRAY['release']),
-             ('programs', ARRAY['spectroscopy/1'], 10, 'One row per program with a spectrum in this catalog: its name, principal investigator and JWST program numbers. Joins to spectra on program_slug.', ARRAY['program_slug'], ARRAY['catalog', 'release']),
-             ('observations', ARRAY['spectroscopy/1'], 11, 'One row per observation with a spectrum in this catalog: a set of NIRSpec MSA pointings of one program in one field, reduced together. Joins to spectra on observation.', ARRAY['observation'], ARRAY['catalog', 'release']),
-             ('pointings', ARRAY['spectroscopy/1'], 12, 'One row per NIRSpec MSA pointing of an observation in this catalog: one mask configuration observed in one visit, with where the instrument pointed, what was taken and the outline of the four MSA quadrants on the sky. Joins to observations on observation.', ARRAY['observation', 'pointing_id'], ARRAY['catalog', 'release']),
-             ('shutters', ARRAY['spectroscopy/1'], 13, 'One row per aperture placed on a target of this catalog: an MSA shutter of its slitlet at one nod position, or a fixed slit. Joins to spectra on target_name.', ARRAY['shutter_id'], ARRAY['catalog', 'release']),
-             ('files', ARRAY['spectroscopy/1', 'imaging-field/1'], 14, 'One row per file of the release: where it is, how large, and the sha256 that verifies it.', ARRAY['path'], ARRAY['release']),
-             ('mosaics', ARRAY['imaging-field/1'], 15, 'One row per mosaic: one filter of one instrument on one tile at one pixel scale (and epoch), with the path of each of its images (in a release, a path of the files table). An epoch whose mosaic is the mosaic of all epochs has a row of its own that names the same files.', ARRAY['instrument', 'field', 'tile', 'filter', 'pixel_scale', 'epoch'], ARRAY['catalog', 'release']),
-             ('mosaic_inputs', ARRAY['imaging-field/1'], 16, 'One row per exposure that went into a mosaic, from the mosaic''s manifest file. The exposures are not files of the release; their names are the pipeline''s, which start with the archive''s exposure name.', ARRAY['instrument', 'field', 'tile', 'filter', 'pixel_scale', 'epoch', 'exposure'], ARRAY['release']),
-             ('fields', ARRAY['imaging-field/1'], 17, 'One row per imaging field with a published mosaic: its center and the filters, tiles and epochs of its mosaics. Joins to mosaics on field.', ARRAY['field'], ARRAY['catalog', 'release'])) AS v(table_name, data_models, position, description, key, surfaces);
+             ('catalog_matches', ARRAY[]::text[], 5, 'One row per match of an object to a source of an external photometric catalog. Its fluxes are in the photometry table, one row per band.', ARRAY['match_id'], ARRAY['catalog']),
+             ('photometry', ARRAY[]::text[], 6, 'One row per band of each match of an object to a source of an external photometric catalog: that catalog''s flux in the band. Joins to catalog_matches on match_id; the band''s wavelengths are in photometry_bands (catalog_matches.catalog_name, band).', ARRAY['match_id', 'band'], ARRAY['catalog']),
+             ('photometry_bands', ARRAY[]::text[], 7, 'One row per band of each photometric catalog in this catalog: the wavelength its fluxes (photometry.band) are measured at. Joins to catalog_matches on catalog_name.', ARRAY['catalog_name', 'band'], ARRAY['catalog']),
+             ('programs', ARRAY['spectroscopy/1'], 8, 'One row per program with a spectrum in this catalog: its name, principal investigator and JWST program numbers. Joins to spectra on program_slug.', ARRAY['program_slug'], ARRAY['catalog', 'release']),
+             ('observations', ARRAY['spectroscopy/1'], 9, 'One row per observation with a spectrum in this catalog: a set of NIRSpec MSA pointings of one program in one field, reduced together. Joins to spectra on observation.', ARRAY['observation'], ARRAY['catalog', 'release']),
+             ('pointings', ARRAY['spectroscopy/1'], 10, 'One row per NIRSpec MSA pointing of an observation in this catalog: one mask configuration observed in one visit, with where the instrument pointed, what was taken and the outline of the four MSA quadrants on the sky. Joins to observations on observation.', ARRAY['observation', 'pointing_id'], ARRAY['catalog', 'release']),
+             ('shutters', ARRAY['spectroscopy/1'], 11, 'One row per aperture placed on a target of this catalog: an MSA shutter of its slitlet at one nod position, or a fixed slit. Joins to spectra on target_name.', ARRAY['shutter_id'], ARRAY['catalog', 'release']),
+             ('files', ARRAY['spectroscopy/1', 'imaging-field/1'], 12, 'One row per file of the release: where it is, how large, and the sha256 that verifies it.', ARRAY['path'], ARRAY['release']),
+             ('mosaics', ARRAY['imaging-field/1'], 13, 'One row per mosaic: one filter of one instrument on one tile at one pixel scale (and epoch), with the path of each of its images (in a release, a path of the files table). An epoch whose mosaic is the mosaic of all epochs has a row of its own that names the same files.', ARRAY['instrument', 'field', 'tile', 'filter', 'pixel_scale', 'epoch'], ARRAY['catalog', 'release']),
+             ('mosaic_inputs', ARRAY['imaging-field/1'], 14, 'One row per exposure that went into a mosaic, from the mosaic''s manifest file. The exposures are not files of the release; their names are the pipeline''s, which start with the archive''s exposure name.', ARRAY['instrument', 'field', 'tile', 'filter', 'pixel_scale', 'epoch', 'exposure'], ARRAY['release']),
+             ('fields', ARRAY['imaging-field/1'], 15, 'One row per imaging field with a published mosaic: its center and the filters, tiles and epochs of its mosaics. Joins to mosaics on field.', ARRAY['field'], ARRAY['catalog', 'release'])) AS v(table_name, data_models, position, description, key, surfaces);
 ALTER VIEW "catalog"."model_tables" OWNER TO "postgres";
 COMMENT ON VIEW "catalog"."model_tables" IS 'The tables of the data model, in model order: the data models that hold each, its description, its key and its surfaces (catalog: a view of this schema; release: a table of a data release).';
 REVOKE ALL ON TABLE "catalog"."model_tables" FROM PUBLIC, "anon", "authenticated";
@@ -579,7 +577,7 @@ GRANT SELECT ON TABLE "catalog"."model_tables" TO "anon", "authenticated", "serv
 
 CREATE OR REPLACE VIEW "catalog"."model_columns" AS
 SELECT v.table_name, v.column_name, v.position, v.type, v.unit, v.description, v.is_key, v.surfaces, v.value_labels, v.bit_labels
-FROM (VALUES ('objects'::text, 'object_id'::text, 1::integer, 'int64'::text, NULL::text, 'Numeric identifier: the key of this table. spectra.object_id, lines.object_id, catalog_matches.object_id and photometry.object_id refer to it. Only valid within this catalog; not intended for long-term reference.'::text, true::boolean, ARRAY['catalog', 'release']::text[], NULL::jsonb, NULL::jsonb),
+FROM (VALUES ('objects'::text, 'object_id'::text, 1::integer, 'int64'::text, NULL::text, 'Numeric identifier: the key of this table. Other tables refer to it by object_id. Only valid within this catalog; not intended for long-term reference.'::text, true::boolean, ARRAY['catalog', 'release']::text[], NULL::jsonb, NULL::jsonb),
              ('objects', 'object_name', 2, 'string', NULL, 'Coordinate-based object name. spectra.object_name, line_fits.fit_object_name and lines.fit_object_name refer to it.', false, ARRAY['catalog', 'release'], NULL, NULL),
              ('objects', 'field', 3, 'string', NULL, 'Field the object is in.', false, ARRAY['catalog', 'release'], NULL, NULL),
              ('objects', 'ra', 4, 'float64', 'deg', 'Right ascension (ICRS).', false, ARRAY['catalog', 'release'], NULL, NULL),
@@ -592,10 +590,10 @@ FROM (VALUES ('objects'::text, 'object_id'::text, 1::integer, 'int64'::text, NUL
              ('objects', 'n_spectra', 11, 'int64', NULL, 'Number of spectra of this object in this catalog.', false, ARRAY['catalog', 'release'], NULL, NULL),
              ('objects', 'max_snr', 12, 'float64', NULL, 'Highest signal_to_noise among the object''s spectra in this catalog.', false, ARRAY['catalog', 'release'], NULL, NULL),
              ('objects', 'max_exposure_time', 13, 'float64', 's', 'Longest exposure_time among the object''s spectra in this catalog.', false, ARRAY['catalog', 'release'], NULL, NULL),
-             ('objects', 'has_photometry', 14, 'bool', NULL, 'Whether the object is matched to a source of a photometric catalog (see the photometry table).', false, ARRAY['catalog', 'release'], NULL, NULL),
-             ('objects', 'photo_z', 15, 'float64', NULL, 'Photometric redshift of the matched catalog source.', false, ARRAY['catalog', 'release'], NULL, NULL),
-             ('objects', 'photo_z_err_lo', 16, 'float64', NULL, 'Lower uncertainty of photo_z.', false, ARRAY['catalog', 'release'], NULL, NULL),
-             ('objects', 'photo_z_err_hi', 17, 'float64', NULL, 'Upper uncertainty of photo_z.', false, ARRAY['catalog', 'release'], NULL, NULL),
+             ('objects', 'has_photometry', 14, 'bool', NULL, 'Whether the object is matched to a source of a photometric catalog (see the photometry table).', false, ARRAY['catalog'], NULL, NULL),
+             ('objects', 'photo_z', 15, 'float64', NULL, 'Photometric redshift of the matched catalog source.', false, ARRAY['catalog'], NULL, NULL),
+             ('objects', 'photo_z_err_lo', 16, 'float64', NULL, 'Lower uncertainty of photo_z.', false, ARRAY['catalog'], NULL, NULL),
+             ('objects', 'photo_z_err_hi', 17, 'float64', NULL, 'Upper uncertainty of photo_z.', false, ARRAY['catalog'], NULL, NULL),
              ('objects', 'redshift', 18, 'float64', NULL, 'The object''s best available redshift: redshift_inspected when an inspector set one, else redshift_auto. Empty when redshift_quality is 1 (impossible to determine).', false, ARRAY['catalog', 'release'], NULL, NULL),
              ('objects', 'redshift_quality', 19, 'int64', NULL, 'Visual inspection grade of the redshift.', false, ARRAY['catalog', 'release'], '{"0": "not inspected", "1": "impossible to determine", "2": "tentative", "3": "probable", "4": "secure"}', NULL),
              ('objects', 'redshift_source', 20, 'string', NULL, 'Where the redshift comes from. A spectrum name (spectra.spectrum_name): it is that spectrum''s automatic redshift, and the spectrum is in this catalog. ''manual'': an inspector set it. ''external'': it comes from outside this catalog, likely proprietary spectra. Empty when the object has no redshift.', false, ARRAY['catalog', 'release'], NULL, NULL),
@@ -689,58 +687,31 @@ FROM (VALUES ('objects'::text, 'object_id'::text, 1::integer, 'int64'::text, NUL
              ('lines', 'chi2', 27, 'float64', NULL, 'Chi-squared of the line''s complex (repeats on every line of the complex).', false, ARRAY['catalog', 'release'], NULL, NULL),
              ('lines', 'dof', 28, 'int64', NULL, 'Degrees of freedom of the line''s complex.', false, ARRAY['catalog', 'release'], NULL, NULL),
              ('lines', 'npix', 29, 'int64', NULL, 'Number of pixels in the line''s complex.', false, ARRAY['catalog', 'release'], NULL, NULL),
-             ('catalog_matches', 'match_id', 1, 'int64', NULL, 'Match number: the key of this table.', true, ARRAY['catalog', 'release'], NULL, NULL),
-             ('catalog_matches', 'object_id', 2, 'int64', NULL, 'Numeric identifier of the matched object (objects.object_id).', false, ARRAY['catalog', 'release'], NULL, NULL),
-             ('catalog_matches', 'programs', 3, 'list', NULL, 'CAMPFIRE programs with a spectrum of the object in this catalog.', false, ARRAY['catalog', 'release'], NULL, NULL),
-             ('catalog_matches', 'field', 4, 'string', NULL, 'Field of the catalog.', false, ARRAY['catalog', 'release'], NULL, NULL),
-             ('catalog_matches', 'catalog_name', 5, 'string', NULL, 'Name and version of the photometric catalog.', false, ARRAY['catalog', 'release'], NULL, NULL),
-             ('catalog_matches', 'catalog_id', 6, 'string', NULL, 'Source identifier in that catalog.', false, ARRAY['catalog', 'release'], NULL, NULL),
-             ('catalog_matches', 'ra', 7, 'float64', 'deg', 'Right ascension of the catalog source (ICRS).', false, ARRAY['catalog', 'release'], NULL, NULL),
-             ('catalog_matches', 'dec', 8, 'float64', 'deg', 'Declination of the catalog source (ICRS).', false, ARRAY['catalog', 'release'], NULL, NULL),
-             ('catalog_matches', 'match_distance_arcsec', 9, 'float64', 'arcsec', 'Separation between the object and the catalog source.', false, ARRAY['catalog', 'release'], NULL, NULL),
-             ('catalog_matches', 'photo_z', 10, 'float64', NULL, 'Photometric redshift from the catalog.', false, ARRAY['catalog', 'release'], NULL, NULL),
-             ('catalog_matches', 'photo_z_err_lo', 11, 'float64', NULL, 'Lower uncertainty of photo_z.', false, ARRAY['catalog', 'release'], NULL, NULL),
-             ('catalog_matches', 'photo_z_err_hi', 12, 'float64', NULL, 'Upper uncertainty of photo_z.', false, ARRAY['catalog', 'release'], NULL, NULL),
-             ('catalog_matches', 'has_pz', 13, 'bool', NULL, 'Whether the catalog provides a redshift probability distribution for the source.', false, ARRAY['catalog', 'release'], NULL, NULL),
-             ('photometry', 'match_id', 1, 'int64', NULL, 'Match number (catalog_matches.match_id).', true, ARRAY['catalog', 'release'], NULL, NULL),
-             ('photometry', 'object_id', 2, 'int64', NULL, 'Numeric identifier of the matched object (objects.object_id).', false, ARRAY['catalog', 'release'], NULL, NULL),
-             ('photometry', 'band', 3, 'string', NULL, 'Band, as the catalog names it (photometry_bands.band).', true, ARRAY['catalog', 'release'], NULL, NULL),
-             ('photometry', 'flux', 4, 'float64', 'uJy', 'Flux density in the band. Empty where the catalog has no measurement.', false, ARRAY['catalog', 'release'], NULL, NULL),
-             ('photometry', 'flux_err', 5, 'float64', 'uJy', 'Uncertainty of flux.', false, ARRAY['catalog', 'release'], NULL, NULL),
-             ('photometry', 'snr', 6, 'float64', NULL, 'flux / flux_err; empty when flux_err is missing or not positive.', false, ARRAY['catalog', 'release'], NULL, NULL),
-             ('photometry', 'mag', 7, 'float64', 'mag(AB)', 'AB magnitude, 23.9 - 2.5 log10(flux / uJy); empty for a flux that is not positive.', false, ARRAY['catalog', 'release'], NULL, NULL),
-             ('photometry_bands', 'catalog_name', 1, 'string', NULL, 'Photometric catalog, with its version (catalog_matches.catalog_name).', true, ARRAY['catalog', 'release'], NULL, NULL),
-             ('photometry_bands', 'band', 2, 'string', NULL, 'Band (photometry.band). In a release, also the prefix of its <band>_flux and <band>_flux_err columns in the photometry_wide table.', true, ARRAY['catalog', 'release'], NULL, NULL),
-             ('photometry_bands', 'wav', 3, 'float64', 'um', 'Effective wavelength of the band.', false, ARRAY['catalog', 'release'], NULL, NULL),
-             ('photometry_bands', 'wav_min', 4, 'float64', 'um', 'Short-wavelength edge of the band.', false, ARRAY['catalog', 'release'], NULL, NULL),
-             ('photometry_bands', 'wav_max', 5, 'float64', 'um', 'Long-wavelength edge of the band.', false, ARRAY['catalog', 'release'], NULL, NULL),
-             ('photometry_wide', 'match_id', 1, 'int64', NULL, 'Match number: the key of this table.', true, ARRAY['release'], NULL, NULL),
-             ('photometry_wide', 'object_id', 2, 'int64', NULL, 'Numeric identifier of the matched object (objects.object_id).', false, ARRAY['release'], NULL, NULL),
-             ('photometry_wide', 'programs', 3, 'list', NULL, 'CAMPFIRE programs with a spectrum of the object in the release.', false, ARRAY['release'], NULL, NULL),
-             ('photometry_wide', 'field', 4, 'string', NULL, 'Field of the catalog.', false, ARRAY['release'], NULL, NULL),
-             ('photometry_wide', 'catalog_name', 5, 'string', NULL, 'Name and version of the photometric catalog.', false, ARRAY['release'], NULL, NULL),
-             ('photometry_wide', 'catalog_id', 6, 'string', NULL, 'Source identifier in that catalog.', false, ARRAY['release'], NULL, NULL),
-             ('photometry_wide', 'ra', 7, 'float64', 'deg', 'Right ascension of the catalog source (ICRS).', false, ARRAY['release'], NULL, NULL),
-             ('photometry_wide', 'dec', 8, 'float64', 'deg', 'Declination of the catalog source (ICRS).', false, ARRAY['release'], NULL, NULL),
-             ('photometry_wide', 'match_distance_arcsec', 9, 'float64', 'arcsec', 'Separation between the object and the catalog source.', false, ARRAY['release'], NULL, NULL),
-             ('photometry_wide', 'photo_z', 10, 'float64', NULL, 'Photometric redshift from the catalog.', false, ARRAY['release'], NULL, NULL),
-             ('photometry_wide', 'photo_z_err_lo', 11, 'float64', NULL, 'Lower uncertainty of photo_z.', false, ARRAY['release'], NULL, NULL),
-             ('photometry_wide', 'photo_z_err_hi', 12, 'float64', NULL, 'Upper uncertainty of photo_z.', false, ARRAY['release'], NULL, NULL),
-             ('photometry_wide', 'has_pz', 13, 'bool', NULL, 'Whether the catalog provides a redshift probability distribution for the source.', false, ARRAY['release'], NULL, NULL),
-             ('photometry_wide', '<band>_flux', 14, 'float64', 'uJy', 'Flux density in the band. Empty where the catalog has no measurement.', false, ARRAY['release'], NULL, NULL),
-             ('photometry_wide', '<band>_flux_err', 15, 'float64', 'uJy', 'Uncertainty of the band''s flux.', false, ARRAY['release'], NULL, NULL),
-             ('photometry_pz', 'match_id', 1, 'int64', NULL, 'Match number (catalog_matches.match_id): the key of this table.', true, ARRAY['release'], NULL, NULL),
-             ('photometry_pz', 'object_id', 2, 'int64', NULL, 'Numeric identifier of the object (objects.object_id).', false, ARRAY['release'], NULL, NULL),
-             ('photometry_pz', 'object_name', 3, 'string', NULL, 'Coordinate-based name of the object (objects.object_name).', false, ARRAY['release'], NULL, NULL),
-             ('photometry_pz', 'catalog_name', 4, 'string', NULL, 'Photometric catalog the fit comes from, with its version.', false, ARRAY['release'], NULL, NULL),
-             ('photometry_pz', 'z_best', 5, 'float64', NULL, 'Best-fit photometric redshift of the catalog.', false, ARRAY['release'], NULL, NULL),
-             ('photometry_pz', 'chi2', 6, 'float64', NULL, 'Chi-squared of the best fit.', false, ARRAY['release'], NULL, NULL),
-             ('photometry_pz', 'z_grid_min', 7, 'float64', NULL, 'Redshift of the first value of pz. Value i (from 0) is at z_grid_min + i * z_grid_step.', false, ARRAY['release'], NULL, NULL),
-             ('photometry_pz', 'z_grid_step', 8, 'float64', NULL, 'Redshift step between the values of pz.', false, ARRAY['release'], NULL, NULL),
-             ('photometry_pz', 'pz', 9, 'list<float64>', NULL, 'P(z) on evenly spaced redshifts over the range holding all but 0.0001 of the probability on each side, at most 256 values, on the scale of the catalog (not renormalized after resampling).', false, ARRAY['release'], NULL, NULL),
-             ('photometry_pz', 'template_wav_min', 10, 'float64', 'um', 'Observed wavelength of the first value of template_flux. Value i (from 0) is at template_wav_min * exp(i / template_resolution).', false, ARRAY['release'], NULL, NULL),
-             ('photometry_pz', 'template_resolution', 11, 'float64', NULL, 'Resolution of the template: wavelength over the spacing of its values.', false, ARRAY['release'], NULL, NULL),
-             ('photometry_pz', 'template_flux', 12, 'list<float64>', 'uJy', 'Flux density of the best-fit template, averaged over each wavelength bin, covering rest wavelengths 0.09 to 10 microns at z_best where the catalog''s template has them.', false, ARRAY['release'], NULL, NULL),
+             ('catalog_matches', 'match_id', 1, 'int64', NULL, 'Match number: the key of this table.', true, ARRAY['catalog'], NULL, NULL),
+             ('catalog_matches', 'object_id', 2, 'int64', NULL, 'Numeric identifier of the matched object (objects.object_id).', false, ARRAY['catalog'], NULL, NULL),
+             ('catalog_matches', 'programs', 3, 'list', NULL, 'CAMPFIRE programs with a spectrum of the object in this catalog.', false, ARRAY['catalog'], NULL, NULL),
+             ('catalog_matches', 'field', 4, 'string', NULL, 'Field of the catalog.', false, ARRAY['catalog'], NULL, NULL),
+             ('catalog_matches', 'catalog_name', 5, 'string', NULL, 'Name and version of the photometric catalog.', false, ARRAY['catalog'], NULL, NULL),
+             ('catalog_matches', 'catalog_id', 6, 'string', NULL, 'Source identifier in that catalog.', false, ARRAY['catalog'], NULL, NULL),
+             ('catalog_matches', 'ra', 7, 'float64', 'deg', 'Right ascension of the catalog source (ICRS).', false, ARRAY['catalog'], NULL, NULL),
+             ('catalog_matches', 'dec', 8, 'float64', 'deg', 'Declination of the catalog source (ICRS).', false, ARRAY['catalog'], NULL, NULL),
+             ('catalog_matches', 'match_distance_arcsec', 9, 'float64', 'arcsec', 'Separation between the object and the catalog source.', false, ARRAY['catalog'], NULL, NULL),
+             ('catalog_matches', 'photo_z', 10, 'float64', NULL, 'Photometric redshift from the catalog.', false, ARRAY['catalog'], NULL, NULL),
+             ('catalog_matches', 'photo_z_err_lo', 11, 'float64', NULL, 'Lower uncertainty of photo_z.', false, ARRAY['catalog'], NULL, NULL),
+             ('catalog_matches', 'photo_z_err_hi', 12, 'float64', NULL, 'Upper uncertainty of photo_z.', false, ARRAY['catalog'], NULL, NULL),
+             ('catalog_matches', 'has_pz', 13, 'bool', NULL, 'Whether the catalog provides a redshift probability distribution for the source.', false, ARRAY['catalog'], NULL, NULL),
+             ('photometry', 'match_id', 1, 'int64', NULL, 'Match number (catalog_matches.match_id).', true, ARRAY['catalog'], NULL, NULL),
+             ('photometry', 'object_id', 2, 'int64', NULL, 'Numeric identifier of the matched object (objects.object_id).', false, ARRAY['catalog'], NULL, NULL),
+             ('photometry', 'band', 3, 'string', NULL, 'Band, as the catalog names it (photometry_bands.band).', true, ARRAY['catalog'], NULL, NULL),
+             ('photometry', 'flux', 4, 'float64', 'uJy', 'Flux density in the band. Empty where the catalog has no measurement.', false, ARRAY['catalog'], NULL, NULL),
+             ('photometry', 'flux_err', 5, 'float64', 'uJy', 'Uncertainty of flux.', false, ARRAY['catalog'], NULL, NULL),
+             ('photometry', 'snr', 6, 'float64', NULL, 'flux / flux_err; empty when flux_err is missing or not positive.', false, ARRAY['catalog'], NULL, NULL),
+             ('photometry', 'mag', 7, 'float64', 'mag(AB)', 'AB magnitude, 23.9 - 2.5 log10(flux / uJy); empty for a flux that is not positive.', false, ARRAY['catalog'], NULL, NULL),
+             ('photometry_bands', 'catalog_name', 1, 'string', NULL, 'Photometric catalog, with its version (catalog_matches.catalog_name).', true, ARRAY['catalog'], NULL, NULL),
+             ('photometry_bands', 'band', 2, 'string', NULL, 'Band (photometry.band).', true, ARRAY['catalog'], NULL, NULL),
+             ('photometry_bands', 'wav', 3, 'float64', 'um', 'Effective wavelength of the band.', false, ARRAY['catalog'], NULL, NULL),
+             ('photometry_bands', 'wav_min', 4, 'float64', 'um', 'Short-wavelength edge of the band.', false, ARRAY['catalog'], NULL, NULL),
+             ('photometry_bands', 'wav_max', 5, 'float64', 'um', 'Long-wavelength edge of the band.', false, ARRAY['catalog'], NULL, NULL),
              ('programs', 'program_slug', 1, 'string', NULL, 'CAMPFIRE identifier of the program: the key of this table. spectra.program_slug and observations.program_slug refer to it.', true, ARRAY['catalog', 'release'], NULL, NULL),
              ('programs', 'program_name', 2, 'string', NULL, 'Name of the program.', false, ARRAY['catalog', 'release'], NULL, NULL),
              ('programs', 'pi_name', 3, 'string', NULL, 'Principal investigator(s) of the program.', false, ARRAY['catalog', 'release'], NULL, NULL),

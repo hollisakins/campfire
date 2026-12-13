@@ -257,8 +257,6 @@ def _nirspec_values(client, release: dict) -> dict:
             return _join([f"`{v}`" for v in found])
         return f"`{found[0]}` to `{found[-1]}` ({len(found)} versions)"
     software = ', '.join(f"{label} {versions(key)}" for label, key in _SOFTWARE if any(s.get(key) for s in public))
-    photometry = sorted(c[len('photometry/'):] for c in (release.get('components') or [])
-                        if isinstance(c, str) and c.startswith('photometry/'))
     return {
         'n_spectra': _n(counts.get('spectra', len(public))),
         'n_objects': _n(counts.get('objects', len(objects))),
@@ -268,7 +266,6 @@ def _nirspec_values(client, release: dict) -> dict:
         'n_inspected': _n(sum(1 for g in grade if g > 0)),
         **{name: _n(sum(1 for g in grade if g == value)) for name, value in _GRADES},
         'program_ids': ', '.join(str(i) for i in sorted({i for p in programs for i in p['jwst_program_ids']})),
-        'photometry': _join([f"{p.split('/', 1)[1]} ({p.split('/', 1)[0]})" if '/' in p else p for p in photometry]),
         'software': f"- {software}." if software else '',
         'pipeline_versions': versions('cfpipe_version') if any(s.get('cfpipe_version') for s in public) else '',
         'jwst_versions': versions('jwst_version') if any(s.get('jwst_version') for s in public) else '',
@@ -348,7 +345,7 @@ INSTRUMENT_FIELDS = ('n_filters', 'filters', 'n_tiles', 'n_mosaics', 'area', 'ta
 #: record's own, ``dr_record.RECORD_FIELDS``).
 PAGE_FIELDS = {
     'nirspec': ('release_name', 'version', 'tag', 'n_spectra', 'n_objects', 'n_programs', 'n_observations', 'gratings',
-                'n_inspected', 'n_secure', 'n_probable', 'n_tentative', 'n_impossible', 'program_ids', 'photometry',
+                'n_inspected', 'n_secure', 'n_probable', 'n_tentative', 'n_impossible', 'program_ids',
                 'pipeline_versions', 'jwst_versions', 'crds_contexts', 'software', 'metadata_url', 'what_changed',
                 'method_docs'),
     'imaging': ('release_name', 'version', 'tag', 'field', 'instruments', 'filters', 'n_filters', 'program_ids',

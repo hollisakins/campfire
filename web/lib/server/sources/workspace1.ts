@@ -4,14 +4,13 @@ import { distanceReferenceOf, normalizeFilters, selectionNodes } from '@/lib/cat
 import { treeOf, type TreeNode } from '@/lib/catalog-query/tree';
 import { deriveSibling } from '@/lib/layout';
 import type { PaginatedSpectraResult } from '@/lib/actions/spectra';
-import { measurementSort } from '@/lib/actions/spectra-types';
 import { cdnFrontBase } from '@/lib/server/cdn-front';
 import { archivedMember, canonicalOrNull, releaseFrontUrls, type ReleaseMember } from '@/lib/server/dr-files';
 import type { SpectrumSidecarUrls } from '@/lib/spectrum-sidecars';
-import type { ObjectHeader, ObjectMemberTarget, ObjectPhotometry, PhotometryBand, Spectrum, SpectrumTarget } from '@/lib/types';
+import type { ObjectHeader, ObjectMemberTarget, Spectrum, SpectrumTarget } from '@/lib/types';
 import {
-  MAX_PAGE_SIZE, bestLines, containsPattern, filterOptionsOf, listError, measurementColumns, measurementsWanted, num, rowsIn,
-  separationDeg, str, strings,
+  MAX_PAGE_SIZE, NO_PHOTOMETRY, NO_PHOTOMETRY_HEADER, asksForPhotometry, bestLines, containsPattern, filterOptionsOf, lineSort, listError,
+  measurementColumns, measurementsWanted, num, rowsIn, separationDeg, str, strings,
   type CatalogAdapter, type ListArgs, type ObjectPayload, type SidecarKind,
 } from './adapter';
 import { QueryRejection, type Row, type SchemaReader } from './reader';
@@ -26,10 +25,10 @@ import { lineFitsOf, nearest } from './spectroscopy1';
  * them (the snapshot's objects_scoped view): they are shown as the rows carry
  * them, never recomputed here, and the sorts, range filters and search run on
  * them, as in the live browser. Files are the release's archived copies,
- * named by the snapshot's manifest.
+ * named by the snapshot's manifest. Like the release, it carries no photometry.
  */
 
-const OBJECT_SORT = new Set(['object_name', 'field', 'ra', 'dec', 'redshift', 'redshift_quality', 'n_targets', 'n_spectra', 'max_snr', 'max_exposure_time', 'photo_z']);
+const OBJECT_SORT = new Set(['object_name', 'field', 'ra', 'dec', 'redshift', 'redshift_quality', 'n_targets', 'n_spectra', 'max_snr', 'max_exposure_time']);
 const SPECTRUM_SORT = new Set(['spectrum_name', 'target_name', 'program_slug', 'observation', 'signal_to_noise', 'exposure_time', 'grating', 'redshift_auto']);
 
 const SIBLINGS: [SidecarKind, string][] = [
@@ -98,6 +97,7 @@ export function workspace1(reader: SchemaReader): CatalogAdapter {
     if (search && filters.search_scope !== 'target_name') return { error: 'Comments cannot be searched in a release.' };
     // the tree the live catalog selects with (see `selectionNodes`)
     let tree = treeOf(selectionNodes(filters, root)) as TreeNode | null;
+    if (asksForPhotometry(tree)) return { error: NO_PHOTOMETRY };
     if (search) {
       const v = containsPattern(search);
       // an object: the viewer's search text (name, targets, programs and
@@ -107,16 +107,10 @@ export function workspace1(reader: SchemaReader): CatalogAdapter {
         : { or: [{ col: 'spectrum_name', op: 'ilike', v }, { col: 'target_name', op: 'ilike', v }] });
     }
     const sortable = objectsView ? OBJECT_SORT : SPECTRUM_SORT;
-    // a measurement column sorts by the row's related lines or photometry (those the viewer can read)
-    const wanted = measurementSort(args.sortColumn)
-      ?? (args.sortColumn === 'line_snr' && filters.line ? { kind: 'line_snr' as const, key: filters.line }
-        : (args.sortColumn === 'band_mag' || args.sortColumn === 'band_snr') && filters.band ? { kind: args.sortColumn, key: filters.band } : null);
-    let sort: string = sortable.has(args.sortColumn) ? args.sortColumn : objectsView ? 'object_name' : 'spectrum_name';
-    if (wanted && /^[A-Za-z0-9_.+-]{1,60}$/.test(wanted.key)) {
-      if (wanted.kind === 'line_snr') sort = `max:lines.snr:line=${wanted.key}`;
-      else if (wanted.kind === 'band_mag') sort = `min:photometry.mag:band=${wanted.key}`;
-      else sort = `max:photometry.snr:band=${wanted.key}`;
-    }
+    // a line column sorts by the row's related lines (those the viewer can
+    // read); a band or Photo-z sort (there is no photometry) falls back to the default
+    const sort = lineSort(args.sortColumn, filters.line)
+      ?? (sortable.has(args.sortColumn) ? args.sortColumn : objectsView ? 'object_name' : 'spectrum_name');
     return { tree, sort, filters, root };
   }
 
@@ -166,8 +160,6 @@ export function workspace1(reader: SchemaReader): CatalogAdapter {
           programs: agg.programs,
           gratings: agg.gratings,
           num_gratings: agg.gratings.length,
-          photo_z: num(o.photo_z),
-          has_photometry: o.has_photometry === true,
           member_targets: m.targets.map((t) => ({
             target_name: String(t.target_name), program_slug: String(t.program_slug),
             observation: String(t.observation),
@@ -220,37 +212,17 @@ export function workspace1(reader: SchemaReader): CatalogAdapter {
       });
     }
 
-    // the Line S/N and Mag columns, from the lines and photometry the viewer can read
+    // the Line S/N columns, from the lines the viewer can read
     const wanted = measurementsWanted(filters);
-    if (wanted.lines.length || wanted.bands.length) {
+    if (wanted.lines.length) {
       const key = (l: Row) => (objectsView ? Number(l.object_id) : Number(l.spectrum_id));
       const rowKeys = rows.map((r) => Number(objectsView ? r.object_id : r.spectrum_id));
-      const targets = objectsView ? [] : await rowsIn(reader, 'targets', 'target_name', rows.map((s) => String(s.target_name)));
-      const objectOfTarget = new Map(targets.map((t) => [String(t.target_name), Number(t.object_id)]));
-      const objectIds = objectsView ? rowKeys : rows.map((s) => objectOfTarget.get(String(s.target_name)) ?? -1);
-      const [lineRows, matches] = await Promise.all([
-        wanted.lines.length
-          ? rowsIn(reader, 'lines', objectsView ? 'object_id' : 'spectrum_id', rowKeys, [{ col: 'line', op: 'in', v: wanted.lines }])
-          : Promise.resolve([] as Row[]),
-        wanted.bands.length ? rowsIn(reader, 'catalog_matches', 'object_id', objectIds.filter((id) => id >= 0)) : Promise.resolve([] as Row[]),
-      ]);
+      const lineRows = await rowsIn(reader, 'lines', objectsView ? 'object_id' : 'spectrum_id', rowKeys, [{ col: 'line', op: 'in', v: wanted.lines }]);
       const linesByRow = new Map<number, Row[]>();
       for (const l of lineRows) linesByRow.set(key(l), [...(linesByRow.get(key(l)) ?? []), l]);
-      // the most recent match of each object, then its bands
-      const matchOfObject = new Map<number, number>();
-      for (const m of [...matches].sort((a, b) => Number(a.match_id) - Number(b.match_id))) matchOfObject.set(Number(m.object_id), Number(m.match_id));
-      const bandRows = matchOfObject.size
-        ? await rowsIn(reader, 'photometry', 'match_id', [...matchOfObject.values()], [{ col: 'band', op: 'in', v: wanted.bands }])
-        : [];
-      const bandsByMatch = new Map<number, Map<string, { mag: number | null; snr: number | null }>>();
-      for (const b of bandRows) {
-        const m = bandsByMatch.get(Number(b.match_id)) ?? new Map();
-        m.set(String(b.band), { mag: num(b.mag), snr: num(b.snr) });
-        bandsByMatch.set(Number(b.match_id), m);
-      }
       spectra = spectra.map((row, i) => ({
         ...row,
-        ...measurementColumns(filters, bestLines(linesByRow.get(rowKeys[i]) ?? []), bandsByMatch.get(matchOfObject.get(objectIds[i]) ?? -1) ?? new Map()),
+        ...measurementColumns(filters, bestLines(linesByRow.get(rowKeys[i]) ?? [])),
       }));
     }
 
@@ -315,12 +287,9 @@ export function workspace1(reader: SchemaReader): CatalogAdapter {
     const o = rows[0];
     if (!o) return null;
     const id = Number(o.object_id);
-    const [members, programs, matches] = await Promise.all([
+    const [members, programs] = await Promise.all([
       membersOf([id]),
       reader.all('programs', null),
-      o.has_photometry === true
-        ? reader.query('catalog_matches', { tree: { col: 'object_id', op: 'eq', v: id }, sort: 'match_id', direction: 'desc', limit: 1 })
-        : Promise.resolve({ rows: [] as Row[], total: null }),
     ]);
     const { targets, spectra } = members.get(id) ?? { targets: [], spectra: [] };
     // the object row is readable when any member program is; without a readable member there is nothing to show
@@ -357,50 +326,21 @@ export function workspace1(reader: SchemaReader): CatalogAdapter {
       needs_review: false,
       version: Number(o.version ?? 1),
       is_active: true,
-      photo_z: num(o.photo_z),
-      photo_z_err_lo: num(o.photo_z_err_lo),
-      photo_z_err_hi: num(o.photo_z_err_hi),
-      has_photometry: o.has_photometry === true,
+      ...NO_PHOTOMETRY_HEADER,
       created_at: str(o.created_at) ?? '',
       member_targets: memberTargets,
     };
 
     const paths = spectra.map((s) => String(s.fits_path));
-    const [{ urls, fits }, photometry] = await Promise.all([sidecarsOf(paths), photometryOf(matches.rows[0])]);
+    const { urls, fits } = await sidecarsOf(paths);
     const sidecars: Record<string, SpectrumSidecarUrls> = {};
     for (const [path, u] of urls) sidecars[path] = u;
     return {
       object: header,
-      photometry,
       sidecars,
       plottable: paths.filter((p) => urls.get(p)?.has_spectrum || urls.get(p)?.has_1d),
       downloadable: paths.filter((p) => fits.get(p) != null),
       downloads: {},
-    };
-  }
-
-  async function photometryOf(match: Row | undefined): Promise<ObjectPhotometry | null> {
-    if (!match) return null;
-    const rows = await reader.all('photometry', { col: 'match_id', op: 'eq', v: Number(match.match_id) });
-    const bands: Record<string, PhotometryBand> = {};
-    for (const b of rows) {
-      const entry: PhotometryBand = { flux: Number(b.flux), flux_err: Number(b.flux_err) };
-      if (b.wav != null) {
-        entry.wav = Number(b.wav);
-        if (b.wav_min != null) entry.wav_min = Number(b.wav_min);
-        if (b.wav_max != null) entry.wav_max = Number(b.wav_max);
-      }
-      bands[String(b.band)] = entry;
-    }
-    return {
-      catalog_name: str(match.catalog_name) ?? '',
-      catalog_id: str(match.catalog_id) ?? '',
-      match_distance_arcsec: Number(match.match_distance_arcsec ?? 0),
-      photometry: { flux_unit: 'uJy', bands },
-      photo_z: num(match.photo_z),
-      photo_z_err_lo: num(match.photo_z_err_lo),
-      photo_z_err_hi: num(match.photo_z_err_hi),
-      has_pz: match.has_pz === true,
     };
   }
 
@@ -471,10 +411,6 @@ export function workspace1(reader: SchemaReader): CatalogAdapter {
         return m ? [{ path: p, key: m.archiveKey }] : [];
       });
       return { files, total: spectra.length };
-    },
-    // The snapshot holds no P(z): its pages read the live file, as they draw the live overlay.
-    async pz() {
-      return null;
     },
     async adjacent(name, args) {
       const planned = plan({ ...args, viewMode: 'objects' });

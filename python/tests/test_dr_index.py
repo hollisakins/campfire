@@ -77,8 +77,8 @@ def test_index_tables_of_the_golden_release():
     assert data_model == record['data_model'] == 'spectroscopy/1'
     by_name = {t['name']: t for t in tables}
     # the data model's order, every table of the bundle, the rows the release declares
-    assert [t['name'] for t in tables] == ['objects', 'spectra', 'line_fits', 'lines', 'catalog_matches', 'photometry',
-                                          'photometry_bands', 'photometry_wide', 'photometry_pz', 'programs', 'observations',
+    # (a release carries no photometry: no cross-match or band table)
+    assert [t['name'] for t in tables] == ['objects', 'spectra', 'line_fits', 'lines', 'programs', 'observations',
                                           'pointings', 'shutters', 'files']
     assert by_name['programs']['key'] == ['program_slug'] and by_name['observations']['key'] == ['observation']
     assert {t['file'][len('tables/'):-len('.ecsv')]: t['rows'] for t in record['tables']} == {n: t['rows'] for n, t in by_name.items()}
@@ -88,14 +88,13 @@ def test_index_tables_of_the_golden_release():
     assert types['object_id'] == 'int64' and types['programs'] == 'list' and types['ra'] == 'float64'
     # the model's types, as the bundle states them: typed lists and timestamps (the ECSV says string)
     assert types['reviewed_spectrum_ids'] == 'list<int64>' and types['last_inspected_at'] == 'timestamp'
-    assert {c['name']: c['type'] for c in by_name['photometry_pz']['columns']}['pz'] == 'list<float64>'
-    # columns come from the file, not from today's declaration: the per-band columns of the wide table are there
-    wide = {c['name']: c['type'] for c in by_name['photometry_wide']['columns']}
-    assert len(wide) > 13 and wide['f444w_flux'] == 'float64'
+    assert {c['name']: c['type'] for c in by_name['pointings']['columns']}['footprint'] == 'list<float64>'
+    # columns come from the file, not from today's declaration: the ECSV header's, in its order
+    header = parse_ecsv(members['tables/objects.ecsv'].decode('utf-8'))[0]
+    assert [c['name'] for c in by_name['objects']['columns']] == [c['name'] for c in header]
+    assert not {'photo_z', 'has_photometry'} & set(types)
     # what the schema's model_tables / model_columns say of each table, from the same document
-    assert by_name['photometry_wide']['data_models'] == ['spectroscopy/1'] and by_name['photometry_wide']['surfaces'] == ['release']
-    described = [c['name'] for c in by_name['photometry_wide']['model_columns']]
-    assert described[-2:] == ['<band>_flux', '<band>_flux_err'] and 'f444w_flux' not in described
+    assert by_name['files']['data_models'] == ['spectroscopy/1', 'imaging-field/1'] and by_name['files']['surfaces'] == ['release']
     assert by_name['objects']['surfaces'] == ['catalog', 'release']
     quality = next(c for c in by_name['objects']['model_columns'] if c['name'] == 'redshift_quality')
     assert quality['value_labels']['4'] and quality['bit_labels'] is None
@@ -283,17 +282,17 @@ def test_the_golden_release_loads_reads_and_rebuilds():
             assert got == want and got
         assert _query(f"SELECT string_agg(table_name, ',' ORDER BY position) FROM {SCHEMA}.model_tables;") == \
             ','.join(t['name'] for t in tables)
-        assert _query(f"SELECT string_agg(column_name, ',' ORDER BY position) FROM {SCHEMA}.model_columns "
-                      f"WHERE table_name = 'photometry_wide' AND column_name LIKE '<band>%';") == '<band>_flux,<band>_flux_err'
+        assert _query(f"SELECT count(*) FROM {SCHEMA}.model_columns "
+                      f"WHERE table_name ~ '^(catalog_matches|photometry)' OR column_name IN ('photo_z', 'has_photometry');") == '0'
         assert _query(f"SELECT string_agg(column_name, ',' ORDER BY position) FROM {SCHEMA}.model_columns "
                       f"WHERE table_name = 'lines' AND is_key;") == 'spectrum_id,line'
         # the model's release SQL types: timestamps and typed lists
         types = _query(f"SELECT string_agg(table_name || '.' || column_name || ' ' || data_type || ' ' || udt_name, ',' ORDER BY table_name, column_name) "
                        f"FROM information_schema.columns WHERE table_schema = '{SCHEMA}' AND (table_name, column_name) IN "
-                       f"(('objects', 'last_inspected_at'), ('objects', 'reviewed_spectrum_ids'), ('photometry_pz', 'pz'), "
+                       f"(('objects', 'last_inspected_at'), ('objects', 'reviewed_spectrum_ids'), ('pointings', 'footprint'), "
                        f"('objects', 'programs'));")
         assert types == ('objects.last_inspected_at timestamp with time zone timestamptz,objects.programs ARRAY _text,'
-                         'objects.reviewed_spectrum_ids ARRAY _int8,photometry_pz.pz ARRAY _float8')
+                         'objects.reviewed_spectrum_ids ARRAY _int8,pointings.footprint ARRAY _float8')
         # the public SQL reader finds the schema in the registry and joins its tables
         as_reader = "BEGIN; SET LOCAL ROLE campfire_reader;\n"
         assert _query(as_reader + f"SELECT schema_name || ' ' || data_model FROM public.releases WHERE tag = '{TAG}'; ROLLBACK;") \

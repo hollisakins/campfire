@@ -122,14 +122,16 @@ def test_the_bundle_holds_the_public_release_and_nothing_proprietary(tmp_path):
     assert subprocess.run(['sh', '-n'], input=script).returncode == 0
     record = json.loads(got[root + 'release.json'])
     assert record['name'] == 'NIRSpec release v1.0' and record['contents'] == {'spectra': 4, 'programs': 2}
-    # the data model's tables, in its order; a release without photometry has none of its tables
+    # the data model's tables, in its order (a release carries no photometry)
     assert [t['file'] for t in record['tables']] == ['tables/objects.ecsv', 'tables/spectra.ecsv', 'tables/programs.ecsv',
                                                     'tables/observations.ecsv', 'tables/pointings.ecsv', 'tables/shutters.ecsv',
                                                     'tables/files.ecsv']
     assert record['tables'][0]['rows'] == 1 and record['tables'][0]['fits'] == 'tables/objects.fits'
     assert record['tables'][0]['fits_sha256'] == 'sha256:' + hashlib.sha256(got[root + 'tables/objects.fits']).hexdigest()
     assert set(model['tables']['objects']) == {'name', 'description', 'key', 'data_models', 'surfaces', 'columns'}
-    assert model['tables']['photometry_wide']['wide']['fields'][0]['name'] == 'flux'
+    assert not [t for t in model['tables'] if 'photometry' in t or t == 'catalog_matches']
+    assert not {'photo_z', 'has_photometry'} & {c['name'] for c in model['tables']['objects']['columns']}
+    assert b'photo_z' not in got[root + 'tables/objects.ecsv'] and b'photometry' not in got[root + 'LICENSE.txt']
     assert record['license'] == 'CC-BY-4.0' and record['data_model'] == 'spectroscopy/1'
     assert record['files'] == {'count': 3, 'size_bytes': len(SPEC) + 2 + 7, 'download_base': 'https://download.campfire-jwst.org'}
     # the tables are ECSV, a reader's format, and the proprietary program's file is not in them
@@ -366,13 +368,14 @@ def test_the_file_list_has_the_declared_columns_and_no_storage_detail():
 
 
 def test_an_export_on_a_stream_the_model_does_not_read_is_exported_again():
-    """An export from before the cross-matches stream was named catalog_matches
-    (`photometry`) is not read under the old name: the bundle asks for a new export."""
-    client, s3, _ = _fixture()
-    client.tables['dr_exports'].append({'tag': TAG, 'stream': 'photometry', 'partition': 'public', 'state': 'ready', 'rows': 1,
-                                        'sha256': None, 'storage_key': f'dr/{TAG}/exports/photometry/public.jsonl.gz'})
-    with pytest.raises(B.BundleError, match=r'streams the data model does not read \(photometry\); export it again'):
-        B.build_bundle(client, s3, 'data', TAG)
+    """An export with a cross-match stream (a release carries no photometry,
+    under either name of the stream) is not read: the bundle asks for a new export."""
+    for stream in ('photometry', 'catalog_matches'):
+        client, s3, _ = _fixture()
+        client.tables['dr_exports'].append({'tag': TAG, 'stream': stream, 'partition': 'public', 'state': 'ready', 'rows': 1,
+                                            'sha256': None, 'storage_key': f'dr/{TAG}/exports/{stream}/public.jsonl.gz'})
+        with pytest.raises(B.BundleError, match=rf'streams the data model does not read \({stream}\); export it again'):
+            B.build_bundle(client, s3, 'data', TAG)
 
 
 def test_a_wire_key_the_model_does_not_describe_stops_the_bundle():

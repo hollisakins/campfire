@@ -15,10 +15,9 @@ documents a release carries.
 * Line fits are two tables: ``line_fits``, one row per fit, and ``lines``,
   one row per fit and emission line (a long table: its columns do not depend
   on which lines the release happens to hold).
-* Cross-matches are three: ``catalog_matches``, one row per match,
-  ``photometry``, one row per match and band, and ``photometry_wide``, one
-  row per match with a set of columns per band (``<band>_flux``,
-  ``<band>_flux_err``), empty where a row lacks the band.
+* A release carries no photometry: the cross-matches to photometric
+  catalogs and an object's photometry columns are the live catalog's only
+  (their columns are on the catalog surface alone).
 * A key of an export row (or of a builder's row) that the model neither reads
   nor drops fails the build (:class:`UnknownKeys`): a new key is documented in
   the model, or dropped there, before a release can carry it.
@@ -132,11 +131,11 @@ def table_values(table: str, rows: list[dict]) -> tuple[list[dict], list[list]]:
     if unknown:
         raise UnknownKeys(f"{source_of(table)} (table {table}): keys the data model neither reads nor drops: "
                           f"{', '.join(unknown)}. Describe them in model/model.json or drop them there.")
-    columns = [_column(c.name, c.type, c.unit, c.description) for c in M.columns(table)]
+    columns = [_column(c.name, c.type, c.unit, c.description) for c in M.columns(table, M.RELEASE)]
     for key in M.wide_keys(table, shaped):
         for f in M.wide_fields(table):
             columns.append(_column(f"{key}_{f['name']}", f['type'], f.get('unit'), f.get('description')))
-    projected = M.project(table, shaped)
+    projected = M.project(table, shaped, M.RELEASE)
     return columns, [[r.get(c['name']) for c in columns] for r in projected]
 
 

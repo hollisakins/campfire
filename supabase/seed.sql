@@ -5553,12 +5553,7 @@ FROM public.targets t CROSS JOIN generate_series(0, 2) i CROSS JOIN generate_ser
 WHERE t.target_name ~ '_[0-9]+$';
 
 INSERT INTO public.dr_releases (tag, state, components, scope, version_label, created_by, freeze_started_at, notes)
-SELECT 'DR-seed', 'freezing',
-       (SELECT jsonb_agg(c) FROM (SELECT 'nirspec' AS c UNION ALL
-         -- every photometry catalog with a cross-match on a frozen object (P6b-2: band filters)
-         SELECT DISTINCT 'photometry/' || ph.field || '/' || ph.catalog_name
-         FROM public.catalog_matches ph JOIN public.objects o ON o.object_id = ph.object_id
-         WHERE o.is_active AND o.has_published_spectrum) x),
+SELECT 'DR-seed', 'freezing', '["nirspec"]'::jsonb,
        'nirspec', 'seed',
        '11111111-1111-1111-1111-111111111111', now(), 'Seed fixture: the seeded NIRSpec catalog frozen as a published release.';
 SELECT public.dr_freeze_job('DR-seed');

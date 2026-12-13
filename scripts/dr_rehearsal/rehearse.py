@@ -574,9 +574,8 @@ def sidecar_keys(fits_path: str, osn_keys: set[str]) -> list[str]:
 def sidecars(args) -> None:
     """Synthetic sidecars (spectrum, 1-D spectrum, redshift fit, line fit) for
     every live seed spectrum, and the P(z) files of the photometry matches
-    that have one, in the local bucket, so the live portal's plots draw (and
-    a release bundled afterwards carries P(z)). Bytes only: no database row
-    is written."""
+    that have one, in the local bucket, so the live portal's plots draw.
+    Bytes only: no database row is written."""
     import synth
     stack = stack_mod.discover()
     sb, s3 = clients(stack)

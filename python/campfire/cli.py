@@ -2327,8 +2327,6 @@ def _dr_client(local: bool, *, what: str):
 @click.option("--nirspec", is_flag=True, help="Include the NIRSpec catalog component")
 @click.option("--field", "fields", multiple=True, metavar="FIELD",
               help="Include the published mosaics of FIELD, of every instrument")
-@click.option("--photometry", "photometry", multiple=True, metavar="FIELD/CATALOG",
-              help="Include a photometry catalog component, e.g. cosmos/'COSMOS v1.2' (repeatable)")
 @click.option("--notes", default=None, help="Free-text notes stored on the release row")
 @click.option("--inline", is_flag=True,
               help="Run the freeze inside the RPC call instead of a pg_cron job "
@@ -2340,15 +2338,15 @@ def _dr_client(local: bool, *, what: str):
               help="Give up waiting after this long (the freeze keeps running server-side)")
 @click.option("--json", "as_json", is_flag=True, help="Print the final release row as JSON")
 @click.option("--local", is_flag=True, help="Against local Supabase")
-def dr_freeze(tag, nirspec, fields, photometry, notes, inline, no_wait, poll, timeout, as_json, local):
+def dr_freeze(tag, nirspec, fields, notes, inline, no_wait, poll, timeout, as_json, local):
     """Freeze a data release: frozen tables from the published catalog.
 
     Writes the frozen tables for TAG in one snapshot (P4a; full-row copies
     since P6b): dr_spectra, dr_targets, dr_objects, dr_line_fits,
-    dr_lines, dr_catalog_matches, dr_photometry, dr_mosaics,
-    dr_fields, dr_filter_options and dr_manifest. Refused while a deploy
-    lease is live or TAG is already published; re-freezing an unpublished
-    tag rewrites it. Nothing is visible to non-admins until `dr publish`.
+    dr_lines, dr_programs, dr_observations, dr_shutters, dr_mosaics,
+    dr_fields, dr_filter_options and dr_manifest (a release carries no
+    photometry). Refused while a deploy lease is live or TAG is already
+    published; re-freezing an unpublished tag rewrites it. Nothing is visible to non-admins until `dr publish`.
     On production the work runs as a one-shot pg_cron job and this command
     polls until it finishes; --local stacks run it inline.
     """
@@ -2358,7 +2356,7 @@ def dr_freeze(tag, nirspec, fields, photometry, notes, inline, no_wait, poll, ti
                      format_release, wait_for_freeze)
 
     try:
-        components = components_from_options(nirspec=nirspec, fields=fields, photometry=photometry)
+        components = components_from_options(nirspec=nirspec, fields=fields)
     except ValueError as e:
         click.echo(f"✗ {e}")
         sys.exit(2)
@@ -2718,11 +2716,9 @@ def dr_archive(tag, obs, field, instrument, workers, limit, retry_failed, dry_ru
 @click.option("--nirspec", is_flag=True, help="Freeze with the NIRSpec catalog component (first run only)")
 @click.option("--field", "fields", multiple=True, metavar="FIELD",
               help="Freeze with the published mosaics of FIELD, of every instrument (first run only)")
-@click.option("--photometry", "photometry", multiple=True, metavar="FIELD/CATALOG",
-              help="Freeze with a photometry catalog component (repeatable; first run only)")
 @click.option("--notes", default=None, help="Free-text notes stored on the release row (first run only)")
 @click.option("--workers", type=int, default=8, show_default=True, help="Parallel transfers while archiving")
-def dr_build(tag, nirspec, fields, photometry, notes, workers):
+def dr_build(tag, nirspec, fields, notes, workers):
     """Freeze, archive and export a release: steps 1-3, resumable.
 
     Each step is skipped when it is already done, so re-running after an
@@ -2741,17 +2737,17 @@ def dr_build(tag, nirspec, fields, photometry, notes, workers):
     _check_conditional_put(s3, click.echo)
     _dr_build_steps(
         sb, s3, bucket, tag, workers=workers, notes=notes,
-        components=lambda: _components_or_exit(nirspec, fields, photometry),
-        ignored_options=bool(nirspec or fields or photometry or notes))
+        components=lambda: _components_or_exit(nirspec, fields),
+        ignored_options=bool(nirspec or fields or notes))
 
 
-def _components_or_exit(nirspec, fields, photometry):
+def _components_or_exit(nirspec, fields):
     from .dr import components_from_options
     try:
-        return components_from_options(nirspec=nirspec, fields=fields, photometry=photometry)
+        return components_from_options(nirspec=nirspec, fields=fields)
     except ValueError as e:
         click.echo(f"✗ the release is not frozen yet; pass its components "
-                   f"(--nirspec, --field, --photometry): {e}")
+                   f"(--nirspec or --field): {e}")
         sys.exit(2)
 
 
@@ -2885,8 +2881,6 @@ def _dr_build_steps(sb, s3, bucket, tag, *, workers, notes, components, ignored_
 @click.option("--field", default=None, metavar="FIELD",
               help="Release the published mosaics of FIELD, of every instrument")
 @click.option("--nirspec", is_flag=True, help="Release the NIRSpec catalog")
-@click.option("--photometry", "photometry", multiple=True, metavar="FIELD/CATALOG",
-              help="With --nirspec: a photometry catalog to include (repeatable)")
 @click.option("--notes", default=None,
               help="What changed in this release (its public changelog). For a field it "
                    "defaults to the changelog of the deploys since the previous release")
@@ -2906,14 +2900,15 @@ def _dr_build_steps(sb, s3, bucket, tag, *, workers, notes, components, ignored_
 @click.option("--no-review", "no_review", is_flag=True,
               help="Deposit the proposed Zenodo record without stopping for its review")
 @click.option("--yes", is_flag=True, help="Skip the confirmation prompts")
-def dr_release(version, field, nirspec, photometry, notes, doi, no_doi, sandbox, community, known_issues, workers,
+def dr_release(version, field, nirspec, notes, doi, no_doi, sandbox, community, known_issues, workers,
                page_dir, review_dir, no_review, yes):
     """Cut a release of one scope: freeze, archive, export, publish.
 
-    A release is the NIRSpec catalog (--nirspec, with its --photometry
-    catalogs) or one imaging field with every instrument that has published
-    mosaics of it (--field). It is named by its version alone
-    (--tag v1.3) and stored as <field>-<version> or nirspec-<version>.
+    A release is the NIRSpec catalog (--nirspec) or one imaging field with
+    every instrument that has published mosaics of it (--field). It carries
+    no photometry: the photometric catalogs stay in the live catalog. It is
+    named by its version alone (--tag v1.3) and stored as <field>-<version>
+    or nirspec-<version>.
 
     Resumable: re-running the same command picks up where it stopped. A deploy
     or another freeze in progress is waited for.
@@ -2927,8 +2922,7 @@ def dr_release(version, field, nirspec, photometry, notes, doi, no_doi, sandbox,
     share a pixel grid).
 
     Before publishing, the release gets its written page: a draft of what it
-    contains (programs, observations and photometry catalogs, or filters and
-    tiles), what changed and how it was reduced is written to --page-dir with
+    contains (programs and observations, or filters and tiles), what changed and how it was reduced is written to --page-dir with
     a copy of the docs that describe it, for you to edit. The page stays
     editable after publication (`campfire dr page push`).
 
@@ -2946,9 +2940,6 @@ def dr_release(version, field, nirspec, photometry, notes, doi, no_doi, sandbox,
 
     if bool(field) == bool(nirspec):
         click.echo("✗ a release has one scope: pass --nirspec or --field FIELD (not both).")
-        sys.exit(2)
-    if photometry and not nirspec:
-        click.echo("✗ --photometry belongs to the NIRSpec release (--nirspec).")
         sys.exit(2)
     notes = (notes or '').strip()
     if not notes and not field:
@@ -3087,7 +3078,7 @@ def dr_release(version, field, nirspec, photometry, notes, doi, no_doi, sandbox,
              else f"campfire dr release --nirspec --tag {version} --notes ...")
     _dr_build_steps(
         sb, s3, bucket, tag, workers=workers, notes=notes or _changelog_notes, version_label=version, total=4,
-        components=lambda: _components_or_exit(nirspec, (field,) if field else (), photometry),
+        components=lambda: _components_or_exit(nirspec, (field,) if field else ()),
         after_freeze=_compare_with_previous, rerun=rerun)
 
     # The written page, before the release goes out. Editable afterwards too.

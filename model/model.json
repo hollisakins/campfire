@@ -1,5 +1,5 @@
 {
- "_comment": "The CAMPFIRE data model: every table of the live catalog (the views of schema catalog) and of a data release, with its columns, types, units and descriptions. Source of truth; scripts/sync_model.py generates supabase/schemas/catalog.sql and python/campfire/model.json from it (--check fails on drift). catalog_version is the live catalog's (major, minor) (catalog_model_version(), catalog.model_version). types maps each model type to its SQL type in a release schema (release_sql), the SQL types a catalog view may give it (live_sql) and its ECSV datatype; a list is written to ECSV as a comma-separated string. A table: description, key, models (the data models that hold it), surfaces ('catalog': a view in schema catalog; 'release': a table of a release), catalog (the view's distinct_on, from, where, group_by and order_by, as SQL) and release (how a release builds it: an export stream, or the builder that makes its rows, with explode (one row per entry of a nested map), group (one row per distinct key), wide (a <key>_<field> column per key of a nested map) and drop (wire keys left out; any other wire key the model does not read fails the build); python/campfire/model.py applies them). A column: name, type, unit (null: dimensionless or not applicable), description, kind (direct: a column of one table; join: a column of a joined table; computed) and sql (its expression in the view), optional values / bits (an enumeration / a bitmask), references (the table and column it refers to), surfaces (when narrower than its table's) and release.from (the export key it is read from, when that differs from its name).",
+ "_comment": "The CAMPFIRE data model: every table of the live catalog (the views of schema catalog) and of a data release, with its columns, types, units and descriptions. Source of truth; scripts/sync_model.py generates supabase/schemas/catalog.sql and python/campfire/model.json from it (--check fails on drift). catalog_version is the live catalog's (major, minor) (catalog_model_version(), catalog.model_version). types maps each model type to its SQL type in a release schema (release_sql), the SQL types a catalog view may give it (live_sql) and its ECSV datatype; a list is written to ECSV as a comma-separated string. A table: description, key, models (the data models that hold it), surfaces ('catalog': a view in schema catalog; 'release': a table of a release), catalog (the view's distinct_on, from, where, group_by and order_by, as SQL) and release (how a release builds it: an export stream, or the builder that makes its rows, with explode (one row per entry of a nested map), group (one row per distinct key), wide (a <key>_<field> column per key of a nested map) and drop (wire keys left out; any other wire key the model does not read fails the build); python/campfire/model.py applies them) or, on a table of the catalog alone, wire (how the mirror shapes the sync stream's rows: explode, as above). A column: name, type, unit (null: dimensionless or not applicable), description, kind (direct: a column of one table; join: a column of a joined table; computed) and sql (its expression in the view), optional values / bits (an enumeration / a bitmask), references (the table and column it refers to), surfaces (when narrower than its table's) and release.from (the export key it is read from, when that differs from its name).",
  "catalog_version": {
   "major": 1,
   "minor": 0
@@ -76,11 +76,6 @@
     "spectra",
     "line_fits",
     "lines",
-    "catalog_matches",
-    "photometry",
-    "photometry_bands",
-    "photometry_wide",
-    "photometry_pz",
     "programs",
     "observations",
     "pointings",
@@ -148,7 +143,7 @@
      "name": "object_id",
      "type": "int64",
      "unit": null,
-     "description": "Numeric identifier: the key of this table. spectra.object_id, lines.object_id, catalog_matches.object_id and photometry.object_id refer to it. Only valid within this catalog; not intended for long-term reference.",
+     "description": "Numeric identifier: the key of this table. Other tables refer to it by object_id. Only valid within this catalog; not intended for long-term reference.",
      "kind": "direct",
      "sql": "o.object_id"
     },
@@ -253,6 +248,9 @@
      "type": "bool",
      "unit": null,
      "description": "Whether the object is matched to a source of a photometric catalog (see the photometry table).",
+     "surfaces": [
+      "catalog"
+     ],
      "kind": "direct",
      "sql": "o.has_photometry"
     },
@@ -261,6 +259,9 @@
      "type": "float64",
      "unit": null,
      "description": "Photometric redshift of the matched catalog source.",
+     "surfaces": [
+      "catalog"
+     ],
      "kind": "direct",
      "sql": "o.photo_z"
     },
@@ -269,6 +270,9 @@
      "type": "float64",
      "unit": null,
      "description": "Lower uncertainty of photo_z.",
+     "surfaces": [
+      "catalog"
+     ],
      "kind": "direct",
      "sql": "o.photo_z_err_lo"
     },
@@ -277,6 +281,9 @@
      "type": "float64",
      "unit": null,
      "description": "Upper uncertainty of photo_z.",
+     "surfaces": [
+      "catalog"
+     ],
      "kind": "direct",
      "sql": "o.photo_z_err_hi"
     },
@@ -1228,23 +1235,14 @@
    "key": [
     "match_id"
    ],
-   "models": [
-    "spectroscopy/1"
-   ],
+   "models": [],
    "surfaces": [
-    "catalog",
-    "release"
+    "catalog"
    ],
    "catalog": {
     "from": [
      "public.catalog_matches m",
      "JOIN catalog.objects o ON o.object_id = m.object_id"
-    ]
-   },
-   "release": {
-    "stream": "catalog_matches",
-    "drop": [
-     "photometry"
     ]
    },
    "columns": [
@@ -1364,26 +1362,11 @@
     "match_id",
     "band"
    ],
-   "models": [
-    "spectroscopy/1"
-   ],
+   "models": [],
    "surfaces": [
-    "catalog",
-    "release"
+    "catalog"
    ],
-   "catalog": {
-    "from": [
-     "public.photometry p"
-    ],
-    "where": [
-     "EXISTS (SELECT 1 FROM public.catalog_matches m JOIN public.objects o ON o.object_id = m.object_id",
-     "        WHERE m.match_id = p.match_id AND o.is_public AND o.is_active AND o.has_published_spectrum",
-     "          AND EXISTS (SELECT 1 FROM public.targets t JOIN public.spectra s ON s.target_name = t.target_name",
-     "                      WHERE t.object_id = o.object_id AND s.is_public AND s.deploy_status = 'published'))"
-    ]
-   },
-   "release": {
-    "stream": "catalog_matches",
+   "wire": {
     "explode": {
      "path": [
       "photometry",
@@ -1395,11 +1378,17 @@
       "match_id",
       "object_id"
      ]
-    },
-    "drop": [
-     "wav",
-     "wav_min",
-     "wav_max"
+    }
+   },
+   "catalog": {
+    "from": [
+     "public.photometry p"
+    ],
+    "where": [
+     "EXISTS (SELECT 1 FROM public.catalog_matches m JOIN public.objects o ON o.object_id = m.object_id",
+     "        WHERE m.match_id = p.match_id AND o.is_public AND o.is_active AND o.has_published_spectrum",
+     "          AND EXISTS (SELECT 1 FROM public.targets t JOIN public.spectra s ON s.target_name = t.target_name",
+     "                      WHERE t.object_id = o.object_id AND s.is_public AND s.deploy_status = 'published'))"
     ]
    },
    "columns": [
@@ -1470,17 +1459,14 @@
    ]
   },
   "photometry_bands": {
-   "description": "One row per band of each photometric catalog in this catalog: the wavelength its fluxes (photometry.band; in a release, also the <band>_flux columns of photometry_wide) are measured at. Joins to catalog_matches on catalog_name.",
+   "description": "One row per band of each photometric catalog in this catalog: the wavelength its fluxes (photometry.band) are measured at. Joins to catalog_matches on catalog_name.",
    "key": [
     "catalog_name",
     "band"
    ],
-   "models": [
-    "spectroscopy/1"
-   ],
+   "models": [],
    "surfaces": [
-    "catalog",
-    "release"
+    "catalog"
    ],
    "catalog": {
     "distinct_on": [
@@ -1504,9 +1490,6 @@
      "p.match_id"
     ]
    },
-   "release": {
-    "builder": "dr_pz.band_rows"
-   },
    "columns": [
     {
      "name": "catalog_name",
@@ -1520,7 +1503,7 @@
      "name": "band",
      "type": "string",
      "unit": null,
-     "description": "Band (photometry.band). In a release, also the prefix of its <band>_flux and <band>_flux_err columns in the photometry_wide table.",
+     "description": "Band (photometry.band).",
      "kind": "direct",
      "sql": "p.band"
     },
@@ -1547,227 +1530,6 @@
      "description": "Long-wavelength edge of the band.",
      "kind": "direct",
      "sql": "p.wav_max"
-    }
-   ]
-  },
-  "photometry_wide": {
-   "description": "One row per match of an object to a source of an external photometric catalog, with that catalog's photometry.",
-   "key": [
-    "match_id"
-   ],
-   "models": [
-    "spectroscopy/1"
-   ],
-   "surfaces": [
-    "release"
-   ],
-   "release": {
-    "stream": "catalog_matches",
-    "wide": {
-     "path": [
-      "photometry",
-      "bands"
-     ],
-     "order_by": null,
-     "fields": [
-      {
-       "name": "flux",
-       "type": "float64",
-       "unit": "uJy",
-       "description": "Flux density in the band. Empty where the catalog has no measurement."
-      },
-      {
-       "name": "flux_err",
-       "type": "float64",
-       "unit": "uJy",
-       "description": "Uncertainty of the band's flux."
-      }
-     ]
-    }
-   },
-   "columns": [
-    {
-     "name": "match_id",
-     "type": "int64",
-     "unit": null,
-     "description": "Match number: the key of this table."
-    },
-    {
-     "name": "object_id",
-     "type": "int64",
-     "unit": null,
-     "description": "Numeric identifier of the matched object (objects.object_id).",
-     "references": {
-      "table": "objects",
-      "column": "object_id"
-     }
-    },
-    {
-     "name": "programs",
-     "type": "list",
-     "unit": null,
-     "description": "CAMPFIRE programs with a spectrum of the object in the release."
-    },
-    {
-     "name": "field",
-     "type": "string",
-     "unit": null,
-     "description": "Field of the catalog."
-    },
-    {
-     "name": "catalog_name",
-     "type": "string",
-     "unit": null,
-     "description": "Name and version of the photometric catalog."
-    },
-    {
-     "name": "catalog_id",
-     "type": "string",
-     "unit": null,
-     "description": "Source identifier in that catalog."
-    },
-    {
-     "name": "ra",
-     "type": "float64",
-     "unit": "deg",
-     "description": "Right ascension of the catalog source (ICRS)."
-    },
-    {
-     "name": "dec",
-     "type": "float64",
-     "unit": "deg",
-     "description": "Declination of the catalog source (ICRS)."
-    },
-    {
-     "name": "match_distance_arcsec",
-     "type": "float64",
-     "unit": "arcsec",
-     "description": "Separation between the object and the catalog source."
-    },
-    {
-     "name": "photo_z",
-     "type": "float64",
-     "unit": null,
-     "description": "Photometric redshift from the catalog."
-    },
-    {
-     "name": "photo_z_err_lo",
-     "type": "float64",
-     "unit": null,
-     "description": "Lower uncertainty of photo_z."
-    },
-    {
-     "name": "photo_z_err_hi",
-     "type": "float64",
-     "unit": null,
-     "description": "Upper uncertainty of photo_z."
-    },
-    {
-     "name": "has_pz",
-     "type": "bool",
-     "unit": null,
-     "description": "Whether the catalog provides a redshift probability distribution for the source."
-    }
-   ]
-  },
-  "photometry_pz": {
-   "description": "One row per photometry match that has a photometric-redshift fit from its catalog: the probability curve P(z) and the best-fit template at a fixed resolution. Joins to catalog_matches on match_id. The two list columns hold numbers, comma-separated.",
-   "key": [
-    "match_id"
-   ],
-   "models": [
-    "spectroscopy/1"
-   ],
-   "surfaces": [
-    "release"
-   ],
-   "release": {
-    "builder": "dr_pz.pz_rows"
-   },
-   "columns": [
-    {
-     "name": "match_id",
-     "type": "int64",
-     "unit": null,
-     "description": "Match number (catalog_matches.match_id): the key of this table.",
-     "references": {
-      "table": "catalog_matches",
-      "column": "match_id"
-     }
-    },
-    {
-     "name": "object_id",
-     "type": "int64",
-     "unit": null,
-     "description": "Numeric identifier of the object (objects.object_id).",
-     "references": {
-      "table": "objects",
-      "column": "object_id"
-     }
-    },
-    {
-     "name": "object_name",
-     "type": "string",
-     "unit": null,
-     "description": "Coordinate-based name of the object (objects.object_name).",
-     "references": {
-      "table": "objects",
-      "column": "object_name"
-     }
-    },
-    {
-     "name": "catalog_name",
-     "type": "string",
-     "unit": null,
-     "description": "Photometric catalog the fit comes from, with its version."
-    },
-    {
-     "name": "z_best",
-     "type": "float64",
-     "unit": null,
-     "description": "Best-fit photometric redshift of the catalog."
-    },
-    {
-     "name": "chi2",
-     "type": "float64",
-     "unit": null,
-     "description": "Chi-squared of the best fit."
-    },
-    {
-     "name": "z_grid_min",
-     "type": "float64",
-     "unit": null,
-     "description": "Redshift of the first value of pz. Value i (from 0) is at z_grid_min + i * z_grid_step."
-    },
-    {
-     "name": "z_grid_step",
-     "type": "float64",
-     "unit": null,
-     "description": "Redshift step between the values of pz."
-    },
-    {
-     "name": "pz",
-     "type": "list<float64>",
-     "unit": null,
-     "description": "P(z) on evenly spaced redshifts over the range holding all but 0.0001 of the probability on each side, at most 256 values, on the scale of the catalog (not renormalized after resampling)."
-    },
-    {
-     "name": "template_wav_min",
-     "type": "float64",
-     "unit": "um",
-     "description": "Observed wavelength of the first value of template_flux. Value i (from 0) is at template_wav_min * exp(i / template_resolution)."
-    },
-    {
-     "name": "template_resolution",
-     "type": "float64",
-     "unit": null,
-     "description": "Resolution of the template: wavelength over the spacing of its values."
-    },
-    {
-     "name": "template_flux",
-     "type": "list<float64>",
-     "unit": "uJy",
-     "description": "Flux density of the best-fit template, averaged over each wavelength bin, covering rest wavelengths 0.09 to 10 microns at z_best where the catalog's template has them."
     }
    ]
   },

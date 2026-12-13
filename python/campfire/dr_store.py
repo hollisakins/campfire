@@ -28,11 +28,13 @@ The store (:class:`ReleaseStore`) is derived from the kept bundle and nothing
 else. Its tables are the release's own: the tables and columns of the
 release's data model as the bundle states it, never today's ``model.json``,
 so a release keeps the columns of its day. The client's queries
-(``Campfire(dr=tag)``) are the live mirror's (``LocalStore``), so the six
-tables they read also carry the mirror's own columns (``MIRROR_ONLY``), filled
-from the release's tables where they can be: an object's target names from
-its spectra, a fit's field from its spectrum, a match's object name, a band's
-wavelength from ``photometry_bands``. The ``files`` table becomes the
+(``Campfire(dr=tag)``) are the live mirror's (``LocalStore``), so the tables
+they read also carry the mirror's own columns (``MIRROR_ONLY``), filled from
+the release's tables where they can be: an object's target names from its
+spectra, a fit's field from its spectrum. A release carries no photometry: the
+store has no cross-match or band table (``LIVE_ONLY_TABLES``) and its objects
+no photometry columns, and the client refuses a photometry filter on a
+release. The ``files`` table becomes the
 ``storage_objects`` the byte pull plans from (its ``content_hash`` is the
 sha256 of the bytes a reader downloads) and ``release_manifest`` (each file's
 address, stamp state and hashes), which the byte pull, ``campfire identify``
@@ -80,6 +82,8 @@ PUBLIC, PROPRIETARY = 'public', 'proprietary'
 #: The store of the release with the member's proprietary part (``meta/campfire.db`` is the release alone).
 FULL_DB = 'campfire-proprietary.db'
 _OWN_TABLES = {'_meta', 'storage_objects', 'object_lists', 'object_list_memberships', 'sync_log', 'release_manifest'}
+#: The mirror's tables a release never has (its photometry is the live catalog's only).
+LIVE_ONLY_TABLES = ('catalog_matches', 'photometry')
 
 _RELEASE_MANIFEST_SQL = """
 CREATE TABLE IF NOT EXISTS release_manifest (
@@ -332,8 +336,8 @@ class ReleaseStore(LocalStore):
 
     def _create(self, tables: list) -> None:
         """The tables of the store: the release's (with the mirror's own
-        columns on the six the queries read), the six it lacks as the mirror
-        has them, and the store's own."""
+        columns on those the queries read), the mirror's tables it lacks as
+        the mirror has them (never the photometry ones), and the store's own."""
         self._conn.executescript(_HAND_SCHEMA_SQL + _RELEASE_MANIFEST_SQL)
         cols: dict[str, list] = {}
         keys: dict[str, list] = {}
@@ -345,7 +349,7 @@ class ReleaseStore(LocalStore):
             c += [(n, ty) for n, ty in MIRROR_ONLY.get(t['name'], []) if n not in have]
             cols[t['name']], keys[t['name']] = c, list(t.get('key') or [])
         for name in MODEL_TABLES:
-            if name not in cols:
+            if name not in cols and name not in LIVE_ONLY_TABLES:
                 cols[name], keys[name] = table_columns(name), _model.key(name)
         for name, c in cols.items():
             decl = [f'"{n}" {_model.sqlite_type(ty)}' for n, ty in c]
@@ -434,17 +438,6 @@ class ReleaseStore(LocalStore):
                      field = (SELECT s.field FROM spectra s WHERE s.spectrum_id = line_fits.spectrum_id),
                      current_object_name = (SELECT s.object_name FROM spectra s
                                              WHERE s.spectrum_id = line_fits.spectrum_id)""")
-        if self._has('catalog_matches', 'object_name', 'object_id') and self._has('objects', 'object_name'):
-            x("""UPDATE catalog_matches SET object_name =
-                     (SELECT o.object_name FROM objects o WHERE o.object_id = catalog_matches.object_id)""")
-        if (self._has('photometry', 'wav', 'wav_min', 'wav_max', 'band', 'match_id')
-                and self._has('photometry_bands', 'catalog_name', 'band', 'wav', 'wav_min', 'wav_max')
-                and self._has('catalog_matches', 'catalog_name')):
-            for c in ('wav', 'wav_min', 'wav_max'):
-                x(f"""UPDATE photometry SET {c} = (
-                          SELECT b.{c} FROM photometry_bands b JOIN catalog_matches m ON m.catalog_name = b.catalog_name
-                           WHERE m.match_id = photometry.match_id AND b.band = photometry.band)
-                       WHERE {c} IS NULL""")
         if self._has('files', 'path'):
             self._load_files(record)
 
@@ -501,10 +494,7 @@ class ReleaseStore(LocalStore):
         ``public`` on the release's rows and ``proprietary`` on the part's. An
         object the release also holds takes the part's row (its aggregates
         cover the member's spectra, as the snapshot browser shows it); a row of
-        any other table the release already holds is kept as the release's,
-        except that a match's ``programs`` (its object's programs, as the
-        release builds it) follows the object's row it takes: the match stays
-        ``public``, its programs name the member's program too.
+        any other table the release already holds is kept as the release's.
         Returns ``{table: rows added}``."""
         counts = {}
         for table, recs in rows.items():
@@ -518,19 +508,21 @@ class ReleaseStore(LocalStore):
             self._write(table, [{**r, PART_COLUMN: PROPRIETARY} for r in recs], replace=(table == 'objects'))
             after = self._conn.execute(f'SELECT count(*) FROM "{table}"').fetchone()[0]
             counts[table] = (len(recs) if table == 'objects' else after - before)
-        if (self._has('catalog_matches', 'programs', 'object_id', PART_COLUMN)
-                and self._has('objects', 'programs', 'object_id', PART_COLUMN)):
-            self._conn.execute(
-                f"""UPDATE catalog_matches SET programs = (
-                        SELECT o.programs FROM objects o WHERE o.object_id = catalog_matches.object_id)
-                     WHERE "{PART_COLUMN}" = 'public' AND object_id IN (
-                        SELECT object_id FROM objects WHERE "{PART_COLUMN}" = '{PROPRIETARY}')""")
         self._derive(record)
         self.set_meta(_COLUMNS_META, json.dumps({t: [list(x) for x in c] for t, c in self._cols.items()}))
         self.set_meta('release_part_fetched_at', fetched.get('fetched_at') or '')
         self.set_meta('release_part_programs', json.dumps(fetched.get('programs') or []))
         self.commit()
         return counts
+
+    def get_photometry_for_object(self, object_name: str) -> Optional[dict]:
+        """None: a release carries no photometry."""
+        return None
+
+    def query_objects(self, **filters) -> list[dict]:
+        if filters.get('sort') not in self._types.get('objects', {}):
+            filters['sort'] = 'object_name'      # a sort the release has no column for (photo_z)
+        return super().query_objects(**filters)
 
     def part_programs(self) -> list[str]:
         """The proprietary programs this store holds beside the release (none for the release alone)."""
@@ -839,15 +831,9 @@ def load_release(session, tag: str, *, data_dir: Optional[Path] = None,
         with open(tmp, 'w', encoding='utf-8') as f:
             json.dump(meta, f, indent=2, sort_keys=True)
         os.replace(tmp, root / 'release.json')
-        try:
-            # the citation sentence at the top of the tree; a courtesy, never a reason to fail a load
-            from .cite import versions_from_store, write_readme
-            write_readme(root, meta, versions_of=lambda progs: versions_from_store(s, progs))
-        except Exception as e:  # noqa: BLE001
-            if log:
-                log(f"  (README not written: {e})")
     finally:
         s.close()
+    _write_readme(root, meta, log)
 
     if proprietary and not isinstance(session, SignedOutSession):
         from .dr_member import fetch_part, read_part
@@ -859,4 +845,25 @@ def load_release(session, tag: str, *, data_dir: Optional[Path] = None,
             counts = _rebuild(root, tag, members, bundle_sha256, part=read_part(root))
             report.part = {'programs': fetched['programs'], 'counts': counts.get('proprietary') or {},
                            'fetched_at': fetched['fetched_at']}
+        _write_readme(root, meta, log)       # the proprietary data as now kept (or no longer)
     return report
+
+
+def _write_readme(root: Path, meta: dict, log: Optional[Callable[[str], None]]) -> None:
+    """The citation sentence at the top of the tree, as ``campfire cite`` /
+    ``Campfire(dr=tag).cite()`` gives it: with the proprietary data kept on
+    this machine when there is any (``cite.with_part`` on the store of both,
+    whichever pull left it there), else the release alone. A courtesy, never
+    a reason to fail a load."""
+    from .cite import versions_from_store, with_part, write_readme
+    from .dr_member import has_part
+    try:
+        store = open_store(root) if has_part(root) else ReleaseStore(root / 'meta' / 'campfire.db')
+        try:
+            release = with_part(meta, store) if store.part_programs() else meta
+            write_readme(root, release, versions_of=lambda progs: versions_from_store(store, progs))
+        finally:
+            store.close()
+    except Exception as e:  # noqa: BLE001
+        if log:
+            log(f"  (README not written: {e})")

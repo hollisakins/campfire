@@ -128,7 +128,8 @@ def lit(v):
 
 
 def arr(vs):
-    return 'ARRAY[' + ', '.join(lit(v) for v in vs) + ']'
+    # an empty list (a catalog table no data model holds) needs its type
+    return 'ARRAY[' + ', '.join(lit(v) for v in vs) + ']' if vs else 'ARRAY[]::text[]'
 
 
 def jsonb(v):

@@ -8,22 +8,27 @@ import type { Database } from "@/lib/supabase/database.types";
 import { fetchLatestPublishedRelease, fileVisible, openComponentScopes, releaseVisible } from './dr-exports';
 
 describe('visibility', () => {
-  const open = openComponentScopes(['nirspec', 'nircam/cosmos', 'photometry/cosmos/COSMOS v1.2']);
+  const open = openComponentScopes(['nirspec', 'nircam/cosmos']);
 
   it('a release offers the public file of each table and its own field file lists, to everyone', () => {
-    for (const stream of ['objects', 'spectra', 'line_fits', 'catalog_matches', 'manifest']) {
+    for (const stream of ['objects', 'spectra', 'line_fits', 'manifest']) {
       expect(fileVisible(stream, 'public', open)).toBe(true);
     }
     expect(fileVisible('manifest', 'nircam/cosmos', open)).toBe(true);
-    expect(fileVisible('manifest', 'photometry/cosmos/COSMOS v1.2', open)).toBe(true);
     expect([...open]).not.toContain('nirspec');
+  });
+
+  it('a release carries no photometry: a photometry component opens no file list', () => {
+    const named = openComponentScopes(['nirspec', 'photometry/cosmos/COSMOS v1.2']);
+    expect(named.size).toBe(0);
+    expect(fileVisible('manifest', 'photometry/cosmos/COSMOS v1.2', named)).toBe(false);
   });
 
   it('no per-program file is offered, and a component only on the file list of a release that froze it', () => {
     // a ledger from before releases were public may still hold program files
     expect(fileVisible('spectra', 'pub', open)).toBe(false);
     expect(fileVisible('spectra', 'priv', open)).toBe(false);
-    for (const stream of ['objects', 'spectra', 'line_fits', 'catalog_matches']) {
+    for (const stream of ['objects', 'spectra', 'line_fits']) {
       expect(fileVisible(stream, 'nircam/cosmos', open)).toBe(false);
     }
     expect(fileVisible('manifest', 'nircam/egs', open)).toBe(false);

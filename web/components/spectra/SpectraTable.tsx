@@ -29,6 +29,7 @@ import { TablePagination } from '@/components/ui/TablePagination';
 import { formatDistance } from '@/lib/utils/coordinate-parser';
 import { setNavCache } from '@/lib/navigation-cache';
 import { useCatalogLinks, useCatalogSource, useReadOnly } from '@/lib/sources/client';
+import { hiddenListColumns } from '@/lib/sources/source';
 import { sourceUrl, type CatalogSource } from '@/lib/sources/source';
 import { fetchJson } from '@/lib/fetch-json';
 import { downloadFilesAsZip, type ProxyFile } from '@/lib/utils/zip-download';
@@ -312,7 +313,7 @@ export const SpectraTable: React.FC<SpectraTableProps> = ({
   error = null,
   filters,
   activeLines = EMPTY_KEYS,
-  activeBands = EMPTY_KEYS,
+  activeBands: shownBands = EMPTY_KEYS,
 }) => {
   const { user, userProfile } = useAuth();
   // Release browsing (P6c-1): pins, inspection and bulk downloads are live-only.
@@ -322,14 +323,20 @@ export const SpectraTable: React.FC<SpectraTableProps> = ({
   const canInspect = !!(user && userProfile?.can_inspect) && !readOnly;
   const isSpectraMode = viewMode === 'spectra';
   const isObjectsMode = viewMode === 'objects';
+  // a source without photometry shows no band or Photo-z column
+  const photometry = source.capabilities.photometry;
+  const activeBands = photometry ? shownBands : EMPTY_KEYS;
 
   // Column config and server-name mapping depend on view mode (Objects | Spectra).
   const columnConfig = useMemo(
-    () => [
-      ...(isObjectsMode ? OBJECTS_COLUMNS : SPECTRA_MODE_COLUMNS),
-      ...measurementColumnDefs(activeLines, activeBands),
-    ],
-    [isObjectsMode, activeLines, activeBands],
+    () => {
+      const hidden = hiddenListColumns(source.capabilities);
+      return [
+        ...(isObjectsMode ? OBJECTS_COLUMNS : SPECTRA_MODE_COLUMNS).filter((c) => !hidden.includes(c.id)),
+        ...measurementColumnDefs(activeLines, activeBands),
+      ];
+    },
+    [isObjectsMode, activeLines, activeBands, source.capabilities],
   );
   const COLUMN_TO_SERVER_NAME = isObjectsMode ? OBJECTS_COLUMN_TO_SERVER : SPECTRA_COLUMN_TO_SERVER;
 
@@ -740,7 +747,7 @@ export const SpectraTable: React.FC<SpectraTableProps> = ({
         sortingFn: 'basic' as const,
       } satisfies ColumnDef<SpectrumTarget>] : []),
       // Objects mode: photo_z column
-      ...(isObjectsMode ? [{
+      ...(isObjectsMode && photometry ? [{
         id: 'photo_z',
         minSize: 100,
         accessorFn: (row: SpectrumTarget) => row.photo_z ?? null,
@@ -1016,7 +1023,7 @@ export const SpectraTable: React.FC<SpectraTableProps> = ({
     ],
     // readOnly (P6c-1) toggles the pin column; the rest were already omitted upstream
     // eslint-disable-next-line react-hooks/exhaustive-deps
-    [hasCoordinateSearch, currentFilterParams, isSpectraMode, isObjectsMode, activeLines, activeBands, readOnly, links]
+    [hasCoordinateSearch, currentFilterParams, isSpectraMode, isObjectsMode, activeLines, activeBands, readOnly, links, photometry]
   );
 
   // Convert column visibility state to TanStack Table format.

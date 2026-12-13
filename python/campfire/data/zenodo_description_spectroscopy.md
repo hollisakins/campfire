@@ -31,8 +31,6 @@ About the data (public programs only):
   {{n_tentative}}       ... graded tentative
   {{n_impossible}}      ... graded impossible to determine
   {{program_ids}}       the JWST program IDs, e.g. "1345, 2565"
-  {{photometry}}        the photometric catalogs objects are matched to, e.g.
-                        "COSMOS v1.2 (cosmos)" (not used below)
   {{summary}}           the headline numbers as one phrase (not used below)
   {{what_changed}}      the release's notes (empty when it has none)
   {{pipeline_versions}}  campfire-pipeline version(s) of the spectra; a

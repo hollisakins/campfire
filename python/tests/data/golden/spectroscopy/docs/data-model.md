@@ -10,7 +10,7 @@ Key: `object_id`.
 
 | Column | Type | Unit | Description |
 |---|---|---|---|
-| `object_id` | int64 |  | Numeric identifier: the key of this table. spectra.object_id, lines.object_id, catalog_matches.object_id and photometry.object_id refer to it. Only valid within this catalog; not intended for long-term reference. |
+| `object_id` | int64 |  | Numeric identifier: the key of this table. Other tables refer to it by object_id. Only valid within this catalog; not intended for long-term reference. |
 | `object_name` | string |  | Coordinate-based object name. spectra.object_name, line_fits.fit_object_name and lines.fit_object_name refer to it. |
 | `field` | string |  | Field the object is in. |
 | `ra` | float64 | deg | Right ascension (ICRS). |
@@ -23,10 +23,6 @@ Key: `object_id`.
 | `n_spectra` | int64 |  | Number of spectra of this object in this catalog. |
 | `max_snr` | float64 |  | Highest signal_to_noise among the object's spectra in this catalog. |
 | `max_exposure_time` | float64 | s | Longest exposure_time among the object's spectra in this catalog. |
-| `has_photometry` | bool |  | Whether the object is matched to a source of a photometric catalog (see the photometry table). |
-| `photo_z` | float64 |  | Photometric redshift of the matched catalog source. |
-| `photo_z_err_lo` | float64 |  | Lower uncertainty of photo_z. |
-| `photo_z_err_hi` | float64 |  | Upper uncertainty of photo_z. |
 | `redshift` | float64 |  | The object's best available redshift: redshift_inspected when an inspector set one, else redshift_auto. Empty when redshift_quality is 1 (impossible to determine). |
 | `redshift_quality` | int64 |  | Visual inspection grade of the redshift. Values: 0 = not inspected; 1 = impossible to determine; 2 = tentative; 3 = probable; 4 = secure. |
 | `redshift_source` | string |  | Where the redshift comes from. A spectrum name (spectra.spectrum_name): it is that spectrum's automatic redshift, and the spectrum is in this catalog. 'manual': an inspector set it. 'external': it comes from outside this catalog, likely proprietary spectra. Empty when the object has no redshift. |
@@ -178,103 +174,6 @@ Key: `spectrum_id`, `line`.
 | 512 | masked: more than 30% of the window pixels were masked |
 | 1024 | sigma_unresolved: intrinsic width not constrained by the line-spread function |
 | 2048 | resolved: doublet total whose members were fit as separate components |
-
-## catalog_matches
-
-One row per match of an object to a source of an external photometric catalog. Its fluxes are in the photometry table, one row per band.
-
-Key: `match_id`.
-
-| Column | Type | Unit | Description |
-|---|---|---|---|
-| `match_id` | int64 |  | Match number: the key of this table. |
-| `object_id` | int64 |  | Numeric identifier of the matched object (objects.object_id). |
-| `programs` | list of string |  | CAMPFIRE programs with a spectrum of the object in this catalog. |
-| `field` | string |  | Field of the catalog. |
-| `catalog_name` | string |  | Name and version of the photometric catalog. |
-| `catalog_id` | string |  | Source identifier in that catalog. |
-| `ra` | float64 | deg | Right ascension of the catalog source (ICRS). |
-| `dec` | float64 | deg | Declination of the catalog source (ICRS). |
-| `match_distance_arcsec` | float64 | arcsec | Separation between the object and the catalog source. |
-| `photo_z` | float64 |  | Photometric redshift from the catalog. |
-| `photo_z_err_lo` | float64 |  | Lower uncertainty of photo_z. |
-| `photo_z_err_hi` | float64 |  | Upper uncertainty of photo_z. |
-| `has_pz` | bool |  | Whether the catalog provides a redshift probability distribution for the source. |
-
-## photometry
-
-One row per band of each match of an object to a source of an external photometric catalog: that catalog's flux in the band. Joins to catalog_matches on match_id; the band's wavelengths are in photometry_bands (catalog_matches.catalog_name, band).
-
-Key: `match_id`, `band`.
-
-| Column | Type | Unit | Description |
-|---|---|---|---|
-| `match_id` | int64 |  | Match number (catalog_matches.match_id). |
-| `object_id` | int64 |  | Numeric identifier of the matched object (objects.object_id). |
-| `band` | string |  | Band, as the catalog names it (photometry_bands.band). |
-| `flux` | float64 | uJy | Flux density in the band. Empty where the catalog has no measurement. |
-| `flux_err` | float64 | uJy | Uncertainty of flux. |
-| `snr` | float64 |  | flux / flux_err; empty when flux_err is missing or not positive. |
-| `mag` | float64 | mag(AB) | AB magnitude, 23.9 - 2.5 log10(flux / uJy); empty for a flux that is not positive. |
-
-## photometry_bands
-
-One row per band of each photometric catalog in this catalog: the wavelength its fluxes (photometry.band; in a release, also the <band>_flux columns of photometry_wide) are measured at. Joins to catalog_matches on catalog_name.
-
-Key: `catalog_name`, `band`.
-
-| Column | Type | Unit | Description |
-|---|---|---|---|
-| `catalog_name` | string |  | Photometric catalog, with its version (catalog_matches.catalog_name). |
-| `band` | string |  | Band (photometry.band). In a release, also the prefix of its <band>_flux and <band>_flux_err columns in the photometry_wide table. |
-| `wav` | float64 | um | Effective wavelength of the band. |
-| `wav_min` | float64 | um | Short-wavelength edge of the band. |
-| `wav_max` | float64 | um | Long-wavelength edge of the band. |
-
-## photometry_wide
-
-One row per match of an object to a source of an external photometric catalog, with that catalog's photometry.
-
-Key: `match_id`.
-
-| Column | Type | Unit | Description |
-|---|---|---|---|
-| `match_id` | int64 |  | Match number: the key of this table. |
-| `object_id` | int64 |  | Numeric identifier of the matched object (objects.object_id). |
-| `programs` | list of string |  | CAMPFIRE programs with a spectrum of the object in the release. |
-| `field` | string |  | Field of the catalog. |
-| `catalog_name` | string |  | Name and version of the photometric catalog. |
-| `catalog_id` | string |  | Source identifier in that catalog. |
-| `ra` | float64 | deg | Right ascension of the catalog source (ICRS). |
-| `dec` | float64 | deg | Declination of the catalog source (ICRS). |
-| `match_distance_arcsec` | float64 | arcsec | Separation between the object and the catalog source. |
-| `photo_z` | float64 |  | Photometric redshift from the catalog. |
-| `photo_z_err_lo` | float64 |  | Lower uncertainty of photo_z. |
-| `photo_z_err_hi` | float64 |  | Upper uncertainty of photo_z. |
-| `has_pz` | bool |  | Whether the catalog provides a redshift probability distribution for the source. |
-| `<band>_flux` | float64 | uJy | Flux density in the band. Empty where the catalog has no measurement. |
-| `<band>_flux_err` | float64 | uJy | Uncertainty of the band's flux. |
-
-## photometry_pz
-
-One row per photometry match that has a photometric-redshift fit from its catalog: the probability curve P(z) and the best-fit template at a fixed resolution. Joins to catalog_matches on match_id. The two list columns hold numbers, comma-separated.
-
-Key: `match_id`.
-
-| Column | Type | Unit | Description |
-|---|---|---|---|
-| `match_id` | int64 |  | Match number (catalog_matches.match_id): the key of this table. |
-| `object_id` | int64 |  | Numeric identifier of the object (objects.object_id). |
-| `object_name` | string |  | Coordinate-based name of the object (objects.object_name). |
-| `catalog_name` | string |  | Photometric catalog the fit comes from, with its version. |
-| `z_best` | float64 |  | Best-fit photometric redshift of the catalog. |
-| `chi2` | float64 |  | Chi-squared of the best fit. |
-| `z_grid_min` | float64 |  | Redshift of the first value of pz. Value i (from 0) is at z_grid_min + i * z_grid_step. |
-| `z_grid_step` | float64 |  | Redshift step between the values of pz. |
-| `pz` | list of float64 |  | P(z) on evenly spaced redshifts over the range holding all but 0.0001 of the probability on each side, at most 256 values, on the scale of the catalog (not renormalized after resampling). |
-| `template_wav_min` | float64 | um | Observed wavelength of the first value of template_flux. Value i (from 0) is at template_wav_min * exp(i / template_resolution). |
-| `template_resolution` | float64 |  | Resolution of the template: wavelength over the spacing of its values. |
-| `template_flux` | list of float64 | uJy | Flux density of the best-fit template, averaged over each wavelength bin, covering rest wavelengths 0.09 to 10 microns at z_best where the catalog's template has them. |
 
 ## programs
 

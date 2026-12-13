@@ -42,7 +42,6 @@ export interface SourceSummary {
   observations: (Row & { observation: string; program_slug: string })[];
   fields: string[];
   gratings: string[];
-  bands: string[];
   totals: Record<string, number | string | null>;
 }
 
@@ -133,7 +132,7 @@ function reader(supabase: SupabaseClient<Database>, kind: 'release' | 'snapshot'
         const s = data as Partial<SourceSummary>;
         return {
           programs: s.programs ?? [], observations: s.observations ?? [], fields: s.fields ?? [],
-          gratings: s.gratings ?? [], bands: s.bands ?? [], totals: s.totals ?? {},
+          gratings: s.gratings ?? [], totals: s.totals ?? {},
         };
       })();
       return summary;

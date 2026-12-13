@@ -55,7 +55,6 @@ from campfire_layout import LayoutError, is_compressed_key, parse_key
 from .cite import release_citation
 from .dr import IMAGING_INSTRUMENTS, is_mosaic_manifest, release_label
 from .dr_draft import RecordsNotFrozen, program_tables, public_programs, shutter_rows
-from .dr_pz import band_rows, pz_rows
 from . import model as M
 from .dr_ecsv import (UnknownKeys, data_model_json, data_model_markdown, data_model_version, ecsv_text, parse_json_lines,
                       table_values, undocumented)
@@ -342,9 +341,7 @@ Creative Commons Attribution 4.0 International license (CC BY 4.0):
 You may share and adapt them for any purpose, provided you give credit. Give
 it by citing the release as CITATION.txt says.
 
-Not covered: measurements reproduced from external catalogs (the photometry
-table) stay under the terms of their sources, named on the release page. The
-CAMPFIRE software is licensed separately (MIT).
+The CAMPFIRE software is licensed separately (MIT).
 """
 
 
@@ -435,15 +432,10 @@ def field_rows(client, tag: str, field: str) -> list[dict]:
 
 #: The builders a table's ``release.builder`` names: each takes what the bundle
 #: has read (``_Context``) and returns the table's rows, or None when the
-#: release has no such table (a NIRSpec release without photometry has no P(z)).
+#: release has no such table.
 BUILDERS = {
     'dr_draft.program_tables': lambda ctx, name: ctx.program_tables()[name],
     'dr_draft.shutter_rows': lambda ctx, name: shutter_rows(ctx.client, ctx.tag),
-    'dr_pz.band_rows': lambda ctx, name: band_rows(ctx.streams['catalog_matches'])
-    if 'catalog_matches' in ctx.streams else None,
-    'dr_pz.pz_rows': lambda ctx, name: pz_rows(ctx.s3, ctx.bucket, ctx.streams['catalog_matches'],
-                                               ctx.streams.get('objects') or [])
-    if 'catalog_matches' in ctx.streams else None,
     'dr_bundle.mosaic_input_rows': lambda ctx, name: mosaic_input_rows(ctx.s3, ctx.bucket, ctx.streams.get('manifest') or []),
     'dr_bundle.field_rows': lambda ctx, name: field_rows(ctx.client, ctx.tag, ctx.release['field']),
 }
@@ -508,7 +500,7 @@ def collect_members(client, s3, bucket: str, release: dict) -> dict[str, bytes]:
     for name in M.release_tables(model_name):      # the data model's tables, in its order
         stream, builder = M.stream_of(name), M.builder_of(name)
         if stream:
-            if stream not in streams:      # nothing exported (a release without photometry)
+            if stream not in streams:      # nothing exported
                 continue
             rows = streams[stream]
         else:

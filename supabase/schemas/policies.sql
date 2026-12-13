@@ -1850,8 +1850,6 @@ ALTER TABLE dr_objects ENABLE ROW LEVEL SECURITY;
 ALTER TABLE dr_manifest ENABLE ROW LEVEL SECURITY;
 ALTER TABLE dr_line_fits ENABLE ROW LEVEL SECURITY;
 ALTER TABLE dr_lines ENABLE ROW LEVEL SECURITY;
-ALTER TABLE dr_catalog_matches ENABLE ROW LEVEL SECURITY;
-ALTER TABLE dr_photometry ENABLE ROW LEVEL SECURITY;
 ALTER TABLE dr_mosaics ENABLE ROW LEVEL SECURITY;
 ALTER TABLE dr_fields ENABLE ROW LEVEL SECURITY;
 ALTER TABLE dr_filter_options ENABLE ROW LEVEL SECURITY;
@@ -1912,16 +1910,6 @@ CREATE POLICY "select_dr_line_fits"
 DROP POLICY IF EXISTS "select_dr_lines" ON dr_lines;
 CREATE POLICY "select_dr_lines"
   ON dr_lines FOR SELECT TO authenticated
-  USING ((SELECT public.is_admin()));
-
-DROP POLICY IF EXISTS "select_dr_catalog_matches" ON dr_catalog_matches;
-CREATE POLICY "select_dr_catalog_matches"
-  ON dr_catalog_matches FOR SELECT TO authenticated
-  USING ((SELECT public.is_admin()));
-
-DROP POLICY IF EXISTS "select_dr_photometry" ON dr_photometry;
-CREATE POLICY "select_dr_photometry"
-  ON dr_photometry FOR SELECT TO authenticated
   USING ((SELECT public.is_admin()));
 
 DROP POLICY IF EXISTS "select_dr_filter_options" ON dr_filter_options;

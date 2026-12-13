@@ -63,9 +63,9 @@
     {
       "file": "tables/objects.ecsv",
       "fits": "tables/objects.fits",
-      "fits_sha256": "sha256:be06d3a5da49a93f4527f95af008881dd4c076185a00cb09a22820f6a58fbfc6",
+      "fits_sha256": "sha256:a7db8c99e55a056263899bed626deee82cdbb2eaf9cd92b0a4ecb5a49ac3bd56",
       "rows": 3,
-      "sha256": "sha256:b823a41135d17f89727e575185ccbab966a67da21129e80fa36936df85319668"
+      "sha256": "sha256:cbc1347162eacd756152d2ba06bc92cf3b952c77d273ae61840ca97621a7dce1"
     },
     {
       "file": "tables/spectra.ecsv",
@@ -87,41 +87,6 @@
       "fits_sha256": "sha256:7a4c5c623c086af687cea746716ae6dfbd38365579ab281d0395e0d8fb2f2f61",
       "rows": 40,
       "sha256": "sha256:36669b149e0a9cf20422f76f39cd7ff500c43f21c601c288881e6a7acbf23316"
-    },
-    {
-      "file": "tables/catalog_matches.ecsv",
-      "fits": "tables/catalog_matches.fits",
-      "fits_sha256": "sha256:c5f0fc8a10b2b1a328e223db338f11ac24dc6df34b1fa7bc430c8eae2d2e6ea5",
-      "rows": 3,
-      "sha256": "sha256:afb33f9cabfd4a0c53803ba003df1e53f347f37504f0705d33fb77390d8a2b63"
-    },
-    {
-      "file": "tables/photometry.ecsv",
-      "fits": "tables/photometry.fits",
-      "fits_sha256": "sha256:dee955c1f78aeb0b8222ef4a768ad07f745cf2aeda7ae42478f702964f394791",
-      "rows": 57,
-      "sha256": "sha256:5e9761fd361cc5814f46e4f802e5cf950cc0b179ad820d225e67b58d353cd98f"
-    },
-    {
-      "file": "tables/photometry_bands.ecsv",
-      "fits": "tables/photometry_bands.fits",
-      "fits_sha256": "sha256:66a9f31547e9d5135fec3a79bdccc1cd2ff4cab3ccad228e649027b1f847089a",
-      "rows": 57,
-      "sha256": "sha256:9afd70c0a4efb87f62b4255e938ba821126d0bc4952f3f5de619408d970bae68"
-    },
-    {
-      "file": "tables/photometry_wide.ecsv",
-      "fits": "tables/photometry_wide.fits",
-      "fits_sha256": "sha256:26052eaeaeb0a70367e47f07829ba3575f6848cecbc1ed271b0f0ae3fc4795cd",
-      "rows": 3,
-      "sha256": "sha256:0a086dbae0b9a28563b96952e0540244875edec17d77c08532889a42085f246b"
-    },
-    {
-      "file": "tables/photometry_pz.ecsv",
-      "fits": "tables/photometry_pz.fits",
-      "fits_sha256": "sha256:d1b347401124f7df296cfb5dc546ba1b034d51dc65f1e4fec0b0d19981855e02",
-      "rows": 2,
-      "sha256": "sha256:123126b285510c560306e6094dec901eabdd4e887ec2f1355737324db23734e9"
     },
     {
       "file": "tables/programs.ecsv",

@@ -6,9 +6,9 @@
 --      reader, who has the tables); NULL for a tag that is not a published
 --      release with a sealed schema;
 --   2. a tree selects what the same SQL selects: scalar predicates, lists,
---      bitmasks, a cone, exists over the data model's joins (the cross-matches
---      and their long and wide photometry too), nested; the schema's own
---      model_tables / model_columns are not queried as tables;
+--      bitmasks, a cone, exists over the data model's joins, nested (and none
+--      to a photometry table: a release carries no photometry); the schema's
+--      own model_tables / model_columns are not queried as tables;
 --   3. sorting puts missing values last in both directions and breaks ties
 --      by the key; walking the pages with the cursor returns every row once,
 --      in the order of one query; total counts the filter;
@@ -56,7 +56,7 @@ BEGIN
     {"name": "objects", "key": ["object_id"], "columns": [
        {"name": "object_id", "type": "int64"}, {"name": "object_name", "type": "string"}, {"name": "ra", "type": "float64"},
        {"name": "dec", "type": "float64"}, {"name": "redshift", "type": "float64"}, {"name": "programs", "type": "list"},
-       {"name": "has_photometry", "type": "bool"}]},
+       {"name": "inspected_used_auto", "type": "bool"}]},
     {"name": "spectra", "key": ["spectrum_id"], "columns": [
        {"name": "spectrum_id", "type": "int64"}, {"name": "spectrum_name", "type": "string"}, {"name": "object_id", "type": "int64"},
        {"name": "grating", "type": "string"}, {"name": "signal_to_noise", "type": "float64"}, {"name": "dq_flags", "type": "int64"},
@@ -65,33 +65,20 @@ BEGIN
        {"name": "cfpipe_version", "type": "string"}, {"name": "jwst_version", "type": "string"}, {"name": "reduced_at", "type": "string"}]},
     {"name": "lines", "key": ["spectrum_id", "line"], "columns": [
        {"name": "spectrum_id", "type": "int64"}, {"name": "line", "type": "string"}, {"name": "snr", "type": "float64"},
-       {"name": "flags", "type": "int64"}]},
+       {"name": "flux", "type": "float64"}, {"name": "flux_err", "type": "float64"}, {"name": "flags", "type": "int64"}]},
     {"name": "files", "key": ["path"], "columns": [
        {"name": "path", "type": "string"}, {"name": "spectrum_name", "type": "string"}, {"name": "size_bytes", "type": "int64"}]},
     {"name": "pointings", "key": ["observation", "pointing_id"], "columns": [
        {"name": "observation", "type": "string"}, {"name": "pointing_id", "type": "int64"}, {"name": "ra", "type": "float64"},
-       {"name": "gratings", "type": "list"}, {"name": "footprint", "type": "list"}]},
-    {"name": "catalog_matches", "key": ["match_id"], "columns": [
-       {"name": "match_id", "type": "int64"}, {"name": "object_id", "type": "int64"}, {"name": "catalog_name", "type": "string"},
-       {"name": "photo_z", "type": "float64"}]},
-    {"name": "photometry", "key": ["match_id", "band"], "columns": [
-       {"name": "match_id", "type": "int64"}, {"name": "object_id", "type": "int64"}, {"name": "band", "type": "string"},
-       {"name": "flux", "type": "float64"}, {"name": "snr", "type": "float64"}, {"name": "mag", "type": "float64"}]},
-    {"name": "photometry_wide", "key": ["match_id"], "columns": [
-       {"name": "match_id", "type": "int64"}, {"name": "object_id", "type": "int64"}, {"name": "catalog_name", "type": "string"},
-       {"name": "f444w_flux", "type": "float64"}, {"name": "f444w_flux_err", "type": "float64"}]},
-    {"name": "photometry_bands", "key": ["catalog_name", "band"], "columns": [
-       {"name": "catalog_name", "type": "string"}, {"name": "band", "type": "string"}, {"name": "wav", "type": "float64"}]},
-    {"name": "photometry_pz", "key": ["match_id"], "columns": [
-       {"name": "match_id", "type": "int64"}, {"name": "object_id", "type": "int64"}, {"name": "pz", "type": "list<float64>"}]}
+       {"name": "gratings", "type": "list"}, {"name": "footprint", "type": "list<float64>"}]}
   ]');
   PERFORM dr_index_load('DR-zzz-rq', 'release', 'objects', '[
-    {"object_id": 1, "object_name": "A", "ra": 150.10, "dec": 2.20, "redshift": 7.5, "programs": ["glass", "ceers"], "has_photometry": true},
-    {"object_id": 2, "object_name": "B", "ra": 150.11, "dec": 2.21, "redshift": 3.0, "programs": ["ceers"], "has_photometry": false},
+    {"object_id": 1, "object_name": "A", "ra": 150.10, "dec": 2.20, "redshift": 7.5, "programs": ["glass", "ceers"], "inspected_used_auto": true},
+    {"object_id": 2, "object_name": "B", "ra": 150.11, "dec": 2.21, "redshift": 3.0, "programs": ["ceers"], "inspected_used_auto": false},
     {"object_id": 3, "object_name": "C", "ra": 34.40, "dec": -5.20, "redshift": null, "programs": ["uds"]},
-    {"object_id": 4, "object_name": "D", "ra": 34.41, "dec": -5.21, "redshift": 3.0, "programs": ["uds"], "has_photometry": true},
+    {"object_id": 4, "object_name": "D", "ra": 34.41, "dec": -5.21, "redshift": 3.0, "programs": ["uds"], "inspected_used_auto": true},
     {"object_id": 5, "object_name": "E", "ra": 359.999, "dec": 0.0, "redshift": null, "programs": null},
-    {"object_id": 6, "object_name": "F", "ra": 0.001, "dec": 0.0, "redshift": 9.1, "programs": ["glass"], "has_photometry": true}]');
+    {"object_id": 6, "object_name": "F", "ra": 0.001, "dec": 0.0, "redshift": 9.1, "programs": ["glass"], "inspected_used_auto": true}]');
   PERFORM dr_index_load('DR-zzz-rq', 'release', 'spectra', '[
     {"spectrum_id": 10, "program_slug": "glass", "observation": "glass_p1", "field": "cosmos", "target_name": "glass_1", "file_size": 100, "spectrum_name": "a_prism", "object_id": 1, "grating": "PRISM", "signal_to_noise": 12.5, "dq_flags": 0},
     {"spectrum_id": 11, "program_slug": "ceers", "observation": "ceers_p1", "field": "cosmos", "target_name": "ceers_1", "file_size": 100, "spectrum_name": "a_g395m", "object_id": 1, "grating": "G395M", "signal_to_noise": 4.0, "dq_flags": 5},
@@ -100,29 +87,16 @@ BEGIN
     {"spectrum_id": 14, "program_slug": "uds", "observation": "uds_p1", "field": "uds", "target_name": "uds_4", "file_size": 100, "spectrum_name": "d_g140m", "object_id": 4, "grating": "G140M", "signal_to_noise": 30.0, "dq_flags": 1},
     {"spectrum_id": 15, "program_slug": "glass", "observation": "glass_p1", "field": "cosmos", "target_name": "glass_6", "file_size": 100, "spectrum_name": "f_prism", "object_id": 6, "grating": "PRISM", "signal_to_noise": null, "dq_flags": 0}]');
   PERFORM dr_index_load('DR-zzz-rq', 'release', 'lines', '[
-    {"spectrum_id": 10, "line": "OIII5007", "snr": 9.0, "flags": 0}, {"spectrum_id": 10, "line": "Halpha", "snr": 2.0, "flags": 2},
-    {"spectrum_id": 11, "line": "OIII5007", "snr": 1.0, "flags": 0}, {"spectrum_id": 14, "line": "Halpha", "snr": 20.0, "flags": 0}]');
+    {"spectrum_id": 10, "line": "OIII5007", "snr": 9.0, "flux": 9.0, "flux_err": 1.0, "flags": 0},
+    {"spectrum_id": 10, "line": "Halpha", "snr": 2.0, "flux": 2.0, "flux_err": 1.0, "flags": 2},
+    {"spectrum_id": 11, "line": "OIII5007", "snr": 1.0, "flux": 1.0, "flux_err": 1.0, "flags": 0},
+    {"spectrum_id": 14, "line": "Halpha", "snr": 20.0, "flux": 40.0, "flux_err": 2.0, "flags": 0}]');
   PERFORM dr_index_load('DR-zzz-rq', 'release', 'files', '[
     {"path": "a_prism_spec.fits", "spectrum_name": "a_prism", "size_bytes": 100},
     {"path": "d_g140m_spec.fits", "spectrum_name": "d_g140m", "size_bytes": 5000000000}]');
-  -- the cross-matches of A (two catalogs) and D, their bands long and wide
-  PERFORM dr_index_load('DR-zzz-rq', 'release', 'catalog_matches', '[
-    {"match_id": 100, "object_id": 1, "catalog_name": "CAT", "photo_z": 7.4}, {"match_id": 101, "object_id": 1, "catalog_name": "OTHER", "photo_z": 7.0},
-    {"match_id": 104, "object_id": 4, "catalog_name": "CAT", "photo_z": 2.9}]');
-  PERFORM dr_index_load('DR-zzz-rq', 'release', 'photometry', '[
-    {"match_id": 100, "object_id": 1, "band": "f444w", "flux": 1.0, "snr": 10.0, "mag": 23.9},
-    {"match_id": 100, "object_id": 1, "band": "f150w", "flux": 0.5, "snr": 2.0, "mag": 24.65},
-    {"match_id": 104, "object_id": 4, "band": "f444w", "flux": 0.1, "snr": 4.0, "mag": 26.4}]');
-  PERFORM dr_index_load('DR-zzz-rq', 'release', 'photometry_wide', '[
-    {"match_id": 100, "object_id": 1, "catalog_name": "CAT", "f444w_flux": 1.0, "f444w_flux_err": 0.1},
-    {"match_id": 101, "object_id": 1, "catalog_name": "OTHER", "f444w_flux": null, "f444w_flux_err": null},
-    {"match_id": 104, "object_id": 4, "catalog_name": "CAT", "f444w_flux": 0.1, "f444w_flux_err": 0.025}]');
-  PERFORM dr_index_load('DR-zzz-rq', 'release', 'photometry_bands', '[
-    {"catalog_name": "CAT", "band": "f444w", "wav": 4.4}, {"catalog_name": "CAT", "band": "f150w", "wav": 1.5}]');
-  PERFORM dr_index_load('DR-zzz-rq', 'release', 'photometry_pz', '[{"match_id": 100, "object_id": 1, "pz": [0.1, 0.9]}]');
   PERFORM dr_index_load('DR-zzz-rq', 'release', 'pointings', '[
     {"observation": "glass_p1", "pointing_id": 2, "ra": 150.2, "gratings": ["PRISM"], "footprint": null},
-    {"observation": "glass_p1", "pointing_id": 1, "ra": 150.1, "gratings": ["PRISM", "G395M"], "footprint": ["150.1", "2.2"]}]');
+    {"observation": "glass_p1", "pointing_id": 1, "ra": 150.1, "gratings": ["PRISM", "G395M"], "footprint": [150.1, 2.2]}]');
 
   -- 1. who, and which releases
   IF public.release_query('DR-zzz-rq', 'objects') IS NOT NULL THEN RAISE EXCEPTION 'a release being loaded answers queries'; END IF;
@@ -155,7 +129,7 @@ BEGIN
   IF pg_temp.zzz_keys('objects', 'object_id', '{"col": "redshift", "op": "is_null"}') <> '3,5' THEN RAISE EXCEPTION 'is_null'; END IF;
   IF pg_temp.zzz_keys('objects', 'object_id', '{"col": "programs", "op": "has", "v": "glass"}') <> '1,6' THEN RAISE EXCEPTION 'list has'; END IF;
   IF pg_temp.zzz_keys('objects', 'object_id', '{"col": "programs", "op": "overlaps", "v": ["uds", "ceers"]}') <> '1,2,3,4' THEN RAISE EXCEPTION 'list overlaps'; END IF;
-  IF pg_temp.zzz_keys('objects', 'object_id', '{"or": [{"col": "has_photometry", "op": "eq", "v": false}, {"col": "object_name", "op": "in", "v": ["C", "F"]}]}') <> '2,3,6' THEN RAISE EXCEPTION 'or / bool / in'; END IF;
+  IF pg_temp.zzz_keys('objects', 'object_id', '{"or": [{"col": "inspected_used_auto", "op": "eq", "v": false}, {"col": "object_name", "op": "in", "v": ["C", "F"]}]}') <> '2,3,6' THEN RAISE EXCEPTION 'or / bool / in'; END IF;
   IF pg_temp.zzz_keys('spectra', 'spectrum_id', '{"col": "dq_flags", "op": "anybits", "v": 4}') <> '11,12' THEN RAISE EXCEPTION 'anybits'; END IF;
   IF pg_temp.zzz_keys('spectra', 'spectrum_id', '{"col": "dq_flags", "op": "nobits", "v": 5}') <> '10,13,15' THEN RAISE EXCEPTION 'nobits (a missing mask is no bits)'; END IF;
   -- a cone across RA = 0
@@ -248,40 +222,37 @@ BEGIN
      OR public.release_summary('no-such-tag') IS NOT NULL THEN
     RAISE EXCEPTION 'release_summary: %', q;
   END IF;
-  -- the cross-matches: one row per match, its bands long (band, snr, mag) and wide (<band>_flux)
-  IF pg_temp.zzz_keys('objects', 'object_id', '{"exists": "catalog_matches", "where": [{"col": "photo_z", "op": "gt", "v": 7.2}]}') <> '1'
-     OR pg_temp.zzz_keys('objects', 'object_id', '{"exists": "photometry", "where": [{"col": "band", "op": "eq", "v": "f444w"}, {"col": "mag", "op": "lt", "v": 25}]}') <> '1'
-     OR pg_temp.zzz_keys('objects', 'object_id', '{"exists": "photometry", "where": [{"col": "band", "op": "eq", "v": "f444w"}, {"col": "snr", "op": "gte", "v": 4}]}') <> '1,4'
-     OR pg_temp.zzz_keys('objects', 'object_id', '{"exists": "photometry_wide", "where": [{"col": "f444w_flux", "op": "not_null"}]}') <> '1,4'
-     OR pg_temp.zzz_keys('spectra', 'spectrum_id', '{"exists": "photometry_wide", "where": [{"col": "f444w_flux", "op": "gt", "v": 0.5}]}') <> '10,11'
-     OR pg_temp.zzz_keys('catalog_matches', 'match_id', '{"exists": "photometry", "where": [{"col": "band", "op": "eq", "v": "f150w"}]}') <> '100'
-     OR pg_temp.zzz_keys('catalog_matches', 'match_id', '{"exists": "photometry_wide", "where": [{"col": "f444w_flux", "op": "is_null"}]}') <> '101'
-     OR pg_temp.zzz_keys('catalog_matches', 'match_id', '{"exists": "photometry_pz"}') <> '100'
-     OR pg_temp.zzz_keys('photometry', 'band', '{"exists": "photometry_bands", "where": [{"col": "wav", "op": "lt", "v": 2}]}') <> 'f150w'
-     OR pg_temp.zzz_keys('photometry_bands', 'band', '{"exists": "photometry", "where": [{"col": "object_id", "op": "eq", "v": 4}]}') <> 'f444w'
-     OR pg_temp.zzz_keys('photometry_wide', 'match_id', '{"exists": "catalog_matches", "where": [{"col": "catalog_name", "op": "eq", "v": "OTHER"}]}') <> '101' THEN
-    RAISE EXCEPTION 'the cross-match joins do not select what they should';
+  -- a release carries no photometry: the data model joins no photometry
+  -- table, an exists or a sort over one is refused, and the summary names
+  -- no bands
+  IF EXISTS (SELECT 1 FROM jsonb_each(public.release_query_correlations('rel_dr_zzz_rq')) p
+             WHERE p.key ~ '^(catalog_matches|photometry)' OR EXISTS (SELECT 1 FROM jsonb_object_keys(p.value) c WHERE c ~ '^(catalog_matches|photometry)'))
+     OR public.release_query_correlations('rel_dr_zzz_rq') -> 'objects' IS NULL
+     OR public.release_summary('DR-zzz-rq') ? 'bands'
+     OR pg_temp.zzz_as('anon', $q$SELECT public.release_query('DR-zzz-rq', 'objects', '{"exists": "catalog_matches"}')::text$q$) NOT LIKE 'ERR 22023:%'
+     OR pg_temp.zzz_as('anon', $q$SELECT public.release_query('DR-zzz-rq', 'objects', '{"exists": "photometry"}')::text$q$) NOT LIKE 'ERR 22023:%'
+     OR pg_temp.zzz_as('anon', $q$SELECT public.release_query('DR-zzz-rq', 'objects', NULL, 'max:photometry_wide.f444w_flux')::text$q$) NOT LIKE 'ERR 22023:%' THEN
+    RAISE EXCEPTION 'a release offers photometry: %', public.release_query_correlations('rel_dr_zzz_rq');
   END IF;
-  -- sorted by a band: the brightest f444w of each object (wide flux, or long magnitude), missing last
-  cur := public.release_query('DR-zzz-rq', 'objects', NULL, 'max:photometry_wide.f444w_flux', 'desc', 6);
-  IF (SELECT string_agg(r ->> 'object_id', ',' ORDER BY ord) FROM jsonb_array_elements(cur -> 'rows') WITH ORDINALITY AS t(r, ord)) NOT LIKE '1,4,%'
-     OR (SELECT string_agg(r ->> 'object_id', ',' ORDER BY ord) FROM jsonb_array_elements(public.release_query('DR-zzz-rq', 'objects', NULL, 'min:photometry.mag:band=f444w', 'asc', 6) -> 'rows') WITH ORDINALITY AS t(r, ord)) NOT LIKE '1,4,%' THEN
-    RAISE EXCEPTION 'a band sort: %', cur;
-  END IF;
-  -- the menus' bands are the wide table's band columns
-  IF public.release_summary('DR-zzz-rq') -> 'bands' <> '["f444w"]'::jsonb THEN
-    RAISE EXCEPTION 'release_summary bands: %', public.release_summary('DR-zzz-rq') -> 'bands';
+  -- a sort by the ratio of two related columns (the best flux / error of
+  -- each object's lines) and by a related value of one kind (its faintest
+  -- Halpha flux), missing last
+  cur := public.release_query('DR-zzz-rq', 'objects', NULL, 'max:lines.flux/flux_err', 'desc', 6);
+  IF (SELECT string_agg(r ->> 'object_id', ',' ORDER BY ord) FROM jsonb_array_elements(cur -> 'rows') WITH ORDINALITY AS t(r, ord)) NOT LIKE '4,1,%'
+     OR (SELECT string_agg(r ->> 'object_id', ',' ORDER BY ord) FROM jsonb_array_elements(public.release_query('DR-zzz-rq', 'objects', NULL, 'min:lines.flux:line=Halpha', 'asc', 6) -> 'rows') WITH ORDINALITY AS t(r, ord)) NOT LIKE '1,4,%' THEN
+    RAISE EXCEPTION 'a ratio or a value-of-one-kind sort: %', cur;
   END IF;
   -- the schema's description of its tables is read in SQL, never as a queried table
   IF public.release_query_whitelist('rel_dr_zzz_rq') ?| ARRAY['model_tables', 'model_columns']
-     OR NOT EXISTS (SELECT 1 FROM rel_dr_zzz_rq.model_tables WHERE table_name = 'photometry_wide')
+     OR NOT EXISTS (SELECT 1 FROM rel_dr_zzz_rq.model_tables WHERE table_name = 'lines')
      OR pg_temp.zzz_as('anon', $q$SELECT public.release_query('DR-zzz-rq', 'model_tables')::text$q$) NOT LIKE 'ERR 22023:%' THEN
     RAISE EXCEPTION 'model_tables is queried as a release table';
   END IF;
   -- a list of numbers is not a filter (not in the whitelist), but its rows read as numbers
-  IF public.release_query_whitelist('rel_dr_zzz_rq') -> 'photometry_pz' ? 'pz'
-     OR public.release_query('DR-zzz-rq', 'photometry_pz') -> 'rows' -> 0 -> 'pz' <> '[0.1, 0.9]'::jsonb THEN
-    RAISE EXCEPTION 'photometry_pz.pz: %', public.release_query('DR-zzz-rq', 'photometry_pz');
+  IF public.release_query_whitelist('rel_dr_zzz_rq') -> 'pointings' ? 'footprint'
+     OR (SELECT r -> 'footprint' FROM jsonb_array_elements(public.release_query('DR-zzz-rq', 'pointings') -> 'rows') r WHERE (r ->> 'pointing_id')::int = 1)
+        <> '[150.1, 2.2]'::jsonb THEN
+    RAISE EXCEPTION 'pointings.footprint: %', public.release_query('DR-zzz-rq', 'pointings');
   END IF;
   -- a value past 32 bits compares as a bigint (a file over 2 GB)
   IF pg_temp.zzz_keys('files', 'path', '{"col": "size_bytes", "op": "gte", "v": 3000000000}') <> 'd_g140m_spec.fits'
@@ -300,7 +271,7 @@ BEGIN
   END IF;
   -- an observation's pointings, in the release's own columns and in order; one without any has an empty list
   IF (SELECT o -> 'pointings' FROM jsonb_array_elements(q -> 'observations') o WHERE o ->> 'observation' = 'glass_p1')
-       IS DISTINCT FROM '[{"pointing_id": 1, "ra": 150.1, "gratings": ["PRISM", "G395M"], "footprint": ["150.1", "2.2"]},
+       IS DISTINCT FROM '[{"pointing_id": 1, "ra": 150.1, "gratings": ["PRISM", "G395M"], "footprint": [150.1, 2.2]},
                           {"pointing_id": 2, "ra": 150.2, "gratings": ["PRISM"], "footprint": null}]'::jsonb
      OR (SELECT o -> 'pointings' FROM jsonb_array_elements(q -> 'observations') o WHERE o ->> 'observation' = 'uds_p1') <> '[]'::jsonb THEN
     RAISE EXCEPTION 'release_summary pointings: %', q -> 'observations';

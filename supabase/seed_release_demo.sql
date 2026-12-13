@@ -12,7 +12,7 @@
 
 -- --- Export files of the seed releases (the release page's Download table) -----
 -- Ledger rows only (the seed has no bytes): one file per table and program for
--- DR-seed, one per photometry catalog, and the file list of the field release,
+-- DR-seed and the file list of the field release,
 -- so /releases/<tag> shows its Download table. Sizes are nominal.
 INSERT INTO public.dr_exports (tag, stream, partition, storage_key, sha256, size_bytes, rows, state, built_at)
 SELECT 'DR-seed', x.stream, x.partition,
@@ -27,10 +27,6 @@ SELECT 'DR-seed', x.stream, x.partition,
     UNION ALL
     SELECT 'manifest', program_slug, (4 * count(*))::int
       FROM public.dr_spectra WHERE tag = 'DR-seed' GROUP BY program_slug
-    UNION ALL
-    SELECT 'catalog_matches', c, 12
-      FROM public.dr_releases r, jsonb_array_elements_text(r.components) AS c
-     WHERE r.tag = 'DR-seed' AND c LIKE 'photometry/%'
   ) x
 ON CONFLICT DO NOTHING;
 
@@ -97,10 +93,6 @@ Every program and observation of the release: [metadata](/nirspec/metadata?dr=DR
 To acknowledge the observations in this release, the JWST program IDs are:
 
 __PIDS__.
-
-## Photometry
-
-Objects are cross-matched to six photometric catalogs, frozen with the release: UNICORN A2744 v0.91, UNICORN GOODS-S v0.95, UNICORN UDS v0.89, COSMOS v1.2, UNICORN EGS v0.98 and UNICORN GOODS-N v0.95.
 
 ## Reduction
 

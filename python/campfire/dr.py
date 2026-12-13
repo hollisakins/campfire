@@ -199,27 +199,25 @@ IMAGING_INSTRUMENTS = {
 FREEZE_TERMINAL_STATES = frozenset({'frozen', 'failed', 'exporting', 'exported', 'copying',
                                     'ready', 'purging', 'published', 'withdrawn', 'retired'})
 
-def components_from_options(*, nirspec: bool, fields: tuple[str, ...] | list[str] = (),
-                            photometry: tuple[str, ...] | list[str] = ()) -> list[str]:
+def components_from_options(*, nirspec: bool, fields: tuple[str, ...] | list[str] = ()) -> list[str]:
     """Build the components array ``dr_enqueue_freeze`` validates.
 
     ``fields`` names the imaging field: ``imaging/<field>``, which the server
     expands to one component per instrument with published mosaics of it
-    (``nircam/<field>``, ``miri/<field>``, ...). ``photometry`` entries are
-    ``<field>/<catalog_name>`` (``photometry/<field>/<catalog>``).
-    Order and duplicates are normalised so the same selection always produces
-    the same array.
+    (``nircam/<field>``, ``miri/<field>``, ...). Order and duplicates are
+    normalised so the same selection always produces the same array.
 
-    A release has one scope: the NIRSpec catalog (with its photometry) or
-    exactly one imaging field with every instrument of it. The server refuses
-    anything else; the same rule is checked here so the mistake is caught
-    before a request is made.
+    A release has one scope: the NIRSpec catalog or exactly one imaging field
+    with every instrument of it. It carries no photometry: the photometric
+    catalogs are not CAMPFIRE's own product, and stay in the live catalog.
+    The server refuses anything else; the same rule is checked here so the
+    mistake is caught before a request is made.
     """
     out: list[str] = []
     if nirspec:
         out.append('nirspec')
     if nirspec and fields:
-        raise ValueError('a release has one scope: --nirspec (with --photometry) or one --field, not both')
+        raise ValueError('a release has one scope: --nirspec or one --field, not both')
     for f in fields:
         head, sep, _rest = f.partition('/')
         if sep and head in IMAGING.instruments:
@@ -232,12 +230,8 @@ def components_from_options(*, nirspec: bool, fields: tuple[str, ...] | list[str
                          'release each field on its own')
     for f in sorted(set(fields)):
         out.append(f'imaging/{f}')
-    for p in sorted(set(photometry)):
-        if '/' not in p:
-            raise ValueError(f"--photometry expects <field>/<catalog_name>, got {p!r}")
-        out.append(f'photometry/{p}')
     if not out:
-        raise ValueError('nothing to freeze: pass --nirspec, --field and/or --photometry')
+        raise ValueError('nothing to freeze: pass --nirspec or --field')
     return out
 
 
@@ -782,7 +776,7 @@ def format_release(row: dict) -> str:
         lines.append(f"  components: {', '.join(str(c) for c in comps)}")
     if counts:
         label = {'manifest': 'manifest files'}
-        keys = ('spectra', 'objects', 'line_fits', 'photometry', 'manifest')
+        keys = ('spectra', 'objects', 'line_fits', 'manifest')
         parts = [f"{_n(counts.get(k))} {label.get(k, k)}" for k in keys if counts.get(k) is not None]
         lines.append('  frozen: ' + ' · '.join(parts))
         by_type = counts.get('manifest_by_type') or {}

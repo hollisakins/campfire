@@ -1802,7 +1802,7 @@ ALTER TABLE "public"."archive_collections" OWNER TO "postgres";
 CREATE TABLE IF NOT EXISTS "public"."dr_releases" (
     "tag" "text" NOT NULL,
     "state" "text" DEFAULT 'draft'::"text" NOT NULL,
-    -- ["nirspec", "nircam/<field>", "photometry/<field>/<catalog_name>"]
+    -- ["nirspec"] or ["nircam/<field>", "miri/<field>", ...]
     "components" "jsonb" DEFAULT '[]'::"jsonb" NOT NULL,
     "dr_format_version" integer DEFAULT 1 NOT NULL,
     "created_at" timestamp with time zone DEFAULT "now"() NOT NULL,
@@ -1815,7 +1815,7 @@ CREATE TABLE IF NOT EXISTS "public"."dr_releases" (
     "freeze_duration_ms" integer,
     -- xmin of the freeze statement's snapshot (pg_current_snapshot()).
     "snapshot_xmin" bigint,
-    -- {spectra, objects, line_fits, photometry, manifest, manifest_by_type, ...} written by the freeze.
+    -- {spectra, objects, line_fits, manifest, manifest_by_type, ...} written by the freeze.
     "counts" "jsonb" DEFAULT '{}'::"jsonb" NOT NULL,
     "error" "text",
     "published_at" timestamp with time zone,
@@ -1836,7 +1836,7 @@ CREATE TABLE IF NOT EXISTS "public"."dr_releases" (
     "page_md" "text",
     "updated_at" timestamp with time zone DEFAULT "now"() NOT NULL,
     -- One scope per release (set by dr_enqueue_freeze from the components):
-    -- 'nirspec' is the spectroscopic catalog with its photometry components,
+    -- 'nirspec' is the spectroscopic catalog (never its photometry),
     -- 'imaging' is exactly one field (named in "field") with every imaging
     -- instrument that had published mosaics of it at the freeze. NULL only on
     -- rows that predate the rule.
@@ -1986,10 +1986,8 @@ CREATE TABLE IF NOT EXISTS "public"."dr_objects" (
     "observations" "text"[] NOT NULL,
     "max_snr" double precision,
     "max_exposure_time" double precision,
-    "photo_z" double precision,
-    "photo_z_err_lo" double precision,
-    "photo_z_err_hi" double precision,
-    "has_photometry" boolean NOT NULL,
+    -- (the live photometry columns photo_z, photo_z_err_lo, photo_z_err_hi
+    -- and has_photometry are not frozen: a release carries no photometry)
     "updated_at" timestamp with time zone,
     "redshift_auto" double precision,
     "redshift_inspected" numeric(10,6),
@@ -2021,16 +2019,16 @@ CREATE TABLE IF NOT EXISTS "public"."dr_objects" (
 
 ALTER TABLE "public"."dr_objects" OWNER TO "postgres";
 
-COMMENT ON TABLE "public"."dr_objects" IS 'Frozen copy of objects (every live column, verbatim) for the active objects of a data release with a published member at the freeze, plus evidence_programs. object_id is the live objects.object_id at the time, object_name the public name.';
+COMMENT ON TABLE "public"."dr_objects" IS 'Frozen copy of objects (every live column but the photometry ones, verbatim) for the active objects of a data release with a published member at the freeze, plus evidence_programs. object_id is the live objects.object_id at the time, object_name the public name.';
 
 
 -- dr_manifest: every storage object the DR references (finals + sidecars per
--- spectrum, published mosaics per NIRCam field; P(z) sidecars are key-only and
--- stay live, D-P4-5) with the byte-pass state the P4c pass advances.
+-- spectrum, published mosaics and field products per imaging field) with the
+-- byte-pass state the P4c pass advances.
 CREATE TABLE IF NOT EXISTS "public"."dr_manifest" (
     "tag" "text" NOT NULL,
     "storage_key" "text" NOT NULL,
-    -- nirspec | nircam/<field> | photometry/<field>/<catalog_name>
+    -- nirspec | <instrument>/<field> | page
     "component" "text" NOT NULL,
     "program_slug" "text",
     "field" "text",
@@ -2139,52 +2137,6 @@ ALTER TABLE "public"."dr_lines" OWNER TO "postgres";
 
 COMMENT ON TABLE "public"."dr_lines" IS 'Frozen copy of lines (the unnested line fits the catalog filters on) for the fits of a data release.';
 
--- dr_catalog_matches: catalog_matches.* of the frozen objects in the selected
--- photometry/<field>/<catalog> components.
-CREATE TABLE IF NOT EXISTS "public"."dr_catalog_matches" (
-    "tag" "text" NOT NULL,
-    "match_id" integer NOT NULL,
-    "object_id" integer,
-    "field" "text" NOT NULL,
-    "ra" double precision NOT NULL,
-    "dec" double precision NOT NULL,
-    "catalog_name" "text" NOT NULL,
-    "catalog_id" "text",
-    "match_distance_arcsec" double precision,
-    "photo_z" double precision,
-    "photo_z_err_lo" double precision,
-    "photo_z_err_hi" double precision,
-    "has_pz" boolean NOT NULL,
-    "created_at" timestamp with time zone,
-    "updated_at" timestamp with time zone,
-    CONSTRAINT "dr_catalog_matches_pkey" PRIMARY KEY ("tag", "match_id")
-);
-
-ALTER TABLE "public"."dr_catalog_matches" OWNER TO "postgres";
-
-COMMENT ON TABLE "public"."dr_catalog_matches" IS 'Frozen copy of catalog_matches (every live column, verbatim) for the frozen objects of a data release in its photometry/<field>/<catalog> components. Access scope is the frozen object''s, like live.';
-
--- dr_photometry: photometry.* of the frozen photometry rows
--- (the band filter's table; snr / mag are the generated values, copied).
-CREATE TABLE IF NOT EXISTS "public"."dr_photometry" (
-    "tag" "text" NOT NULL,
-    "match_id" integer NOT NULL,
-    "band" "text" NOT NULL,
-    "flux" double precision,
-    "flux_err" double precision,
-    "wav" double precision,
-    "snr" double precision,
-    "mag" double precision,
-    "object_id" integer,
-    "wav_min" double precision,
-    "wav_max" double precision,
-    CONSTRAINT "dr_photometry_pkey" PRIMARY KEY ("tag", "match_id", "band")
-);
-
-ALTER TABLE "public"."dr_photometry" OWNER TO "postgres";
-
-COMMENT ON TABLE "public"."dr_photometry" IS 'Frozen copy of photometry (the unnested photometry the catalog filters on) for the frozen photometry rows of a data release.';
-
 -- dr_mosaics: mosaics.* of the published mosaics of the release's imaging
 -- components, `<instrument>/<field>` (the files themselves are dr_manifest
 -- rows). It was `dr_nircam_images`; rows frozen before the instrument column
@@ -2253,7 +2205,7 @@ CREATE TABLE IF NOT EXISTS "public"."dr_filter_options" (
     "fields" "text"[],
     "observations" "text"[],
     "gratings" "text"[],
-    "photometry_bands" "text"[],
+    -- (photometry_bands is not frozen: a release carries no photometry)
     CONSTRAINT "dr_filter_options_pkey" PRIMARY KEY ("tag")
 );
 
@@ -2400,7 +2352,7 @@ ALTER TABLE "public"."dr_errata" OWNER TO "postgres";
 
 COMMENT ON TABLE "public"."dr_errata" IS 'Dated errata of a data release (date, text), shown on its page newest first. Not part of the frozen data or the bundle. Written by dr_erratum_add / dr_erratum_remove (admin); readable wherever the release''s docs are (a withdrawn release''s by admins only).';
 
-COMMENT ON TABLE "public"."dr_filter_options" IS 'The mv_filter_options row (fields, observations, gratings, photometry bands) computed over a data release''s frozen rows at the freeze.';
+COMMENT ON TABLE "public"."dr_filter_options" IS 'The mv_filter_options row (fields, observations, gratings; not the photometry bands) computed over a data release''s frozen rows at the freeze.';
 
 
 -- dr_exports: the resumable export ledger (P4b): one row per (stream,
@@ -3892,10 +3844,6 @@ REVOKE ALL ON TABLE "public"."dr_line_fits" FROM "anon";
 REVOKE ALL ON TABLE "public"."dr_line_fits" FROM "authenticated";
 GRANT SELECT ON TABLE "public"."dr_line_fits" TO "authenticated";
 GRANT ALL ON TABLE "public"."dr_line_fits" TO "service_role";
-REVOKE ALL ON TABLE "public"."dr_catalog_matches" FROM "anon";
-REVOKE ALL ON TABLE "public"."dr_catalog_matches" FROM "authenticated";
-GRANT SELECT ON TABLE "public"."dr_catalog_matches" TO "authenticated";
-GRANT ALL ON TABLE "public"."dr_catalog_matches" TO "service_role";
 REVOKE ALL ON TABLE "public"."dr_targets" FROM "anon";
 REVOKE ALL ON TABLE "public"."dr_targets" FROM "authenticated";
 GRANT SELECT ON TABLE "public"."dr_targets" TO "authenticated";
@@ -3916,10 +3864,6 @@ REVOKE ALL ON TABLE "public"."dr_lines" FROM "anon";
 REVOKE ALL ON TABLE "public"."dr_lines" FROM "authenticated";
 GRANT SELECT ON TABLE "public"."dr_lines" TO "authenticated";
 GRANT ALL ON TABLE "public"."dr_lines" TO "service_role";
-REVOKE ALL ON TABLE "public"."dr_photometry" FROM "anon";
-REVOKE ALL ON TABLE "public"."dr_photometry" FROM "authenticated";
-GRANT SELECT ON TABLE "public"."dr_photometry" TO "authenticated";
-GRANT ALL ON TABLE "public"."dr_photometry" TO "service_role";
 REVOKE ALL ON TABLE "public"."dr_mosaics" FROM "anon";
 REVOKE ALL ON TABLE "public"."dr_mosaics" FROM "authenticated";
 GRANT SELECT ON TABLE "public"."dr_mosaics" TO "authenticated";

@@ -309,6 +309,14 @@ class Campfire:
                 f"open Campfire() for them."
             )
 
+    def _refuse_photometry(self, has_photometry: Optional[bool]) -> None:
+        """A release carries no photometry, so a release client refuses a
+        photometry filter instead of answering it as if no object had any."""
+        if self._dr and has_photometry is not None:
+            raise DRModeError(
+                f"photometry is not part of release {self._dr}; open Campfire() to filter on it."
+            )
+
     def cite(self, programs: Optional[Iterable[str]] = None) -> str:
         """The citation sentence for the release this client reads (design
         §4.5): the DOI, plus the proprietary programs among *programs*
@@ -505,6 +513,7 @@ class Campfire:
         "op": "gte", "v": 5}]}]}``. It selects the rows in place of the filter
         arguments and is evaluated by the server, so it always queries remotely.
         """
+        self._refuse_photometry(has_photometry)
         if fields:
             fields = [f.lower() for f in fields]
         if gratings:
@@ -586,6 +595,7 @@ class Campfire:
         # a predicate tree (q) is evaluated by the server, so it forces the remote path
         use_local = self._local is not None and not remote and filters.get("q") is None
 
+        self._refuse_photometry(filters.get("has_photometry"))
         if use_local:
             self._log_local_use()
             if "dq_flags" in filters:
@@ -683,6 +693,7 @@ class Campfire:
         filter the returned page client-side, so sync locally to filter the
         full catalog.
         """
+        self._refuse_photometry(has_photometry)
         if isinstance(crds_context, str):
             crds_context = [crds_context]
         if isinstance(cfpipe_version, str):
@@ -791,6 +802,7 @@ class Campfire:
         # a predicate tree (q) is evaluated by the server, so it forces the remote path
         use_local = self._local is not None and not remote and filters.get("q") is None
 
+        self._refuse_photometry(filters.get("has_photometry"))
         if use_local:
             self._log_local_use()
             if "dq_flags" in filters:

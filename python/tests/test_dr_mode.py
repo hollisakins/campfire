@@ -80,8 +80,14 @@ def test_queries_answer_from_the_store_and_carry_the_channel(release_tree, no_se
     obj = cf.get_object('J141855.81+524529.1')
     assert obj.object_name == 'J141855.81+524529.1' and obj.object_id == 48
     assert cf.get_spectrum(SPEC)['fits_path'] == SPEC_KEY
-    phot = obj.photometry
-    assert phot is not None
+    # a release carries no photometry: an object has none, and a photometry filter is refused
+    assert obj.photometry is None
+    for query in (cf.query_objects, cf.query_spectra):
+        with pytest.raises(DRModeError, match=f'photometry is not part of release {TAG}'):
+            query(has_photometry=True)
+    with pytest.raises(DRModeError, match='photometry'):
+        list(cf.iter_objects(has_photometry=False))
+    assert len(cf.query_objects(sort='photo_z')) == len(cf.query_objects())
     empty = cf.query_objects(redshift_range=(20, 30))
     assert len(empty) == 0 and empty.meta['channel'] == 'dr'
 

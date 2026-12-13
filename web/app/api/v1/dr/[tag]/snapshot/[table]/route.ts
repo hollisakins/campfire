@@ -21,7 +21,7 @@ import { rejectReleaseParam } from '@/lib/server/bearer-release';
 
 /** The tables of a snapshot (`dr_snapshot_build`). */
 const TABLES = new Set([
-  'objects', 'targets', 'spectra', 'line_fits', 'lines', 'catalog_matches', 'photometry',
+  'objects', 'targets', 'spectra', 'line_fits', 'lines',
   'manifest', 'programs', 'observations', 'shutters',
 ]);
 const MAX_LIMIT = 1000;
