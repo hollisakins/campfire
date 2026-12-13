@@ -229,12 +229,14 @@ def _resample(tmp_path, monkeypatch, fields_file, out, block_cells, chips,
 
     monkeypatch.setattr(blocks, 'cell_sky_polygon', outline)
     # the cells here are far smaller than the floor's boxes
+    epoch = extra.pop('epoch', None)
     cfg = {'background_subtract': False, 'plot': False,
            'block_cells': block_cells, 'pixel_scale': '60mas',
            'min_sky_boxes': 0, **extra}
     resample.resample_step('f087', [c.path for c in chips], f, cfg, 'v',
-                           tiles=list(CELLS))
-    return {name: str(out / f'mosaic_nircam_f087_deep_55mas_{name}')
+                           tiles=list(CELLS), epoch=epoch)
+    tag = f'_{epoch}' if epoch else ''
+    return {name: str(out / f'mosaic_nircam_f087_deep_55mas_{name}{tag}')
             for name in CELLS}
 
 
@@ -390,3 +392,36 @@ def test_a_cell_that_cannot_be_finished_leaves_the_others_finished(
             outputs = json.load(fp)['outputs']
         assert bool(outputs) == (name != bad)
         assert os.path.exists(out[name] + '_sci.fits') == (name != bad)
+
+
+
+def test_a_cell_missing_a_kept_plane_is_drizzled_again(
+        tmp_path, monkeypatch, fields_file, capsys):
+    chips = _chips(tmp_path)
+    out = _resample(tmp_path, monkeypatch, fields_file, tmp_path / 'one', 4,
+                    chips)
+    first = sorted(CELLS)[0]
+    good = fits.getdata(out[first] + '_wht.fits')
+    os.remove(out[first] + '_wht.fits')
+    capsys.readouterr()
+    _resample(tmp_path, monkeypatch, fields_file, tmp_path / 'one', 4, chips)
+    assert 'block 1/1' in capsys.readouterr().out
+    assert np.array_equal(fits.getdata(out[first] + '_wht.fits'), good,
+                          equal_nan=True)
+
+
+def test_an_epoch_of_every_input_links_to_a_cell_without_its_i2d(
+        tmp_path, monkeypatch, fields_file, capsys):
+    chips = _chips(tmp_path)
+    full = _resample(tmp_path, monkeypatch, fields_file, tmp_path / 'one', 4,
+                     chips)
+    assert not os.path.exists(full[sorted(CELLS)[0]] + '_i2d.fits')
+    capsys.readouterr()
+    linked = _resample(tmp_path, monkeypatch, fields_file, tmp_path / 'one',
+                       4, chips, epoch='all')
+    text = capsys.readouterr().out
+    assert 'linked to' in text and 'block' not in text
+    for name in CELLS:
+        assert os.path.islink(linked[name] + '_sci.fits')
+        assert os.path.realpath(linked[name] + '_sci.fits') == \
+            os.path.realpath(full[name] + '_sci.fits')
