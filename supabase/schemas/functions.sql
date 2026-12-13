@@ -7946,6 +7946,36 @@ GRANT EXECUTE ON FUNCTION public.scoped_program_slugs(text[]) TO authenticated, 
 
 
 -- =============================================================================
+-- get_filter_options
+-- =============================================================================
+-- What the list filters offer: mv_filter_options with its observations cut to
+-- the programs the caller reads. The matview is global (every program's
+-- published observations) and has no grant to authenticated: an observation's
+-- name tells that a proprietary program observed, and its field and pointing.
+-- Program scope as in get_observation_stats (scoped_program_slugs); a share
+-- link sees the one observation it was minted for. Fields, gratings and
+-- photometry bands stay global.
+CREATE OR REPLACE FUNCTION public.get_filter_options(p_program_slugs text[])
+RETURNS TABLE (fields text[], observations text[], gratings text[], photometry_bands text[])
+LANGUAGE sql STABLE SECURITY DEFINER
+SET search_path = public
+AS $$
+  SELECT m.fields,
+         ARRAY(SELECT o.observation FROM observations o
+               WHERE o.observation = ANY(m.observations)
+                 AND o.program_slug = ANY(public.scoped_program_slugs(p_program_slugs))
+                 AND (NOT COALESCE(public.is_link_account(), false)
+                      OR o.observation = public.link_observation())
+               ORDER BY o.observation),
+         m.gratings, m.photometry_bands
+  FROM mv_filter_options m;
+$$;
+
+REVOKE ALL ON FUNCTION public.get_filter_options(text[]) FROM PUBLIC, anon;
+GRANT EXECUTE ON FUNCTION public.get_filter_options(text[]) TO authenticated, service_role;
+
+
+-- =============================================================================
 -- get_observation_stats
 -- =============================================================================
 -- Published-only calls read mv_observations_overview (refreshed at deploy
