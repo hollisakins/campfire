@@ -379,23 +379,23 @@ def _carried_storage_rows(db_path: Path) -> List[dict]:
     """The ``storage_objects`` rows of an existing database that carry this
     machine's own state (``local_*`` or ``pushed_*``), whatever its schema
     version: read without the version check, a version-13 ``spectrum_id``
-    (the spectrum's name there) taken as ``spectrum_name``."""
+    (the spectrum's name there) taken as ``spectrum_name``. A database with
+    no such table or columns carries nothing; one that cannot be read (locked,
+    I/O error) raises, so a rebuild never replaces it with one that forgot
+    this state."""
     if not db_path.exists():
         return []
+    conn = sqlite3.connect(str(db_path))
+    conn.row_factory = sqlite3.Row
     try:
-        conn = sqlite3.connect(str(db_path))
-        conn.row_factory = sqlite3.Row
-        try:
-            cols = {r[1] for r in conn.execute("PRAGMA table_info(storage_objects)")}
-            marks = [f"{c} IS NOT NULL" for c in ("local_path", "pushed_identity") if c in cols]
-            if not marks:
-                return []
-            rows = [dict(r) for r in conn.execute(
-                f"SELECT * FROM storage_objects WHERE {' OR '.join(marks)}")]
-        finally:
-            conn.close()
-    except sqlite3.Error:
-        return []
+        cols = {r[1] for r in conn.execute("PRAGMA table_info(storage_objects)")}
+        marks = [f"{c} IS NOT NULL" for c in ("local_path", "pushed_identity") if c in cols]
+        if not marks:
+            return []
+        rows = [dict(r) for r in conn.execute(
+            f"SELECT * FROM storage_objects WHERE {' OR '.join(marks)}")]
+    finally:
+        conn.close()
     for r in rows:
         if "spectrum_name" not in r and "spectrum_id" in r:
             r["spectrum_name"] = r.pop("spectrum_id")
@@ -1659,6 +1659,19 @@ class LocalStore:
                local_file_mtime = ?, local_file_size = ?, synced_at = ?
                WHERE storage_key = ?""",
             (local_path, local_file_hash, local_file_mtime, local_file_size, now, storage_key),
+        )
+        self._conn.commit()
+
+    def mark_objects_synced(self, rows) -> None:
+        """:meth:`mark_object_synced` for many rows (dicts with ``storage_key``,
+        ``local_path`` and the ``local_file_*`` values) in one transaction."""
+        now = datetime.now(timezone.utc).isoformat()
+        self._conn.executemany(
+            """UPDATE storage_objects SET local_path = ?, local_file_hash = ?,
+               local_file_mtime = ?, local_file_size = ?, synced_at = ?
+               WHERE storage_key = ?""",
+            [(r["local_path"], r.get("local_file_hash"), r.get("local_file_mtime"),
+              r.get("local_file_size"), now, r["storage_key"]) for r in rows],
         )
         self._conn.commit()
 

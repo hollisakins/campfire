@@ -17,6 +17,10 @@ pip install campfire-jwst==X.Y.Z
 
 ## Unreleased
 
+- `query_lines()` on a release read with proprietary data has the
+  `release_part` column, as `query_spectra()` and `query_objects()` do.
+- `Campfire.sync()` checks the server's catalog model before it rebuilds an
+  older local catalog, and a rebuild stops if the old database cannot be read.
 - Data releases carry no photometry. The matches of objects to photometric
   catalogs, their fluxes and photometric redshifts, and the P(z) curves are
   not CAMPFIRE's own products: they stay in the live catalog (`campfire sync`,

@@ -580,20 +580,28 @@ class ReleaseFiles:
 def _carry_local_state(db_path: Path) -> list[dict]:
     """The ``storage_objects.local_*`` rows of an existing store (what is on
     disk), read without any layout check so a store of another client still
-    yields them."""
+    yields them. A store without that table carries nothing; one that cannot
+    be read raises, so a rebuild never forgets what is on disk."""
     import sqlite3
     if not db_path.exists():
         return []
+    conn = sqlite3.connect(str(db_path))
+    conn.row_factory = sqlite3.Row
     try:
-        conn = sqlite3.connect(str(db_path))
-        conn.row_factory = sqlite3.Row
+        cols = {r[1] for r in conn.execute("PRAGMA table_info(storage_objects)")}
+        want = ("storage_key", "local_path", "local_file_hash", "local_file_size", "local_file_mtime")
+        if not {"storage_key", "local_path"} <= cols:
+            return []
         rows = conn.execute(
-            "SELECT storage_key, local_path, local_file_hash, local_file_size, local_file_mtime "
+            f"SELECT {', '.join(c if c in cols else f'NULL AS {c}' for c in want)} "
             "FROM storage_objects WHERE local_path IS NOT NULL").fetchall()
-        conn.close()
         return [dict(r) for r in rows]
-    except sqlite3.Error:
-        return []
+    except sqlite3.OperationalError:
+        raise                # locked, I/O: the state is there and was not read
+    except sqlite3.DatabaseError:
+        return []            # not a database: nothing to carry, the rebuild replaces it
+    finally:
+        conn.close()
 
 
 def _rebuild(root: Path, tag: str, members: dict[str, bytes], bundle_sha256: str, *,
@@ -617,9 +625,8 @@ def _rebuild(root: Path, tag: str, members: dict[str, bytes], bundle_sha256: str
                 fetched, tables = part
                 counts = {**counts, 'proprietary': fresh.add_part(part_rows(tables), json.loads(members['release.json']),
                                                                   fetched)}
-            for r in local_state:
-                fresh.mark_object_synced(r['storage_key'], r['local_path'], r.get('local_file_hash'),
-                                         r.get('local_file_size'), r.get('local_file_mtime'))
+            # one row per key (the two stores share most keys), one transaction
+            fresh.mark_objects_synced({r['storage_key']: r for r in local_state}.values())
             fresh._conn.execute("PRAGMA wal_checkpoint(TRUNCATE)")
         finally:
             fresh.close()
@@ -690,9 +697,10 @@ def open_store(root: Path, *, public_only: bool = False) -> ReleaseStore:
 def sync_local_state(src: ReleaseStore, dst: ReleaseStore) -> None:
     """Record on *dst* the files *src* knows are on disk (the two stores of a
     release share its products/ tree)."""
-    for r in src._conn.execute("SELECT storage_key, local_path, local_file_hash, local_file_size, local_file_mtime "
-                               "FROM storage_objects WHERE local_path IS NOT NULL").fetchall():
-        dst.mark_object_synced(r[0], r[1], r[2], r[3], r[4])
+    dst.mark_objects_synced(
+        dict(r) for r in src._conn.execute(
+            "SELECT storage_key, local_path, local_file_hash, local_file_size, local_file_mtime "
+            "FROM storage_objects WHERE local_path IS NOT NULL").fetchall())
 
 
 # ---------------------------------------------------------------------------

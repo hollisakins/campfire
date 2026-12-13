@@ -355,7 +355,8 @@ class Campfire:
         A full sync starts from the server's nightly catalog snapshot when it
         offers one; ``use_snapshot=False`` pages every row instead.
         """
-        from .sync import sync_metadata
+        from .catalog_model import check_catalog_model
+        from .sync import fetch_server_version, sync_metadata
 
         if self._dr:
             raise DRModeError(
@@ -371,6 +372,11 @@ class Campfire:
             self._products_dir = resolved / "products"
             self._meta_dir = resolved / "meta"
 
+        # the server's model is checked before a mirror of another schema is
+        # rebuilt: a server this client cannot sync from leaves the mirror as it is
+        server_version = fetch_server_version(self._api)
+        check_catalog_model((server_version or {}).get("catalog_model"))
+
         if self._local is None:
             from .db.store import LocalStore
             # a mirror of another schema is rebuilt, keeping the record of
@@ -380,6 +386,7 @@ class Campfire:
         return sync_metadata(
             self._api, self._local, self._meta_dir,
             show_progress=show_progress, full=full, use_snapshot=use_snapshot,
+            server_version=server_version,
         )
 
     def download(
@@ -886,13 +893,15 @@ class Campfire:
             min_quality=min_quality,
             exclude_stale=exclude_stale,
         )
+        # a release read with proprietary data says which each fit is from
+        part = ["release_part"] if records and "release_part" in records[0] else []
         if wide:
             names = line_columns_for(records)
-            rows = [pivot_line_fit(r, names) for r in records]
+            rows = [{**pivot_line_fit(r, names), **{c: r.get(c) for c in part}} for r in records]
             columns = list(rows[0].keys()) if rows else list(LINE_FIT_EXPORT_COLUMNS)
         else:
-            rows = [{c: r.get(c) for c in list(LINE_FIT_EXPORT_COLUMNS) + ["lines"]} for r in records]
-            columns = list(LINE_FIT_EXPORT_COLUMNS) + ["lines"]
+            columns = list(LINE_FIT_EXPORT_COLUMNS) + part + ["lines"]
+            rows = [{c: r.get(c) for c in columns} for r in records]
         table = Table(rows=rows, names=columns) if rows else Table(names=columns)
         table.meta["n_spectra"] = len(rows)
         return self._stamp(table)

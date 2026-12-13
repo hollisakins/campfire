@@ -1057,6 +1057,29 @@ class TestRebuild:
         finally:
             s.close()
 
+    def test_an_unreadable_database_stops_the_rebuild(self, tmp_path, monkeypatch):
+        """A database that cannot be read (locked, I/O) is not replaced by one
+        that forgot what this machine downloaded and pushed."""
+        import sqlite3
+        db = tmp_path / "meta" / "campfire.db"
+        _v13_db(db)
+        before = db.read_bytes()
+
+        class Locked:
+            row_factory = None
+
+            def execute(self, *a):
+                raise sqlite3.OperationalError("database is locked")
+
+            def close(self):
+                pass
+
+        monkeypatch.setattr(sqlite3, "connect", lambda *a, **k: Locked())
+        with pytest.raises(sqlite3.OperationalError):
+            rebuild_store(db)
+        monkeypatch.undo()
+        assert db.read_bytes() == before
+
     def test_carried_rows_keep_state_through_the_full_walk(self, tmp_path):
         """The full sync's storage walk refreshes a carried row's server
         columns and leaves its local state; a key it does not return goes."""

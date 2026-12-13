@@ -183,6 +183,46 @@ def test_campfire_reads_both_parts_or_the_release_alone(tmp_path):
         assert len(both.query_objects()) == 4
         alone = Campfire(dr=TAG, data_dir=tmp_path, public_only=True)
         assert len(alone.query_spectra()) == 4 and 'release_part' not in alone.query_spectra().colnames
+        # line fits say which they are from too, in both shapes
+        for wide in (True, False):
+            lines = both.query_lines(wide=wide, exclude_stale=False)
+            assert sorted(set(lines['release_part'])) == ['proprietary', 'public']
+            assert 'release_part' not in alone.query_lines(wide=wide, exclude_stale=False).colnames
+
+
+def test_an_answer_that_is_not_a_summary_keeps_the_pulled_data(tmp_path):
+    """Only a 404 or a real summary says "nothing for this caller": a 200
+    without the programs list must not remove what was pulled."""
+    from campfire.dr_member import fetch_part, part_dir
+    from campfire.dr_store import DRLoadError
+    kept = part_dir(tmp_path)
+    kept.mkdir(parents=True)
+    (kept / 'fetched.json').write_text('{}')
+
+    class R:
+        status_code = 200
+
+        def __init__(self, body):
+            self._body = body
+
+        def json(self):
+            return self._body
+
+    class S:
+        def __init__(self, *bodies):
+            self.bodies = list(bodies)
+
+        def get(self, path, params=None, timeout=None):
+            return R(self.bodies.pop(0))
+
+    for body in ({}, {'totals': {}}, []):
+        with pytest.raises(DRLoadError, match='unexpected answer'):
+            fetch_part(S(body), TAG, tmp_path, [])
+        assert (kept / 'fetched.json').exists()
+    # a page without its rows is not "no more rows"
+    with pytest.raises(DRLoadError, match='unexpected answer'):
+        fetch_part(S({'programs': [{'slug': 'prop'}]}, {'next': None}), TAG, tmp_path, [])
+    assert (kept / 'fetched.json').exists()
 
 
 def test_cite_names_the_proprietary_programs_on_their_own_line(tmp_path, monkeypatch):

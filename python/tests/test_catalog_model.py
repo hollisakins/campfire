@@ -151,6 +151,20 @@ def test_a_mismatch_stops_the_sync_before_touching_the_store():
     api.fetch_all_objects.assert_not_called()
 
 
+def test_campfire_sync_checks_the_server_before_rebuilding_the_mirror(tmp_path):
+    """A mirror of another schema is rebuilt (emptied) by sync(); a server
+    this client cannot sync from must stop it before that."""
+    from unittest.mock import patch
+    from campfire import Campfire
+    cf = Campfire.__new__(Campfire)
+    cf._dr, cf._local, cf._meta_dir = None, None, tmp_path / "meta"
+    cf._api = _api({"latest": "1.0.0", "catalog_model": {"major": CATALOG_MODEL_MAJOR + 1, "minor": 0}})
+    with patch("campfire.db.store.LocalStore.open_or_rebuild") as rebuild:
+        with pytest.raises(CatalogModelMismatch):
+            cf.sync()
+    rebuild.assert_not_called()
+
+
 @pytest.mark.parametrize("version", [
     requests.ConnectionError("down"),
     {"latest": "1.0.0", "minimum": "1.0.0"},           # an older server: no catalog_model
