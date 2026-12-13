@@ -531,6 +531,29 @@ def test_the_public_files_are_fetched_as_a_signed_in_reader(monkeypatch):
     assert sent == [('plain', 'https://download.example/public/ab/x.fits'),
                     ('bearer', 'https://portal.example/api/dr/file/public/ab/x.fits'),
                     ('plain', 'https://osn.example/data/public/ab/x.fits?sig=1')]
+    # a login through the portal's other name: the redirect to the primary
+    # name still gets the bearer; an unrelated portal host does not
+    assert 'campfire-jwst.org' in dr_deposit.PORTAL_HOSTS
+
+    def alias_get(url, **kw):
+        sent.append(('plain', url))
+        if url.startswith('https://download.example/'):
+            return R(302, location='https://campfire-jwst.org/api/dr/file/public/ab/x.fits')
+        if url.startswith('https://osn.example/'):
+            return R(200, content=body)
+        return R(401)
+
+    for base, who in (('https://campfire.hollisakins.com/api/v1', 'bearer'), ('https://portal.example/api/v1', 'plain')):
+        Session.base_url = base
+        sent.clear()
+        with patch('requests.get', side_effect=alias_get):
+            if who == 'bearer':
+                assert dr_deposit.signed_in_fetch(Session())('https://download.example/public/ab/x.fits') == hashlib.sha256(body).hexdigest()
+            else:
+                with pytest.raises(RuntimeError, match='HTTP 401'):
+                    dr_deposit.signed_in_fetch(Session())('https://download.example/public/ab/x.fits')
+        assert sent[1] == (who, 'https://campfire-jwst.org/api/dr/file/public/ab/x.fits')
+    Session.base_url = 'https://portal.example/api/v1'
     # a 401 is the check's failure, named
     with patch('requests.get', side_effect=lambda url, **kw: R(401)):
         with pytest.raises(RuntimeError, match='HTTP 401'):

@@ -287,6 +287,9 @@ def _ecsv_rows(data: bytes) -> list[dict]:
     return list(csv.DictReader(io.StringIO('\n'.join(lines))))
 
 
+PORTAL_HOSTS = frozenset({'campfire-jwst.org', 'campfire.hollisakins.com'})
+
+
 def signed_in_fetch(session) -> Callable[[str], str]:
     """A ``fetch`` for :func:`fetch_public_sample` that reads a file as a
     signed-in reader does (a release's data needs an account): the address
@@ -298,10 +301,13 @@ def signed_in_fetch(session) -> Callable[[str], str]:
     from urllib.parse import urljoin, urlsplit
 
     portal = urlsplit(session.base_url).netloc
+    # The portal answers under two names; a session on one is the same
+    # account on the other (the download host redirects to the primary).
+    trusted = PORTAL_HOSTS if portal in PORTAL_HOSTS else {portal}
 
     def fetch(url: str) -> str:
         for _ in range(5):
-            own = urlsplit(url).netloc == portal
+            own = urlsplit(url).netloc in trusted
             resp = (session.get(url, timeout=300, stream=True, allow_redirects=False) if own
                     else requests.get(url, timeout=300, stream=True, allow_redirects=False))
             if resp.status_code in (301, 302, 303, 307, 308) and resp.headers.get('Location'):
