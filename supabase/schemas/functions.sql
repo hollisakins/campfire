@@ -840,8 +840,16 @@ BEGIN
         AND o.observations @> COALESCE(c.observations, '{}') AND o.observations <@ COALESCE(c.observations, '{}')
         AND o.n_targets = COALESCE(c.n_targets, 0)
         AND o.n_spectra = COALESCE(c.n_spectra, 0)
-        AND o.max_snr IS NOT DISTINCT FROM c.max_snr
-        AND o.max_exposure_time IS NOT DISTINCT FROM c.max_exposure_time
+        -- the two floats within 1e-9 of each other: the deploy client
+        -- computes the stored ones and the database the rows', and the
+        -- last bits differ (production: up to 5e-13) for most objects; an
+        -- exact test flagged nearly every object and sent it down the
+        -- slow path
+        AND (o.max_snr IS NOT DISTINCT FROM c.max_snr
+             OR abs(o.max_snr - c.max_snr) <= 1e-9 * GREATEST(abs(o.max_snr), abs(c.max_snr)))
+        AND (o.max_exposure_time IS NOT DISTINCT FROM c.max_exposure_time
+             OR abs(o.max_exposure_time - c.max_exposure_time)
+                <= 1e-9 * GREATEST(abs(o.max_exposure_time), abs(c.max_exposure_time)))
         AND o.search_text IS NOT DISTINCT FROM
             public.object_search_text(o.object_name, c.target_names, c.programs, c.observations),
           false)
