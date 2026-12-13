@@ -651,3 +651,17 @@ def test_last_bit_centroid_difference_is_unchanged():
 
     assert p.unchanged == 1
     assert p.updates == []
+
+
+def test_fetch_distinct_fields_reads_through_the_scoped_function():
+    """A session has no grant on mv_filter_options: the field list comes from
+    get_filter_options, whose fields do not depend on the programs passed."""
+    from unittest.mock import MagicMock
+    from campfire.deploy.objects import fetch_distinct_fields
+    client = MagicMock()
+    client.rpc.return_value.execute.return_value.data = [{"fields": ["uds", "cosmos"], "observations": []}]
+    assert fetch_distinct_fields(client) == ["cosmos", "uds"]
+    client.rpc.assert_called_once_with("get_filter_options", {"p_program_slugs": []})
+    client.table.assert_not_called()
+    client.rpc.return_value.execute.return_value.data = []
+    assert fetch_distinct_fields(client) == []
