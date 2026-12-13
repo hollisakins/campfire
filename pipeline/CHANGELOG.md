@@ -27,7 +27,138 @@ published to PyPI when that PR merges.
 
 ## Unreleased
 
+### Algorithm
+- **Roman mosaics on a field's own tiles default to 60 mas** (was 55), so
+  each pixel is 2 x 2 NIRCam 30 mas pixels; set
+  `[<field>.romanwfi.resample].pixel_scale` to change it. Sky cells stay at
+  55 mas. Download by field now keeps only files touching the field's tiles
+  when it has no region (it took whole programs). Roman mosaics carry
+  `MJD-BEG` / `MJD-AVG` / `MJD-END` in their SCI header (and so in the split
+  `_sci.fits`), as NIRCam's do; an exposure whose Level 2 file has no
+  `mid_time` takes its mid-time halfway between start and end.
+- **Roman sky cells are drizzled in blocks** (`imaging/blocks.py`): up to
+  `[romanwfi.resample].block_cells` x `block_cells` cells (default 4) as one
+  array, cut into the cells. A detector falls on four to nine cells and was
+  read and mapped once for each; now once per block. On 32 NEP F158 cells,
+  4 x 4 blocks took 168 s against 435 s cell by cell (40 detector reads
+  against 143; peak memory 16 GiB against 5). Cells and blocks are windows
+  of one pixel grid per projection region, so a cell is the same whatever
+  block made it: bit-identical at `pixfrac = 1` (all 32 cells, block sizes 1
+  to 6), to float rounding below it. Two things changed in the pixels to
+  get there. The drizzle library clips an input that is partly on the
+  output array along straight lines between its corners, and distortion
+  bows a WFI detector's edges by up to 4.5 pixels, so a sliver along the
+  edges was lost, a different one on each array: **the outer 6 pixels of
+  every detector now get no weight in a sky cell** (0.6% of its area). And a
+  block reaches 16 pixels beyond its cells, so a cell's outer pixels no
+  longer lack weight. Tiles of a field, for every instrument, are drizzled
+  as before and still lose both. Sky cells no longer carry a context image
+  (`CON`): a cell's `INPUTS` table lists the exposures that put weight on
+  it, and its manifest every exposure within 16 pixels of it.
+- **Roman align is a fit per detector to Gaia, on by default**
+  (`[romanwfi.align] method = "detector"`, `enabled = true`). Each detector
+  of each exposure is fitted on its own to the field's catalog stars at its
+  epoch, from the Level 2 WCS (a shift and a 2 x 2 matrix with 20 stars or
+  more, a shift alone down to 5), so an exposure's map depends on nothing
+  but itself. Measured on NEP F158 (49 detectors, 8 visits, 38 to 68 stars
+  each): the Level 2 WCS is 7.0 mas from Gaia DR4 (median; 10.5 at most), by
+  an offset fixed per detector; detectors of different visits disagree by
+  10.5 mas (median; 15.5 at the 90th percentile) as delivered and 1.2 mas
+  (2.9) after the fit, on unsaturated sources above S/N 200. A Level 2 WCS
+  wrong by up to 1 arcsec is found, corrected and reported; an exposure that
+  cannot be fitted keeps its Level 2 WCS, with a warning at align and at
+  every combine. The tie between visits is kept as `method = "tie"`: it is
+  solved from every source above S/N 50, and fainter and extended sources
+  give offsets that differ from the stars' by 3 to 5 mas, so it left bright
+  stars 3 mas apart. **A Roman field now needs a catalog**, or `enabled = false` to use the
+  Level 2 WCS unchecked: the new `cfpipe romanwfi refcat --field <field>`
+  queries Gaia DR4 over the field's Level 2 files (in cones of 1 degree at
+  most) and writes `<field>_gaia_dr4.ecsv`. It is the only step that needs
+  the network; align stops with that command when the catalog is missing or
+  does not cover an exposure. The detections gain a `sat` column (a saturated or
+  unusable pixel in the core; such sources are not fitted), so `process`
+  detects again on existing exposures; mosaics of aligned fields are rebuilt.
+- **Roman outlier detection runs in blocks** (`[romanwfi.outlier] scope =
+  "block"`, the new default; `block_cells = 8`). The pass ran on one grid
+  per program covering every exposure, which a survey region cannot hold
+  (105,000 pixels across) and which cannot be split between jobs. It now
+  runs on windows of the projection region's grid at the detector's scale
+  (110 mas, 2 x 2 pixels of a sky cell), a block of exposures at a time.
+  Three changes make an exposure's flags the same whatever the block: each
+  exposure is drizzled by itself onto a window holding it whole; an
+  exposure is compared with every exposure of its program that overlaps
+  it, also outside the tiles a run is for; and its flags are derived
+  without its own earlier outlier flags and replace them (they were added
+  to). Each flag file records what its flags were derived from (`OUTSET`),
+  so an exposure is flagged again only when it or an exposure it overlaps
+  changes, is added or removed; the per-visit outlier manifests are not
+  written in this scope. A flag file whose flags come out unchanged keeps
+  its token, so no mosaic is rebuilt for it. Existing Roman flags are
+  derived again on the next combine (the config hash changed), and their
+  mosaics rebuilt.
+  Existing cell mosaics are not rebuilt by this change alone.
+
 ### Infrastructure
+- **A Roman field's map tables are kept in `reference/romanwfi/<field>/align/`**
+  (`<field>_<filter>_maps.ecsv`; new layout kind `romanwfi_align`), not in
+  the field's NIRCam catalog directory under `tie/` with a `_tie_maps` name.
+  The catalog itself stays shared. A table in the old place is moved on first
+  use, unchanged, so an aligned field is not fitted again and its cells stay
+  current.
+- **The Roman Level 2 index is built in parallel from `status` and
+  `plan`** (`-p`), reports how far it is, and is saved every 500 files, so
+  a scan that is stopped keeps what it read. Each writer saves through a
+  temporary file of its own, so jobs that start together do not write into
+  each other's. It was one process, silent,
+  and saved only at the end (5,598 new files on a network file system took
+  more than six minutes).
+- **A Roman region field can be run as many jobs.** `cfpipe romanwfi plan`
+  lists the field's sky cells with coverage and their blocks from the Level
+  2 index alone (`roman/plan.py`), and with `--out` writes two job lists:
+  `process --part K/N`, which share no exposure, and `combine --block
+  <block>`, one block of cells each. A block job combines on a view of the
+  field that holds the block's exposures alone (its inputs and every
+  exposure the outlier pass compares them with) and keeps its flag files in
+  a directory of its own (`products/romanwfi_work/<field>/<filter>/blocks/
+  <block>/`), so jobs running at once write no file in common. It only
+  reads exposures, and stops when one it needs is not processed or not in
+  the map table. On NEP F158 (49 detectors, 86 cells, 10 blocks) two block
+  jobs run at once gave the same 14 cells as one combine of them: all 56
+  sci/err/wht/srcmask planes and the 12 outlier planes bit-identical.
+  `plan` leaves out blocks whose cells are all current: a cell's manifest
+  records a `plan_token`, a digest of the Level 2 identity, map and mask of
+  each input and of each exposure it is compared with, and of the config,
+  which the plan recomputes without opening an exposure. A cell counts
+  only when it was finished: its manifest lists the science, error and
+  weight files and each is on disk at the recorded size; a resample that
+  finds a manifest listing no files writes the separate files again. A
+  block job holds the exposures it compares to the process config, as it
+  does its inputs. Combining a
+  region field without `--tiles` makes its covered sky cells.
+- **A Roman sky cell keeps its separate files only** (`_sci`, `_err`,
+  `_wht`, `_srcmask`, `_exp`): the `_i2d.fits` is removed once they are
+  written, and no pre-background copy is made. New key
+  `[<instrument>.resample] keep_i2d`; unset, it and `keep_pre_bkgsub` are
+  true for a field's own tiles (as before, for every instrument) and false
+  for a sky cell. A cell then has no `_bkgsub.png` plot, which is drawn
+  from the copy.
+- **A Roman exposure's detections outlive a scratch purge.** `process`
+  also writes them to a small file per exposure under `$CAMPFIRE_ROOT`
+  (`products/romanwfi/exposures/<PID>/<filter>/<exposure>_cat.fits`, about
+  110 kB; `romanwfi_exposure_sources` in the layout), and `align` reads that
+  file, not the exposure. A field whose exposures were purged is aligned as
+  before, and an exposure made again with the same detections keeps its
+  fit: on NEP F158 (49 detectors), deleting the exposures, aligning and
+  processing again left the detections files untouched and the map table
+  byte-identical. An exposure processed before this gets its file at the
+  next align. Detections made from another version of a Level 2 file (it
+  was reprocessed and replaced) are not used: the exposure counts as not
+  processed until `process` makes it again. `cfpipe romanwfi status` starts with counts per stage (Level
+  2 files, processed, on disk, fitted, on their Level 2 WCS) taken from
+  those records, and `--summary` prints only them. `align.maps_for` gives a
+  job on part of a field its maps without writing the field's table, so
+  jobs running at once share no file they write. Fixed: an empty note in
+  the map table came back as `0.0` after a second align.
 - **Roman process and combine read and write far less** (for TACC, where the
   Level 2 files sit on storage that reads about 100 MB/s). `process` runs
   the steps an exposure needs in one pass: per WFI detector, 136 MB read and

@@ -426,6 +426,10 @@ class RomanChip:
     visit: str = ''
     flags_dir: Optional[str] = None
     good_bits: str = '~DO_NOT_USE'
+    #: The step planes of the flag file that are applied on read (default:
+    #: all). The outlier pass reads a chip without its own earlier outlier
+    #: flags, so that what it finds does not depend on what it found before.
+    flag_planes: Optional[tuple] = None
     header: dict = field(default_factory=dict, repr=False)
     _wcs: object = field(default=None, repr=False)
 
@@ -465,7 +469,10 @@ class RomanChip:
                         else np.zeros(sci.shape, dtype=np.float32))
         if self.flags_dir is not None:
             from campfire_pipeline.imaging import flags
-            dq = flags.fused_dq(self.path, dq, self.flags_dir)
+            dq = flags.fused_dq(
+                self.path, dq, self.flags_dir,
+                planes=(flags.PLANES if self.flag_planes is None
+                        else self.flag_planes))
         good = good_pixels(dq, self.good_bits) & np.isfinite(sci)
         return ChipArrays(sci=sci, var_rnoise=var_rnoise,
                           var_poisson=var_poisson, var_flat=var_flat,
@@ -508,7 +515,31 @@ class RomanChip:
         if calver:
             primary.append(('CAL_VER', ','.join(calver),
                             'romancal version(s) of the Level 2 inputs'))
-        return primary, []
+        # the FITS WCS time cards a JWST mosaic's SCI carries, so the split
+        # science file alone dates the mosaic (proper motions, epochs)
+        sci = []
+        if starts and ends:
+            sci += [('MJD-BEG', float(min(starts)),
+                     '[d] MJD start of the first exposure'),
+                    ('MJD-END', float(max(ends)),
+                     '[d] MJD end of the last exposure')]
+        if mids:
+            sci.append(('MJD-AVG', float(np.mean(mids)),
+                        '[d] mean MJD mid-time of the exposures'))
+        return primary, sci
+
+
+def _mid_mjd(header):
+    """The exposure's mid-time (MJD): ``EXPMID``, or halfway between
+    ``EXPSTART`` and ``EXPEND`` for an exposure ingested from a Level 2 file
+    without a ``mid_time``."""
+    mid = header.get('EXPMID')
+    if mid is not None:
+        return float(mid)
+    start, end = header.get('EXPSTART'), header.get('EXPEND')
+    if start is None or end is None:
+        return None
+    return (float(start) + float(end)) / 2
 
 
 def open_chip(path, flags_dir=None, good_bits='~DO_NOT_USE'):
@@ -532,7 +563,7 @@ def open_chip(path, flags_dir=None, good_bits='~DO_NOT_USE'):
             shape=(int(s['NAXIS2']), int(s['NAXIS1'])),
             pixel_area_arcsec2=float(pixar_a2),
             exposure_id=root.rsplit('_', 1)[0],
-            mid_mjd=p.get('EXPMID'),
+            mid_mjd=_mid_mjd(p),
             program=str(p.get('PROGRAM', '')),
             visit=root.split('_')[0],
             flags_dir=flags_dir, good_bits=good_bits, header=keep)

@@ -244,13 +244,54 @@ also detects the sources (`[romanwfi.detect]`) and stores them with the
 exposure; `detect` runs on its own only when those settings change. Process
 steps are shared, so a field cannot override them.
 
-A Level 2 file is already tied to Gaia, so `align` is off unless the field
-turns it on and names a catalog in `[<field>.romanwfi.align]`. Align is the
-field's tie of its own exposures, from the Level 2 WCS: a linear map per visit
-and a shift per detector, against the catalog's stars and the sources the
-exposures share. The maps are written to
-`reference/nircam/<field>/astrom_cats/tie/<field>_<filter>_tie_maps.ecsv`,
-never to the exposures, and the combine applies them. `combine` is NIRCam's
+A field on a projection region (`region = "270p65"`) can be run as many
+jobs. `cfpipe romanwfi plan --field <field> --out jobs --process-jobs 40 -p 48`
+lists its sky cells with coverage in blocks and writes two lists of commands,
+one per line: `process --part K/N` (the parts share no exposure) and
+`combine --block <block>` (one block of cells each, with a work directory of
+its own). Run the process list, then `align` once, then the combine list;
+the lines of a list can run at once. A block job only reads exposures: it
+stops, naming them, when one it needs is not processed or not aligned. It
+gives the cells a single combine of the field would. `--process-jobs` is
+only for running `process` on several nodes; one `process` command is the
+default. A later `plan` leaves out the blocks whose cells are all current
+(`--all-blocks` lists them too): each cell's manifest records what it was
+made from, and the plan compares that with the Level 2 files, maps, masks
+and config of now, without the exposures.
+
+A sky cell is written as `_sci`, `_err`, `_wht`, `_srcmask` and `_exp`
+files, without the `_i2d.fits` they are cut from or the copy from before
+the background subtraction (`[romanwfi.resample] keep_i2d` /
+`keep_pre_bkgsub = true` keep them; a field's own tiles keep both unless
+set to false). Combining a region field without `--tiles` makes its sky
+cells with coverage.
+
+With `CAMPFIRE_SCRATCH` set the exposures are working files there, made
+again by `process` when a purge takes them. The detections are also kept in
+a small file per exposure under `$CAMPFIRE_ROOT`
+(`products/romanwfi/exposures/<PID>/<filter>/<exposure>_cat.fits`), so
+`align` and `status` work without the exposures. `status --summary` prints
+the counts per stage only. After a download, the first command reads each
+new Level 2 file's header into the index; `status` and `plan` take `-p`
+for that.
+
+`align` checks every exposure against Gaia, and is on unless a field sets
+`[<field>.romanwfi.align] enabled = false`. Its catalog is made by
+`cfpipe romanwfi refcat --field <field>`, which queries Gaia DR4 over the
+field's Level 2 files and so needs the network: on a cluster, run it on a
+login node before the jobs. It does nothing while the catalog covers the
+field, and align stops with that command when it does not. A field can name
+a catalog of its own instead (`absolute = "<file>"`). Each detector of each exposure is fitted on its own
+to the catalog's stars at its epoch, from the Level 2 WCS: a shift and a
+2 x 2 matrix, or a shift alone with few stars. A Level 2 WCS that is wrong by
+up to an arcsecond is found, corrected and reported. An exposure that cannot
+be fitted keeps its Level 2 WCS, with a warning at align and at every combine.
+`method = "tie"` ties the exposures of a filter to each other instead. The
+maps are written to
+`reference/romanwfi/<field>/align/<field>_<filter>_maps.ecsv`
+(one row per exposure, with its star count, scatter and how far the Level 2
+WCS was from the catalog), never to the exposures, and the combine applies
+them. `combine` is NIRCam's
 (masks, outlier flags, drizzle, mosaic background); mosaics are
 `mosaic_romanwfi_<filter>_<field>_55mas_<tile>` under
 `products/romanwfi/<field>/<filter>/`.

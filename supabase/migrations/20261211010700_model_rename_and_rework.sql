@@ -1,5 +1,53 @@
 SET lock_timeout = '5s';
 SET statement_timeout = '60s';
+
+-- The renamed model in one transaction: the column renames, then every
+-- function, trigger, view and policy regenerated for the new names. Names and
+-- keys swap meaning (objects.object_id was the name and is now the integer
+-- key), so no state between the renames and the new bodies may commit.
+
+-- Name columns take their *_name names.
+ALTER TABLE public.objects RENAME COLUMN object_id TO object_name;
+ALTER TABLE public.dr_objects RENAME COLUMN object_id TO object_name;
+ALTER TABLE public.targets RENAME COLUMN target_id TO target_name;
+ALTER TABLE public.dr_targets RENAME COLUMN target_id TO target_name;
+ALTER TABLE public.spectra RENAME COLUMN spectrum_id TO spectrum_name;
+ALTER TABLE public.dr_spectra RENAME COLUMN spectrum_id TO spectrum_name;
+ALTER TABLE public.spectra RENAME COLUMN target_id TO target_name;
+ALTER TABLE public.dr_spectra RENAME COLUMN target_id TO target_name;
+ALTER TABLE public.line_fits RENAME COLUMN object_id TO fit_object_name;
+ALTER TABLE public.dr_line_fits RENAME COLUMN object_id TO fit_object_name;
+ALTER TABLE public.shutters RENAME COLUMN object_id TO target_name;
+ALTER TABLE public.dr_shutters RENAME COLUMN object_id TO target_name;
+ALTER TABLE public.storage_objects RENAME COLUMN spectrum_id TO spectrum_name;
+ALTER TABLE public.dr_manifest RENAME COLUMN spectrum_id TO spectrum_name;
+ALTER TABLE public.deploy_events RENAME COLUMN spectrum_id TO spectrum_name;
+
+-- Key columns take their final names.
+ALTER TABLE public.objects RENAME COLUMN id TO object_id;
+ALTER TABLE public.dr_objects RENAME COLUMN id TO object_id;
+ALTER TABLE public.targets RENAME COLUMN id TO target_id;
+ALTER TABLE public.dr_targets RENAME COLUMN id TO target_id;
+ALTER TABLE public.spectra RENAME COLUMN id TO spectrum_id;
+ALTER TABLE public.dr_spectra RENAME COLUMN id TO spectrum_id;
+ALTER TABLE public.catalog_matches RENAME COLUMN id TO match_id;
+ALTER TABLE public.dr_catalog_matches RENAME COLUMN id TO match_id;
+ALTER TABLE public.shutters RENAME COLUMN id TO shutter_id;
+ALTER TABLE public.dr_shutters RENAME COLUMN id TO shutter_id;
+ALTER TABLE public.shutters RENAME COLUMN center_ra TO ra;
+ALTER TABLE public.dr_shutters RENAME COLUMN center_ra TO ra;
+ALTER TABLE public.shutters RENAME COLUMN center_dec TO dec;
+ALTER TABLE public.dr_shutters RENAME COLUMN center_dec TO dec;
+ALTER TABLE public.mosaics RENAME COLUMN id TO mosaic_id;
+ALTER TABLE public.dr_mosaics RENAME COLUMN id TO mosaic_id;
+ALTER TABLE public.programs RENAME COLUMN slug TO program_slug;
+ALTER TABLE public.dr_programs RENAME COLUMN slug TO program_slug;
+ALTER TABLE public.observations RENAME COLUMN name TO observation;
+ALTER TABLE public.dr_observations RENAME COLUMN name TO observation;
+ALTER TABLE public.fields RENAME COLUMN name TO field;
+ALTER TABLE public.dr_fields RENAME COLUMN name TO field;
+
+-- Generated from supabase/schemas/ (pg-delta) for the renamed columns.
 SET local check_function_bodies = off;
 
 REVOKE ALL ON TABLE "public"."catalog_matches" FROM "campfire_reader";
