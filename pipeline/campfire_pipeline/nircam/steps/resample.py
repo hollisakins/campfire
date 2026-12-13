@@ -415,8 +415,11 @@ def resample_step(filtname, exposure_files, field, step_config,
         fit (``ring_clip_box_size``) with at least 10% usable pixels each,
         the share that fit asks of a box (``imaging.bkgsub.sky_boxes``). An
         edge cell with a few stray pixels of an input that grazes it has
-        none, and the background fit would fail on it; a real edge cell has
-        hundreds. Only sky cells: a field's own tiles are what was asked for.
+        none, and the background fit would fail on it; a cell half empty
+        has about 1,250, of 2,500 in a cell. The default, 25, is 1% of a
+        cell. Only sky cells: a field's own tiles are what was asked for.
+        0 keeps every cell. Not in the config hash: changing it rebuilds
+        nothing, and does not revisit a finished cell.
         """
         from campfire_pipeline.imaging.bkgsub import sky_boxes
         floor = int(step_config.get('min_sky_boxes', 25))
@@ -795,10 +798,15 @@ def _resample_blocks(jobs, exposure_files, step_config, reduction_version,
             try:
                 finish(jobs[name])
             except Exception as exc:  # noqa: BLE001 — reported, then raised
+                import traceback
+                # the message alone: the exception's traceback holds the
+                # frames, and so the full-size arrays, of the failed cell
+                trace = traceback.format_exc()
                 log(f"  {name}: could not be finished ({type(exc).__name__}: "
-                    f"{exc}); finishing the block's other cells")
-                failed.append((name, exc))
+                    f"{exc}); finishing the block's other cells\n{trace}")
+                failed.append(f"{name} ({type(exc).__name__}: {exc})")
+                del exc
     if failed:
         raise RuntimeError(
             f"resample: {len(failed)} cell(s) could not be finished: "
-            f"{', '.join(n for n, _ in failed)}") from failed[0][1]
+            f"{'; '.join(failed)}")
