@@ -74,7 +74,7 @@ def _patch_publish(monkeypatch, client, state='ready'):
     """`dr publish` runs the publish sequence (tests/test_dr_deposit.py holds
     it); here it is its last step alone, the dr_publish RPC."""
     import sys
-    client.tables['dr_releases'] = [{'tag': TAG, 'state': state}]
+    client.tables['dr_releases'] = [{'tag': TAG, 'state': state, 'page_md': 'The page of the release.'}]
     monkeypatch.setattr(main_cli, '_dr_osn_s3', lambda config, **kw: ('s3', 'data'))
 
     def sequence(sb, s3, bucket, tag, *, zenodo, doi, known_issues, community, say, stop_after=None, **_kw):

@@ -1617,6 +1617,9 @@ isOneToOne: false
               "blocks": boolean,"n_members": number,"n_spectra": number,"n_unarchived": number,"state": string,"tag": string
             }[]
                            },
+"dr_page_has_placeholder":
+{ Args: { "p_markdown": string }; Returns: boolean
+                           },
 "dr_page_set":
 { Args: { "p_assets"?: Json,"p_markdown": string,"p_tag": string }; Returns: Json
                            },

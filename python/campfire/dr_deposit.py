@@ -640,12 +640,15 @@ def run_publish(client, s3, bucket: str, tag: str, *, zenodo: Optional[zn.Zenodo
     elsewhere). *after_build* runs after the bundle is built (the database
     index and the snapshot are loaded from it). *stop_after* ends the run
     after that step (``reserve`` … ``deposit``), for a rehearsal of resuming.
+    A release with no page text, or a TODO line left in it
+    (``dr_page.page_problem``), is refused before the first step.
 
     Before the deposit the proposed record is reviewed (:func:`review_step`):
     written to *review_dir*, the run stops (``stopped``: ``review``) until it
     is run again. ``review=False`` approves CAMPFIRE's proposal as it is.
     Returns ``{release, deposit, steps}`` (and ``stopped``, ``review_dir``)."""
     from .dr_bundle import fetch_bundle_release
+    from .dr_page import page_problem
     steps: list[str] = []
 
     def done(step: str) -> bool:
@@ -655,6 +658,10 @@ def run_publish(client, s3, bucket: str, tag: str, *, zenodo: Optional[zn.Zenodo
     release = fetch_bundle_release(client, tag)
     if release.get('state') in ('published', 'retired'):
         raise DepositError(f"{tag} is already {release['state']}")
+    # the page goes into the bundle: written before anything is reserved or built
+    problem = page_problem(tag, release.get('page_md'))
+    if problem:
+        raise DepositError(problem)
     existing = fetch_deposit(client, tag)
     if existing and existing.get('provider') == 'zenodo' and zenodo is None:
         raise DepositError(f"{tag} has a DOI record in progress ({existing.get('doi') or existing.get('deposition_id')}"

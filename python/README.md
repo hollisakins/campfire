@@ -178,7 +178,8 @@ campfire dr doi nirspec-v1.0 [DOI]           # show, or set / correct on a relea
 Publishing is a sequence (reserve the DOI, build the bundle with it, check,
 review, deposit, activate), recorded step by step: stopped anywhere, the same
 command goes on from the first step that is not done, and a release never gets
-a second DOI.
+a second DOI. It starts only once the release's page is written: some text,
+and no TODO line of the draft left (`campfire dr page push TAG DIR`).
 
 At the review the command stops and writes the proposed Zenodo record to
 `./<tag>-zenodo/` (`--review-dir DIR`): `description.md`, the description in

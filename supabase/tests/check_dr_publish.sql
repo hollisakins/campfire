@@ -18,7 +18,8 @@
 \set ON_ERROR_STOP on
 BEGIN;
 
-UPDATE dr_releases SET state = 'frozen', published_at = NULL WHERE tag = 'DR-seed';
+-- a release goes out with its page written (check_dr_page_text.sql)
+UPDATE dr_releases SET state = 'frozen', published_at = NULL, page_md = 'The seed release.' WHERE tag = 'DR-seed';
 
 CREATE FUNCTION pg_temp.zzz_as(p_role text, p_uid uuid, p_sql text) RETURNS text
 LANGUAGE plpgsql AS $$

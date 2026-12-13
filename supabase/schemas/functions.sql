@@ -16138,6 +16138,26 @@ REVOKE ALL ON FUNCTION public.dr_doi_set(text, text, text) FROM PUBLIC, anon;
 GRANT EXECUTE ON FUNCTION public.dr_doi_set(text, text, text) TO authenticated, service_role;
 
 
+-- A line of a release's page text still to be written: it begins with TODO
+-- (case-sensitive, no letter or digit after it), after optional list, quote,
+-- heading or emphasis markers. The drafts write their placeholders so
+-- (python/campfire/data/release_page_*.md, dr_draft.page_values);
+-- campfire.dr_page.PLACEHOLDER_RE is the client's copy of this rule, and
+-- python/tests/test_dr_page_text.py holds both to the drafts.
+CREATE OR REPLACE FUNCTION public.dr_page_has_placeholder(p_markdown text)
+RETURNS boolean
+LANGUAGE sql IMMUTABLE
+SET search_path = public, pg_temp
+AS $$
+  SELECT COALESCE(p_markdown, '') ~ '(?n)^[ \t]*(?:[-*+>#_]+[ \t]*|[0-9]+[.)][ \t]*)*TODO(?![A-Za-z0-9])'
+$$;
+
+COMMENT ON FUNCTION public.dr_page_has_placeholder(text) IS 'Whether a release''s page text still has a placeholder line: one that begins with TODO (case-sensitive, no letter or digit after it) after optional list, quote, heading or emphasis markers. dr_publish refuses such a page; dr_page_set refuses it for a published or retired release.';
+
+REVOKE ALL ON FUNCTION public.dr_page_has_placeholder(text) FROM PUBLIC, anon;
+GRANT EXECUTE ON FUNCTION public.dr_page_has_placeholder(text) TO authenticated, service_role;
+
+
 CREATE OR REPLACE FUNCTION public.dr_publish(p_tag text, p_doi text DEFAULT NULL, p_known_issues text DEFAULT NULL, p_rehearsal boolean DEFAULT false)
 RETURNS jsonb
 LANGUAGE plpgsql SECURITY DEFINER
@@ -16222,6 +16242,15 @@ BEGIN
     IF v_state IS DISTINCT FROM 'ready' THEN
       RAISE EXCEPTION 'release % is % (publish needs ready: every export file built and every member archived)', p_tag, v_state;
     END IF;
+    -- A release goes out with its page written: not empty, and no draft
+    -- placeholder left. A withdrawn release published again (above) keeps
+    -- the page it went out with.
+    IF COALESCE(r.page_md, '') !~ '\S' THEN
+      RAISE EXCEPTION 'Release % has no page text. Write it and run: campfire dr page push % <dir>', p_tag, p_tag;
+    END IF;
+    IF dr_page_has_placeholder(r.page_md) THEN
+      RAISE EXCEPTION 'The page text of release % still has a TODO line. Edit it and run: campfire dr page push % <dir>', p_tag, p_tag;
+    END IF;
     -- The publish gate. `campfire dr publish` reserves the DOI, builds the
     -- bundle with it, checks the release and deposits it, recording each step
     -- (dr_deposit_*, dr_publish_checks_set); this refuses a release whose
@@ -16282,7 +16311,7 @@ BEGIN
 END;
 $$;
 
-COMMENT ON FUNCTION public.dr_publish(text, text, text, boolean) IS 'Publish a data release: ready (re-derived) or withdrawn -> published (a withdrawal''s reason, affected text and replacement are cleared); a publish_dr deploy event. A ready release passes the publish gate: its dr_deposits record exists, its recorded checks passed and are no older than its freeze and bundle, and with a DOI record (provider zenodo) the record is published, the bundle is the one deposited and the DOI is the record''s; a sandbox deposit publishes only as a rehearsal (p_rehearsal). published_at is the date the bundle carries. p_known_issues, when given, is recorded as an erratum (dr_errata). Admin or service_role.';
+COMMENT ON FUNCTION public.dr_publish(text, text, text, boolean) IS 'Publish a data release: ready (re-derived) or withdrawn -> published (a withdrawal''s reason, affected text and replacement are cleared); a publish_dr deploy event. A ready release needs page text with no placeholder line (dr_page_has_placeholder) and passes the publish gate: its dr_deposits record exists, its recorded checks passed and are no older than its freeze and bundle, and with a DOI record (provider zenodo) the record is published, the bundle is the one deposited and the DOI is the record''s; a sandbox deposit publishes only as a rehearsal (p_rehearsal). published_at is the date the bundle carries. p_known_issues, when given, is recorded as an erratum (dr_errata). Admin or service_role.';
 
 REVOKE ALL ON FUNCTION public.dr_publish(text, text, text, boolean) FROM PUBLIC, anon;
 GRANT EXECUTE ON FUNCTION public.dr_publish(text, text, text, boolean) TO authenticated, service_role;
@@ -16783,8 +16812,12 @@ BEGIN
   IF r.state IN ('draft', 'freezing') THEN
     RAISE EXCEPTION 'release % is %; set its page once the freeze has landed', p_tag, r.state;
   END IF;
-  IF p_markdown IS NULL OR length(p_markdown) = 0 THEN
+  IF p_markdown IS NULL OR p_markdown !~ '\S' THEN
     RAISE EXCEPTION 'the page markdown is empty';
+  END IF;
+  -- a page that went out is not put back to a draft (dr_publish refuses one)
+  IF r.state IN ('published', 'retired') AND dr_page_has_placeholder(p_markdown) THEN
+    RAISE EXCEPTION 'The page text still has a TODO line, and release % is %. Edit it and push it again.', p_tag, r.state;
   END IF;
   IF octet_length(p_markdown) > 1048576 THEN
     RAISE EXCEPTION 'the page markdown exceeds 1 MB';
@@ -16864,7 +16897,7 @@ BEGIN
 END;
 $$;
 
-COMMENT ON FUNCTION public.dr_page_set(text, text, jsonb) IS 'Set a data release''s page document (P6b-3): the markdown shown on /releases/<tag> and its figures as dr_manifest rows of component ''page''. Assets are content-addressed, dr/<tag>/page/<first 16 hex of the sha256>/<name>, already uploaded (never overwritten), so they enter as copied. Returns {tag, state, markdown_bytes, assets, removed_keys}: removed_keys are the previous page rows'' keys this call retired, the only keys the CLI may delete. Admin only. From the freeze onwards, also after publication (page_updated_at then records the edit); refused for a withdrawn release.';
+COMMENT ON FUNCTION public.dr_page_set(text, text, jsonb) IS 'Set a data release''s page document (P6b-3): the markdown shown on /releases/<tag> and its figures as dr_manifest rows of component ''page''. Assets are content-addressed, dr/<tag>/page/<first 16 hex of the sha256>/<name>, already uploaded (never overwritten), so they enter as copied. Returns {tag, state, markdown_bytes, assets, removed_keys}: removed_keys are the previous page rows'' keys this call retired, the only keys the CLI may delete. Admin only. From the freeze onwards, also after publication (page_updated_at then records the edit, and a placeholder line, dr_page_has_placeholder, is refused); refused for a withdrawn release.';
 
 REVOKE ALL ON FUNCTION public.dr_page_set(text, text, jsonb) FROM PUBLIC, anon;
 GRANT EXECUTE ON FUNCTION public.dr_page_set(text, text, jsonb) TO authenticated, service_role;

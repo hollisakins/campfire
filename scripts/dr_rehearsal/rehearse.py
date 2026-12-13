@@ -361,6 +361,23 @@ def before_publication_sql(listed: str, *, keep_sandbox_records: bool = False) -
             f"OR (latest_doi IS NULL AND concept_doi IS NULL);\n")
 
 
+def give_pages(sb, tags) -> None:
+    """A release is published only with its page written (no text, or a TODO
+    line, is refused): a release without one gets its draft, as `dr release`
+    writes it, with each TODO line written. One already out is left alone."""
+    from campfire import dr
+    from campfire.dr_draft import draft_page
+    from campfire.dr_page import has_placeholder
+    for tag in tags:
+        release = dr.fetch_release(sb, tag)
+        if release.get('state') in ('published', 'retired', 'withdrawn') or (
+                (release.get('page_md') or '').strip() and not has_placeholder(release['page_md'])):
+            continue
+        text = '\n'.join('A rehearsal of the release, written here.' if has_placeholder(line) else line
+                         for line in draft_page(sb, release, what_changed=release.get('notes')).splitlines())
+        sb.rpc('dr_page_set', {'p_tag': tag, 'p_markdown': text + '\n', 'p_assets': []}).execute()
+
+
 def sandbox(args) -> None:
     """Publish releases of the local database on sandbox.zenodo.org."""
     stack = stack_mod.discover()
@@ -394,6 +411,7 @@ def sandbox(args) -> None:
     psql(stack, sql='ALTER TABLE dr_releases DISABLE TRIGGER USER;\n'
                     + before_publication_sql(listed, keep_sandbox_records=True)
                     + 'ALTER TABLE dr_releases ENABLE TRIGGER USER;\n')
+    give_pages(sb, tags)
     quiet = lambda *_: None  # noqa: E731
 
     def index_and_snapshot(tag):
@@ -450,6 +468,7 @@ def publish_through_the_sequence(stack, sb, s3, tags, bundles, index_and_snapsho
     psql(stack, sql='ALTER TABLE dr_releases DISABLE TRIGGER USER;\n'
                     + before_publication_sql(listed) +
                     'ALTER TABLE dr_releases ENABLE TRIGGER USER;\n')
+    give_pages(sb, tags)
     quiet = lambda *_: None  # noqa: E731
     with FakeZenodo() as fake:
         zenodo = Zenodo('local-rehearsal-not-a-token', sandbox=True, api=fake.api)

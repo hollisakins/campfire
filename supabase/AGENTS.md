@@ -186,8 +186,11 @@ draft, the DOI) is written once; a deposited bundle is not replaced
 rehearsal and is flagged on the release row (`doi_rehearsal`). `dr_deposits`
 and `dr_deposit_series` are admin-only: the release row carries the DOIs.
 Don't add a way to publish around the gate; a fixture that needs a published
-release records the choice (`dr_deposit_begin(tag, 'none')` and its checks).
-Guard: `check_dr_deposit.sql`.
+release records the choice (`dr_deposit_begin(tag, 'none')` and its checks)
+and gives it page text. A ready release goes out only with its page written:
+some text and no placeholder line (`dr_page_has_placeholder`, the same rule as
+the client's `dr_page.PLACEHOLDER_RE`). Guards: `check_dr_deposit.sql`,
+`check_dr_page_text.sql`.
 
 A withdrawn release's row stays readable by admins only. What anyone may
 read of it is `dr_release_notice` (SECURITY DEFINER, executable by `anon`):

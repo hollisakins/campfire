@@ -2929,8 +2929,9 @@ def dr_release(version, field, nirspec, notes, doi, no_doi, sandbox, community, 
 
     Before publishing, the release gets its written page: a draft of what it
     contains (programs and observations, or filters and tiles), what changed and how it was reduced is written to --page-dir with
-    a copy of the docs that describe it, for you to edit. The page stays
-    editable after publication (`campfire dr page push`).
+    a copy of the docs that describe it, for you to edit. The release is not
+    published while its page has no text or a TODO line is left in it. The
+    page stays editable after publication (`campfire dr page push`).
 
     Publishing gives the release its DOI: a record on Zenodo (the token in
     CAMPFIRE_ZENODO_TOKEN; --sandbox for a rehearsal), reserved before the
@@ -3090,6 +3091,7 @@ def dr_release(version, field, nirspec, notes, doi, no_doi, sandbox, community, 
     # The written page, before the release goes out. Editable afterwards too.
     row = fetch_release(sb, tag, totals=True) or {}
     _release_page_step(sb, s3, bucket, {**scope, **row, 'tag': tag}, page_dir or f"{tag}-page", yes=yes)
+    _page_written_or_exit(tag, (fetch_release(sb, tag) or {}).get('page_md'), page_dir or f"{tag}-page")
 
     # 4. publish: the DOI is reserved, the bundle (the one small archive of the
     # release a reader keeps) is built once with it, the release is checked,
@@ -3173,6 +3175,19 @@ def _dr_publish_sequence(sb, s3, bucket, tag, *, zenodo, doi, known_issues, comm
         say(f"  DOI {d['doi']}" + (' (rehearsal, not registered)' if is_rehearsal_doi(d['doi']) else '')
             + (f"; all versions {d['concept_doi']}" if d.get('concept_doi') else ''))
     return out['release']
+
+
+def _page_written_or_exit(tag, page_md, page_dir='<dir>', *, say=None):
+    """Stop before anything of the publication is done when the release has
+    no page text or a TODO line is left in it (``dr_page.page_problem``;
+    ``dr_publish`` refuses it too)."""
+    from .dr_page import page_problem
+    say = say or click.echo
+    problem = page_problem(tag, page_md, page_dir)
+    if problem:
+        say(f"✗ {problem}")
+        say(f"  Then run: campfire dr publish {tag}")
+        sys.exit(1)
 
 
 def _release_page_step(sb, s3, bucket, release, page_dir, *, yes):
@@ -3537,7 +3552,8 @@ def dr_publish(tag, doi, no_doi, sandbox, community, known_issues, stop_after, r
     """Publish a release: ready -> published, with its DOI.
 
     The release must be `ready` (every export file built, every member
-    archived). Publishing is a sequence, each step recorded as it finishes:
+    archived) and have its page written: some text, and no TODO line left
+    (`campfire dr page push`). Publishing is a sequence, each step recorded as it finishes:
 
     \b
       1. reserve   a draft record on Zenodo; its DOI is known at once
@@ -3594,6 +3610,8 @@ def dr_publish(tag, doi, no_doi, sandbox, community, known_issues, stop_after, r
         if d.get('withdrawal_marked_at'):
             _dr_sync_withdrawal_mark(sb, tag, say=say, local=local)
             return
+    if row.get('state') != 'published':
+        _page_written_or_exit(tag, row.get('page_md'), say=say)
     s3, bucket = _dr_osn_s3(config)
     if s3 is None:
         say(f"✗ `campfire dr publish` needs OSN credentials for the data bucket ({bucket}): it builds and checks "

@@ -60,6 +60,12 @@ pip install campfire-jwst==X.Y.Z
   campfire-jwst`, `campfire login`, then `campfire pull spec --dr TAG --all`
   (or `campfire pull im --dr TAG --all` for an imaging release).
 
+- Data releases (admins): a release is not published while its page has no
+  text or still has a TODO line of the draft. `campfire dr release` and
+  `campfire dr publish` stop before the DOI is reserved and say to run
+  `campfire dr page push TAG DIR`; the database refuses it too. The page of a
+  published release can still be edited, but not back to a TODO line.
+
 - The client now knows which version of the catalog's tables it was written
   for. `campfire sync` compares it with the one the server serves and stops,
   before touching the local catalog, when they differ, saying whether to

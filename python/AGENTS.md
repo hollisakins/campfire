@@ -142,11 +142,15 @@ docstring of `deploy/nirspec_flags.py` before changing it;
   `dr_errata` in new code.
 - A release freezes data, not words. Its written page, its own copy of the docs
   and its author list stay editable after publication (`dr page push`,
-  `dr authors`); never add a check that refuses them for a published release.
+  `dr authors`); never add a check that refuses them for a published release
+  (the one exception: its page never gets a TODO line back).
   What a release contains is said in its page (drafted by `dr release`,
   `dr_draft.py`), not in new fields on the release row. The default page's
   words, headings and order are the templates `campfire/data/release_page_*.md`
   (placeholders in each header comment): `dr_draft.py` supplies values only.
+  What the reducer still has to write is a line that begins with `TODO`
+  (`dr_page.PLACEHOLDER_RE`, the database's `dr_page_has_placeholder`; keep
+  both the same): a release is not published with one, or with no page text.
 - A release's data needs an account; reading a release already pulled needs
   none, and no network (`Campfire(dr=tag)`). The client never decides it: a
   signed-out request is answered or refused (401) by the server, and the
@@ -227,8 +231,10 @@ docstring of `deploy/nirspec_flags.py` before changing it;
     holds, and never built again: `dr_bundle_set` refuses to replace it. A
     page edited after publication shows on the site only.
   - `dr_publish` is the gate, not the client: it refuses a release with no
-    publish record, failed or stale checks, an unpublished DOI record or a
-    bundle that changed. A new check is added to `dr_deposit.run_checks`
+    page text or a TODO line in it, no publish record, failed or stale
+    checks, an unpublished DOI record or a bundle that changed. The client
+    checks the page first (`dr_page.page_problem`), before the DOI is
+    reserved: the page goes into the bundle. A new check is added to `dr_deposit.run_checks`
     and recorded; never publish around the gate. Without a DOI the record
     says so (provider `none`).
   - The Zenodo token comes from `CAMPFIRE_ZENODO_TOKEN` in the environment,
