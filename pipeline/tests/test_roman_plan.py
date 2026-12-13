@@ -318,6 +318,19 @@ def test_current_cells_need_the_token_and_the_science_file(tmp_path, sky,
         fh.write('pixels')
     write('other', files)
     assert plan.current_cells(field, config, 'f087') == set()
+    # left without files for too little sky: current, and named as empty,
+    # while its token holds
+    for f in files:
+        os.remove(f)
+    for token in (tokens[cell], 'other'):
+        with open(manifest, 'w') as fh:
+            json.dump({'schema': 2, 'inputs': [], 'plan_token': token,
+                       'outputs': [], 'empty': {'sky_boxes': 0}}, fh)
+        held = token == tokens[cell]
+        assert plan.current_cells(field, config, 'f087') == (
+            {cell} if held else set())
+        assert plan.empty_cells(field, config, 'f087') == (
+            {cell} if held else set())
 
 
 def test_a_region_fields_tiles_default_to_its_covered_cells(tmp_path, sky,

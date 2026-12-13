@@ -286,9 +286,14 @@ def plan(config, field, filters, process_jobs, processes, out, all_blocks):
         n_l2 = len(field_obj.get_l2_files(filt))
         cells = sum(len(b.cells) for b in found)
         current = plan_mod.current_cells(field_obj, cfg, filt)
+        empty = plan_mod.empty_cells(field_obj, cfg, filt)
         log(f'Field: {field_obj.name}  |  Filter: {filt}  |  {n_l2} Level 2 '
             f'file(s), {cells} sky cell(s) with coverage ({len(current)} '
-            f'current), {len(found)} block(s)')
+            f'current' + (f', {len(empty)} of them empty' if empty else '')
+            + f'), {len(found)} block(s)')
+        if empty:
+            log(f'  Empty (too little usable sky, no files): '
+                f'{", ".join(sorted(empty))}')
         todo = []
         for b in found:
             done = sum(1 for c in b.cells if c in current)

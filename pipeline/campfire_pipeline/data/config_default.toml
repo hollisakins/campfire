@@ -1025,6 +1025,7 @@
     # both. Cells never carry a context image (write_context).
     # keep_i2d = false
     # keep_pre_bkgsub = false
+    min_sky_boxes = 25    # fewer usable sky boxes: the cell gets no files (0: keep all)
     crop_to_coverage = true
     ring_radius_in = 80
     ring_width = 4
