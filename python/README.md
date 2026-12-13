@@ -134,9 +134,12 @@ campfire cite DR2026.1 [--obs X | --program P]    # the citation sentence for th
 
 A release pull never touches the live tree or the live mirror: the catalog
 goes to `dr/<tag>/meta/campfire.db` (built from the release's bundle, verified
-against its checksums) and the bytes, from the addresses the release's file list
-gives, to `dr/<tag>/products/`, verified against that list and resumable at file
-granularity. A published release needs no login. Signed in, the pull also
+against its checksums) and the bytes to `dr/<tag>/products/`, verified against
+the release's file list and resumable at file granularity. The data of a
+release needs a CAMPFIRE account: run `campfire login`
+first (any account reads a published release; `campfire dr list` and
+`campfire pull --dr` say so when you are not logged in). A release already
+pulled is read with no login and no network. The pull also
 fetches the release's proprietary data: the programs you have access to that
 were proprietary when the release was frozen, as the portal shows them to you.
 In that release they remain visible only to users with access, even after the
@@ -175,7 +178,8 @@ campfire dr doi nirspec-v1.0 [DOI]           # show, or set / correct on a relea
 Publishing is a sequence (reserve the DOI, build the bundle with it, check,
 review, deposit, activate), recorded step by step: stopped anywhere, the same
 command goes on from the first step that is not done, and a release never gets
-a second DOI.
+a second DOI. It starts only once the release's page is written: some text,
+and no TODO line of the draft left (`campfire dr page push TAG DIR`).
 
 At the review the command stops and writes the proposed Zenodo record to
 `./<tag>-zenodo/` (`--review-dir DIR`): `description.md`, the description in

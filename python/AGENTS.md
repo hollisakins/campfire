@@ -117,7 +117,9 @@ docstring of `deploy/nirspec_flags.py` before changing it;
   unchanged instrument's files resolve to the copies the archive already
   holds. A release in which nothing changed is refused.
 - The archive has two pools, `public/<sha256>/…` and `archive/<sha256>/…`.
-  `public/` is served signed out: only the byte pass writes there, only a file
+  `public/` is served at public addresses (`/api/dr/file`, by key, to any
+  account, and signed out while the database serves a release's data signed
+  out, `release_data_signed_out()`): only the byte pass writes there, only a file
   public at the freeze (`dr_member_pool`; `dr_bytes_mark` refuses anything
   else), and a public file's copy is nowhere else. Never write under `public/`
   from another path, and never move a file out of it. A member that is not
@@ -140,11 +142,22 @@ docstring of `deploy/nirspec_flags.py` before changing it;
   `dr_errata` in new code.
 - A release freezes data, not words. Its written page, its own copy of the docs
   and its author list stay editable after publication (`dr page push`,
-  `dr authors`); never add a check that refuses them for a published release.
+  `dr authors`); never add a check that refuses them for a published release
+  (the one exception: its page never gets a TODO line back).
   What a release contains is said in its page (drafted by `dr release`,
   `dr_draft.py`), not in new fields on the release row. The default page's
   words, headings and order are the templates `campfire/data/release_page_*.md`
   (placeholders in each header comment): `dr_draft.py` supplies values only.
+  What the reducer still has to write is a line that begins with `TODO`
+  (`dr_page.PLACEHOLDER_RE`, the database's `dr_page_has_placeholder`; keep
+  both the same): a release is not published with one, or with no page text.
+- A release's data needs an account; reading a release already pulled needs
+  none, and no network (`Campfire(dr=tag)`). The client never decides it: a
+  signed-out request is answered or refused (401) by the server, and the
+  commands then say to log in (`dr_store.NOT_LOGGED_IN_RELEASES`). A
+  signed-in pull fetches every file through the release-aware presign
+  (`ReleaseFiles`); the publish checks fetch public files as a signed-in
+  reader (`dr_deposit.signed_in_fetch`).
 - A release is published and cited as its **public** data: the programs public
   at the freeze (`dr_public_programs`). Everything prebuilt or cited (the
   `public` export files, the bundle of `dr_bundle.py`, the counts on the
@@ -156,8 +169,8 @@ docstring of `deploy/nirspec_flags.py` before changing it;
   columns from the data model, `model/model.json` read through
   `campfire.model`); the JSON Lines export files are for the API, and the
   client reads the bundle (`dr_store.py`). These are the only writers: the web app redirects to the tables built
-  here. `download.sh` reads the first four columns of `files.ecsv`
-  (`path`, `url`, `size_bytes`, `sha256`): keep them first.
+  here. The bundle has no download script: the data files need an
+  account, and its README gives the client commands (`dr_bundle.files_note`).
 - `model/model.json` is the release's data model (edit it there and
   regenerate with `scripts/sync_model.py`). Every release column needs a
   description and an explicit `unit` (`null` when dimensionless); a test and
@@ -218,8 +231,10 @@ docstring of `deploy/nirspec_flags.py` before changing it;
     holds, and never built again: `dr_bundle_set` refuses to replace it. A
     page edited after publication shows on the site only.
   - `dr_publish` is the gate, not the client: it refuses a release with no
-    publish record, failed or stale checks, an unpublished DOI record or a
-    bundle that changed. A new check is added to `dr_deposit.run_checks`
+    page text or a TODO line in it, no publish record, failed or stale
+    checks, an unpublished DOI record or a bundle that changed. The client
+    checks the page first (`dr_page.page_problem`), before the DOI is
+    reserved: the page goes into the bundle. A new check is added to `dr_deposit.run_checks`
     and recorded; never publish around the gate. Without a DOI the record
     says so (provider `none`).
   - The Zenodo token comes from `CAMPFIRE_ZENODO_TOKEN` in the environment,

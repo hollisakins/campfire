@@ -34,8 +34,10 @@ import {
  * read runs under the database's policies: a signed-in viewer as themselves
  * (published releases for everyone, every state for admins), a signed-out
  * visitor (`NEXT_PUBLIC_DR_PAGES=public`) as `anon`, which the policies show
- * what the public SQL login sees of a published or retired release: its row,
- * its docs, its mosaic index, and the manifest rows no program owns.
+ * a published or retired release's page: its row, its docs and errata, and
+ * of the manifest the page's figures; its mosaic index, field rows and other
+ * files only while the database serves a release's data signed out
+ * (`release_data_signed_out()`, lib/server/release-data.ts).
  */
 export interface ReleaseViewer {
   supabase: SupabaseClient<Database>;
@@ -104,32 +106,20 @@ export interface ImagingShape {
 }
 
 /**
- * Filters and tiles per release tag, from the frozen mosaic index, read as
- * the viewer. "N mosaics" (the freeze's file count) says little: a mosaic is
- * four files, and what a reader asks is which filters and tiles there are.
- * A filter is an (instrument, filter) pair.
+ * Filters and tiles per release tag, counted from the frozen mosaic index by
+ * `dr_imaging_shapes` for whoever may read the release's row (the counts a
+ * release's page shows, signed out too; the index itself is the release's
+ * data). "N mosaics" (the freeze's file count) says little: a mosaic is four
+ * files, and what a reader asks is which filters and tiles there are. A
+ * filter is an (instrument, filter) pair.
  */
 export async function fetchImagingShapes(supabase: SupabaseClient<Database>, tags: string[]): Promise<Map<string, ImagingShape>> {
   const out = new Map<string, ImagingShape>();
   if (tags.length === 0) return out;
-  const { data, error } = await supabase
-    .from('dr_mosaics')
-    .select('tag, instrument, filter, tile')
-    .in('tag', tags)
-    .eq('deploy_status', 'published')
-    .limit(10000);
-  if (error) throw new Error(`dr_mosaics lookup failed: ${error.message}`);
-  const sets = new Map<string, { filters: Set<string>; tiles: Set<string>; instruments: Set<string> }>();
-  for (const row of (data as { tag: string; instrument: string | null; filter: string; tile: string }[] | null) ?? []) {
-    const s = sets.get(row.tag) ?? { filters: new Set<string>(), tiles: new Set<string>(), instruments: new Set<string>() };
-    const instrument = row.instrument ?? 'nircam';
-    s.filters.add(`${instrument}/${row.filter}`);
-    s.tiles.add(row.tile);
-    s.instruments.add(instrument);
-    sets.set(row.tag, s);
-  }
-  for (const [tag, s] of sets) {
-    out.set(tag, { filters: s.filters.size, tiles: s.tiles.size, instruments: sortImagingInstruments(s.instruments) });
+  const { data, error } = await supabase.rpc('dr_imaging_shapes', { p_tags: tags });
+  if (error) throw new Error(`dr_imaging_shapes failed: ${error.message}`);
+  for (const row of data ?? []) {
+    out.set(row.tag, { filters: row.filters, tiles: row.tiles, instruments: sortImagingInstruments(row.instruments ?? []) });
   }
   return out;
 }

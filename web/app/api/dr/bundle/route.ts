@@ -1,7 +1,8 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { GetObjectCommand } from '@aws-sdk/client-s3';
 import { getSignedUrl } from '@aws-sdk/s3-request-presigner';
-import { requestReleaseViewer } from '@/lib/server/dr-viewer';
+import { requestReleaseDataViewer } from '@/lib/server/dr-viewer';
+import { RELEASE_SIGN_IN_ERROR } from '@/lib/server/release-data';
 import { parseDrTag } from '@/lib/dr/tag';
 import { releaseBundle } from '@/lib/dr-releases';
 import { getReadableRelease } from '@/lib/server/dr-releases';
@@ -13,16 +14,24 @@ const URL_TTL_SECONDS = 3600;
  * GET /api/dr/bundle?tag=<tag>
  *
  * The release bundle: the one small archive of a release a reader keeps (its
- * tables, written page, docs, citation, file list and download script; built
+ * tables, written page, docs, citation and file list; built
  * by `campfire dr bundle`). The release row is read as the viewer, so RLS
  * decides whether the release exists for them; the bundle holds only the
- * release's public data, so whoever reads the release may have it. Answers a
- * 302 to a short-lived presigned url of the archive.
+ * release's public data, so whoever reads the release's data may have it:
+ * any account (a cookie session, or a bearer key for a script), and signed
+ * out only while the database serves a release's data signed out
+ * (`requestReleaseDataViewer`; else a 401). Answers a 302
+ * to a short-lived presigned url of the archive.
  */
 export async function GET(request: NextRequest) {
   const notFound = () => NextResponse.json({ error: 'Not found' }, { status: 404 });
-  const viewer = await requestReleaseViewer();
-  if (!viewer) return notFound();
+  const opened = await requestReleaseDataViewer(request);
+  if ('status' in opened) {
+    return opened.status === 401
+      ? NextResponse.json({ error: RELEASE_SIGN_IN_ERROR }, { status: 401, headers: { 'Cache-Control': 'private, no-store' } })
+      : notFound();
+  }
+  const { viewer } = opened;
   const tag = parseDrTag(request.nextUrl.searchParams.get('tag'));
   if (!tag) return notFound();
 

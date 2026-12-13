@@ -217,7 +217,9 @@ def test_both_stores_rebuild_offline_from_the_kept_files(tmp_path):
         open_store(root)
 
 
-def test_the_member_s_files_go_through_the_release_aware_presign(tmp_path):
+def test_signed_in_every_file_goes_through_the_release_aware_presign(tmp_path):
+    # a release's data needs an account: signed in, the public release's files
+    # and the proprietary data both come presigned (fetched with no credential)
     pull(tmp_path, member_server())
     store = open_store(release_dir(tmp_path, TAG))
     asked = []
@@ -225,14 +227,15 @@ def test_the_member_s_files_go_through_the_release_aware_presign(tmp_path):
     class Api:
         def presign_keys(self, keys, dr=None):
             asked.append((list(keys), dr))
-            return {k: f'https://signed/{k}' for k in keys if k == KEY}
+            return {k: f'https://signed/{k}' for k in keys}
     try:
         public_key = store._conn.execute("SELECT storage_key FROM release_manifest WHERE url IS NOT NULL").fetchone()[0]
         urls = ReleaseFiles(store, api=Api()).presign_keys([public_key, KEY], dr=TAG)
-        assert urls[public_key].startswith('https://download.campfire-jwst.org/public/')
-        assert urls[KEY] == f'https://signed/{KEY}' and asked == [([KEY], TAG)]
-        # signed out: the release's own addresses only
-        assert ReleaseFiles(store).presign_keys([public_key, KEY], dr=TAG) == {public_key: urls[public_key]}
+        assert urls == {public_key: f'https://signed/{public_key}', KEY: f'https://signed/{KEY}'}
+        assert asked == [([public_key, KEY], TAG)]
+        # signed out (where the server serves a release's data signed out): the release's own addresses only
+        public = ReleaseFiles(store).presign_keys([public_key, KEY], dr=TAG)
+        assert list(public) == [public_key] and public[public_key].startswith('https://download.campfire-jwst.org/public/')
     finally:
         store.close()
 

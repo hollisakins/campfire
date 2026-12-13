@@ -924,20 +924,23 @@ DECLARE
   -- published: the release row, the file list, an imaging field's mosaics and
   -- field record follow the live rules (public-program rows for nogrant, both
   -- for grantee, link nothing, admin everything). The frozen spectroscopy
-  -- rows are staging for the index schema and the snapshot: admins only
+  -- rows are staging for the index schema and the snapshot: admins only.
+  -- Signed out (anon), the data of a release needs an account
+  -- (release_data_signed_out() is false): of the file list only the field's
+  -- layout figure, for the release pages; no mosaic or field row
+  -- (check_release_account_gate.sql reads them with the switch open)
   pub_expected text[][] := ARRAY[
     ['2', '2', '2', '0', '2'],
     ['ERR', '0', '0', '0', '6'],     -- spectra
     ['ERR', '0', '0', '0', '5'],     -- targets
     ['ERR', '0', '0', '0', '3'],     -- objects
     -- members: 3 public spectra x 5 = 15 + 2 mosaics + 6 field products = 23 ; grantee all 38
-    ['8', '23', '38', '0', '38'],
+    ['1', '23', '38', '0', '38'],
     ['ERR', '0', '0', '0', '2'],     -- line fits
-    ['2', '2', '2', '0', '2'],     -- published mosaics: every non-link account
+    ['0', '2', '2', '0', '2'],     -- published mosaics: every non-link account
     -- the field with a visible mosaic, in the release that holds the mosaic;
     -- the catalog release's two field rows (no mosaics there) are admin-only
-    -- (signed out too: the field record of a published release, for its public page)
-    ['1', '1', '1', '0', '3'],
+    ['0', '1', '1', '0', '3'],
     ['ERR', '0', '0', '0', '1'],     -- filter options
     ['ERR', '0', '0', '0', '1'],     -- exports: admin only
     ['ERR', '0', '0', '0', '2'],     -- programs, observations, shutters: staging too

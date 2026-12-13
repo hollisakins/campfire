@@ -33,7 +33,9 @@
 \set ON_ERROR_STOP on
 BEGIN;
 
-UPDATE dr_releases SET state = 'frozen', published_at = NULL, doi = NULL, doi_rehearsal = false, concept_doi = NULL
+-- a release goes out with its page written (check_dr_page_text.sql)
+UPDATE dr_releases SET state = 'frozen', published_at = NULL, doi = NULL, doi_rehearsal = false, concept_doi = NULL,
+       page_md = 'The seed release.'
  WHERE tag = 'DR-seed';
 DELETE FROM dr_deposits;
 DELETE FROM dr_deposit_series;

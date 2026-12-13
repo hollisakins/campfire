@@ -40,12 +40,12 @@ pip install campfire-jwst==X.Y.Z
   login or a failed answer stops the pull and keeps the proprietary data
   fetched before.
 
-- Data releases are read without an account. `campfire pull spec --dr TAG`
-  now downloads the release's bundle (its tables, data model and checksums,
-  verified file by file) instead of per-table export files, and fetches the
-  release's files from their public addresses, so a published release is
-  pulled, opened, cited and listed (`campfire dr list`) on a machine with no
-  login (`campfire login` is still used when this machine has credentials).
+- Data releases need a CAMPFIRE account:
+  `campfire pull spec --dr TAG` and `campfire dr list` need `campfire login`
+  and say so when you are not logged in. A release already pulled is opened
+  and cited with no login and no network. `campfire pull spec --dr TAG` now
+  downloads the release's bundle (its tables, data model and checksums,
+  verified file by file) instead of per-table export files.
   A pulled release keeps the tables and columns of its own data model:
   `Campfire(dr=TAG)` opens it after a client upgrade with no network,
   rebuilding its local store from the kept bundle, and a release of a data
@@ -54,6 +54,17 @@ pip install campfire-jwst==X.Y.Z
   holds only its public tables; proprietary data is kept beside it (see
   above). A release pulled with an earlier client needs one
   `campfire pull spec --dr TAG` to be read.
+
+- A release bundle no longer carries `download.sh`. Its `README.md` ends with
+  the commands that fetch the data files with an account: `pip install
+  campfire-jwst`, `campfire login`, then `campfire pull spec --dr TAG --all`
+  (or `campfire pull im --dr TAG --all` for an imaging release).
+
+- Data releases (admins): a release is not published while its page has no
+  text or still has a TODO line of the draft. `campfire dr release` and
+  `campfire dr publish` stop before the DOI is reserved and say to run
+  `campfire dr page push TAG DIR`; the database refuses it too. The page of a
+  published release can still be edited, but not back to a TODO line.
 
 - The client now knows which version of the catalog's tables it was written
   for. `campfire sync` compares it with the one the server serves and stops,

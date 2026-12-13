@@ -3,7 +3,7 @@ import SpectraPage from '@/app/nirspec/page';
 import { releaseReadable, releaseScope } from '@/lib/dr-releases';
 import { getReadableRelease } from '@/lib/server/dr-releases';
 import { openCatalog } from '@/lib/server/sources';
-import { releasePagesViewer } from '../../gate';
+import { releaseDataViewer } from '../../gate';
 
 export const dynamic = 'force-dynamic';
 
@@ -15,7 +15,7 @@ export const dynamic = 'force-dynamic';
  */
 export default async function ReleaseBrowsePage({ params }: { params: Promise<{ tag: string }> }) {
   const tag = decodeURIComponent((await params).tag);
-  const viewer = await releasePagesViewer();
+  const viewer = await releaseDataViewer();
   if (!viewer) return null; // the layout shows the prompt
   const release = await getReadableRelease(viewer, tag);
   if (!release || !releaseReadable(release.state)) notFound();

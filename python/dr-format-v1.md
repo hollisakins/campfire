@@ -37,8 +37,9 @@ The keys are **not layout products**: never registered in `storage_objects`,
 never presignable through the storage routes. Readers obtain presigned urls from
 `/api/v1/dr/<tag>/files`, which returns the release's files, each with
 `stream`, `scope`, `sha256`, `size` and `rows` to verify against. They are the
-same for every caller, and the route needs no key where the release pages are
-public.
+same for every caller. The route needs an account (a release's data needs
+one); only where the server serves a release's data signed out
+(`release_data_signed_out()`) does it answer a request with no key.
 
 `<scope>` in the key is the scope name when it is already key-safe
 (`[A-Za-z0-9._-]+`, as `public` is); any other name (component names carry
@@ -130,8 +131,9 @@ when no object with a public spectrum needs review, and a fit's
   `data/products/`), `url` (`<download base>/<the release's copy's key>`, a
   key of the archive's public pool, `public/<sha256>/<relpath>`; a copy
   outside that pool has no address; the download host redirects that address
-  to the portal's signed-out `/api/dr/file/<key>`, which redirects to a
-  short-lived link in the object store),
+  to the portal's `/api/dr/file/<key>`, which redirects a signed-in reader (a
+  session or a bearer key; signed out only where the server serves a
+  release's data signed out) to a short-lived link in the object store),
   and `size_bytes` and `sha256` (hex) of the bytes as they download: the
   stamped copy of a stamped FITS, the stored `.gz` of a mosaic (the byte pass
   records both on the manifest row, `delivered_hash` / `delivered_size_bytes`,
@@ -171,13 +173,12 @@ Beside the tables the bundle holds `release.json` (the release's facts; its
 campfire-jwst==X.Y.Z` with the first version that reads the data model, and a
 field release's `contents` are keyed by component), the citation,
 `LICENSE.txt` (CC BY 4.0), the data model as `docs/data-model.md` and
-`docs/data-model.json`, `download.sh` and `SHA256SUMS`. `download.sh` needs
-`curl` and a sha256 tool, nothing of CAMPFIRE: it reads the first four columns
-of `tables/files.ecsv` (`path`, `url`, `size_bytes`, `sha256`, which must stay
-the first four), saves each file at its path, verifies it, resumes, and takes
-a shell pattern for a subset. `SHA256SUMS` covers every other file of the
-bundle, the file list among them, so the bundle's own hash anchors every
-product.
+`docs/data-model.json`, and `SHA256SUMS`. The data files are not in the
+bundle and need a CAMPFIRE account: its `README.md` ends with the client
+commands that fetch them (`pip install campfire-jwst`, `campfire login`, then
+`campfire pull spec --dr TAG --all`, or `campfire pull im --dr TAG --all` for a
+field release). `SHA256SUMS` covers every other file of the bundle, the file
+list among them, so the bundle's own hash covers every product.
 
 ## Row shapes
 
@@ -309,8 +310,10 @@ products/<relpath>              the bytes, placed by the layout contract from th
 ```
 
 A release is its public tables, and the bundle carries them. The reader asks
-`/api/v1/dr/<tag>/files` for the release's record, signed out where the release
-pages are public, with the caller's credentials when this machine holds some;
+`/api/v1/dr/<tag>/files` for the release's record with the caller's
+credentials (a release's data needs an account: with none, the route answers
+401 and the client says to run `campfire login`, unless the server serves a
+release's data signed out);
 its `bundle` (`url`, `sha256`, `size_bytes`) names the bundle to whoever the
 route answers. With a server that does not answer it, the reader follows
 `/api/dr/bundle?tag=<tag>`, whose redirect's key names the first 16 hex digits
@@ -339,13 +342,16 @@ carried across. The live mirror's purge, tombstone and schema-mismatch logic
 never touch a release store.
 
 `Campfire(dr=tag)` reads this store and nothing else (design §4.7: it fails
-closed, `DRModeError`, on every live branch).
+closed, `DRModeError`, on every live branch), with no login and no network.
 
 The bytes (`campfire pull --dr <tag> --obs ... | --program ... | --field ... | --all`,
 P5-2) go through the same download engine as a live pull, planned from the
-release store's `storage_objects`, fetched from the addresses the release's file
-list gives (its public pool, served signed out; no presign, no account),
-verified against the hash the store carries and recorded on the release store,
+release store's `storage_objects`, fetched through the release-aware presign
+(`POST /api/v1/storage/presign?dr=<tag>`, as the caller; the links it returns
+are fetched with no credential; on a server that serves a release's data
+signed out, a machine with no login fetches from the addresses the release's
+file list gives instead), verified against the hash the store carries and
+recorded on the release store,
 so an interrupted pull resumes at file granularity. A file the list gives no
 address is skipped and reported. The live tree and the live mirror are never
 touched. `GET /api/v1/dr` lists the releases a caller may read (`campfire dr

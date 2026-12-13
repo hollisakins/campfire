@@ -2,7 +2,7 @@
 # ---
 # delimiter: ','
 # datatype:
-# - {"name":"path","datatype":"string","description":"Path of the file within the release: the key of this table. download.sh saves the file there."}
+# - {"name":"path","datatype":"string","description":"Path of the file within the release: the key of this table."}
 # - {"name":"url","datatype":"string","description":"Address the file downloads from, signed out. Empty while the release's copy is not made."}
 # - {"name":"size_bytes","unit":"byte","datatype":"int64","description":"Size of the file as it downloads."}
 # - {"name":"sha256","datatype":"string","description":"sha256 (hex) of the file as it downloads. Empty for a compressed mosaic whose download checksum is not recorded."}

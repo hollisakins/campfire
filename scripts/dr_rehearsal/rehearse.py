@@ -10,8 +10,9 @@
 After `supabase db reset` the seed holds published releases as rows only. `run`
 puts a small synthetic file behind every member (synth.py), then takes each
 release through the real code in python/campfire: byte pass, export, bundle,
-index schema and snapshot (spectroscopy), and finally downloads each bundle
-with its own download.sh and checks it with scripts/verify_release_tree.py.
+index schema and snapshot (spectroscopy), and finally downloads the files of
+each bundle from the addresses of its file list (the local stand-in serves the
+public pool with no account) and checks it with scripts/verify_release_tree.py.
 
 With --deposit the releases go out through the real publish sequence
 (python/campfire/dr_deposit.py: DOI reserved, bundle built with it, checked,
@@ -236,12 +237,30 @@ def check_sums(tree: Path) -> int:
     return len(lines)
 
 
+def fetch_files(tree: Path) -> int:
+    """Every file of the bundle's file list, from its address, at its path
+    beside the bundle's own files (verify_release_tree.py checks them)."""
+    import csv
+    import urllib.request
+    lines = [line for line in (tree / 'tables' / 'files.ecsv').read_text().splitlines() if line and not line.startswith('#')]
+    count = 0
+    for r in csv.DictReader(lines):
+        if not r['url']:
+            continue
+        target = tree / r['path']
+        target.parent.mkdir(parents=True, exist_ok=True)
+        with urllib.request.urlopen(r['url']) as answer:
+            target.write_bytes(answer.read())
+        count += 1
+    return count
+
+
 def download_and_verify(bundle: Path, out: Path) -> None:
     with tarfile.open(bundle) as tar:
         tar.extractall(out, filter='data')
     tree = out / bundle.name[:-len('.tar.gz')]
     print(f"{tree.name}: bundle, {check_sums(tree)} files checked against SHA256SUMS")
-    subprocess.run(['sh', 'download.sh'], cwd=tree, check=True, stdout=subprocess.DEVNULL)
+    fetch_files(tree)
     subprocess.run([sys.executable, str(REPO / 'scripts' / 'verify_release_tree.py'), str(tree), '--complete'], check=True)
 
 
@@ -342,6 +361,23 @@ def before_publication_sql(listed: str, *, keep_sandbox_records: bool = False) -
             f"OR (latest_doi IS NULL AND concept_doi IS NULL);\n")
 
 
+def give_pages(sb, tags) -> None:
+    """A release is published only with its page written (no text, or a TODO
+    line, is refused): a release without one gets its draft, as `dr release`
+    writes it, with each TODO line written. One already out is left alone."""
+    from campfire import dr
+    from campfire.dr_draft import draft_page
+    from campfire.dr_page import has_placeholder
+    for tag in tags:
+        release = dr.fetch_release(sb, tag)
+        if release.get('state') in ('published', 'retired', 'withdrawn') or (
+                (release.get('page_md') or '').strip() and not has_placeholder(release['page_md'])):
+            continue
+        text = '\n'.join('A rehearsal of the release, written here.' if has_placeholder(line) else line
+                         for line in draft_page(sb, release, what_changed=release.get('notes')).splitlines())
+        sb.rpc('dr_page_set', {'p_tag': tag, 'p_markdown': text + '\n', 'p_assets': []}).execute()
+
+
 def sandbox(args) -> None:
     """Publish releases of the local database on sandbox.zenodo.org."""
     stack = stack_mod.discover()
@@ -375,6 +411,7 @@ def sandbox(args) -> None:
     psql(stack, sql='ALTER TABLE dr_releases DISABLE TRIGGER USER;\n'
                     + before_publication_sql(listed, keep_sandbox_records=True)
                     + 'ALTER TABLE dr_releases ENABLE TRIGGER USER;\n')
+    give_pages(sb, tags)
     quiet = lambda *_: None  # noqa: E731
 
     def index_and_snapshot(tag):
@@ -431,6 +468,7 @@ def publish_through_the_sequence(stack, sb, s3, tags, bundles, index_and_snapsho
     psql(stack, sql='ALTER TABLE dr_releases DISABLE TRIGGER USER;\n'
                     + before_publication_sql(listed) +
                     'ALTER TABLE dr_releases ENABLE TRIGGER USER;\n')
+    give_pages(sb, tags)
     quiet = lambda *_: None  # noqa: E731
     with FakeZenodo() as fake:
         zenodo = Zenodo('local-rehearsal-not-a-token', sandbox=True, api=fake.api)

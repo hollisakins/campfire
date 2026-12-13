@@ -1580,6 +1580,11 @@ isOneToOne: false
 "dr_freeze_job":
 { Args: { "p_tag": string }; Returns: undefined
                            },
+"dr_imaging_shapes":
+{ Args: { "p_tags": (string)[] }; Returns: {
+              "filters": number,"instruments": (string)[],"tag": string,"tiles": number
+            }[]
+                           },
 "dr_index_begin":
 { Args: { "p_data_model": string,"p_kind": string,"p_source"?: Json,"p_tables": Json,"p_tag": string }; Returns: string
                            },
@@ -1611,6 +1616,9 @@ isOneToOne: false
 { Args: { "p_observation": string }; Returns: {
               "blocks": boolean,"n_members": number,"n_spectra": number,"n_unarchived": number,"state": string,"tag": string
             }[]
+                           },
+"dr_page_has_placeholder":
+{ Args: { "p_markdown": string }; Returns: boolean
                            },
 "dr_page_set":
 { Args: { "p_assets"?: Json,"p_markdown": string,"p_tag": string }; Returns: Json
@@ -2147,6 +2155,12 @@ isOneToOne: false
                            },
 "refresh_programs_overview":
 { Args: Record<PropertyKey, never>; Returns: undefined
+                           },
+"release_data_schema":
+{ Args: { "p_tag": string }; Returns: string
+                           },
+"release_data_signed_out":
+{ Args: Record<PropertyKey, never>; Returns: boolean
                            },
 "release_deploy_scope":
 { Args: { "p_actor"?: string,"p_host"?: string,"p_scope_key": string,"p_scope_type": string,"p_version"?: number }; Returns: boolean

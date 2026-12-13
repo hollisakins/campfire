@@ -13,7 +13,6 @@ release fits in a few tens of megabytes, and is what this builds::
         release.json         what it is: name, version, dates, DOI, authors, counts
         tables/*.ecsv, .fits its catalog tables (the public programs) and its file
                              list: path, address, size and sha256 of every product
-        download.sh          fetches the products with curl, verified against the file list
         SHA256SUMS           the sha256 of every file above
 
 The tables are those of the release's data model (``campfire/model.json``,
@@ -52,7 +51,7 @@ from datetime import datetime, timezone
 
 from campfire_layout import LayoutError, is_compressed_key, parse_key
 
-from .cite import release_citation
+from .cite import SITE_URL, release_citation
 from .dr import IMAGING_INSTRUMENTS, is_mosaic_manifest, release_label
 from .dr_draft import RecordsNotFrozen, program_tables, public_programs, shutter_rows
 from . import model as M
@@ -82,15 +81,35 @@ def install_line(model: str) -> str:
 
 _COLUMNS = ('tag,state,components,counts,frozen_at,published_at,doi,notes,known_issues,page_md,'
             'scope,field,version_label,authors,dr_format_version,bundle')
-#: What every bundle's README ends with: where the data files are, and what
-#: outlives them.
+#: What every bundle's README ends with: where the data files are, how to
+#: fetch them, and what outlives them (:func:`files_note`).
 FILES_NOTE = '''## Getting the files
 
-The data files of this release are served by CAMPFIRE. `sh download.sh` fetches
-them from the addresses in `tables/files.ecsv` and checks each against its
-sha256. The large files of an old release may be retired; its tables,
-documentation and checksums remain.
+The data files are served by CAMPFIRE and require a CAMPFIRE account, which
+can be created [here]({site}/signup). With an account, the data files can be
+browsed and downloaded from the [release page]({site}/releases/{tag}), or
+fetched with the CAMPFIRE Python client:
+
+```
+pip install campfire-jwst
+campfire login
+{pull}
+```
+
+`tables/files.ecsv` lists every data file with its size and sha256. The large
+files of an old release may be retired; its tables, documentation and
+checksums remain.
 '''
+
+
+def pull_command(release: dict) -> str:
+    """The client command that fetches every data file of *release*."""
+    return f"campfire pull {'im' if release.get('field') else 'spec'} --dr {release['tag']} --all"
+
+
+def files_note(release: dict, site_url: str = SITE_URL) -> str:
+    """The README's last section (``FILES_NOTE``) for *release*."""
+    return FILES_NOTE.format(site=site_url.rstrip('/'), tag=release['tag'], pull=pull_command(release))
 
 
 class BundleError(ValueError):
@@ -273,61 +292,6 @@ def mosaic_program_ids(ecsv: bytes) -> list[str]:
     return sorted(found, key=lambda v: (not v.isdigit(), int(v) if v.isdigit() else 0, v))
 
 
-def download_script(release: dict) -> str:
-    """``download.sh``: fetch the release's products with ``curl`` alone, from
-    the addresses in ``tables/files.ecsv``, each verified against its sha256.
-    It resumes, takes a subset, and fails on an HTTP error."""
-    return f"""#!/bin/sh
-# {release_label(release)}: download the products of the release.
-#
-#     sh download.sh                         every file
-#     sh download.sh 'nirspec/ceers1/*'      the files whose path matches (shell pattern)
-#     sh download.sh -n '*_spec.fits'        list what would be downloaded
-#
-# Needs curl, and sha256sum or shasum. Files land beside this script at their
-# path in the release (tables/files.ecsv lists them). A file already there with
-# the right sha256 is skipped, a partial download resumes, and a file whose
-# sha256 does not match is reported and counted as failed.
-here=$(cd "$(dirname "$0")" && pwd)
-list="$here/tables/files.ecsv"
-dry=
-[ "$1" = "-n" ] && {{ dry=1; shift; }}
-pattern="${{1:-*}}"
-[ -f "$list" ] || {{ echo "missing $list" >&2; exit 2; }}
-command -v curl >/dev/null 2>&1 || {{ echo "curl is needed" >&2; exit 2; }}
-if command -v sha256sum >/dev/null 2>&1; then sum() {{ sha256sum "$1" | cut -d' ' -f1; }}
-elif command -v shasum >/dev/null 2>&1; then sum() {{ shasum -a 256 "$1" | cut -d' ' -f1; }}
-else echo "sha256sum or shasum is needed" >&2; exit 2; fi
-
-done_n=0; skipped=0; failed=0; header=
-# the first four columns of the file list are path, url, size_bytes, sha256
-while IFS=, read -r path url size sha rest; do
-    case "$path" in '#'*|'') continue ;; esac
-    [ -z "$header" ] && {{ header=1; continue; }}
-    case "$path" in $pattern) ;; *) continue ;; esac
-    if [ -n "$dry" ]; then echo "$path"; continue; fi
-    if [ -z "$url" ]; then echo "no address for $path" >&2; failed=$((failed + 1)); continue; fi
-    out="$here/$path"
-    if [ -f "$out" ] && [ -n "$sha" ] && [ "$(sum "$out")" = "$sha" ]; then skipped=$((skipped + 1)); continue; fi
-    mkdir -p "$(dirname "$out")"
-    if ! curl -fL --retry 3 -C - -sS -o "$out.part" "$url"; then
-        # a complete .part answers 416 on resume: start that file over once
-        rm -f "$out.part"
-        if ! curl -fL --retry 3 -sS -o "$out.part" "$url"; then
-            echo "failed: $path" >&2; failed=$((failed + 1)); continue
-        fi
-    fi
-    if [ -n "$sha" ] && [ "$(sum "$out.part")" != "$sha" ]; then
-        echo "sha256 mismatch: $path" >&2; rm -f "$out.part"; failed=$((failed + 1)); continue
-    fi
-    mv "$out.part" "$out"; done_n=$((done_n + 1))
-done < "$list"
-[ -n "$dry" ] && exit 0
-echo "$done_n downloaded, $skipped already present, $failed failed"
-[ "$failed" -eq 0 ]
-"""
-
-
 def license_text(release: dict) -> str:
     """``LICENSE.txt``: the data's license (CC BY 4.0), by reference to its legal text."""
     return f"""{release_label(release)}
@@ -400,7 +364,7 @@ def assemble(release: dict, members: dict[str, bytes]) -> bytes:
             data = members[path]
             info = tarfile.TarInfo(f"{root}/{path}")
             info.size, info.mtime = len(data), mtime
-            info.mode = 0o755 if path.endswith('.sh') else 0o644
+            info.mode = 0o644
             info.uid = info.gid = 0
             info.uname = info.gname = ''
             tar.addfile(info, io.BytesIO(data))
@@ -514,11 +478,10 @@ def collect_members(client, s3, bucket: str, release: dict) -> dict[str, bytes]:
     programs = [] if release.get('field') else public_programs(client, tag)
     members: dict[str, bytes] = {
         'README.md': ((release.get('page_md') or f"# {release_label(release)}\n").rstrip('\n') + '\n\n'
-                      + FILES_NOTE).encode('utf-8'),
+                      + files_note(release)).encode('utf-8'),
         'CITATION.txt': (cite['text'] + '\n').encode('utf-8'),
         'CITATION.bib': (cite['bibtex'] + '\n').encode('utf-8'),
         'release.json': (json.dumps(release_record(release, tables, programs, file_facts), indent=2, sort_keys=True, default=str) + '\n').encode('utf-8'),
-        'download.sh': download_script(release).encode('utf-8'),
         'LICENSE.txt': license_text(release).encode('utf-8'),
     }
     docs = (client.table('dr_docs').select('slug,markdown,position').eq('tag', tag).order('position').execute().data) or []

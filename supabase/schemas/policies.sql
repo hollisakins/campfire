@@ -2025,11 +2025,17 @@ CREATE POLICY "admin_select_dr_index_schemas"
 -- guard.
 
 -- Releases. The reader and anon (a signed-out visitor of /releases) read the
--- same rows of a published or retired release: its row, its docs, its mosaic
--- index and field rows, and the manifest rows no program owns (page figures,
--- field products). A spectroscopy release's catalog is not read here: it has
--- a schema of its own (rel_<tag>, public.releases names it), built from the
--- release's files and granted whole, with no policy.
+-- same page of a published or retired release: its row, its docs and its
+-- errata. The reader also reads its mosaic index and field rows, and the
+-- manifest rows no program owns (page figures, field products); anon reads
+-- those only while release_data_signed_out() (the data of a release needs an
+-- account), except what the release's pages show: the page document's
+-- figures (component 'page') and a field's layout figure. A spectroscopy
+-- release's catalog is not read here: it has a schema of its own
+-- (rel_<tag>, public.releases names it), built from the release's files and
+-- granted whole, with no policy, and read by the portal through
+-- release_query (release_data_schema). check_release_account_gate.sql is the
+-- guard of anon's rows.
 CREATE POLICY "reader_select_dr_releases"
   ON dr_releases FOR SELECT TO campfire_reader, anon
   USING (state IN ('published', 'retired'));
@@ -2043,18 +2049,37 @@ CREATE POLICY "reader_select_dr_errata"
   USING (EXISTS (SELECT 1 FROM public.dr_releases r WHERE r.tag = dr_errata.tag AND r.state IN ('published', 'retired')));
 
 CREATE POLICY "reader_select_dr_manifest"
-  ON dr_manifest FOR SELECT TO campfire_reader, anon
+  ON dr_manifest FOR SELECT TO campfire_reader
   USING (spectrum_name IS NULL AND program_slug IS NULL
          AND EXISTS (SELECT 1 FROM public.dr_releases r WHERE r.tag = dr_manifest.tag AND r.state IN ('published', 'retired')));
 
+CREATE POLICY "anon_select_dr_manifest"
+  ON dr_manifest FOR SELECT TO anon
+  USING (spectrum_name IS NULL AND program_slug IS NULL
+         AND EXISTS (SELECT 1 FROM public.dr_releases r WHERE r.tag = dr_manifest.tag AND r.state IN ('published', 'retired'))
+         AND (component = 'page' OR product_type LIKE '%\_layout' OR (SELECT public.release_data_signed_out())));
+
 CREATE POLICY "reader_select_dr_mosaics"
-  ON dr_mosaics FOR SELECT TO campfire_reader, anon
+  ON dr_mosaics FOR SELECT TO campfire_reader
   USING (deploy_status = 'published'
          AND EXISTS (SELECT 1 FROM public.dr_releases r WHERE r.tag = dr_mosaics.tag AND r.state IN ('published', 'retired')));
 
+CREATE POLICY "anon_select_dr_mosaics"
+  ON dr_mosaics FOR SELECT TO anon
+  USING (deploy_status = 'published'
+         AND EXISTS (SELECT 1 FROM public.dr_releases r WHERE r.tag = dr_mosaics.tag AND r.state IN ('published', 'retired'))
+         AND (SELECT public.release_data_signed_out()));
+
 CREATE POLICY "reader_select_dr_fields"
-  ON dr_fields FOR SELECT TO campfire_reader, anon
+  ON dr_fields FOR SELECT TO campfire_reader
   USING (EXISTS (SELECT 1 FROM public.dr_releases r WHERE r.tag = dr_fields.tag AND r.state IN ('published', 'retired'))
          AND EXISTS (SELECT 1 FROM public.dr_mosaics ni
                      WHERE ni.tag = dr_fields.tag AND ni.field = dr_fields.field AND ni.deploy_status = 'published'));
+
+CREATE POLICY "anon_select_dr_fields"
+  ON dr_fields FOR SELECT TO anon
+  USING (EXISTS (SELECT 1 FROM public.dr_releases r WHERE r.tag = dr_fields.tag AND r.state IN ('published', 'retired'))
+         AND EXISTS (SELECT 1 FROM public.dr_mosaics ni
+                     WHERE ni.tag = dr_fields.tag AND ni.field = dr_fields.field AND ni.deploy_status = 'published')
+         AND (SELECT public.release_data_signed_out()));
 

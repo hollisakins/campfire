@@ -87,7 +87,8 @@ These schemas are not in `supabase/schemas/` and never get a migration: each
 keeps the columns of its day. They are sealed (a trigger rejects writes, the
 owner is `campfire_release_owner`, a role without login) and granted SELECT to
 `anon`, `authenticated`, `service_role` and `campfire_reader`, with no
-row-level rules: a release is public. Never join a live table from a query
+row-level rules: a release is the same for every reader (`anon` reaches it
+only through `release_query`, below). Never join a live table from a query
 over one, never alter one in place (drop and rebuild it with
 `campfire dr index TAG --rebuild`), and never expose one through PostgREST
 (`config.toml` `schemas`). Guard: `check_dr_index.sql`.
@@ -148,7 +149,21 @@ compiled against the release's own columns (the whitelist is read from the
 schema), keyset- or offset-paged, and the counts its menus and program pages
 show. They are the catalog functions `anon` may execute, and they are
 SECURITY DEFINER: keep them reading nothing but the sealed schema of a
-release `public.releases` lists. How a data model's tables join is
+release `public.releases` lists, found through `release_data_schema(tag)`
+only, which answers `anon` only while `release_data_signed_out()`.
+
+**A release's data needs an account.** `release_data_signed_out()` (false)
+is the one switch for what a signed-out caller reads of a release: its page
+(`dr_releases`, `dr_docs`, `dr_errata`, `public.releases`,
+`dr_release_notice`, `dr_imaging_shapes`' counts, the page's figures and a
+field's layout figure in `dr_manifest`) always; its rows (`release_query`,
+`release_neighbors`, `release_summary`, `dr_mosaics`, `dr_fields`, the rest
+of the program-less `dr_manifest`) only while it is true. The anon policies
+(`anon_select_dr_*`) read it; the SQL login's (`reader_select_dr_*`, TO
+`campfire_reader` alone) do not. Reopening is that function's body and its
+migration; never add a second switch, a per-table flag or a grant that
+follows it. The web reads the same function. Guard:
+`check_release_account_gate.sql` (both values). How a data model's tables join is
 `release_query_correlations`; a new data-model version adds its entry there.
 Guard: `check_release_query.sql`.
 
@@ -171,8 +186,11 @@ draft, the DOI) is written once; a deposited bundle is not replaced
 rehearsal and is flagged on the release row (`doi_rehearsal`). `dr_deposits`
 and `dr_deposit_series` are admin-only: the release row carries the DOIs.
 Don't add a way to publish around the gate; a fixture that needs a published
-release records the choice (`dr_deposit_begin(tag, 'none')` and its checks).
-Guard: `check_dr_deposit.sql`.
+release records the choice (`dr_deposit_begin(tag, 'none')` and its checks)
+and gives it page text. A ready release goes out only with its page written:
+some text and no placeholder line (`dr_page_has_placeholder`, the same rule as
+the client's `dr_page.PLACEHOLDER_RE`). Guards: `check_dr_deposit.sql`,
+`check_dr_page_text.sql`.
 
 A withdrawn release's row stays readable by admins only. What anyone may
 read of it is `dr_release_notice` (SECURITY DEFINER, executable by `anon`):

@@ -235,10 +235,6 @@ def test_a_missing_value_in_fits_is_nan_a_declared_null_or_the_logical_null():
         assert h[f"TFORM{names.index('reviewed_spectrum_ids') + 1}"].endswith('A')
 
 
-def test_download_sh_reads_the_first_four_columns_of_the_file_list():
-    assert M.column_names('files')[:4] == ['path', 'url', 'size_bytes', 'sha256'] and M.stream_of('files') == 'manifest'
-
-
 def test_the_mosaics_table_has_one_row_per_mosaic_with_the_path_of_each_image():
     """Built from the file list: a mosaic's file names the mosaics it is, and
     the files of one instrument, filter, tile, pixel scale and epoch are one

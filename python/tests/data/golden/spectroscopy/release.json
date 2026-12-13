@@ -119,9 +119,9 @@
     {
       "file": "tables/files.ecsv",
       "fits": "tables/files.fits",
-      "fits_sha256": "sha256:fce18e4073abcf0c8d1a9ca3856dfcaaf17485d34ca7fab66b69eac9844bc40a",
+      "fits_sha256": "sha256:0bfe052d9de7e9f916df9de9ece2d3c94dfab9758afd6e3141fb6b808e42c725",
       "rows": 18,
-      "sha256": "sha256:54ed5e6123f483825b5046aa37de3e2a8a167cbd89279fd8535b1180c8fc1191"
+      "sha256": "sha256:27ea934b48fd13351c790df75764c3b8ee1e1f7799f17425873040aabd231bd3"
     }
   ],
   "tag": "nirspec-v0.1",

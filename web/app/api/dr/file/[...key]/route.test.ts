@@ -1,6 +1,18 @@
-// /api/dr/file/<key>: a file of the archive's public pool, signed out.
+// /api/dr/file/<key>: a file of the archive's public pool. Where the release
+// pages are public it needs an account (a cookie session or a bearer
+// credential) unless the database serves a release's data signed out.
 import { describe, it, expect, beforeEach, vi } from 'vitest';
 import { NextRequest } from 'next/server';
+
+vi.mock('server-only', () => ({}));
+// the database's switch (release_data_signed_out), read by lib/server/release-data
+let signedOutOpen = true;
+vi.mock('@/lib/supabase/service', () => ({
+  createServiceClient: () => ({ rpc: async () => ({ data: signedOutOpen, error: null }) }),
+}));
+type Bearer = { access: { isAdmin: boolean; isLinkAccount: boolean } } | null;
+let bearer: Bearer = null;
+vi.mock('@/lib/api-auth', () => ({ authenticateApiRequest: async () => bearer }));
 
 let mode = 'public';
 vi.mock('@/lib/dr-pages', async () => ({
@@ -27,16 +39,21 @@ vi.mock('@aws-sdk/client-s3', () => {
 });
 
 import { GET, HEAD } from './route';
+import { resetReleaseDataMemo } from '@/lib/server/release-data';
 
 const HEX = 'ab'.repeat(32);
 const REL = 'products/nirspec/ceers1/ceers1_prism_clear_7_spec.fits';
 // GET and HEAD are one handler: the request's method tells them apart
-const call = (key: string, method: 'GET' | 'HEAD' = 'GET') =>
-  (method === 'HEAD' ? HEAD : GET)(new NextRequest(`http://x/api/dr/file/${key}`, { method }),
+const call = (key: string, method: 'GET' | 'HEAD' = 'GET', token: string | null = null) =>
+  (method === 'HEAD' ? HEAD : GET)(
+    new NextRequest(`http://x/api/dr/file/${key}`, { method, headers: token ? { authorization: `Bearer ${token}` } : {} }),
     { params: Promise.resolve({ key: key.split('/') }) });
 
 beforeEach(() => {
   mode = 'public';
+  signedOutOpen = true;
+  resetReleaseDataMemo();
+  bearer = null;
   principal = null;
   principalReads = 0;
   signed.length = 0;
@@ -44,7 +61,33 @@ beforeEach(() => {
 });
 
 describe('GET /api/dr/file', () => {
-  it('redirects a public-pool key to a link in the object store, with no account', async () => {
+  it('the pages public, a release\'s data needs an account: signed out is a 401, an account is answered uncached', async () => {
+    signedOutOpen = false;
+    const key = `public/${HEX}/${REL}`;
+    let res = await call(key);
+    expect(res.status).toBe(401);
+    expect(res.headers.get('cache-control')).toBe('private, no-store');
+    expect((await res.json()).error).toBe('Sign in to access the data of this release.');
+    expect(signed).toEqual([]);
+    // the cookie session of any account
+    principal = { access: { isAdmin: false, isLinkAccount: false } };
+    res = await call(key);
+    expect(res.status).toBe(302);
+    expect(res.headers.get('cache-control')).toBe('private, no-store');
+    // a link account is no account here
+    principal = { access: { isAdmin: false, isLinkAccount: true } };
+    expect((await call(key)).status).toBe(404);
+    // a bearer credential (a script, the publish checks): valid, or a 401
+    principal = null;
+    bearer = { access: { isAdmin: false, isLinkAccount: false } };
+    res = await call(key, 'HEAD', 'sk_x');
+    expect(res.status).toBe(302);
+    expect(res.headers.get('location')).toContain('?sig=HEAD');
+    bearer = null;
+    expect((await call(key, 'GET', 'bad')).status).toBe(401);
+  });
+
+  it('the switch open, redirects a public-pool key to a link in the object store, with no account', async () => {
     for (const method of ['GET', 'HEAD'] as const) {
       const res = await call(`public/${HEX}/${REL}`, method);
       expect(res.status).toBe(302);
@@ -53,7 +96,6 @@ describe('GET /api/dr/file', () => {
       expect(res.headers.get('cache-control')).toBe('public, max-age=300');
     }
     expect(methods).toEqual(['GET', 'HEAD']);
-    expect(principalReads).toBe(0);      // public: the key decides, no account is looked at
   });
 
   it('answers no other key: the private pool, a live key, a malformed one', async () => {

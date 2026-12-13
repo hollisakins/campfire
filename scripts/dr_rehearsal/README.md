@@ -5,8 +5,9 @@ as rows with no files behind them. This tool puts a small synthetic file behind
 every member and takes each release through the real release code
 (`python/campfire`): byte pass, export, bundle, and for a spectroscopy release
 its index schema (`rel_<tag>`) and snapshot (`snap_<tag>`). It then downloads
-each bundle with the bundle's own `download.sh` and checks the tree with
-`scripts/verify_release_tree.py --complete`.
+the files of each bundle from the addresses in its `tables/files.ecsv` (the
+local stand-in serves the public pool with no account) and checks the tree
+with `scripts/verify_release_tree.py --complete`.
 
 It rewrites release states and file hashes with triggers disabled, so it
 refuses any database, API or object store that is not on this machine. It

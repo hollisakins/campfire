@@ -40,10 +40,11 @@ def bundle_bytes(members: dict[str, bytes]) -> bytes:
 
 
 class FakeServer:
-    """The two routes a reader asks (``/api/v1/dr/<tag>/files`` and
-    ``/api/dr/bundle``) and the presigned download, in memory. Its answers are
-    the same signed in or out; ``signed_out_refused`` makes the files route
-    answer 401 to a signed-out session (pages that are not public)."""
+    """The routes a reader asks (``/api/v1/dr/<tag>/files``,
+    ``/api/dr/bundle``, the release-aware presign) and the presigned
+    download, in memory. Its answers are the same signed in or out (a server
+    that serves a release's data signed out); a test that needs the 401 of
+    one that does not answers it itself."""
 
     def __init__(self, members=None, *, state='published', authors=None, tag=TAG, old_server=False):
         self.tag = tag
@@ -130,6 +131,22 @@ class FakeServer:
         limit = int(params.get('limit') or 1000)
         page = rows[start:start + limit]
         return {'rows': page, 'next': {'i': start + limit} if start + limit < len(rows) else None}
+
+    def post(self, path, json=None, timeout=None, **kw):
+        """The release-aware presign (``/storage/presign?dr=<tag>``): a signed
+        link for every key asked (a signed-in pull fetches every file so)."""
+        self.calls.append(path)
+
+        class R:
+            status_code = 200
+
+            def __init__(self, payload):
+                self._payload = payload
+
+            def json(self):
+                return self._payload
+        assert path == f'/storage/presign?dr={self.tag}', path
+        return R({'urls': {k: f'https://osn.example/presigned/{k}' for k in (json or {}).get('keys', [])}})
 
     # the download
     def fetch(self, url, dest: Path):

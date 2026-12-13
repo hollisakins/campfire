@@ -4,7 +4,8 @@
 -- =============================================================================
 --   1. callable by anon, authenticated and service_role (not by the SQL
 --      reader, who has the tables); NULL for a tag that is not a published
---      release with a sealed schema;
+--      release with a sealed schema, and for anon while the release data
+--      needs an account (check_release_account_gate.sql);
 --   2. a tree selects what the same SQL selects: scalar predicates, lists,
 --      bitmasks, a cone, exists over the data model's joins, nested (and none
 --      to a photometry table: a release carries no photometry); the schema's
@@ -101,11 +102,15 @@ BEGIN
   -- 1. who, and which releases
   IF public.release_query('DR-zzz-rq', 'objects') IS NOT NULL THEN RAISE EXCEPTION 'a release being loaded answers queries'; END IF;
   PERFORM dr_index_seal('DR-zzz-rq', 'release');
-  FOREACH got IN ARRAY ARRAY['anon', 'authenticated', 'service_role'] LOOP
-    IF pg_temp.zzz_as(got, $q$SELECT jsonb_array_length(public.release_query('DR-zzz-rq', 'objects') -> 'rows')::text$q$) <> '6' THEN
+  FOREACH got IN ARRAY ARRAY['authenticated', 'service_role'] LOOP
+    IF pg_temp.zzz_as(got, $q$SELECT jsonb_array_length(public.release_query('DR-zzz-rq', 'objects') -> 'rows')::text$q$) IS DISTINCT FROM '6' THEN
       RAISE EXCEPTION '% cannot query the release', got;
     END IF;
   END LOOP;
+  -- signed out only while release_data_signed_out() (check_release_account_gate.sql opens it)
+  IF pg_temp.zzz_as('anon', $q$SELECT coalesce(public.release_query('DR-zzz-rq', 'objects')::text, 'null')$q$) <> 'null' THEN
+    RAISE EXCEPTION 'anon queries the release while its data needs an account';
+  END IF;
   IF has_function_privilege('campfire_reader', 'public.release_query(text, text, jsonb, text, text, integer, jsonb, boolean, integer)', 'EXECUTE')
      OR has_function_privilege('anon', 'public.dr_schema_query(text, text, jsonb, text, text, integer, jsonb, boolean, integer)', 'EXECUTE')
      OR has_function_privilege('anon', 'public.release_query_whitelist(text)', 'EXECUTE')
@@ -117,11 +122,11 @@ BEGIN
     RAISE EXCEPTION 'a release without a schema, or an unknown tag, answers queries';
   END IF;
   UPDATE dr_releases SET state = 'withdrawn' WHERE tag = 'DR-zzz-rq';
-  IF pg_temp.zzz_as('anon', $q$SELECT coalesce(public.release_query('DR-zzz-rq', 'objects')::text, 'null')$q$) <> 'null' THEN
+  IF pg_temp.zzz_as('authenticated', $q$SELECT coalesce(public.release_query('DR-zzz-rq', 'objects')::text, 'null')$q$) <> 'null' THEN
     RAISE EXCEPTION 'a withdrawn release answers queries';
   END IF;
   UPDATE dr_releases SET state = 'published' WHERE tag = 'DR-zzz-rq';
-  RAISE NOTICE 'OK 1: anon, authenticated and service_role query a published release with a sealed schema, and nothing else';
+  RAISE NOTICE 'OK 1: authenticated and service_role (anon with the switch open) query a published release with a sealed schema, and nothing else';
 
   -- 2. a tree selects what the same SQL selects
   IF pg_temp.zzz_keys('objects', 'object_id', NULL) <> '1,2,3,4,5,6' THEN RAISE EXCEPTION 'no tree should select every row in key order'; END IF;
@@ -187,8 +192,8 @@ BEGIN
   IF q ->> 'prev' IS NOT NULL OR (q ->> 'index')::int <> 1 OR (q ->> 'total')::int <> 4 THEN RAISE EXCEPTION 'neighbors under a filter: %', q; END IF;
   IF public.release_neighbors('DR-zzz-rq', 'objects', '{"col": "redshift", "op": "not_null"}', NULL, 'asc', 'object_name', 'C') IS NOT NULL
      OR public.release_neighbors('no-such-tag', 'objects', NULL, NULL, 'asc', 'object_name', 'A') IS NOT NULL
-     OR pg_temp.zzz_as('anon', $q$SELECT public.release_neighbors('DR-zzz-rq', 'objects', NULL, NULL, 'asc', 'object_name', 'A') ->> 'next'$q$) <> 'B'
-     OR pg_temp.zzz_as('anon', $q$SELECT public.release_neighbors('DR-zzz-rq', 'objects', NULL, NULL, 'asc', 'redshift', 'A')::text$q$) NOT LIKE 'ERR 22023:%'
+     OR pg_temp.zzz_as('authenticated', $q$SELECT public.release_neighbors('DR-zzz-rq', 'objects', NULL, NULL, 'asc', 'object_name', 'A') ->> 'next'$q$) <> 'B'
+     OR pg_temp.zzz_as('authenticated', $q$SELECT public.release_neighbors('DR-zzz-rq', 'objects', NULL, NULL, 'asc', 'redshift', 'A')::text$q$) NOT LIKE 'ERR 22023:%'
      OR has_function_privilege('anon', 'public.dr_schema_neighbors(text, text, jsonb, text, text, text, text)', 'EXECUTE')
      OR has_function_privilege('anon', 'public.snapshot_neighbors(text, text, jsonb, text, text, text, text)', 'EXECUTE') THEN
     RAISE EXCEPTION 'neighbors: a row outside the filter, an unknown tag, a non-name column or a signed-out snapshot call answered';
@@ -218,7 +223,7 @@ BEGIN
   IF (q -> 'totals' ->> 'n_objects')::int <> 6
      OR jsonb_array_length(q -> 'programs') < 1 OR jsonb_array_length(q -> 'observations') < 1
      OR (SELECT sum((p ->> 'n_observations')::int) FROM jsonb_array_elements(q -> 'programs') p) <> jsonb_array_length(q -> 'observations')
-     OR pg_temp.zzz_as('anon', $q$SELECT (public.release_summary('DR-zzz-rq') -> 'totals' ->> 'n_objects')$q$) <> '6'
+     OR pg_temp.zzz_as('authenticated', $q$SELECT (public.release_summary('DR-zzz-rq') -> 'totals' ->> 'n_objects')$q$) <> '6'
      OR public.release_summary('no-such-tag') IS NOT NULL THEN
     RAISE EXCEPTION 'release_summary: %', q;
   END IF;
@@ -229,9 +234,9 @@ BEGIN
              WHERE p.key ~ '^(catalog_matches|photometry)' OR EXISTS (SELECT 1 FROM jsonb_object_keys(p.value) c WHERE c ~ '^(catalog_matches|photometry)'))
      OR public.release_query_correlations('rel_dr_zzz_rq') -> 'objects' IS NULL
      OR public.release_summary('DR-zzz-rq') ? 'bands'
-     OR pg_temp.zzz_as('anon', $q$SELECT public.release_query('DR-zzz-rq', 'objects', '{"exists": "catalog_matches"}')::text$q$) NOT LIKE 'ERR 22023:%'
-     OR pg_temp.zzz_as('anon', $q$SELECT public.release_query('DR-zzz-rq', 'objects', '{"exists": "photometry"}')::text$q$) NOT LIKE 'ERR 22023:%'
-     OR pg_temp.zzz_as('anon', $q$SELECT public.release_query('DR-zzz-rq', 'objects', NULL, 'max:photometry_wide.f444w_flux')::text$q$) NOT LIKE 'ERR 22023:%' THEN
+     OR pg_temp.zzz_as('authenticated', $q$SELECT public.release_query('DR-zzz-rq', 'objects', '{"exists": "catalog_matches"}')::text$q$) NOT LIKE 'ERR 22023:%'
+     OR pg_temp.zzz_as('authenticated', $q$SELECT public.release_query('DR-zzz-rq', 'objects', '{"exists": "photometry"}')::text$q$) NOT LIKE 'ERR 22023:%'
+     OR pg_temp.zzz_as('authenticated', $q$SELECT public.release_query('DR-zzz-rq', 'objects', NULL, 'max:photometry_wide.f444w_flux')::text$q$) NOT LIKE 'ERR 22023:%' THEN
     RAISE EXCEPTION 'a release offers photometry: %', public.release_query_correlations('rel_dr_zzz_rq');
   END IF;
   -- a sort by the ratio of two related columns (the best flux / error of
@@ -245,7 +250,7 @@ BEGIN
   -- the schema's description of its tables is read in SQL, never as a queried table
   IF public.release_query_whitelist('rel_dr_zzz_rq') ?| ARRAY['model_tables', 'model_columns']
      OR NOT EXISTS (SELECT 1 FROM rel_dr_zzz_rq.model_tables WHERE table_name = 'lines')
-     OR pg_temp.zzz_as('anon', $q$SELECT public.release_query('DR-zzz-rq', 'model_tables')::text$q$) NOT LIKE 'ERR 22023:%' THEN
+     OR pg_temp.zzz_as('authenticated', $q$SELECT public.release_query('DR-zzz-rq', 'model_tables')::text$q$) NOT LIKE 'ERR 22023:%' THEN
     RAISE EXCEPTION 'model_tables is queried as a release table';
   END IF;
   -- a list of numbers is not a filter (not in the whitelist), but its rows read as numbers
@@ -297,7 +302,7 @@ BEGIN
     $q$SELECT public.release_query('DR-zzz-rq', 'objects', NULL, NULL, 'asc', 5, '{"s": 1, "k": ["x"]}')::text$q$,
     $q$SELECT public.release_query('DR-zzz-rq', 'objects', '[1]')::text$q$]
   LOOP
-    want := pg_temp.zzz_as('anon', got);
+    want := pg_temp.zzz_as('authenticated', got);
     IF want NOT LIKE 'ERR 22023:%' THEN RAISE EXCEPTION 'expected a 22023 refusal for %, got %', got, left(want, 120); END IF;
   END LOOP;
   IF (SELECT count(*) FROM dr_releases WHERE tag = 'DR-zzz-rq') <> 1 THEN RAISE EXCEPTION 'a refused query changed something'; END IF;

@@ -12882,6 +12882,38 @@ REVOKE ALL ON FUNCTION public.dr_visible_tags() FROM PUBLIC, anon;
 GRANT EXECUTE ON FUNCTION public.dr_visible_tags() TO authenticated, service_role;
 
 
+-- How many filters ((instrument, filter) pairs) and tiles the published
+-- mosaics of each field release span, and their instruments: the numbers a
+-- release's page shows. Counts only, for whoever may read the release's row
+-- (published or retired; every state for admins; never a link account), so
+-- the page shows them signed out while the mosaic index itself is read under
+-- its own policies (signed out only while release_data_signed_out()).
+-- SECURITY DEFINER to count rows the caller may not read, scoped here as
+-- the dr_releases policies scope the row.
+CREATE OR REPLACE FUNCTION public.dr_imaging_shapes(p_tags text[])
+RETURNS TABLE(tag text, filters integer, tiles integer, instruments text[])
+LANGUAGE sql STABLE SECURITY DEFINER
+SET search_path = public, pg_temp
+AS $$
+  SELECT m.tag,
+         count(DISTINCT (COALESCE(m.instrument, 'nircam'), m.filter))::integer,
+         count(DISTINCT m.tile)::integer,
+         array_agg(DISTINCT COALESCE(m.instrument, 'nircam'))
+  FROM dr_mosaics m
+  JOIN dr_releases r ON r.tag = m.tag
+  WHERE m.tag = ANY (p_tags)
+    AND m.deploy_status = 'published'
+    AND NOT (SELECT public.is_link_account())
+    AND (r.state IN ('published', 'retired') OR (SELECT public.is_admin()))
+  GROUP BY m.tag
+$$;
+
+COMMENT ON FUNCTION public.dr_imaging_shapes(text[]) IS 'Per field release tag: how many filters and tiles its published mosaics span, and their instruments, for every caller who may read the release''s row. Counts only: the mosaic index is read under its own policies.';
+
+REVOKE ALL ON FUNCTION public.dr_imaging_shapes(text[]) FROM PUBLIC;
+GRANT EXECUTE ON FUNCTION public.dr_imaging_shapes(text[]) TO anon, authenticated, service_role;
+
+
 -- The programs the caller may read under each release tag it may see: one row
 -- per (tag, program), readable_program_slugs over the programs public at that
 -- release's freeze (dr_public_programs). A file listed under a release tag
@@ -16106,6 +16138,26 @@ REVOKE ALL ON FUNCTION public.dr_doi_set(text, text, text) FROM PUBLIC, anon;
 GRANT EXECUTE ON FUNCTION public.dr_doi_set(text, text, text) TO authenticated, service_role;
 
 
+-- A line of a release's page text still to be written: it begins with TODO
+-- (case-sensitive, no letter or digit after it), after optional list, quote,
+-- heading or emphasis markers. The drafts write their placeholders so
+-- (python/campfire/data/release_page_*.md, dr_draft.page_values);
+-- campfire.dr_page.PLACEHOLDER_RE is the client's copy of this rule, and
+-- python/tests/test_dr_page_text.py holds both to the drafts.
+CREATE OR REPLACE FUNCTION public.dr_page_has_placeholder(p_markdown text)
+RETURNS boolean
+LANGUAGE sql IMMUTABLE
+SET search_path = public, pg_temp
+AS $$
+  SELECT COALESCE(p_markdown, '') ~ '(?n)^[ \t]*(?:[-*+>#_]+[ \t]*|[0-9]+[.)][ \t]*)*TODO(?![A-Za-z0-9])'
+$$;
+
+COMMENT ON FUNCTION public.dr_page_has_placeholder(text) IS 'Whether a release''s page text still has a placeholder line: one that begins with TODO (case-sensitive, no letter or digit after it) after optional list, quote, heading or emphasis markers. dr_publish refuses such a page; dr_page_set refuses it for a published or retired release.';
+
+REVOKE ALL ON FUNCTION public.dr_page_has_placeholder(text) FROM PUBLIC, anon;
+GRANT EXECUTE ON FUNCTION public.dr_page_has_placeholder(text) TO authenticated, service_role;
+
+
 CREATE OR REPLACE FUNCTION public.dr_publish(p_tag text, p_doi text DEFAULT NULL, p_known_issues text DEFAULT NULL, p_rehearsal boolean DEFAULT false)
 RETURNS jsonb
 LANGUAGE plpgsql SECURITY DEFINER
@@ -16190,6 +16242,15 @@ BEGIN
     IF v_state IS DISTINCT FROM 'ready' THEN
       RAISE EXCEPTION 'release % is % (publish needs ready: every export file built and every member archived)', p_tag, v_state;
     END IF;
+    -- A release goes out with its page written: not empty, and no draft
+    -- placeholder left. A withdrawn release published again (above) keeps
+    -- the page it went out with.
+    IF COALESCE(r.page_md, '') !~ '\S' THEN
+      RAISE EXCEPTION 'Release % has no page text. Write it and run: campfire dr page push % <dir>', p_tag, p_tag;
+    END IF;
+    IF dr_page_has_placeholder(r.page_md) THEN
+      RAISE EXCEPTION 'The page text of release % still has a TODO line. Edit it and run: campfire dr page push % <dir>', p_tag, p_tag;
+    END IF;
     -- The publish gate. `campfire dr publish` reserves the DOI, builds the
     -- bundle with it, checks the release and deposits it, recording each step
     -- (dr_deposit_*, dr_publish_checks_set); this refuses a release whose
@@ -16250,7 +16311,7 @@ BEGIN
 END;
 $$;
 
-COMMENT ON FUNCTION public.dr_publish(text, text, text, boolean) IS 'Publish a data release: ready (re-derived) or withdrawn -> published (a withdrawal''s reason, affected text and replacement are cleared); a publish_dr deploy event. A ready release passes the publish gate: its dr_deposits record exists, its recorded checks passed and are no older than its freeze and bundle, and with a DOI record (provider zenodo) the record is published, the bundle is the one deposited and the DOI is the record''s; a sandbox deposit publishes only as a rehearsal (p_rehearsal). published_at is the date the bundle carries. p_known_issues, when given, is recorded as an erratum (dr_errata). Admin or service_role.';
+COMMENT ON FUNCTION public.dr_publish(text, text, text, boolean) IS 'Publish a data release: ready (re-derived) or withdrawn -> published (a withdrawal''s reason, affected text and replacement are cleared); a publish_dr deploy event. A ready release needs page text with no placeholder line (dr_page_has_placeholder) and passes the publish gate: its dr_deposits record exists, its recorded checks passed and are no older than its freeze and bundle, and with a DOI record (provider zenodo) the record is published, the bundle is the one deposited and the DOI is the record''s; a sandbox deposit publishes only as a rehearsal (p_rehearsal). published_at is the date the bundle carries. p_known_issues, when given, is recorded as an erratum (dr_errata). Admin or service_role.';
 
 REVOKE ALL ON FUNCTION public.dr_publish(text, text, text, boolean) FROM PUBLIC, anon;
 GRANT EXECUTE ON FUNCTION public.dr_publish(text, text, text, boolean) TO authenticated, service_role;
@@ -16751,8 +16812,12 @@ BEGIN
   IF r.state IN ('draft', 'freezing') THEN
     RAISE EXCEPTION 'release % is %; set its page once the freeze has landed', p_tag, r.state;
   END IF;
-  IF p_markdown IS NULL OR length(p_markdown) = 0 THEN
+  IF p_markdown IS NULL OR p_markdown !~ '\S' THEN
     RAISE EXCEPTION 'the page markdown is empty';
+  END IF;
+  -- a page that went out is not put back to a draft (dr_publish refuses one)
+  IF r.state IN ('published', 'retired') AND dr_page_has_placeholder(p_markdown) THEN
+    RAISE EXCEPTION 'The page text still has a TODO line, and release % is %. Edit it and push it again.', p_tag, r.state;
   END IF;
   IF octet_length(p_markdown) > 1048576 THEN
     RAISE EXCEPTION 'the page markdown exceeds 1 MB';
@@ -16832,7 +16897,7 @@ BEGIN
 END;
 $$;
 
-COMMENT ON FUNCTION public.dr_page_set(text, text, jsonb) IS 'Set a data release''s page document (P6b-3): the markdown shown on /releases/<tag> and its figures as dr_manifest rows of component ''page''. Assets are content-addressed, dr/<tag>/page/<first 16 hex of the sha256>/<name>, already uploaded (never overwritten), so they enter as copied. Returns {tag, state, markdown_bytes, assets, removed_keys}: removed_keys are the previous page rows'' keys this call retired, the only keys the CLI may delete. Admin only. From the freeze onwards, also after publication (page_updated_at then records the edit); refused for a withdrawn release.';
+COMMENT ON FUNCTION public.dr_page_set(text, text, jsonb) IS 'Set a data release''s page document (P6b-3): the markdown shown on /releases/<tag> and its figures as dr_manifest rows of component ''page''. Assets are content-addressed, dr/<tag>/page/<first 16 hex of the sha256>/<name>, already uploaded (never overwritten), so they enter as copied. Returns {tag, state, markdown_bytes, assets, removed_keys}: removed_keys are the previous page rows'' keys this call retired, the only keys the CLI may delete. Admin only. From the freeze onwards, also after publication (page_updated_at then records the edit, and a placeholder line, dr_page_has_placeholder, is refused); refused for a withdrawn release.';
 
 REVOKE ALL ON FUNCTION public.dr_page_set(text, text, jsonb) FROM PUBLIC, anon;
 GRANT EXECUTE ON FUNCTION public.dr_page_set(text, text, jsonb) TO authenticated, service_role;
@@ -18070,11 +18135,62 @@ GRANT EXECUTE ON FUNCTION public.dr_snapshot_restore_seal(text) TO authenticated
 -- property of its data model (release_query_correlations). The schema is
 -- always named explicitly (catalog 'rel:<schema>' inside the compiler),
 -- never chosen through the search path. release_query is the one entry
--- point, and the only catalog function anon may call: a release is public
--- and the same for every reader, so it runs as its owner and reads nothing
--- but the sealed schema of a release public.releases lists.
+-- point, and the only catalog function anon may call: a release is the
+-- same for every reader, so it runs as its owner and reads nothing but the
+-- sealed schema of a release public.releases lists, and signed out only
+-- while release_data_signed_out() (release_data_schema).
 -- check_release_query.sql is the guard.
 -- ---------------------------------------------------------------------------
+
+-- release_data_signed_out(): THE switch for whether the data of a published
+-- release is served with no account. false: a release's page (its row,
+-- written page, docs, errata, counts, citation) is public, but its rows and
+-- files need a signed-in account (any account reads the release's public
+-- data; proprietary data keeps its own rules). Reopening the data signed out
+-- is this one line, `SELECT true`, and its migration: the anon policies on
+-- the release's file list, mosaic index and field rows, release_query /
+-- release_neighbors / release_summary (release_data_schema), and the portal
+-- and API routes (web/lib/server/release-data.ts) all read it.
+-- check_release_account_gate.sql is the guard, under both values.
+CREATE OR REPLACE FUNCTION public.release_data_signed_out()
+RETURNS boolean
+LANGUAGE sql STABLE
+SET search_path = public, pg_temp
+AS $$
+  SELECT false
+$$;
+
+COMMENT ON FUNCTION public.release_data_signed_out() IS 'Whether the data of a published release (its tables, file list and files) is served with no account. false: a CAMPFIRE account is needed; the release''s page, documentation, counts and citation stay public. The one switch: the anon policies, release_data_schema and the portal read it.';
+
+REVOKE ALL ON FUNCTION public.release_data_signed_out() FROM PUBLIC;
+GRANT EXECUTE ON FUNCTION public.release_data_signed_out() TO anon, authenticated, service_role;
+
+
+-- The sealed schema of a published release (public.releases), for a caller
+-- that may read the release's rows: any role but anon, and anon only while
+-- release_data_signed_out(). NULL otherwise, as for a tag that is no release
+-- with a schema. The one lookup release_query, release_neighbors and
+-- release_summary make, so the switch holds for all three. A signed-out
+-- PostgREST request runs as anon (the role setting, and the JWT role claim):
+-- either one marks it.
+CREATE OR REPLACE FUNCTION public.release_data_schema(p_tag text)
+RETURNS text
+LANGUAGE sql STABLE
+SET search_path = public, pg_temp
+AS $$
+  SELECT r.schema_name
+  FROM public.releases r
+  WHERE r.tag = p_tag
+    AND (public.release_data_signed_out()
+         OR NOT (COALESCE(current_setting('role', true), '') = 'anon'
+                 OR COALESCE((SELECT auth.role()), '') = 'anon'))
+$$;
+
+COMMENT ON FUNCTION public.release_data_schema(text) IS 'The sealed schema of a published release, or NULL: for a signed-out caller (anon) while release_data_signed_out() is false, and for a tag that is not a published release with a schema.';
+
+REVOKE ALL ON FUNCTION public.release_data_schema(text) FROM PUBLIC, anon;
+GRANT EXECUTE ON FUNCTION public.release_data_schema(text) TO authenticated, service_role;
+
 
 -- table -> column -> type for a release or snapshot schema, in the compiler's
 -- types, read from the schema's own columns. A release schema (rel_*) is
@@ -18414,8 +18530,9 @@ GRANT EXECUTE ON FUNCTION public.dr_schema_query(text, text, jsonb, text, text, 
 -- rooted at that table, sorted by one of its columns (missing values last,
 -- the table's key breaking ties), keyset-paged ("next" goes back as p_after)
 -- or, for the portal's numbered pages, by offset.
--- NULL when the tag is not a published release with a schema; 22023 for
--- anything the release's columns do not allow.
+-- NULL when the tag is not a published release with a schema, and for a
+-- signed-out caller while the release data needs an account
+-- (release_data_schema); 22023 for anything the release's columns do not allow.
 CREATE OR REPLACE FUNCTION public.release_query(
   p_tag text, p_table text, p_tree jsonb DEFAULT NULL,
   p_sort text DEFAULT NULL, p_direction text DEFAULT 'asc',
@@ -18430,13 +18547,13 @@ AS $$
 DECLARE
   v_schema text;
 BEGIN
-  SELECT r.schema_name INTO v_schema FROM public.releases r WHERE r.tag = p_tag;
+  v_schema := public.release_data_schema(p_tag);
   IF v_schema IS NULL THEN RETURN NULL; END IF;
   RETURN public.dr_schema_query(v_schema, p_table, p_tree, p_sort, p_direction, p_limit, p_after, p_count, p_offset);
 END;
 $$;
 
-COMMENT ON FUNCTION public.release_query(text, text, jsonb, text, text, integer, jsonb, boolean, integer) IS 'Rows of one table of a published data release ({"rows", "next", "total"}), filtered by a predicate tree over the release''s own tables and columns, sorted by a column of the table (missing values last, the key breaking ties) and keyset-paged ("next" goes back as p_after). Public: a release is the same for every reader. NULL when the tag is not a published release with a schema; 22023 for anything its columns do not allow.';
+COMMENT ON FUNCTION public.release_query(text, text, jsonb, text, text, integer, jsonb, boolean, integer) IS 'Rows of one table of a published data release ({"rows", "next", "total"}), filtered by a predicate tree over the release''s own tables and columns, sorted by a column of the table (missing values last, the key breaking ties) and keyset-paged ("next" goes back as p_after). The same for every reader. NULL when the tag is not a published release with a schema, and signed out while release_data_signed_out() is false; 22023 for anything its columns do not allow.';
 
 REVOKE ALL ON FUNCTION public.release_query(text, text, jsonb, text, text, integer, jsonb, boolean, integer) FROM PUBLIC;
 GRANT EXECUTE ON FUNCTION public.release_query(text, text, jsonb, text, text, integer, jsonb, boolean, integer) TO anon, authenticated, service_role;
@@ -18675,7 +18792,7 @@ REVOKE ALL ON FUNCTION public.dr_schema_neighbors(text, text, jsonb, text, text,
 GRANT EXECUTE ON FUNCTION public.dr_schema_neighbors(text, text, jsonb, text, text, text, text) TO authenticated, service_role;
 
 
--- The object page's previous / next within a published release. Public, like release_query.
+-- The object page's previous / next within a published release. Read like release_query.
 CREATE OR REPLACE FUNCTION public.release_neighbors(
   p_tag text, p_table text, p_tree jsonb, p_sort text, p_direction text, p_name_col text, p_name text
 )
@@ -18687,13 +18804,13 @@ AS $$
 DECLARE
   v_schema text;
 BEGIN
-  SELECT r.schema_name INTO v_schema FROM public.releases r WHERE r.tag = p_tag;
+  v_schema := public.release_data_schema(p_tag);
   IF v_schema IS NULL THEN RETURN NULL; END IF;
   RETURN public.dr_schema_neighbors(v_schema, p_table, p_tree, p_sort, p_direction, p_name_col, p_name);
 END;
 $$;
 
-COMMENT ON FUNCTION public.release_neighbors(text, text, jsonb, text, text, text, text) IS 'Where one row stands in a filtered, sorted table of a published data release, and the rows either side of it ({"prev", "next", "index", "total"}; NULL when the tree does not select it). Public, like release_query.';
+COMMENT ON FUNCTION public.release_neighbors(text, text, jsonb, text, text, text, text) IS 'Where one row stands in a filtered, sorted table of a published data release, and the rows either side of it ({"prev", "next", "index", "total"}; NULL when the tree does not select it). Read like release_query (release_data_schema).';
 
 REVOKE ALL ON FUNCTION public.release_neighbors(text, text, jsonb, text, text, text, text) FROM PUBLIC;
 GRANT EXECUTE ON FUNCTION public.release_neighbors(text, text, jsonb, text, text, text, text) TO anon, authenticated, service_role;
@@ -18726,8 +18843,8 @@ GRANT EXECUTE ON FUNCTION public.snapshot_neighbors(text, text, jsonb, text, tex
 -- observation pages show of a published release, counted from the release's
 -- own tables: {"programs", "observations", "fields", "gratings", "totals"}. A release that carries a programs / observations table names
 -- its programs from it; an older one shows the slugs. One with a pointings
--- table lists each observation's pointings. Public, like
--- release_query. NULL when the tag is not a published release with a schema.
+-- table lists each observation's pointings. Read like release_query
+-- (release_data_schema). NULL when the tag is not a published release with a schema.
 CREATE OR REPLACE FUNCTION public.release_summary(p_tag text)
 RETURNS jsonb
 LANGUAGE plpgsql STABLE SECURITY DEFINER
@@ -18741,7 +18858,7 @@ DECLARE
   v_has_pointings boolean;
   v_out jsonb;
 BEGIN
-  SELECT r.schema_name INTO v_schema FROM public.releases r WHERE r.tag = p_tag;
+  v_schema := public.release_data_schema(p_tag);
   IF v_schema IS NULL THEN RETURN NULL; END IF;
   v_has_programs := to_regclass(format('%I.programs', v_schema)) IS NOT NULL;
   v_has_observations := to_regclass(format('%I.observations', v_schema)) IS NOT NULL;
@@ -18802,7 +18919,7 @@ BEGIN
 END;
 $$;
 
-COMMENT ON FUNCTION public.release_summary(text) IS 'Programs, observations, fields, gratings and totals of a published data release, counted from the release''s own tables. Public. NULL when the tag is not a published release with a schema.';
+COMMENT ON FUNCTION public.release_summary(text) IS 'Programs, observations, fields, gratings and totals of a published data release, counted from the release''s own tables. Read like release_query: NULL when the tag is not a published release with a schema, and signed out while release_data_signed_out() is false.';
 
 REVOKE ALL ON FUNCTION public.release_summary(text) FROM PUBLIC;
 GRANT EXECUTE ON FUNCTION public.release_summary(text) TO anon, authenticated, service_role;
@@ -19227,7 +19344,7 @@ BEGIN
              CASE WHEN v_sha IS NOT NULL AND m.stamped_hash = v_sha THEN 'stamped'
                   -- delivered_hash: the bytes as a release serves them (a
                   -- mosaic is stored gzipped; its content_hash is of the
-                  -- image inside), which is what a reader of download.sh hashes
+                  -- image inside), which is what a reader who downloaded it hashes
                   WHEN v_sha IS NOT NULL AND (m.content_hash = v_sha OR m.delivered_hash = v_sha OR ds.file_hash = v_sha) THEN 'file'
                   ELSE 'science' END AS match
         FROM visible v

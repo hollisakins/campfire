@@ -71,9 +71,10 @@ def _require_auth(base_url: str) -> APISession:
 
 def _reader_session(base_url: str) -> APISession:
     """The session that reads data releases: the caller's when this machine
-    holds a login (a release that is not public yet needs it), else a
-    signed-out one (a published release is listed, pulled and cited with no
-    account where the release pages are public)."""
+    holds a login, else a signed-out one. A release's data needs an account:
+    the server answers a signed-out request with a 401 (the commands then say
+    to log in), unless it serves a release's data signed out, when a
+    published release is listed, pulled and cited with no account."""
     from .dr_store import SignedOutSession, has_credentials
     if has_credentials(base_url):
         return APISession(base_url=base_url)
@@ -1403,14 +1404,16 @@ def _pull_live(sel, *, stale=False, no_annotations=False, workers=4, yes=False, 
 def _pull_release(tag, sel, workers, yes, dry_run, base_url, public_only=False):
     """`campfire pull <modality> --dr TAG` (P5-2): the release's bundle into its own
     store (campfire.dr_store.load_release), then the bytes of the selection
-    from the addresses the release lists (its public pool, served signed
-    out) into dr/TAG/products/, verified against the release's file list and
+    into dr/TAG/products/, verified against the release's file list and
     recorded on the release store, so an interrupted pull resumes at file
-    granularity. Needs no login for a published release. Signed in, a
-    member's proprietary programs frozen with the release come too
-    (campfire.dr_member), named on their own line, their files through the
-    release-aware presign; not with --public-only. The live tree and the live
-    mirror are never touched."""
+    granularity. Needs a login (`campfire login`; any account reads a
+    published release): the files come through the release-aware presign
+    (`ReleaseFiles`), and the proprietary programs frozen with the release
+    that the caller has access to come too (campfire.dr_member), named on
+    their own line; not with --public-only. Where the server serves a
+    release's data signed out, a machine with no login pulls the release
+    from the addresses it lists (its public pool). The live tree and the
+    live mirror are never touched."""
     from .config import resolve_data_dir
     from .dr_member import has_part
     from .dr_store import (ReleaseFiles, SignedOutSession, load_release, open_store, release_dir,
@@ -2228,7 +2231,7 @@ def dr_list(as_json, base_url):
     past its freeze for admins. Pull one with `campfire pull spec --dr TAG`."""
     import json as _json
 
-    from .dr_store import SignedOutSession
+    from .dr_store import NOT_LOGGED_IN_RELEASES, SignedOutSession
 
     try:
         session = _reader_session(base_url or resolve_base_url())
@@ -2238,8 +2241,11 @@ def dr_list(as_json, base_url):
     try:
         releases = APIClient(session).list_releases()
     except AuthenticationError as e:
-        click.echo("✗ This server lists its releases to signed-in accounts only (campfire login)."
-                   if isinstance(session, SignedOutSession) else f"✗ {e}")
+        if isinstance(session, SignedOutSession):
+            click.echo(f"✗ {NOT_LOGGED_IN_RELEASES}")
+            click.echo("  Run: campfire login")
+        else:
+            click.echo(f"✗ {e}")
         sys.exit(1)
     if as_json:
         click.echo(_json.dumps(releases, indent=2, default=str))
@@ -2923,8 +2929,9 @@ def dr_release(version, field, nirspec, notes, doi, no_doi, sandbox, community, 
 
     Before publishing, the release gets its written page: a draft of what it
     contains (programs and observations, or filters and tiles), what changed and how it was reduced is written to --page-dir with
-    a copy of the docs that describe it, for you to edit. The page stays
-    editable after publication (`campfire dr page push`).
+    a copy of the docs that describe it, for you to edit. The release is not
+    published while its page has no text or a TODO line is left in it. The
+    page stays editable after publication (`campfire dr page push`).
 
     Publishing gives the release its DOI: a record on Zenodo (the token in
     CAMPFIRE_ZENODO_TOKEN; --sandbox for a rehearsal), reserved before the
@@ -3084,6 +3091,7 @@ def dr_release(version, field, nirspec, notes, doi, no_doi, sandbox, community, 
     # The written page, before the release goes out. Editable afterwards too.
     row = fetch_release(sb, tag, totals=True) or {}
     _release_page_step(sb, s3, bucket, {**scope, **row, 'tag': tag}, page_dir or f"{tag}-page", yes=yes)
+    _page_written_or_exit(tag, (fetch_release(sb, tag) or {}).get('page_md'), page_dir or f"{tag}-page")
 
     # 4. publish: the DOI is reserved, the bundle (the one small archive of the
     # release a reader keeps) is built once with it, the release is checked,
@@ -3129,16 +3137,20 @@ def _dr_publish_sequence(sb, s3, bucket, tag, *, zenodo, doi, known_issues, comm
     to do when it stops; returns the release row, or None when it stopped
     for the review of the Zenodo record (in *review_dir*). Re-running goes
     on from the first step that is not done."""
-    from .dr_deposit import ChecksFailed, DepositError, run_publish
+    from .dr_deposit import ChecksFailed, DepositError, run_publish, signed_in_fetch
+    from .dr_store import has_credentials
     from .zenodo import ZenodoError
 
     def after_build():      # the database index and the snapshot are loaded from the bundle
         _release_index_step(sb, s3, bucket, tag, say=say)
         _release_snapshot_step(sb, s3, bucket, tag, say=say)
+    # the public files are fetched as a signed-in reader reads them: a release's data needs an account
+    base_url = resolve_base_url()
+    fetch = signed_in_fetch(APISession(base_url=base_url)) if has_credentials(base_url) else None
     try:
         out = run_publish(sb, s3, bucket, tag, zenodo=zenodo, doi=doi, known_issues=known_issues,
                           community=community, log=say, after_build=after_build, stop_after=stop_after,
-                          review=review, review_dir=review_dir or f"{tag}-zenodo")
+                          review=review, review_dir=review_dir or f"{tag}-zenodo", fetch=fetch)
     except ChecksFailed as e:
         say(f"✗ {tag} is not published: {e}")
         say(f"  Fix what failed and run `campfire dr publish {tag}` again; its DOI is kept.")
@@ -3163,6 +3175,19 @@ def _dr_publish_sequence(sb, s3, bucket, tag, *, zenodo, doi, known_issues, comm
         say(f"  DOI {d['doi']}" + (' (rehearsal, not registered)' if is_rehearsal_doi(d['doi']) else '')
             + (f"; all versions {d['concept_doi']}" if d.get('concept_doi') else ''))
     return out['release']
+
+
+def _page_written_or_exit(tag, page_md, page_dir='<dir>', *, say=None):
+    """Stop before anything of the publication is done when the release has
+    no page text or a TODO line is left in it (``dr_page.page_problem``;
+    ``dr_publish`` refuses it too)."""
+    from .dr_page import page_problem
+    say = say or click.echo
+    problem = page_problem(tag, page_md, page_dir)
+    if problem:
+        say(f"✗ {problem}")
+        say(f"  Then run: campfire dr publish {tag}")
+        sys.exit(1)
 
 
 def _release_page_step(sb, s3, bucket, release, page_dir, *, yes):
@@ -3527,13 +3552,14 @@ def dr_publish(tag, doi, no_doi, sandbox, community, known_issues, stop_after, r
     """Publish a release: ready -> published, with its DOI.
 
     The release must be `ready` (every export file built, every member
-    archived). Publishing is a sequence, each step recorded as it finishes:
+    archived) and have its page written: some text, and no TODO line left
+    (`campfire dr page push`). Publishing is a sequence, each step recorded as it finishes:
 
     \b
       1. reserve   a draft record on Zenodo; its DOI is known at once
       2. build     the release bundle, with the DOI and the date inside
       3. check     the bundle's checksums and documentation, a public file
-                   fetched signed out, the field or index rules
+                   fetched from its address, the field or index rules
       4. review    the proposed Zenodo record is written to --review-dir
                    and the command stops; edit it, run again to approve it
       5. deposit   the bundle goes into the record, which is published
@@ -3584,6 +3610,8 @@ def dr_publish(tag, doi, no_doi, sandbox, community, known_issues, stop_after, r
         if d.get('withdrawal_marked_at'):
             _dr_sync_withdrawal_mark(sb, tag, say=say, local=local)
             return
+    if row.get('state') != 'published':
+        _page_written_or_exit(tag, row.get('page_md'), say=say)
     s3, bucket = _dr_osn_s3(config)
     if s3 is None:
         say(f"✗ `campfire dr publish` needs OSN credentials for the data bucket ({bucket}): it builds and checks "
