@@ -741,6 +741,38 @@ GRANT EXECUTE ON FUNCTION public.object_program_combination(INTEGER[], TEXT[], B
 --
 -- SECURITY DEFINER: the tables have no write grant, and the trigger runs as
 -- whoever wrote the member row (an admin under RLS, or the service role).
+--
+-- Concurrency: both refreshes first take lock_object_aggregates on their
+-- objects, in a statement of its own, so the statements that read the members
+-- start (READ COMMITTED: a new snapshot per statement) after any other
+-- transaction refreshing the same objects has committed. Without it two
+-- transactions changing different members of one object both computed the
+-- rows before either committed, and the second stored values without the
+-- first one's change (Codex on #821). python/tests/test_object_aggregates_race.py
+-- is the two-session check.
+
+-- Takes the transaction-level advisory locks that serialize the refreshes of
+-- the given objects: one per bucket (object_id mod 256) under its own
+-- two-key class, so a backfill of every object holds 256 locks, not one per
+-- object, in ascending bucket order, so two refreshes never wait on each
+-- other's buckets in opposite orders. Re-taking a bucket the transaction
+-- holds is free. Different objects in one bucket wait for each other.
+CREATE OR REPLACE FUNCTION public.lock_object_aggregates(p_object_ids INTEGER[])
+RETURNS void
+LANGUAGE plpgsql
+SET search_path = public, pg_temp
+AS $$
+DECLARE
+  v_bucket integer;
+BEGIN
+  FOR v_bucket IN
+    SELECT DISTINCT i % 256 FROM unnest(p_object_ids) AS i WHERE i IS NOT NULL ORDER BY 1
+  LOOP
+    PERFORM pg_advisory_xact_lock(hashtext('campfire.object_aggregates'), v_bucket);
+  END LOOP;
+END;
+$$;
+
 CREATE OR REPLACE FUNCTION public.refresh_object_aggregate_mismatches(p_object_ids INTEGER[])
 RETURNS void
 LANGUAGE plpgsql
@@ -753,6 +785,7 @@ BEGIN
   IF COALESCE(cardinality(p_object_ids), 0) = 0 THEN
     RETURN;
   END IF;
+  PERFORM public.lock_object_aggregates(p_object_ids);
   -- (the ids are joined as a relation throughout: = ANY over the backfill's
   -- every-object array would compare each row with every element)
   WITH ids AS (
@@ -802,6 +835,7 @@ BEGIN
   IF COALESCE(cardinality(p_object_ids), 0) = 0 THEN
     RETURN;
   END IF;
+  PERFORM public.lock_object_aggregates(p_object_ids);
   -- (the ids are joined as a relation: = ANY over the backfill's
   -- every-object array would compare each row with every element)
   WITH ids AS (
@@ -19106,6 +19140,7 @@ REVOKE ALL ON FUNCTION public.objects_scoped_with(p_program_slugs text[], p_incl
 -- the writers: the triggers (as their owner) and the service role (a repair) only
 REVOKE ALL ON FUNCTION public.refresh_object_program_aggregates(p_object_ids integer[]) FROM PUBLIC, anon, authenticated;
 REVOKE ALL ON FUNCTION public.refresh_object_aggregate_mismatches(p_object_ids integer[]) FROM PUBLIC, anon, authenticated;
+REVOKE ALL ON FUNCTION public.lock_object_aggregates(p_object_ids integer[]) FROM PUBLIC, anon, authenticated, service_role;
 GRANT EXECUTE ON FUNCTION public.refresh_object_program_aggregates(integer[]) TO service_role;
 GRANT EXECUTE ON FUNCTION public.refresh_object_aggregate_mismatches(integer[]) TO service_role;
 REVOKE ALL ON FUNCTION public.objects_matching_band_filter(p_band text, p_mag_min double precision, p_mag_max double precision, p_snr_min double precision, p_snr_max double precision, p_program_slugs text[], p_include_unpublished boolean) FROM PUBLIC, anon;

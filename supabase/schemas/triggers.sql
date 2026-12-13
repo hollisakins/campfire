@@ -967,34 +967,45 @@ LANGUAGE plpgsql SECURITY DEFINER
 SET search_path = public
 AS $$
 DECLARE
+    v_names text[] := '{}';
     v_ids integer[] := '{}';
+    v_more integer[];
 BEGIN
     IF TG_OP = 'INSERT' THEN
-        v_ids := ARRAY(
-            SELECT DISTINCT t.object_id FROM new_rows n
-            JOIN targets t ON t.target_name = n.target_name
-            WHERE t.object_id IS NOT NULL);
+        v_names := ARRAY(SELECT DISTINCT n.target_name FROM new_rows n);
     ELSIF TG_OP = 'DELETE' THEN
-        v_ids := ARRAY(
-            SELECT DISTINCT t.object_id FROM old_rows o
-            JOIN targets t ON t.target_name = o.target_name
-            WHERE t.object_id IS NOT NULL);
+        v_names := ARRAY(SELECT DISTINCT o.target_name FROM old_rows o);
     ELSE
         -- what a spectrum contributes: its target, publication state,
         -- grating, S/N and exposure time; both versions of a changed row, as
         -- a set difference (see the targets trigger above)
-        v_ids := ARRAY(
-            SELECT DISTINCT t.object_id
+        v_names := ARRAY(
+            SELECT DISTINCT x.target_name
             FROM ((SELECT spectrum_id, target_name, deploy_status, grating, signal_to_noise, exposure_time FROM new_rows
                    EXCEPT
                    SELECT spectrum_id, target_name, deploy_status, grating, signal_to_noise, exposure_time FROM old_rows)
                   UNION ALL
                   (SELECT spectrum_id, target_name, deploy_status, grating, signal_to_noise, exposure_time FROM old_rows
                    EXCEPT
-                   SELECT spectrum_id, target_name, deploy_status, grating, signal_to_noise, exposure_time FROM new_rows)) AS x
-            JOIN targets t ON t.target_name = x.target_name
-            WHERE t.object_id IS NOT NULL);
+                   SELECT spectrum_id, target_name, deploy_status, grating, signal_to_noise, exposure_time FROM new_rows)) AS x);
     END IF;
+    -- The objects of those targets. A transaction moving one of the targets
+    -- to another object holds the refresh locks of both until it commits,
+    -- and its refresh cannot see this statement's spectra: so once the locks
+    -- of the objects read here are held (a statement of its own), read the
+    -- targets again and add the objects they moved to, until none is new.
+    LOOP
+        -- (a set difference: <> ALL would compare each row with every id)
+        v_more := ARRAY(
+            SELECT t.object_id FROM unnest(v_names) AS n(target_name)
+            JOIN targets t ON t.target_name = n.target_name
+            WHERE t.object_id IS NOT NULL
+            EXCEPT
+            SELECT unnest(v_ids));
+        EXIT WHEN cardinality(v_more) = 0;
+        v_ids := v_ids || v_more;
+        PERFORM public.lock_object_aggregates(v_ids);
+    END LOOP;
     PERFORM public.refresh_object_program_aggregates(v_ids);
     RETURN NULL;
 END;

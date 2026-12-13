@@ -2015,6 +2015,9 @@ isOneToOne: false
 "list_members_edit":
 { Args: { "p_action": string,"p_include_unpublished"?: boolean,"p_list_slug": string,"p_object_names": (string)[],"p_program_slugs": (string)[],"p_user_id": string }; Returns: Json
                            },
+"lock_object_aggregates":
+{ Args: { "p_object_ids": (number)[] }; Returns: undefined
+                           },
 "log_deploy_event":
 { Args: { "p_action": string,"p_actor"?: string,"p_affected_count"?: number,"p_deployment_id"?: number,"p_field"?: string,"p_host"?: string,"p_metadata"?: Json,"p_observation"?: string }; Returns: string
                            },

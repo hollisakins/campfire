@@ -30,7 +30,10 @@ regenerate the seed) are in `README.md`. This file holds the rules.
 - **Never edit an applied migration.** Fix forward with a new one.
 - **No bulk backfills in migrations** over `spectra`, `objects` or
   `storage_objects`. A backfill is a resumable script under `scripts/`
-  (template: `scripts/backfill_zfit_scalars.py`).
+  (template: `scripts/backfill_zfit_scalars.py`). The rule is about rewriting
+  those tables. Filling a new derived table that readers depend on from the
+  moment it exists (`object_program_aggregates`) is done in the migration that
+  creates it, so no reader sees it empty.
 - Not declarative (write a plain migration under `supabase/migrations/`): casts,
   operators, text-search objects, DML, role settings (`roles.sql` holds the
   local copy), comments on a view's columns (for `catalog.sql`,
