@@ -27,7 +27,6 @@ import fitsColumnsContent from '@/lib/docs/content/data-products/fits-columns.md
 import usageContent from '@/lib/docs/content/usage/index.md';
 import apiContent from '@/lib/docs/content/api/index.md';
 import releasesContent from '@/lib/docs/content/releases.md';
-import apiSqlContent from '@/lib/docs/content/api/sql.md';
 import apiGettingStartedContent from '@/lib/docs/content/api/getting-started.md';
 import apiRecipesContent from '@/lib/docs/content/api/recipes.md';
 import cliContent from '@/lib/docs/content/api/cli.md';
@@ -49,7 +48,6 @@ const contentMap: Record<string, string> = {
   'usage': usageContent,
   'api': apiContent,
   'releases': releasesContent,
-  'api/sql': apiSqlContent,
   'api/getting-started': apiGettingStartedContent,
   'api/recipes': apiRecipesContent,
   'api/cli': cliContent,

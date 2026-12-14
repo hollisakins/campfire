@@ -18,7 +18,6 @@ A **data release** is a copy of the public data frozen on a given date. Its data
 | Where | Account |
 |---|---|
 | [Releases](/releases) in the portal: every published release, with its page, documentation, citation and downloads | No (the downloads need one) |
-| The `releases` table of the [public SQL login](/docs/api/sql) | No |
 | `campfire dr list` | Yes |
 | `GET /api/v1/dr` ([REST API](/docs/api/rest#data-releases)) | Yes |
 %TODO discuss: is it necessary to gate things behind accounts?

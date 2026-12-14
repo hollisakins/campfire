@@ -35,4 +35,4 @@ Selecting an object opens its page, which shows the 1D and 2D spectra of each gr
 - [Data Releases](/docs/releases): download and cite a release
 - [Data Products](/docs/data-products): what the files and tables contain
 - [Visual Inspection](/docs/inspection): redshift quality and flags
-- [Programmatic Access](/docs/api): Python, command line, REST and SQL
+- [Programmatic Access](/docs/api): Python, command line and REST

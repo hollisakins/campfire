@@ -136,11 +136,6 @@ export const docsNav: DocPage[] = [
         description: 'What needs an account, and which way in to choose',
       },
       {
-        title: 'SQL Access',
-        slug: 'api/sql',
-        description: 'The public read-only SQL login',
-      },
-      {
         title: 'Getting Started',
         slug: 'api/getting-started',
         description: 'Install → first query → first plot, with figures',

@@ -60,4 +60,4 @@ Each product records the software it was made with. For a spectrum, the `spectra
 
 ## Getting the data
 
-[Programmatic Access](/docs/api) describes the ways to get the data: the portal, the Python client and command-line tool, the REST API and the SQL login.
+[Programmatic Access](/docs/api) describes the ways to get the data: the portal, the Python client and command-line tool, and the REST API.
