@@ -132,7 +132,7 @@ An **epoch** is a subset of a field's exposures, chosen by date range or by file
 
 ### Mosaic background subtraction
 
-Each mosaic is then background-subtracted once more, to remove what the per-exposure step left. The method is adapted from `nircamx`:
+Each mosaic is then background-subtracted once more, to remove what the per-exposure step left. 
 
 1. A clipped ring-median filter (inner radius 80 pixels, width 4 pixels) removes large-scale structure before source detection.
 2. Sources are detected in four tiers of decreasing smoothing (kernels of 25, 15, 5 and 2 pixels), each at 1.5σ, and dilated by 33, 25, 21 and 19 pixels. Detection runs on the science image multiplied by the square root of the weight map, so one threshold holds at every depth of the mosaic.
