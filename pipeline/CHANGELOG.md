@@ -27,6 +27,17 @@ published to PyPI when that PR merges.
 
 ## Unreleased
 
+## v1.0.7 — 2026-12-14
+
+### Algorithm
+- **Fixed-slit nodding with sub-pixel dithers is reduced** (e.g. GO 2426:
+  `2-POINT-NOD` with a 4-point sub-pixel pattern, 8 exposures). Stage 2a's file
+  grouping raised `NotImplementedError` for any `*-NOD` pattern with sub-pixel
+  points. APT numbers the positions nod-major, so position *p* is sub-pixel
+  point ((*p* − 1) mod *n*) + 1, and each point's exposures (one per nod) are
+  each other's background in stage 2b, as in the plain nod case. No change to
+  any pattern that reduced before.
+
 ## v1.0.6 — 2026-12-10
 
 ### Calibration
