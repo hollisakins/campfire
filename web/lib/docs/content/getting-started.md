@@ -42,11 +42,11 @@ The NIRSpec catalog lists one row per object. It can be filtered by field, progr
 
 ### The object page
 
-Selecting an object opens its page, which has a tab for each grating the object was observed with, showing the 1D and 2D spectra, and tabs for the redshift fit, the photometry and nearby objects. The redshift, its quality and any flags are shown at the top. Accounts with inspection access also see the inspection controls. The meaning of the redshift quality and the flags is described under [Visual Inspection](/docs/inspection).
+Selecting an object opens its page, which shows the 1D and 2D spectra of each grating the object was observed with, followed by the redshift fit, the emission lines, the photometry and nearby objects. The redshift, its quality and any flags are shown at the top. Accounts with inspection access also see the inspection controls. The meaning of the redshift quality and the flags is described under [Visual Inspection](/docs/inspection).
 
 ## Next steps
 
 - [Data Releases](/docs/releases): download and cite a release
 - [Data Products](/docs/data-products): what the files and tables contain
-- [Visual Inspection](/docs/inspection): redshift quality, spectral features and flags
+- [Visual Inspection](/docs/inspection): redshift quality and flags
 - [Programmatic Access](/docs/api): Python, command line, REST and SQL

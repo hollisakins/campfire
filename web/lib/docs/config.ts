@@ -71,11 +71,6 @@ export const docsNav: DocPage[] = [
         description: 'Understanding the five quality levels',
       },
       {
-        title: 'Spectral Features',
-        slug: 'inspection/spectral-features',
-        description: 'Identifying and tagging spectral features',
-      },
-      {
         title: 'Flags',
         slug: 'inspection/flags',
         description: 'Data quality flags and object classifications',

@@ -27,7 +27,7 @@ The spectrum falls in a detector chip gap:
 - Check other gratings for coverage
 - Note which features are affected
 
-![Example of chip gap](./images/flag-chip-gap.png)
+%TODO image: example of a chip gap
 
 ### Contamination
 

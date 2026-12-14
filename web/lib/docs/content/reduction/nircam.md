@@ -70,7 +70,7 @@ Two further process steps act only where a field asks for them:
 
 ## Astrometric alignment %TODO update
 
-CAMPFIRE aligns exposures to external reference catalogs (for absolute astrometry) and to each other (for relative astrometry). The method below is the `align` phase. It is off by default and enabled for each field. In fields where it is not enabled, each exposure is aligned during the process phase with JHAT, which fits each detector of each exposure to a reference catalog with a shift and a rotation. The manifest of each mosaic records which of the two methods was used and the catalog its exposures were aligned to, and the catalog is distributed with the release.
+CAMPFIRE aligns exposures to external reference catalogs (for absolute astrometry) and to each other (for relative astrometry). Every field is aligned by the `align` phase, described below. The manifest of each mosaic records the catalog its exposures were aligned to, and the catalog is distributed with the release.
 
 The `align` phase is optimized for relative astrometry, while the external reference catalog fixes the field on the sky. It works one filter at a time and operates in two stages.
 
@@ -112,7 +112,7 @@ Measured on Abell 2744 (20 filters, eight epochs) by comparing source positions 
 
 ## Combine
 
-The combine phase builds the mosaics of a field one filter at a time. Only exposures that completed the process phase and, where the align phase is enabled, alignment are used.
+The combine phase builds the mosaics of a field one filter at a time. Only exposures that completed the process phase and alignment are used.
 
 ### Masks and exclusions
 

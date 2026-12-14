@@ -46,8 +46,6 @@ pip install "campfire-jwst[all]"
 
 ## First steps
 
-Without an account, start from the public SQL login: see [SQL Access](/docs/api/sql).
-
 With an account:
 
 ```bash
@@ -112,4 +110,4 @@ export CAMPFIRE_API_URL=https://campfire.hollisakins.com/api/v1
 - [Python Client](/docs/api/python-client): the `Campfire` class
 - [REST API](/docs/api/rest): the HTTP endpoints
 
-Questions and problems: [GitHub issues](https://github.com/hollisakins/campfire/issues), or the CAMPFIRE Slack for members.
+Questions and problems: [GitHub issues](https://github.com/hollisakins/campfire/issues), or the CAMPFIRE Slack.

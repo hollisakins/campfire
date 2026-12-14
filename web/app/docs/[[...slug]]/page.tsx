@@ -18,7 +18,6 @@ import overviewContent from '@/lib/docs/content/overview.md';
 import gettingStartedContent from '@/lib/docs/content/getting-started.md';
 import inspectionContent from '@/lib/docs/content/inspection/index.md';
 import redshiftQualityContent from '@/lib/docs/content/inspection/redshift-quality.md';
-import spectralFeaturesContent from '@/lib/docs/content/inspection/spectral-features.md';
 import flagsContent from '@/lib/docs/content/inspection/flags.md';
 import reductionContent from '@/lib/docs/content/reduction/index.md';
 import nirspecContent from '@/lib/docs/content/reduction/nirspec.md';
@@ -41,7 +40,6 @@ const contentMap: Record<string, string> = {
   'getting-started': gettingStartedContent,
   'inspection': inspectionContent,
   'inspection/redshift-quality': redshiftQualityContent,
-  'inspection/spectral-features': spectralFeaturesContent,
   'inspection/flags': flagsContent,
   'reduction': reductionContent,
   'reduction/nirspec': nirspecContent,

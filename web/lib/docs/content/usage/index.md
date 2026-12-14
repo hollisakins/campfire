@@ -8,7 +8,7 @@ The public data releases are distributed under the [CC BY 4.0](https://creativec
 
 If you make use of a CAMPFIRE data release, cite the release by its DOI. The citation is available on the release's page and in the bundled metadata. Each release version is assigned its own DOI. 
 
-Please also acknowledge the PIs of the JWST programs whose observations you used. The program IDs are listed with the release's citation.
+Please also acknowledge the PIs of the JWST programs whose observations you used. The program IDs are listed in the release's metadata, linked from its page.
 
 ## Proprietary data
 
