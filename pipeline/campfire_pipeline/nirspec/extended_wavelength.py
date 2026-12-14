@@ -1,5 +1,5 @@
-"""Extended-wavelength reference-file generation for the opt-in
-``[nirspec.stage2].extend_g140m_g235m`` feature.
+"""Extended-wavelength reference-file generation for the
+``[nirspec.stage2].extend_g140m_g235m`` feature (on by default).
 
 The F070LP / F100LP / F170LP long-pass filters pass light redward of the nominal
 G140M / G235M cutoffs, but the CRDS flats and ``wavelengthrange`` reference files stop

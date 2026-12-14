@@ -45,7 +45,7 @@
     rectify = true
     plot_bkgsub = true
     empirical_wavecorr = true                         # empirical wavecorr from JADES DR4
-    extend_g140m_g235m = false                        # extend blue/green grating calibration
+    extend_g140m_g235m = true                     # extend blue/green grating calibration
     # Stuck shutter auto-detection
     detect_stuck_shutters = true                      # master enable/disable
     stuck_shutter_low_frac_threshold = 0.5            # threshold for PRISM
