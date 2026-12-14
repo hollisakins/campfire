@@ -794,6 +794,28 @@ class Observation:
                         # handles 2/3/5 exposures.
                         pass
 
+                    elif files3['dither_pattern_type'][0].endswith('-NOD') and files3['subpixel_dither_points'][0] > 1:
+                        # Fixed-slit nodding with sub-pixel dithers (GO 2426:
+                        # 2-POINT-NOD x 4 sub-pixel points, 8 exposures). APT
+                        # numbers the positions nod-major, so position p is
+                        # sub-pixel point ((p - 1) mod n_subpx) + 1 and each
+                        # sub-pixel point holds one exposure per nod: those are
+                        # each other's background, as in the plain nod case.
+                        n_subpx = int(files3['subpixel_dither_points'][0])
+                        n_total = int(files3['total_dither_points'][0])
+                        if n_total % n_subpx:
+                            raise NotImplementedError(
+                                f"{root}: {n_total} dither points is not a multiple of "
+                                f"{n_subpx} sub-pixel points")
+                        subpx_dither = (np.asarray(files3['dither_position']) - 1) % n_subpx + 1
+                        n_nod = n_total // n_subpx
+                        for subpx in np.unique(subpx_dither):
+                            pos = np.unique(np.asarray(files3['dither_position'])[subpx_dither == subpx])
+                            if len(pos) > n_nod:
+                                raise RuntimeError(
+                                    f"{root}: sub-pixel point {subpx} has positions {list(pos)}, "
+                                    f"more than its {n_nod} nods")
+
                     else:
                         raise NotImplementedError(f"File grouping for dither pattern {files3['dither_pattern_type'][0]} not implemented")
 
