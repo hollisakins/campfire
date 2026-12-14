@@ -2,7 +2,7 @@
 
 The CAMPFIRE NIRCam pipeline reduces raw JWST/NIRCam exposures (`_uncal.fits` files from MAST) into aligned, background-subtracted mosaics. It runs the STScI [JWST calibration pipeline](https://jwst-pipeline.readthedocs.io/) for detector processing, flat-fielding and flux calibration, and adds its own steps for artifacts, backgrounds, detector noise, astrometry, outlier rejection and drizzling. This page describes each step in order, with its default settings.
 
-Settings can differ from the defaults per field. A data release records, for each instrument, the versions of `campfire-pipeline`, `jwst` and the CRDS context it was reduced with, and, for each mosaic, the exposures it was built from (the `mosaic_inputs` table). The manifest file of each mosaic holds the full record: its inputs, the configuration of every step, the software versions and the astrometric catalog.
+Settings can differ from the defaults per field. The manifest file of each mosaic holds the full record: its inputs, the configuration of every step, the software versions and the astrometric catalog.
 
 ## Phases
 
@@ -68,47 +68,16 @@ Two further process steps act only where a field asks for them:
 - **Diagonal stripes.** Scattered light from an off-axis bright star can leave straight diagonal stripes across an exposure. For fields where this was seen, the pipeline searches a given range of angles for the stripe direction and subtracts the stripe pattern per amplifier, skipping exposures where no stripe signal is found.
 - **Manual offsets.** An exposure whose recorded pointing is too far off for alignment to recover is given a fixed offset in position (and optionally rotation and scale) before alignment.
 
-## Astrometric alignment %TODO update
+## Astrometric alignment
 
-CAMPFIRE aligns exposures to external reference catalogs (for absolute astrometry) and to each other (for relative astrometry). Every field is aligned by the `align` phase, described below. The manifest of each mosaic records the catalog its exposures were aligned to, and the catalog is distributed with the release.
+CAMPFIRE aligns exposures to an external reference catalog (for absolute astrometry) and to each other (for relative astrometry), in the `align` phase. It works one filter at a time, in two stages.
 
-The `align` phase is optimized for relative astrometry, while the external reference catalog fixes the field on the sky. It works one filter at a time and operates in two stages.
+1. **Each visit to the catalog.** Sources are detected and centroided in every exposure. Within a visit, the exposures are fit to each other on the sources they share, and the visit as a whole is fit to the catalog with a linear transformation.
+2. **Visits to each other.** All visits of the filter are then solved jointly, in one least-squares fit over the whole field. The fit ties overlapping visits to each other through the sources they share, while the catalog places the field on the sky. Each visit takes one linear map (shift, rotation, scale and shear), and each short-wavelength detector a small shift of its own.
 
-### Stage 1: Each Visit to the Catalog
+An exposure that cannot be fit (too few matched sources, or a residual above 0.1 arcsec) is left out of mosaics.
 
-Alignment first proceeds on a visit-by-visit basis, to ensure optimal relative astrometry across dithers. Sources are detected in every exposure (on the signal-to-noise image, at 3σ over at least 15 pixels, keeping sources with integrated S/N above 10) and centroided in a fixed Gaussian window with a sigma of 1.5 pixels, so a source is measured the same way in every exposure. Within each visit, the WCS of the exposures are fit to each other on the sources they share (where dithers overlap). Then the visit as a whole is fit to the reference catalog with a linear transformation.
-
-An exposure that cannot be fit (too few matched sources, or a residual above 0.1 arcsec) is marked as not aligned and keeps its original WCS. Such exposures are left out of mosaics.
-
-### Stage 2: Visits to Each Other
-
-Second, all visits of the filter are solved jointly, in one least-squares fit over the whole field. The fit uses the reference catalog to place the field and ties overlapping visits to each other through the sources they share. Each visit takes one linear map (shift, rotation, scale and shear). Each short-wavelength detector of a visit is allowed a small shift of its own on top of the visit's map, solved in the same fit, when it has at least 15 ties to sources shared with other visits and detectors.
-
-A visit that shares few sources with the rest of the field is still solved, though its astrometry then rests mostly on the reference catalog.
-
-The joint solve is redone whenever a filter's set of exposures, the catalog or the settings change. An exposure is rewritten only if its solution moved by more than 0.1 mas, so unchanged visits and the mosaics built from them stay as they are.
-
-### Catalogs
-
-Alignment uses one of two catalogs:
-
-- The **absolute** catalog is an external catalog that fixes the field on the sky (for example Legacy Surveys DR10, or Gaia).
-- The **reference** catalog is optional: a denser catalog in the same frame, built from the field's own deepest filters. Its sources are far more numerous and more precise than those of an external catalog, which matters for aligning shallower exposures with few detections.
-
-Alignment uses the reference catalog when the field has one, and the absolute catalog otherwise. The usual sequence for a new field is to align the deep long-wavelength filters to the absolute catalog, build the reference catalog from them, and then align every filter to it.
-
-In either catalog, stars with a proper motion (for example from Gaia) are moved to the date of each visit.
-
-The reference catalog is built by tying the visits of its filters (by default F277W, F356W and F444W) jointly against the absolute catalog, drizzling them, stacking them with inverse-variance weights and extracting their sources. Sources of the absolute catalog with a proper motion keep their catalog position and motion.
-
-### Performance
-
-Measured on Abell 2744 (20 filters, eight epochs) by comparing source positions between mosaics of different epochs, as median offsets in 1-arcmin cells:
-
-| Filters | Typical cell offset | 90% of cells below |
-|---------|--------------------|--------------------|
-| Long-wavelength | 0.7 to 1.1 mas | 2.3 mas |
-| Short-wavelength | 0.8 to 1.1 mas | 2.6 mas |
+The catalog is an external one (for example Legacy Surveys DR10, or Gaia), with stars moved by their proper motion to the date of each visit. A field may also have a denser catalog built from its own deep long-wavelength mosaics (by default F277W, F356W and F444W), once those are aligned to the external catalog. Every filter is then aligned to it. The manifest of each mosaic records the catalog its exposures were aligned to, and the catalog is distributed with the mosaics.
 
 ## Combine
 
@@ -154,7 +123,7 @@ The pipeline writes, for each filter, tile, pixel scale and epoch, a set of file
 | `_exp.fits` | Exposure map on the mosaic grid: `EXPTIME`, the summed exposure time of the inputs that contribute to each pixel, and `NEXP`, their number | s, count |
 | `_manifest.json` | What the mosaic was built from: each input exposure with its hash, program, date, calibration software version and CRDS context; the excluded exposures; the configuration of every step; the tile; the software versions; the alignment catalog | |
 
-The science header carries `PIXAR_SR`, the area of an output pixel in steradians: multiply by it to convert MJy/sr to MJy per pixel. The image files are distributed gzipped (`.fits.gz`). The pipeline version is recorded in the manifest and in the release's tables, not in the headers of the image files.
+The science header carries `PIXAR_SR`, the area of an output pixel in steradians: multiply by it to convert MJy/sr to MJy per pixel. The image files are distributed gzipped (`.fits.gz`). The pipeline version is recorded in the manifest, not in the headers of the image files.
 
 Each field also has an exposure map per filter, `expmap_<field>_<filter>.fits`: a north-up map of the summed exposure time (in s, at 0.5 arcsec per pixel by default) built from the footprints of the exposures, which does not account for masked pixels. A layout plot of the field, thumbnails and quick-look images of each mosaic, and the astrometric catalog the field was aligned to (`astrom_cat_<hash>_<name>`) complete the set.
 

@@ -1,10 +1,10 @@
-# Spectroscopy Release Files
+# Spectroscopy Files
 
-This page describes the files a CAMPFIRE NIRSpec release holds for each spectrum: the spectrum file, the emission-line fit file, and the JSON files made from them. How the data were reduced is described in the [NIRSpec reduction documentation](/docs/reduction/nirspec). The release's tables (`spectra`, `line_fits`, `lines`, `files` and the others) are described column by column in the release's own data model, `docs/data-model.md` in the release archive.
+This page describes the files CAMPFIRE holds for each NIRSpec spectrum: the spectrum file, the emission-line fit file, and the JSON files made from them. How the data were reduced is described in the [NIRSpec reduction documentation](/docs/reduction/nirspec). The catalog's tables (`spectra`, `line_fits`, `lines`, `files` and the others) are described column by column in the data model, `docs/data-model.md` in the archive of each data release.
 
 ## File names
 
-A spectrum is one source observed with one grating and filter in one observation. Its name, the `spectrum_name` column of the release's tables, is
+A spectrum is one source observed with one grating and filter in one observation. Its name, the `spectrum_name` column of the tables, is
 
 ```
 <observation>_<grating>_<filter>_<source ID>
@@ -21,11 +21,11 @@ in lower case, where the source ID is the source's ID in the MSA metadata (1 for
 | `<spectrum_name>_zfit.json` | `zfit` | The automatic redshift fit |
 | `<spectrum_name>_lines.json` | `nirspec_lines_json` | Summary of the emission-line fit for plotting |
 
-Within a release, each file's path is `nirspec/<observation>/<file name>`.
+Each file's path is `nirspec/<observation>/<file name>`.
 
-## Files and tables
+## In a data release
 
-The release's `files` table lists every file: its path, the address it downloads from, its size, its sha256, its `product_type` (above) and the `spectrum_name` it belongs to. `spectrum_name` joins it to the `spectra` table, which has one row per spectrum, and through `spectrum_id` to the `line_fits` and `lines` tables. `campfire pull spec --dr TAG` fetches the files and checks each against its sha256.
+A data release's `files` table lists every file: its path, the address it downloads from, its size, its sha256, its `product_type` (above) and the `spectrum_name` it belongs to. `spectrum_name` joins it to the `spectra` table, which has one row per spectrum, and through `spectrum_id` to the `line_fits` and `lines` tables. `campfire pull spec --dr TAG` fetches the files and checks each against its sha256.
 
 When a spectrum file or a line-fit file is archived for a release, the keyword `CMPFRDR` is added to its primary header, holding the tag of the release (the `tag` in the archive's `release.json`). The keyword names the release that first archived the file: a file a later release takes over unchanged keeps the earlier release's tag. The added card is the only difference from the file as reduced, so the file's sha256 in the `files` table (`sha256`) differs from the one in the `spectra` table (`file_hash`, the file as reduced); `stamped` in the `files` table says which files carry the keyword. The `science_hash` columns, a hash of the data and of every header keyword except comments, history and a few keywords that change without the science changing (`CMPFRDR`, the reduction time `CMPFRTIM`, `DATE`, `CHECKSUM`, `DATASUM`), are the same for both.
 
@@ -144,7 +144,7 @@ A spectrum has a line-fit file when its object has been inspected and its redshi
 
 ### Primary header
 
-The header holds what the release's `line_fits` table holds for the fit.
+The header holds what the `line_fits` table holds for the fit.
 
 | Keyword | `line_fits` column | Meaning |
 |---|---|---|
@@ -169,7 +169,7 @@ The header holds what the release's `line_fits` table holds for the fit.
 
 ### `LINES`
 
-One row per line of the line list that the spectrum covers, per accepted broad component (named `<line>_broad`) and per doublet total, in order of rest wavelength. These are the rows of the release's `lines` table.
+One row per line of the line list that the spectrum covers, per accepted broad component (named `<line>_broad`) and per doublet total, in order of rest wavelength. These are the rows of the `lines` table.
 
 | Column | Unit | Meaning |
 |---|---|---|
@@ -237,4 +237,4 @@ The JSON files are made from the FITS files for the portal's plots. They hold no
 
 ## Data model
 
-Every table of a release, with the type, unit and description of each column, the meaning of each flag bit and how the tables join, is documented in the release archive as `docs/data-model.md`, frozen with the release.
+Every table, with the type, unit and description of each column, the meaning of each flag bit and how the tables join, is documented in the data model, `docs/data-model.md` in the archive of each data release.

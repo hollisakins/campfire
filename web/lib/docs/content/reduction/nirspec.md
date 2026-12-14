@@ -2,11 +2,11 @@
 
 This page describes how CAMPFIRE reduces JWST/NIRSpec multi-object (MSA) and fixed-slit spectroscopy, from the raw exposures to the extracted spectra, the automatic redshift fit and the emission-line fit. The CAMPFIRE pipeline (`campfire-pipeline`, `cfpipe`) wraps the STScI [JWST calibration pipeline](https://jwst-pipeline.readthedocs.io/) (`jwst`) and replaces or adds steps where the default processing is insufficient.
 
-The files a release holds, and every column in them, are described in the [file reference](/docs/data-products/fits-columns).
+The spectrum and line-fit files, and every column in them, are described in the [file reference](/docs/data-products/fits-columns).
 
 ## Software versions
 
-Since pipeline version 1.0.0, the pipeline runs `jwst` 3.0.0 with the CRDS context `jwst_1614.pmap`. A release records these versions for every spectrum, in the `cfpipe_version`, `jwst_version` and `crds_context` columns of its `spectra` table; the same values are in the primary header of each spectrum file (`CMPFRVER`, `CAL_VER`, `CRDS_CTX`), with the name of every reference file used.
+Since pipeline version 1.0.0, the pipeline runs `jwst` 3.0.0 with the CRDS context `jwst_1614.pmap`. These versions are recorded for every spectrum, in the `cfpipe_version`, `jwst_version` and `crds_context` columns of the `spectra` table; the same values are in the primary header of each spectrum file (`CMPFRVER`, `CAL_VER`, `CRDS_CTX`), with the name of every reference file used.
 
 ## Overview
 
@@ -150,7 +150,7 @@ Uncertainties come from the covariance of the final least-squares fit, without r
 
 ### Outputs
 
-Each fit is written to a line-fit file next to the spectrum (described in the [file reference](/docs/data-products/fits-columns)). In a release, the global results of each fit (the redshift it was made at and where it came from, the redshift from the global velocity, the global kinematics, counts of lines, χ², and the versions) are a row of the `line_fits` table, and each line, broad component and doublet total is a row of the `lines` table. Both join to `spectra` on `spectrum_id`. A fit made before the object's redshift or the spectrum last changed is marked in `line_fits` (`stale_redshift`, `stale_spectrum`).
+Each fit is written to a line-fit file next to the spectrum (described in the [file reference](/docs/data-products/fits-columns)). In the catalog, the global results of each fit (the redshift it was made at and where it came from, the redshift from the global velocity, the global kinematics, counts of lines, χ², and the versions) are a row of the `line_fits` table, and each line, broad component and doublet total is a row of the `lines` table. Both join to `spectra` on `spectrum_id`. A fit made before the object's redshift or the spectrum last changed is marked in `line_fits` (`stale_redshift`, `stale_spectrum`).
 
 ## Fixed-slit spectra
 

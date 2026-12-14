@@ -6,9 +6,9 @@ The same steps, with their output, are in the notebook [`quickstart.ipynb`](http
 
 ---
 
-## Without an account
+## Account
 
-A data release's page can be read without an account. Its tables and files need one, but a release already downloaded is read with no account and no network. See [Data Releases](/docs/releases). The steps below use the live archive and need a free account; see [Getting Started](/docs/getting-started) for creating one and for access to proprietary programs.
+The steps below need a free account; see [Getting Started](/docs/getting-started) for creating one and for access to proprietary programs.
 
 ---
 
