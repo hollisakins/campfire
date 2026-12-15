@@ -20,7 +20,7 @@ sub-table::
     crpix = [...]
     naxis = [...]
 
-:class:`MiriField` is the NIRCam :class:`~campfire_pipeline.nircam.field.Field`
+:class:`MiriField` is the shared :class:`~campfire_pipeline.imaging.field.Field`
 reading that sub-table and resolving MIRI's directories; file selection, flag
 files, epochs and tile geometry are inherited. It aligns to the field's
 reference catalog in the NIRCam ``astrom_cats`` directory, so both instruments
@@ -56,7 +56,7 @@ from typing import ClassVar, List, Optional
 
 from campfire_layout import Scope, dir_for
 
-from campfire_pipeline.nircam.field import (
+from campfire_pipeline.imaging.field import (
     Field, _expand_braces, _extract_pid)
 
 KNOWN_STEPS = frozenset({

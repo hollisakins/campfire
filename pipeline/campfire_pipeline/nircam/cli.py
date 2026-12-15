@@ -567,7 +567,7 @@ def _report_config_state(cfg, field_obj, filter_list, tile_list, epoch):
     from campfire_pipeline.common import cfp as _cfp
     from campfire_pipeline.config import hashed_steps, step_config_hashes
     from campfire_pipeline.nircam.orchestrate import _config_state
-    from campfire_pipeline.nircam.status import StepStatus
+    from campfire_pipeline.imaging.status import StepStatus
 
     table = hashed_steps(field_obj)
     chain = _cfp.keyset_for(field_obj).keys

@@ -38,7 +38,7 @@ from campfire_pipeline.common import cfp
 from campfire_pipeline.common.io import log
 from campfire_pipeline.config import get_nircam_step_config as get_step_config
 from campfire_pipeline.nircam import orchestrate as _nircam
-from campfire_pipeline.nircam.status import StepStatus
+from campfire_pipeline.imaging.status import StepStatus
 
 PROCESS_STEPS = [
     ('ingest',  'CFP_ING'),

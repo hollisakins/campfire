@@ -39,7 +39,7 @@ glob need not name a program; ``files = ["*"]`` takes everything that
 overlaps, and is accepted only on a field with a region. MAST is never
 queried here: ``cfpipe download --field`` brings the files up to date.
 
-:class:`RomanField` is the NIRCam :class:`~campfire_pipeline.nircam.field.Field`
+:class:`RomanField` is the shared :class:`~campfire_pipeline.imaging.field.Field`
 reading that sub-table; file selection, flag files, epochs and tile geometry
 are inherited. It aligns to a catalog in the field's NIRCam ``astrom_cats``
 directory, so the instruments of a field share one; its alignment is kept
@@ -55,7 +55,7 @@ from typing import ClassVar, Optional
 
 from campfire_layout import Scope, dir_for
 
-from campfire_pipeline.nircam.field import Field
+from campfire_pipeline.imaging.field import Field
 from campfire_pipeline.roman.constants import INSTRUMENT
 
 # A canonical exposure file (roman/exposure.py canonical_name).

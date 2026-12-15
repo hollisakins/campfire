@@ -233,6 +233,14 @@ published to PyPI when that PR merges.
   Existing cell mosaics are not rebuilt by this change alone.
 
 ### Infrastructure
+- **One shared field class, and an instrument's own on top.** Third step of
+  the imaging restructure; no output changes. `nircam/field.py` becomes
+  `imaging/field.py`, holding what a field is for any instrument (file globs,
+  tiles, epochs, exposure and flag files). NIRCam's `Field` is now a subclass
+  with what only NIRCam has: its table being the field table, its reference
+  directories (bad-pixel masks, wisp templates, flats), and its two channels.
+  `MiriField` and `RomanField` extend the shared class, not NIRCam's.
+  `nircam/status.py` moves to `imaging/status.py` (the old path is an alias).
 - **The shared combine steps live in `imaging/steps/`.** Second step of the
   imaging restructure; no output changes. `apply_masks`, `outlier`, `resample`
   and `preview` move from `nircam/steps/`, and the per-visit outlier pass from

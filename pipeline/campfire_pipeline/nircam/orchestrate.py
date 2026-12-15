@@ -32,7 +32,7 @@ from campfire_pipeline.config import (
     align_enabled, get_nircam_step_config, hashed_steps, step_config_hashes,
 )
 
-from campfire_pipeline.nircam.status import StepStatus
+from campfire_pipeline.imaging.status import StepStatus
 
 # Step worker functions are imported lazily (see ``_load_step`` and the
 # per-runner local imports below), NOT at module top. Each step module pulls
