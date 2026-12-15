@@ -57,7 +57,7 @@ STEP_NAMES = [name for name, _ in PROCESS_STEPS + COMBINE_STEPS] + ['align']
 # step -> (module, worker). ``preview`` is NIRCam's.
 _PER_EXPOSURE = {
     'bkg':     ('campfire_pipeline.roman.steps.bkg', 'bkg_step'),
-    'preview': ('campfire_pipeline.nircam.steps.preview', 'preview_step'),
+    'preview': ('campfire_pipeline.imaging.steps.preview', 'preview_step'),
 }
 _CFP_KEY = dict(PROCESS_STEPS)
 PROCESS_STEP_ORDER = [name for name, _ in PROCESS_STEPS]
@@ -274,7 +274,7 @@ def _process_plan(field, config, filt, status, overwrite, tiles=None,
     With *part* ``(k, n)`` only every n-th of the filter's Level 2 files,
     starting at the k-th: the n parts share no exposure and together hold
     them all, so n jobs can process a field at once."""
-    from campfire_pipeline.nircam.steps.preview import preview_paths
+    from campfire_pipeline.imaging.steps.preview import preview_paths
     from campfire_pipeline.roman.steps import detect as _detect
     fp = _detect.fingerprint(_detect.settings(
         get_step_config('detect', config, field), filt))

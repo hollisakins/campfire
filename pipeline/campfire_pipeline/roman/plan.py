@@ -129,7 +129,7 @@ def field_blocks(field, filter_name, block_cells=4, cross_program=False,
     """The field's blocks of one filter (:class:`Block`), in a fixed order:
     its covered cells (of *tiles* when given) in squares of *block_cells*,
     each with its inputs and what the outlier pass compares them with."""
-    from campfire_pipeline.nircam.steps.outlier import block_comparison_sets
+    from campfire_pipeline.imaging.steps.outlier import block_comparison_sets
     from campfire_pipeline.roman.disk_index import l2_name
 
     coverage = cell_coverage(field, filter_name)
@@ -197,8 +197,8 @@ def cell_tokens(field, config, filter_name):
         get_nircam_step_config, step_config_hashes,
     )
     from campfire_pipeline.imaging.manifest import _resample_config_hash
-    from campfire_pipeline.nircam.steps import apply_masks
-    from campfire_pipeline.nircam.steps.outlier import block_comparison_sets
+    from campfire_pipeline.imaging.steps import apply_masks
+    from campfire_pipeline.imaging.steps.outlier import block_comparison_sets
     from campfire_pipeline.roman import align
     from campfire_pipeline.roman.disk_index import l2_name
 

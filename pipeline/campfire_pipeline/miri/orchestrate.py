@@ -224,7 +224,7 @@ _PER_EXPOSURE = {
     'image2':  ('campfire_pipeline.miri.steps.image2', 'image2_step'),
     'edge':    ('campfire_pipeline.miri.steps.edge', 'edge_step'),
     'bkg':     ('campfire_pipeline.miri.steps.bkg', 'bkg_step'),
-    'preview': ('campfire_pipeline.nircam.steps.preview', 'preview_step'),
+    'preview': ('campfire_pipeline.imaging.steps.preview', 'preview_step'),
 }
 _CFP_KEY = dict(PROCESS_STEPS)
 
@@ -326,7 +326,7 @@ def _stale_masks(field, filtname, status):
     """``[(path, reason)]``: exposures of *filtname* that ``superbg`` has run
     on and whose ``.reg`` no longer matches their ``CFMASK``. An exposure with
     neither a stamp nor a ``.reg`` has no mask to miss."""
-    from campfire_pipeline.nircam.steps.apply_masks import (
+    from campfire_pipeline.imaging.steps.apply_masks import (
         mask_staleness, reg_file_for, reg_hash)
     out = []
     for fld, exposures in _mask_groups(field, filtname):
@@ -396,7 +396,7 @@ def _run_apply_mask(field, config, filtname, n_processes, overwrite, status,
     pending = _nircam._filter_pending_masks(exposures, field, overwrite)
     if not pending:
         return
-    from campfire_pipeline.nircam.steps.apply_masks import apply_masks_step
+    from campfire_pipeline.imaging.steps.apply_masks import apply_masks_step
     cfg = get_step_config('apply_mask', config, field)
     log(f"apply_mask: dispatching {len(pending)} exposures for {filtname}")
     dispatch(apply_masks_step, sorted(pending), n_processes=n_processes,

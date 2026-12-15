@@ -608,7 +608,7 @@ def _filter_pending_masks(exposures, field, overwrite):
     """
     if overwrite:
         return list(exposures)
-    from campfire_pipeline.nircam.steps.apply_masks import (
+    from campfire_pipeline.imaging.steps.apply_masks import (
         mask_staleness, reg_file_for)
     pending, changed = [], []
     for f in exposures:
@@ -972,7 +972,7 @@ def _run_outlier(field, config, filtname, n_processes, overwrite, status,
     """
     cfg = get_nircam_step_config('outlier', config, field)
     _require_campfire_engine(cfg, 'outlier')
-    from campfire_pipeline.nircam.steps.outlier import outlier_step_campfire
+    from campfire_pipeline.imaging.steps.outlier import outlier_step_campfire
 
     exposures = field.get_exposure_files(filtname, work=True, tiles=tiles,
                                          epoch=epoch)
@@ -983,7 +983,7 @@ def _run_outlier(field, config, filtname, n_processes, overwrite, status,
         # A region's grid, in blocks (steps/outlier.py): an exposure is
         # compared with every admitted exposure near it, not only those of
         # this run's tiles, and its flag file says what it was compared with.
-        from campfire_pipeline.nircam.steps.outlier import (
+        from campfire_pipeline.imaging.steps.outlier import (
             outlier_block_campfire)
         every = field.get_exposure_files(filtname, work=True)
         outlier_block_campfire(
@@ -1048,7 +1048,7 @@ def _run_outlier(field, config, filtname, n_processes, overwrite, status,
     if scope == 'filter':
         # One pass per program over every pending visit; it runs its own
         # worker processes (steps/outlier.py:outlier_filter_campfire).
-        from campfire_pipeline.nircam.steps.outlier import (
+        from campfire_pipeline.imaging.steps.outlier import (
             outlier_filter_campfire)
         outlier_filter_campfire(pending_visits, exposures, sregions, field,
                                 cfg, processes=n_processes,
@@ -1292,7 +1292,7 @@ def _run_resample(field, config, filtname, n_processes, overwrite, status,
     if not exposures:
         log(f"resample: no CFP_OUT-stamped exposures for {filtname}")
         return
-    from campfire_pipeline.nircam.steps.resample import resample_step
+    from campfire_pipeline.imaging.steps.resample import resample_step
     cfg = get_nircam_step_config('resample', config, field)
     _require_campfire_engine(cfg, 'resample')
     resample_step(filtname, exposures, field, cfg, reduction_version,

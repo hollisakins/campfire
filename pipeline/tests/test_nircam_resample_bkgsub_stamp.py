@@ -101,12 +101,12 @@ def _run(tmp_path, monkeypatch, step_config=None, **step_kwargs):
     monkeypatch.setattr(manifest_mod, 'check_config_changed',
                         lambda *a, **k: False)
     # resample_step imports SubtractBackground lazily from
-    # campfire_pipeline.nircam.bkgsub; pre-seeding sys.modules intercepts
+    # campfire_pipeline.imaging.bkgsub; pre-seeding sys.modules intercepts
     # that import without loading the real module (and its jwst/photutils
     # stack), which the control flow under test never needs.
-    fake_bkgsub_mod = types.ModuleType('campfire_pipeline.nircam.bkgsub')
+    fake_bkgsub_mod = types.ModuleType('campfire_pipeline.imaging.bkgsub')
     fake_bkgsub_mod.SubtractBackground = FakeSubtractBackground
-    monkeypatch.setitem(sys.modules, 'campfire_pipeline.nircam.bkgsub',
+    monkeypatch.setitem(sys.modules, 'campfire_pipeline.imaging.bkgsub',
                         fake_bkgsub_mod)
 
     field = types.SimpleNamespace(
