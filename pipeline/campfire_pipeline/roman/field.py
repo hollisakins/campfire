@@ -459,7 +459,7 @@ class RomanField(Field):
         (``imaging.flags.write_mask``)."""
         from campfire_pipeline.common.io import log
         from campfire_pipeline.imaging import flags as _flags
-        from campfire_pipeline.nircam.steps import apply_masks as _am
+        from campfire_pipeline.imaging.steps import apply_masks as _am
         work = self.filter_dir(filter_name, work=True)
         changed = 0
         for path in exposures:

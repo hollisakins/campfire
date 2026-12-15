@@ -226,6 +226,12 @@ published to PyPI when that PR merges.
   Existing cell mosaics are not rebuilt by this change alone.
 
 ### Infrastructure
+- **The shared combine steps live in `imaging/steps/`.** Second step of the
+  imaging restructure; no output changes. `apply_masks`, `outlier`, `resample`
+  and `preview` move from `nircam/steps/`, and the per-visit outlier pass from
+  `nircam/outlier_detect.py` to `imaging/outlier_detect.py`. MIRI and Roman
+  import them from there, not from NIRCam. The old paths are aliases of the
+  same modules.
 - **`imaging/` no longer imports NIRCam.** First step of the imaging
   restructure; no output changes. The exposure association
   (`nircam/association.py`), the diagnostic plots (`nircam/steps/_plots.py`,

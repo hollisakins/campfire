@@ -28,7 +28,7 @@ def process_exposure(l2_file, steps, field, configs, reduction_version='unknown'
     """Run *steps* (of :data:`STEPS`) on the exposure of *l2_file* and write
     it once. *configs* holds each step's config by name. Returns the
     canonical path."""
-    from campfire_pipeline.nircam.steps import preview
+    from campfire_pipeline.imaging.steps import preview
     from campfire_pipeline.roman.exposure import Model
     from campfire_pipeline.roman import sources
     from campfire_pipeline.roman.steps import bkg, detect, ingest
