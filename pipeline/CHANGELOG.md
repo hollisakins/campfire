@@ -28,6 +28,13 @@ published to PyPI when that PR merges.
 ## Unreleased
 
 ### Infrastructure
+- **MSA shutter outlines no longer require an N-shutter nod pattern.**
+  `slits.get_exposure_table` refused exposures whose `nod_type` was not
+  `N-SHUTTER-SLITLET`, so observations that nod across separate MSA
+  configurations (`nod_type` NONE, e.g. GO 8317) got no shutters ECSV and no
+  cutout outlines. The geometry only reads each row's `shutter_state`, so the
+  check now asks that every row mark the source shutter instead. No change for
+  existing observations.
 - **The phase and per-step commands are built once, for every imaging
   instrument.** Closes the second step of the imaging restructure; no
   output changes. `imaging/cli.py::add_commands` makes `process`, `align`,

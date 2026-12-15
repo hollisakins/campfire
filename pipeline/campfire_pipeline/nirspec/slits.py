@@ -37,10 +37,18 @@ def get_exposure_table(spec_file):
 
     For multi-shutter slitlets with both NRS1 and NRS2 rows, keeps only NRS2
     to avoid double-counting.
+
+    The geometry comes from each row's ``shutter_state``, not the nod pattern,
+    so any MSA exposure whose rows mark the source shutter (``'x'``) works:
+    N-shutter nods, and also ``nod_type`` NONE, where nodding is done across
+    separate MSA configurations.
     """
     exp = Table.read(spec_file, hdu=7)
-    if 'SHUTTER-SLITLET' not in exp['nod_type'][0]:
-        raise NotImplementedError(f"Only N-SHUTTER-SLITLET types supported, got {exp['nod_type'][0]}")
+    states = [str(s) for s in exp['shutter_state']] if 'shutter_state' in exp.colnames else []
+    if not states or not all('x' in s for s in states):
+        raise ValueError(
+            f"Every exposure row needs a shutter_state marking the source shutter ('x'); "
+            f"got {states!r}")
 
     nrs1_files = [f for f in exp['filename'] if 'nrs1' in f]
     nrs2_files = [f for f in exp['filename'] if 'nrs2' in f]
