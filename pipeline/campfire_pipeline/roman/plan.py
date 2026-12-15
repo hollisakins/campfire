@@ -4,8 +4,9 @@ A survey area is a field with a ``region``: its tiles are the region's sky
 cells, drizzled in blocks (``imaging/blocks.py``). This module says, from
 the Level 2 index alone (``roman/disk_index.py``: no exposure is opened),
 which cells the field's Level 2 files cover, how those cells fall into
-blocks, and which exposures each block needs. That is what a run over a
-region is cut into, one job per block.
+blocks, and which exposures each block needs. The blocks are the work units
+a combine of the field is cut into (``combine --shard``,
+``imaging/shard.py``).
 
 A block's exposures are of two kinds:
 
@@ -28,9 +29,9 @@ without an exposure: for each input and each exposure it is compared with,
 the Level 2 file's identity, its row in the field's map table and its user
 mask; and the configuration (every hashed step, the resample, whether the
 field aligns). A cell whose manifest carries the token computed now, and
-whose science file is there, is current (:func:`current_cells`): the plan
-leaves out blocks that have only such cells, after a scratch purge as
-before it. The token says the causes are the same, not that the files were
+whose science file is there, is current (:func:`current_cells`): a shard
+skips blocks that have only such cells, after a scratch purge as before
+it. The token says the causes are the same, not that the files were
 checked: a job that runs anyway still compares its inputs as every combine
 does.
 """
@@ -174,8 +175,8 @@ def find_block(field, config, filter_name, name):
             return block
     raise ValueError(
         f"field '{field.name}' has no block '{name}' in {filter_name} "
-        f"({len(found)} block(s); `cfpipe romanwfi plan --field "
-        f"{field.name}` lists them)")
+        f"({len(found)} block(s); `cfpipe romanwfi status --field "
+        f"{field.name} --by tile` lists them)")
 
 
 def missing_exposures(field, block):
@@ -307,3 +308,39 @@ def empty_cells(field, config, filter_name):
         if manifest and manifest.get('empty'):
             empty.add(cell)
     return empty
+
+
+def block_report(field, config, filter_name):
+    """Lines for ``status --by tile`` on a region field: its covered cells,
+    how many are current, and each block with what it still needs. From the
+    Level 2 index and the cells' manifests; no exposure is opened."""
+    found = config_blocks(field, config, filter_name)
+    current = current_cells(field, config, filter_name)
+    empty = empty_cells(field, config, filter_name)
+    cells = sum(len(b.cells) for b in found)
+    lines = [
+        f'{filter_name}: {len(field.get_l2_files(filter_name))} Level 2 '
+        f'file(s), {cells} sky cell(s) with coverage ({len(current)} current'
+        + (f', {len(empty)} of them empty' if empty else '')
+        + f'), {len(found)} block(s)']
+    if empty:
+        lines.append('  empty (too little usable sky, no files): '
+                     + ', '.join(sorted(empty)))
+    todo = 0
+    for n, b in enumerate(found, start=1):
+        done = sum(1 for c in b.cells if c in current)
+        if done == len(b.cells):
+            lines.append(f'  {n:>4d}  {b.name}: {len(b.cells)} cell(s), all '
+                         f'current')
+            continue
+        todo += 1
+        gone = len(missing_exposures(field, b))
+        lines.append(
+            f'  {n:>4d}  {b.name}: {len(b.cells)} cell(s) ({done} current), '
+            f'{len(b.inputs)} input(s), {len(b.compared)} exposure(s) needed'
+            + (f', {gone} not processed' if gone else ''))
+    lines.append(
+        f'  {todo} block(s) to combine. Shard K of N of a combine takes '
+        f'blocks K, K+N, ... of this list.' if todo else
+        '  Every cell is current: nothing to combine.')
+    return lines

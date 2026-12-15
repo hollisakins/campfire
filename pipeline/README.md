@@ -244,20 +244,29 @@ also detects the sources (`[romanwfi.detect]`) and stores them with the
 exposure; `detect` runs on its own only when those settings change. Process
 steps are shared, so a field cannot override them.
 
-A field on a projection region (`region = "270p65"`) can be run as many
-jobs. `cfpipe romanwfi plan --field <field> --out jobs --process-jobs 40 -p 48`
-lists its sky cells with coverage in blocks and writes two lists of commands,
-one per line: `process --part K/N` (the parts share no exposure) and
-`combine --block <block>` (one block of cells each, with a work directory of
-its own). Run the process list, then `align` once, then the combine list;
-the lines of a list can run at once. A block job only reads exposures: it
-stops, naming them, when one it needs is not processed or not aligned. It
-gives the cells a single combine of the field would. `--process-jobs` is
-only for running `process` on several nodes; one `process` command is the
-default. A later `plan` leaves out the blocks whose cells are all current
-(`--all-blocks` lists them too): each cell's manifest records what it was
-made from, and the plan compares that with the Level 2 files, maps, masks
-and config of now, without the exposures.
+A run can be cut into jobs with `--shard K/N` on `process` and `combine`:
+job K of N does every N-th unit of the work, starting at the K-th, so the N
+jobs share nothing and can run at once (a scheduler array of N tasks, each
+with its own K). Run the process shards, then `align` once, then the combine
+shards. The units of `process` are the exposures. Those of `combine` are,
+for a field on a projection region (`region = "270p65"`), its blocks of sky
+cells, each combined in a work directory of its own; `cfpipe romanwfi status
+--field <field> --by tile` lists them in the order the shards count them,
+with the cells that are current. A combine shard only reads exposures: it
+stops, naming them, when one it needs is not processed or not aligned, and
+it gives the cells a single combine of the field would. It skips a block
+whose cells are all current: each cell's manifest records what it was made
+from, which is compared with the Level 2 files, maps, masks and config of
+now, without the exposures. To redo one block, name it: `combine --tiles
+x67-69y59-61`.
+
+For a field of tiles (NIRCam, MIRI) the units of `combine --shard` are the
+tiles. Those shards share the field's flag files and write none of them:
+run the flag steps once for the field first (`cfpipe <instrument> outlier
+--field <field>`), and a shard stops if an exposure has no current flag
+file or, on its tiles, no current outlier flags. NIRCam's and MIRI's
+`process` takes no `--shard`: steps of theirs work on a whole filter at
+once. A Roman field of tiles (on a JWST field) has no combine shards.
 
 A sky cell is written as `_sci`, `_err`, `_wht`, `_srcmask` and `_exp`
 files, without the `_i2d.fits` they are cut from or the copy from before

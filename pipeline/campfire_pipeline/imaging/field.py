@@ -317,6 +317,17 @@ RESERVED_KEYS = frozenset({
 }) | KNOWN_STEPS
 
 
+
+class FlagsNotReady(RuntimeError):
+    """A read-only ``Field.prepare_flags`` found exposures (``.exposures``)
+    whose flag file is missing or not current."""
+
+    def __init__(self, exposures):
+        self.exposures = list(exposures)
+        super().__init__(f"{len(self.exposures)} exposure(s) have no current "
+                         f"flag file")
+
+
 @dataclass
 class Field:
     # The instrument this class reduces: names its config tree
@@ -934,7 +945,7 @@ class Field:
     def prepare_flags(self, filter_name, status=None, overwrite=False,
                       exclude_not_aligned=False, fuse_spike=False,
                       wcs_maps=None, reset=(), keep_spike_setting=False,
-                      epoch=None):
+                      epoch=None, read_only=False):
         """Bring a filter's combine flag files up to date; return the admitted
         canonical exposure paths. The stamps loaded into *status* are those
         of a run on *epoch*.
@@ -974,15 +985,35 @@ class Field:
         setting it was made with, whatever ``fuse_spike`` says: a standalone
         resample runs no step that could derive the flags again, so it must
         not reset them (it checks the setting itself and refuses a change).
+
+        With ``read_only`` no flag file is written or removed (a combine
+        shard, ``imaging/shard.py``: the jobs running at once share them).
+        ``FlagsNotReady`` when an admitted exposure's flag file is missing
+        or not current.
         """
         from campfire_pipeline.imaging import flags as _flags
 
         canon = self.get_exposure_files(filter_name)          # frozen process outputs
         work_dir = self.filter_dir(filter_name, work=True)
-        os.makedirs(work_dir, exist_ok=True)
+        if not read_only:
+            os.makedirs(work_dir, exist_ok=True)
 
         if exclude_not_aligned:
-            canon = self._quarantine_not_aligned(canon, work_dir)
+            canon = self._quarantine_not_aligned(
+                canon, work_dir, **({'remove': False} if read_only else {}))
+        if read_only:
+            stale = []
+            for src in canon:
+                made = _flags.read_header(work_dir, src)
+                if made is None or not _flags.is_current(
+                        work_dir, src, bool(made.get('SPKFUSED', False)),
+                        refresh=False):
+                    stale.append(src)
+            if stale:
+                raise FlagsNotReady(stale)
+            if status is not None:
+                status.load_flags(canon, _flags.for_epoch(work_dir, epoch))
+            return sorted(canon)
 
         wanted = set()
         for src in canon:
@@ -1013,7 +1044,7 @@ class Field:
         from campfire_pipeline.common import cfp
         return cfp.step_value(header, 'CFP_ALGN') not in (None, cfp.NOT_ALIGNED)
 
-    def _quarantine_not_aligned(self, canon, work_dir):
+    def _quarantine_not_aligned(self, canon, work_dir, remove=True):
         """Drop exposures without a completed alignment from the combine input.
 
         For an align-enabled field, only exposures carrying a real align
@@ -1047,8 +1078,9 @@ class Field:
                 kept.append(src)                      # a real align solution
                 continue
             (rejected if value == cfp.NOT_ALIGNED else unstamped).append(src)
-            from campfire_pipeline.imaging import flags as _flags
-            _flags.remove(work_dir, src)
+            if remove:
+                from campfire_pipeline.imaging import flags as _flags
+                _flags.remove(work_dir, src)
 
         if rejected:
             log(f"combine: quarantined {len(rejected)} NOT_ALIGNED exposure(s) "

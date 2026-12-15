@@ -244,28 +244,15 @@ _RUNNERS = {
 }
 
 
-def parse_part(part):
-    """``(k, n)`` of a ``k/n`` part (``--part 3/40``: the third of forty),
-    or ``None``."""
-    if not part:
-        return None
-    try:
-        k, n = (int(v) for v in str(part).split('/'))
-    except ValueError:
-        raise ValueError(f"part '{part}': give it as k/n, e.g. 3/40")
-    if not 1 <= k <= n:
-        raise ValueError(f"part '{part}': k runs from 1 to n")
-    return k, n
-
-
 def _process_plan(field, config, filt, status, overwrite, tiles=None,
-                  part=None):
+                  shard=None):
     """``{Level 2 file: [steps]}``: what each exposure of *filt* still needs
     (``steps/chain.py``). A step runs again when an earlier one does.
 
-    With *part* ``(k, n)`` only every n-th of the filter's Level 2 files,
-    starting at the k-th: the n parts share no exposure and together hold
-    them all, so n jobs can process a field at once."""
+    With *shard* ``(k, n)`` only every n-th of the filter's Level 2 files,
+    starting at the k-th (``imaging/shard.py``): the n shards share no
+    exposure and together hold them all, so n jobs can process a field at
+    once."""
     from campfire_pipeline.imaging.steps.preview import preview_paths
     from campfire_pipeline.roman.steps import detect as _detect
     fp = _detect.fingerprint(_detect.settings(
@@ -274,7 +261,7 @@ def _process_plan(field, config, filt, status, overwrite, tiles=None,
                 if tiles else None)
     plan = {}
     for i, l2 in enumerate(field.get_l2_files(filt)):
-        if part is not None and i % part[1] != part[0] - 1:
+        if shard is not None and i % shard[1] != shard[0] - 1:
             continue
         canon = field.exposure_path(l2)
         exists = os.path.exists(canon)
@@ -297,9 +284,11 @@ def _process_plan(field, config, filt, status, overwrite, tiles=None,
 
 
 def run_process(field, config, filters=None, n_processes=1, overwrite=False,
-                tiles=None, part=None):
+                tiles=None, shard=None):
     """Run the process phase across each filter: each exposure in one pass,
-    read once and written once (``steps/chain.py``)."""
+    read once and written once (``steps/chain.py``). *shard* ``(k, n)`` or
+    ``'k/n'`` does one share of the exposures (``imaging/shard.py``)."""
+    from campfire_pipeline.imaging.shard import parse_shard
     from collections import Counter
 
     from campfire_pipeline.roman.steps import detect as _detect
@@ -315,13 +304,14 @@ def run_process(field, config, filters=None, n_processes=1, overwrite=False,
     version = _shared.resolve_reduction_version(config)
     for filt in filters:
         log(f"--- Process: {filt} ---")
-        part = parse_part(part) if isinstance(part, str) else part
+        shard = parse_shard(shard) if isinstance(shard, str) else shard
         plan, fp = _process_plan(field, config, filt, status, overwrite,
-                                 tiles=tiles, part=part)
+                                 tiles=tiles, shard=shard)
         n_all = len(field.get_l2_files(filt))
-        if part is not None:
-            n_all = len(range(part[0] - 1, n_all, part[1]))
-            log(f"process: part {part[0]} of {part[1]}: {n_all} exposure(s)")
+        if shard is not None:
+            n_all = len(range(shard[0] - 1, n_all, shard[1]))
+            log(f"process: shard {shard[0]} of {shard[1]}: {n_all} "
+                f"exposure(s)")
         if not plan:
             log(f"process: all {n_all} exposure(s) of {filt} are done")
             continue
@@ -454,6 +444,38 @@ def run_block(field, config, filtname, name, **kwargs):
         f"compared ===")
     run_combine(view, config, filters=[filtname], tiles=list(block.cells),
                 **kwargs)
+
+
+def run_combine_shard(field, config, shard, filters=None, tiles=None,
+                      epoch=None, **kwargs):
+    """One shard of a combine (``imaging/shard.py``). A region field's work
+    units are its blocks of sky cells (``roman/plan.py``), each combined in
+    a work directory of its own (:func:`run_block`); a block whose cells
+    are all current is skipped. A Roman field of tiles has no shards."""
+    from campfire_pipeline.imaging.shard import take
+    filters = list(filters) if filters else list(field.filters)
+    if not field.region:
+        # its flag preparation writes maps and masks to the flag files,
+        # which the shards of a field of tiles would share
+        raise ValueError(
+            "combine --shard needs a field on a projection region: the "
+            "shards of a Roman combine are blocks of sky cells")
+    if tiles or epoch:
+        raise ValueError(
+            "combine --shard on a region field takes no --tiles or --epoch: "
+            "its shards are blocks of the field's sky cells")
+    from campfire_pipeline.roman import plan
+    for filt in filters:
+        blocks = plan.config_blocks(field, config, filt)
+        mine = take(blocks, shard)
+        current = (set() if kwargs.get('overwrite')
+                   else plan.current_cells(field, config, filt))
+        todo = [b for b in mine if not set(b.cells) <= current]
+        log(f"=== Combine, shard {shard[0]} of {shard[1]}: {filt}, "
+            f"{len(mine)} of {len(blocks)} block(s), {len(todo)} to "
+            f"combine ===")
+        for block in todo:
+            run_block(field, config, filt, block.name, **kwargs)
 
 
 def run_step(step_name, field, config, filters=None, n_processes=1,

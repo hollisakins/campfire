@@ -30,7 +30,8 @@ from campfire_pipeline.imaging.cli import (  # noqa: F401
 )
 from campfire_pipeline.miri.field import MiriField
 from campfire_pipeline.miri.orchestrate import (
-    CFP_STEPS, STEP_NAMES, run_align, run_combine, run_process, run_step,
+    CFP_STEPS, STEP_NAMES, run_align, run_combine, run_combine_shard,
+    run_process, run_step,
 )
 
 # Steps that cannot be re-run on their own output: image2 would calibrate
