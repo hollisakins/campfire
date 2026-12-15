@@ -121,7 +121,7 @@ def tie_filter(field, align_cfg, filtname, refcat_path, n_processes=1,
     from campfire_pipeline.imaging import orchestrate as _shared
     from campfire_pipeline.imaging.align import tie as _tie
     from campfire_pipeline.imaging.align import tiemap
-    from campfire_pipeline.nircam.refcat.io import read_refcat
+    from campfire_pipeline.imaging.refcat.io import read_refcat
 
     tie_cfg = {**_tie.DEFAULTS, **(align_cfg.get('tie') or {})}
     paths = field.get_exposure_files(filtname)

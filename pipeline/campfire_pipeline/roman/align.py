@@ -81,7 +81,7 @@ _CATALOGS = {}
 def _catalog(path):
     """The catalog at *path*, read once per process."""
     if path not in _CATALOGS:
-        from campfire_pipeline.nircam.refcat.io import read_refcat
+        from campfire_pipeline.imaging.refcat.io import read_refcat
         cat = read_refcat(path)
         ra = np.radians(np.asarray(cat['RA'], float))
         dec = np.radians(np.asarray(cat['DEC'], float))
@@ -262,7 +262,7 @@ def fit_detector(ra, dec, star_ra, star_dec, config=None):
 def fit_exposure(path, refcat_path, config=None):
     """:func:`fit_detector` for the exposure whose detections file (or
     canonical exposure) is at *path*."""
-    from campfire_pipeline.nircam.refcat.motion import propagate_to_epoch
+    from campfire_pipeline.imaging.refcat.motion import propagate_to_epoch
     cfg = {**DEFAULTS, **(config or {})}
     det = read_detections(path, float(cfg['snr_min']))
     if isinstance(det, str):
