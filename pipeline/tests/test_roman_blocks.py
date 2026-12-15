@@ -104,8 +104,39 @@ def test_a_cell_is_the_same_from_any_block(tmp_path):
     assert np.array_equal(with_b[1].sci, b_alone.sci, equal_nan=True)
 
 
+def _segments_seen(monkeypatch):
+    """The names of the shared-memory segments this process creates or opens
+    from here on: every one a block makes, since the block opens its workers'
+    segments to read and to release them. Looking at ``/dev/shm`` as a whole
+    would also see the segments of tests running in other processes."""
+    from multiprocessing import shared_memory
+    names = set()
+
+    class Recorded(shared_memory.SharedMemory):
+        def __init__(self, *args, **kwargs):
+            super().__init__(*args, **kwargs)
+            names.add(self.name)
+
+    monkeypatch.setattr(shared_memory, 'SharedMemory', Recorded)
+    return names
+
+
+def _still_there(names):
+    from multiprocessing import shared_memory
+    left = set()
+    for name in names:
+        try:
+            shm = shared_memory.SharedMemory(name=name)
+        except FileNotFoundError:
+            continue
+        shm.close()
+        left.add(name)
+    return left
+
+
 @pytest.mark.parametrize('pixfrac', [1.0, 0.8])
-def test_a_block_on_worker_processes_is_the_same_block(tmp_path, pixfrac):
+def test_a_block_on_worker_processes_is_the_same_block(tmp_path, pixfrac,
+                                                       monkeypatch):
     """Inputs prepared in batches on worker processes and added row by row
     of cells give every plane of every cell bit for bit, and the same
     inputs in the same order; nothing is left in shared memory."""
@@ -114,35 +145,25 @@ def test_a_block_on_worker_processes_is_the_same_block(tmp_path, pixfrac):
     windows = [C, B, A]                  # two rows: C below, A and B above
     serial = blocks.drizzle_block(chips, grid, windows, pixfrac=pixfrac)
     assert sum(len(cell.chips) for cell in serial) >= 9
-    before = set(os.listdir('/dev/shm')) if os.path.isdir('/dev/shm') else None
+    segments = _segments_seen(monkeypatch)
     shared = blocks.drizzle_block(chips, grid, windows, pixfrac=pixfrac,
                                   processes=2)
     for one, other in zip(serial, shared):
         assert one.window == other.window
         _same(one, other)
-    if before is not None:
-        # Only what this call added: other tests' pools drop their semaphores
-        # (``sem.mp-*``) whenever they are collected.
-        left = {name for name in set(os.listdir('/dev/shm')) - before
-                if not name.startswith('sem.')}
-        assert not left
+    assert segments and not _still_there(segments)
 
 
-def test_a_failed_input_leaves_no_shared_memory(tmp_path):
+def test_a_failed_input_leaves_no_shared_memory(tmp_path, monkeypatch):
     """A worker that cannot read an input fails the block, and the inputs
     already prepared are released."""
     chips = _chips(tmp_path, n=9)
     os.remove(chips[5].path)
-    before = set(os.listdir('/dev/shm')) if os.path.isdir('/dev/shm') else None
+    segments = _segments_seen(monkeypatch)
     with pytest.raises(FileNotFoundError):
         blocks.drizzle_block(chips, skycells.region_grid(REGION), [C, B, A],
                              processes=2)
-    if before is not None:
-        # Only what this call added: other tests' pools drop their semaphores
-        # (``sem.mp-*``) whenever they are collected.
-        left = {name for name in set(os.listdir('/dev/shm')) - before
-                if not name.startswith('sem.')}
-        assert not left
+    assert not _still_there(segments)
 
 
 def _bowed_gwcs(ra, dec, crpix, bow=3.0, n=96):
