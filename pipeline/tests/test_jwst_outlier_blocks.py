@@ -270,3 +270,86 @@ def test_the_pass_grows_large_regions_and_draws_the_exposure(tmp_path):
     name = paths[0].rsplit('/', 1)[-1].removesuffix('.fits')
     assert (tmp_path / 'work' / f'{name}_outlier.pdf').exists()
     assert not (tmp_path / 'plain' / 'work' / f'{name}_outlier.pdf').exists()
+
+
+# -- stars that moved -----------------------------------------------------------
+
+def _stars(pm_mas_yr):
+    """One catalog star at the tangent point, epoch 2023.0 (the exposures'
+    date), with a proper motion in declination."""
+    from astropy.table import Table
+    return Table({'RA': [_CRVAL[0]], 'DEC': [_CRVAL[1]],
+                  'pmra': [0.0], 'pmdec': [float(pm_mas_yr)],
+                  'ref_epoch': [2023.0]})
+
+
+def test_star_protection_is_gated_on_motion(tmp_path):
+    from campfire_pipeline.imaging.exposure import open_chips
+    from campfire_pipeline.imaging.outlier import (protection_mask,
+                                                   star_protection)
+
+    paths = _exposures(tmp_path, shifts=SHIFTS[:2], hit=None)
+    chips = open_chips(paths, jwst=True)
+    native = float(np.sqrt(chips[0].pixel_area_arcsec2))
+    start = chips[0].mid_mjd
+    years = {chips[0].key: start, chips[1].key: start + 3 * 365.25}
+    days = {chips[0].key: start, chips[1].key: start + 2.0}
+
+    # 100 mas/yr over three years is several pixels: protected in both
+    circles, info = star_protection(chips, _stars(100.0), years, radius=0.2)
+    assert (info['n_stars'], info['n_protected']) == (1, 1)
+    assert set(circles) == {c.key for c in chips}
+    for chip in chips:
+        xs, ys, r = circles[chip.key]
+        assert r == pytest.approx(0.2 / native)
+        mask = protection_mask(chip.shape, circles[chip.key])
+        assert mask.sum() == pytest.approx(np.pi * r * r, rel=0.25)
+        assert mask[int(round(ys[0])), int(round(xs[0]))]
+        ra, dec = chip.pixel_to_world(xs, ys)        # the star, on that date
+        moved = (float(dec[0]) - _CRVAL[1]) * 3600.0
+        assert moved == pytest.approx(
+            0.1 * (years[chip.key] - start) / 365.25, abs=0.002)
+    # the same star over two days, or a slow one over years: nothing
+    assert star_protection(chips, _stars(100.0), days)[0] == {}
+    assert star_protection(chips, _stars(0.5), years)[0] == {}
+    # circles only for the chips asked for; the other still dates the star
+    only, info = star_protection(chips, _stars(100.0), years,
+                                 circles_for=[chips[0].key])
+    assert set(only) == {chips[0].key} and info['n_protected'] == 1
+
+
+def test_the_pass_leaves_a_protected_star_alone(tmp_path, monkeypatch):
+    """A hit inside the circle of a star that moved is not flagged; the
+    catalog is part of what the flags were derived from."""
+    from campfire_pipeline.imaging import flags
+    from campfire_pipeline.imaging import jwstchip
+    from campfire_pipeline.imaging.steps import outlier as step
+
+    field = _Field(tmp_path)
+    work = field.filter_dir('f444w', work=True)
+    paths = _exposures(tmp_path, shifts=SHIFTS[:3], hit=(24, 32))
+    # the last exposure three years on: the star at the center has moved
+    opened = jwstchip.open_chip
+
+    def dated(path, *args, **kwargs):
+        chip = opened(path, *args, **kwargs)
+        if path == paths[-1]:
+            chip.mid_mjd += 3 * 365.25
+        return chip
+    monkeypatch.setattr(jwstchip, 'open_chip', dated)
+
+    run = lambda **kw: step.outlier_block_campfire(
+        paths, paths, _sregions(paths), field, CFG, grid=_grid(), **kw)
+    assert run() == paths
+    assert flags.read_plane(work, paths[0], 'OUT')[24, 32] > 0
+    assert run() == []
+    assert run(stars=_stars(100.0), stars_hash='aaaa') == paths
+    assert flags.read_plane(work, paths[0], 'OUT')[24, 32] == 0
+    assert run(stars=_stars(100.0), stars_hash='aaaa') == []
+    assert run(stars=_stars(100.0), stars_hash='bbbb') == paths   # new catalog
+    # turned off: the hit is flagged again
+    off = dict(CFG, protect_stars=False)
+    assert step.outlier_block_campfire(
+        paths, paths, _sregions(paths), field, off, grid=_grid(),
+        stars=_stars(100.0), stars_hash='bbbb') == paths
+    assert flags.read_plane(work, paths[0], 'OUT')[24, 32] > 0

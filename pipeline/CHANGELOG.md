@@ -46,6 +46,18 @@ published to PyPI when that PR merges.
   unchanged unless `scope = "block"` is set. The block pass also takes
   `grow_large_regions` (and its `grow_*` settings) and `plot`, as the
   per-visit pass does; `CFP_OUT` records what was grown.
+- **The block outlier pass protects stars that moved.** Brought from the
+  HST work. A star of the catalog the field is aligned to is not flagged
+  inside `protect_radius` (0.4 arcsec) of its position on each exposure's
+  date, when its proper motion carries it `protect_min_motion` (0.15 native
+  pixel) or more between the first and last exposure of its comparison
+  group that contain it. The motion is the only gate, so exposures taken
+  within days protect nothing; `protect_stars = false` turns it off. Both
+  values were measured on HST, not on NIRCam, MIRI or Roman, and the rule
+  protects a star's core, not its diffraction spikes. The catalog and the
+  two values enter an exposure's `OUTSET` digest. NIRCam and MIRI only, and
+  only with `scope = "block"`: a Roman field's catalog is not read here, so
+  Roman is unchanged.
 
 ### Algorithm
 

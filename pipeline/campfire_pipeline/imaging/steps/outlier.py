@@ -575,13 +575,16 @@ def _flag_token(flags_dir, path):
     return ':'.join(parts)
 
 
-def _comparison_digest(tokens, grid=None):
+def _comparison_digest(tokens, grid=None, protection=None):
     """Digest of what an exposure's flags were derived from: the exposures
-    it was compared with (:func:`_flag_token`) and, on a field's own *grid*,
-    the grid, which follows the field's tangent point. A projection region's
-    grid is fixed by the sky map."""
+    it was compared with (:func:`_flag_token`); on a field's own *grid*, the
+    grid, which follows the field's tangent point (a projection region's
+    grid is fixed by the sky map); and, with star *protection*, the catalog
+    and the two values it works from (:func:`_protection_token`)."""
     import hashlib
     head = [f'block-pass-{_BLOCK_PASS_VERSION}']
+    if protection:
+        head.append(protection)
     if grid is not None:
         head.append('grid:' + ':'.join(repr(float(v)) for v in (
             *grid.crval, *grid.crpix, grid.rotation, grid.pixel_scale)))
@@ -591,6 +594,45 @@ def _comparison_digest(tokens, grid=None):
 
 #: The one "region" of a field with a grid of its own (:func:`outlier_grid`).
 FIELD_GRID = 'field'
+
+
+def _protection_token(step_config, stars_hash):
+    """What star protection works from, for an exposure's digest, or None
+    when it is off or there is no catalog."""
+    if stars_hash is None or not step_config.get('protect_stars', True):
+        return None
+    return (f"protect:{stars_hash}"
+            f":{float(step_config.get('protect_radius', 0.4))!r}"
+            f":{float(step_config.get('protect_min_motion', 0.15))!r}")
+
+
+def _group_protection(group, group_files, wanted, stars, step_config,
+                      flags_dir):
+    """Circles of the stars that moved within comparison *group*, for the
+    exposures *wanted* of it (``imaging/outlier.py:star_protection``). The
+    whole group says where and when a star was seen, so an exposure's
+    circles do not depend on the block it is flagged in."""
+    from campfire_pipeline.imaging.exposure import open_chips
+    from campfire_pipeline.imaging.outlier import star_protection
+
+    chips = open_chips(group_files, flags_dir=flags_dir, jwst=True)
+    undated = [c.key for c in chips if getattr(c, 'mid_mjd', None) is None]
+    if undated:
+        log(f"outlier: no exposure date for {len(undated)} exposure(s) of "
+            f"{group}; no star is protected there")
+        return {}
+    wanted = set(wanted)
+    circles, info = star_protection(
+        chips, stars, {c.key: c.mid_mjd for c in chips},
+        radius=float(step_config.get('protect_radius', 0.4)),
+        min_motion=float(step_config.get('protect_min_motion', 0.15)),
+        circles_for=[c.key for c in chips if c.path in wanted])
+    if info['n_protected']:
+        log(f"outlier: {info['n_protected']} of {info['n_stars']} catalog "
+            f"stars with a proper motion moved {info['min_motion']:g} px or "
+            f"more among the exposures compared ({group}) and are protected within "
+            f"{info['radius']:g} arcsec")
+    return circles
 
 
 def outlier_grid(region, grid=None):
@@ -681,7 +723,7 @@ def block_comparison_sets(filter_files, sregions, compare='program',
 
 def outlier_block_campfire(target_files, filter_files, sregions, field,
                            step_config, processes=1, overwrite=False,
-                           grid=None):
+                           grid=None, stars=None, stars_hash=None):
     """Outlier detection in blocks of a grid at the detector's scale
     (``scope = "block"``; ``imaging/outlier.py:flag_chips_block``): *grid*,
     the field's own, or without one the grid of each projection region.
@@ -693,6 +735,11 @@ def outlier_block_campfire(target_files, filter_files, sregions, field,
     whatever the run was asked for, and its flag file records a digest of
     those (``OUTSET``): it is flagged again when any of them changes, or one
     is added or removed. Returns the exposures that were flagged.
+
+    With *stars* (a reference catalog; *stars_hash* its content hash) and
+    ``protect_stars`` on, the cores of catalog stars that moved within an
+    exposure's comparison group are not flagged
+    (``imaging/outlier.py:star_protection``).
     """
     from collections import defaultdict
 
@@ -707,7 +754,9 @@ def outlier_block_campfire(target_files, filter_files, sregions, field,
     compare = compare_of(step_config)
     sets, placed = block_comparison_sets(filter_files, sregions, compare, grid)
     tokens = {p: _flag_token(flags_dir, p) for p in filter_files}
-    digests = {p: _comparison_digest((tokens[q] for q in sets[p]), grid)
+    protection = _protection_token(step_config, stars_hash)
+    digests = {p: _comparison_digest((tokens[q] for q in sets[p]), grid,
+                                     protection)
                for p in target_files}
 
     pending = []
@@ -752,6 +801,17 @@ def outlier_block_campfire(target_files, filter_files, sregions, field,
         keep.append(later[key[1]].intersection(material))
         later[key[1]].update(material)
     keep.reverse()
+    # stars that moved, per comparison group with something to flag
+    protect = {}
+    if protection is not None and stars is not None:
+        members = defaultdict(list)
+        for path in filter_files:
+            members[comparison_group(path, compare)].append(path)
+        for group in sorted({comparison_group(p, compare) for p in pending}):
+            protect.update(_group_protection(
+                group, members[group],
+                [p for p in pending if comparison_group(p, compare) == group],
+                stars, step_config, flags_dir))
     store = SingleStore(workdir or flags_dir)
     try:
         for n, (key, targets, material) in enumerate(passes, start=1):
@@ -779,7 +839,8 @@ def outlier_block_campfire(target_files, filter_files, sregions, field,
                 grow=(_grow_kwargs(step_config)
                       if step_config.get('grow_large_regions', False)
                       else None),
-                plot=bool(step_config.get('plot', False)))
+                plot=bool(step_config.get('plot', False)),
+                protect=protect)
     finally:
         store.close()
     if store.reused:

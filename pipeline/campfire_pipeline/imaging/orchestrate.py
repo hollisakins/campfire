@@ -639,6 +639,25 @@ def spike_fuse(field, config):
     return bool(cfg.get('enabled', False)) and cfg.get('mode', 'mask') == 'mask'
 
 
+def _protection_catalog(field, config, outlier_cfg):
+    """``(catalog, its hash)`` for the outlier pass's star protection: the
+    catalog the field is aligned to (``align/run.py:_resolve_align_refcat``).
+    ``(None, None)`` when protection is off or the field's align config names
+    no catalog file that exists, and then no star is protected."""
+    if not outlier_cfg.get('protect_stars', True):
+        return None, None
+    from campfire_pipeline.imaging.align.run import _resolve_align_refcat
+    from campfire_pipeline.imaging.refcat.io import read_refcat
+    try:
+        path = _resolve_align_refcat(get_step_config('align', config, field),
+                                     field.refcat_dir)
+    except (ValueError, FileNotFoundError, KeyError, TypeError):
+        log("outlier: the field's align config names no catalog on disk; no "
+            "star is protected")
+        return None, None
+    return read_refcat(path), refcat_hash(path)
+
+
 def run_outlier(field, config, filtname, n_processes, overwrite, status,
                  tiles=None, epoch=None):
     """Per-visit outlier detection (``steps/outlier.py``).
@@ -672,10 +691,12 @@ def run_outlier(field, config, filtname, n_processes, overwrite, status,
         from campfire_pipeline.imaging.steps.outlier import (
             outlier_block_campfire)
         every = field.get_exposure_files(filtname, work=True)
+        stars, stars_hash = _protection_catalog(field, config, cfg)
         outlier_block_campfire(
             exposures, every, read_sregions(every), field, cfg,
             processes=n_processes, overwrite=overwrite,
-            grid=field.outlier_grid(filtname))
+            grid=field.outlier_grid(filtname),
+            stars=stars, stars_hash=stars_hash)
         status.load_flags(exposures, field.filter_dir(filtname, work=True))
         return
     visits = group_by_visit(exposures)

@@ -220,6 +220,164 @@ def _blot(image, pixmap, in_shape, interp):
 
 # --- the stages of one pass ---------------------------------------------------
 
+def _world_to_pixel(chip, ra, dec, iterations=6):
+    """Pixel positions of sky positions on ``chip``, from ``pixel_to_world``
+    alone (Newton steps with a numerical Jacobian, started at the chip center).
+
+    The chip interface only maps pixels to the sky. Detector distortion is
+    smooth, so the steps converge to well under a hundredth of a pixel for a
+    position on or near the chip; a position far off the chip comes back far
+    off the chip, which is all a caller needs to discard it.
+    """
+    ra = np.atleast_1d(np.asarray(ra, float))
+    dec = np.atleast_1d(np.asarray(dec, float))
+    ny, nx = chip.shape
+    x = np.full(ra.shape, 0.5 * (nx - 1))
+    y = np.full(ra.shape, 0.5 * (ny - 1))
+    cosd = np.cos(np.radians(dec))
+    limit = 4.0 * max(nx, ny)
+
+    def sky(px, py):
+        a, d = chip.pixel_to_world(px, py)
+        return np.asarray(a, float), np.asarray(d, float)
+
+    for _ in range(int(iterations)):
+        a0, d0 = sky(x, y)
+        ax, dx_ = sky(x + 1.0, y)
+        ay, dy_ = sky(x, y + 1.0)
+        wrap = lambda v: (v + 180.0) % 360.0 - 180.0     # noqa: E731
+        # offsets on the sky in degrees, east and north
+        j11, j21 = wrap(ax - a0) * cosd, dx_ - d0        # d(east, north) / dx
+        j12, j22 = wrap(ay - a0) * cosd, dy_ - d0        # d(east, north) / dy
+        e, n = wrap(ra - a0) * cosd, dec - d0
+        det = j11 * j22 - j12 * j21
+        with np.errstate(divide='ignore', invalid='ignore'):
+            step_x = (e * j22 - n * j12) / det
+            step_y = (n * j11 - e * j21) / det
+        x = np.clip(x + np.nan_to_num(step_x), -limit, limit)
+        y = np.clip(y + np.nan_to_num(step_y), -limit, limit)
+    return x, y
+
+
+def star_protection(chips, stars, epochs, *, radius=0.4, min_motion=0.15,
+                    circles_for=None):
+    """The circles around stars that moved between the exposures, which the
+    test leaves alone.
+
+    The comparison assumes the sky is the same in every exposure. A star with
+    a proper motion breaks that when the exposures are years apart: its core
+    sits at a different place in the later ones, the median follows the
+    majority, and the test removes the core from the rest. Those pixels are
+    real signal, and the star comes out too faint.
+
+    ``stars`` is a reference catalog with ``RA``, ``DEC``, ``pmra``, ``pmdec``
+    (mas/yr) and ``ref_epoch`` (Julian year); rows without a finite proper
+    motion are ignored. ``epochs`` maps ``chip.key`` to the exposure date
+    (MJD). A star is protected when, between the earliest and the latest
+    exposure that contains it, it moved by at least ``min_motion`` native
+    pixels. It is then protected in every exposure that contains it, inside a
+    circle of ``radius`` arcsec around its position on that exposure's date.
+    The motion is the only gate: exposures taken within days protect nothing.
+
+    Returns ``(circles, info)``: ``circles`` is ``{chip.key: (x, y, r)}``,
+    the centers and the radius in the chip's pixels, for the chips that have
+    any (:func:`protection_mask` draws them); ``info`` counts the stars with
+    a proper motion on the chips and the stars protected. ``circles_for``
+    limits the circles to those chip keys; every chip still counts for where
+    and when a star was seen.
+
+    Measured on HST only (``protect_radius`` 0.4 arcsec on WFC3/IR, 0.5 on
+    ACS/WFC, ``protect_min_motion`` 0.15 native pixel). It protects a star's
+    core, not its diffraction spikes.
+    """
+    from campfire_pipeline.imaging.refcat.io import has_proper_motion
+    from campfire_pipeline.imaging.refcat.motion import (_float_col,
+                                                         propagate_to_epoch)
+
+    chips = list(chips)
+    wanted = None if circles_for is None else set(circles_for)
+    circles = {}
+    info = {'n_stars': 0, 'n_protected': 0,
+            'radius': float(radius), 'min_motion': float(min_motion)}
+    if not chips or stars is None or len(stars) == 0 \
+            or not has_proper_motion(stars):
+        return circles, info
+    pmra, pmdec = _float_col(stars, 'pmra'), _float_col(stars, 'pmdec')
+    moving = np.isfinite(pmra) & np.isfinite(pmdec) \
+        & np.isfinite(_float_col(stars, 'ref_epoch'))
+    if not moving.any():
+        return circles, info
+    stars = stars[moving]
+    speed = np.hypot(pmra[moving], pmdec[moving]) / 1000.0      # arcsec / yr
+    scale = float(np.sqrt(np.median([c.pixel_area_arcsec2 for c in chips])))
+    dates = [float(epochs[c.key]) for c in chips]
+    if speed.max() * (max(dates) - min(dates)) / 365.25 \
+            < float(min_motion) * scale:
+        return circles, info       # no star can have moved far enough
+
+    at_epoch = {}
+    positions = {}                 # chip.key -> (x, y, near the chip)
+    first = np.full(len(stars), np.inf)
+    last = np.full(len(stars), -np.inf)
+    for c, mjd in zip(chips, dates):
+        if mjd not in at_epoch:
+            moved = propagate_to_epoch(stars, mjd)
+            at_epoch[mjd] = (_float_col(moved, 'RA'), _float_col(moved, 'DEC'))
+        x, y = _world_to_pixel(c, *at_epoch[mjd])
+        ny, nx = c.shape
+        native = float(np.sqrt(c.pixel_area_arcsec2))
+        pad = float(radius) / native + 1.0
+        close = (x > -pad) & (x < nx + pad) & (y > -pad) & (y < ny + pad)
+        if close.any():
+            # a position far off a distorted chip can land anywhere; keep
+            # only those that map back to the star (0.1 native pixel)
+            ra, dec = at_epoch[mjd]
+            back_ra, back_dec = c.pixel_to_world(x[close], y[close])
+            miss = np.hypot(
+                ((np.asarray(back_ra, float) - ra[close] + 180.0) % 360.0 - 180.0)
+                * np.cos(np.radians(dec[close])),
+                np.asarray(back_dec, float) - dec[close]) * 3600.0
+            close[np.nonzero(close)[0][~(miss < 0.1 * native)]] = False
+        on = close & (x > -0.5) & (x < nx - 0.5) & (y > -0.5) & (y < ny - 0.5)
+        positions[c.key] = (x, y, close)
+        first[on] = np.minimum(first[on], mjd)
+        last[on] = np.maximum(last[on], mjd)
+    seen = np.isfinite(first)
+    info['n_stars'] = int(seen.sum())
+    span = np.where(seen, last - first, 0.0) / 365.25           # years
+    protect = seen & (speed * span >= float(min_motion) * scale)
+    info['n_protected'] = int(protect.sum())
+    if not protect.any():
+        return circles, info
+
+    for c in chips:
+        if wanted is not None and c.key not in wanted:
+            continue
+        x, y, close = positions[c.key]
+        r = float(radius) / float(np.sqrt(c.pixel_area_arcsec2))
+        ny, nx = c.shape
+        near = protect & close & (x > -r) & (x < nx + r) & (y > -r) & (y < ny + r)
+        if near.any():
+            circles[c.key] = (x[near].copy(), y[near].copy(), r)
+    return circles, info
+
+
+def protection_mask(shape, circles):
+    """The pixels of a chip of *shape* inside *circles* (``(x, y, r)`` of
+    :func:`star_protection`)."""
+    ny, nx = shape
+    mask = np.zeros((ny, nx), dtype=bool)
+    xs, ys, r = circles
+    for a, b in zip(xs, ys):
+        x0, x1 = max(int(np.floor(a - r)), 0), min(int(np.ceil(a + r)) + 1, nx)
+        y0, y1 = max(int(np.floor(b - r)), 0), min(int(np.ceil(b + r)) + 1, ny)
+        if x1 <= x0 or y1 <= y0:
+            continue
+        yy, xx = np.mgrid[y0:y1, x0:x1]
+        mask[y0:y1, x0:x1] |= np.hypot(xx - a, yy - b) <= r
+    return mask
+
+
 def _drizzle_single(chip, grid, out_shape, path, pixfrac, kernel, maskpt):
     """Drizzle one chip onto the grid by itself and save its footprint at
     ``path``. Returns ``(path, sly, slx, background variance, source
@@ -462,6 +620,8 @@ def _test_chip(chip, grid, out_shape, median, count, *, snr, scale,
     testable = good & covered & shared & np.isfinite(model)
     kept_out = 0
     if protect is not None:
+        if not isinstance(protect, np.ndarray):      # circles: draw them
+            protect = protection_mask(in_shape, protect)
         kept_out = int((testable & protect).sum())
         testable &= ~protect
     sigma = np.sqrt(var_bg + coefficient * np.clip(model, 0, None))
@@ -955,7 +1115,7 @@ def flag_chips_block(chips, target_files, flags_dir, grid, *, snr, scale,
                      minmed_nsigma=(4.0, 3.0), minmed_max_n=3,
                      min_contributors=2, block=1024, processes=1,
                      workdir=None, store=None, scope=None, keep=(),
-                     grow=None, plot=False):
+                     grow=None, plot=False, protect=None):
     """Flag the chips of ``target_files`` against all of ``chips`` on a
     window of ``grid`` (a region's grid at the detector's scale), and make
     the result the ``OUT`` plane of their flag files. Returns ``{path:
@@ -971,7 +1131,9 @@ def flag_chips_block(chips, target_files, flags_dir, grid, *, snr, scale,
     stay in it for a later pass; the flags are the same either way.
 
     ``grow`` is handed to the test (:func:`_test_chip`); ``plot`` draws each
-    flagged chip (:func:`_record_block`).
+    flagged chip (:func:`_record_block`). ``protect`` is ``{chip.key:
+    circles}`` of pixels that are never flagged (:func:`star_protection`);
+    they still enter the median.
     """
     chips = list(chips)
     keys = [c.key for c in chips]
@@ -1045,7 +1207,8 @@ def flag_chips_block(chips, target_files, flags_dir, grid, *, snr, scale,
         if pool is None:
             for c in targets:
                 record(c, *_test_chip(c, pass_grid, out_shape, out['median'],
-                                      out['count'], **kwargs))
+                                      out['count'], **kwargs,
+                                      protect=(protect or {}).get(c.key)))
         else:
             from concurrent.futures import FIRST_COMPLETED, wait
             todo = iter(targets)
@@ -1056,9 +1219,11 @@ def flag_chips_block(chips, target_files, flags_dir, grid, *, snr, scale,
                         c = next(todo, None)
                         if c is None:
                             break
-                        running[pool.submit(_test_chip_on_disk, c, pass_grid,
-                                            out_shape, median_path,
-                                            count_path, kwargs)] = c
+                        running[pool.submit(
+                            _test_chip_on_disk, c, pass_grid, out_shape,
+                            median_path, count_path,
+                            dict(kwargs, protect=(protect or {}).get(c.key))
+                        )] = c
                     if not running:
                         break
                     done, _ = wait(running, return_when=FIRST_COMPLETED)
