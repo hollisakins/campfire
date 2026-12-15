@@ -74,9 +74,12 @@ def test_a_registered_profile_is_all_an_instrument_needs(second_instrument):
     assert profile.stage_from_header({}) == 'zero'
     assert profile.stage_from_header({'CFP_ONE': 1, 'CFP_TWO': 1}) == 'two'
     # its settings of a field are its own table of the field's section
-    section = {'align': {'enabled': True}, 'testcam': {'filters': ['f770w']}}
+    section = {'nircam': {'align': {'enabled': True}},
+               'testcam': {'filters': ['f770w']}}
     assert profile.field_config(section) == {'filters': ['f770w']}
-    assert nc.imaging_profile('nircam').field_config(section) is section
+    assert nc.imaging_profile('nircam').field_config(section) == {
+        'align': {'enabled': True}}
+    assert nc.imaging_profile('miri').field_config(section) == {}
     assert nc.imaging_profile(None).instrument == 'nircam'
     with pytest.raises(ValueError, match='unknown imaging instrument'):
         nc.imaging_profile('nope')
@@ -150,14 +153,14 @@ def test_nircam_discovery_is_what_it_was(tmp_path):
 
 def test_the_alignment_guard_reads_the_instruments_own_config(monkeypatch, tmp_path,
                                                              second_instrument):
-    """The field's own ``align`` table is NIRCam's; another instrument is held
-    to the ``align`` table of its own settings, and to nothing without one."""
+    """An instrument is held to the ``align`` table of its own settings, and
+    to nothing without one."""
     import campfire.deploy.fields as fields
     monkeypatch.setenv('CAMPFIRE_ROOT', str(tmp_path))
     exposures = {('f770w', 'tc01a_cal'): {'cfp_algn': None}}
     profile = nc.imaging_profile(second_instrument)
 
-    section = {'align': {'enabled': True, 'absolute': 'gaia.ecsv'}}
+    section = {'nircam': {'align': {'enabled': True, 'absolute': 'gaia.ecsv'}}}
     monkeypatch.setattr(fields, 'load_fields_toml', lambda: {'cosmos': section})
     nc.check_alignment('cosmos', exposures, profile)            # no table of its own
     with pytest.raises(RuntimeError, match='does not exist'):   # NIRCam is held to it

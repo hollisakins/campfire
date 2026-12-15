@@ -70,7 +70,7 @@ def fake_field(tmp_path, monkeypatch):
         'discover_expmap_tasks': lambda d, f, fl, *a: [UploadTask(expmap, key(expmap), 'application/fits')],
         'discover_layout_tasks': lambda d, f, *a: [UploadTask(layout, key(layout), 'image/png')],
         'discover_mosaics': lambda d, f, fl, *a: [m for m in mosaics if m['filter'] in fl],
-        'scope_mosaics_to_fields_toml': lambda ms, f: ms,
+        'scope_mosaics_to_fields_toml': lambda ms, f, i: ms,
         'build_upload_tasks': png_tasks,
         '_read_full_png_dimensions': lambda p: (2048, 2048),
         'build_fits_upload_tasks': lambda f, exps, *a: [

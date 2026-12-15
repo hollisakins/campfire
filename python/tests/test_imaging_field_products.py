@@ -25,14 +25,16 @@ from tests.fakes import FakePostgrest
 
 
 _FIELDS_TOML = """
-    [cosmos]
+    config_version = 2
+
+    [cosmos.tiling.main]
+    tangent_point = [150.1163, 2.2009]
+    [cosmos.tiling.main.tiles.A1]
+    "30mas" = { crpix = [1000, 1000], naxis = [2000, 2000] }
+
+    [cosmos.nircam]
     filters = ["f115w", "f444w"]
     files = ["jw01727*"]
-    tangent_point = [150.1163, 2.2009]
-    fiducial_tiles = ["A1"]
-
-    [cosmos.A1]
-    "30mas" = { crpix = [1000, 1000], naxis = [2000, 2000] }
 
     [cosmos.testcam]
     filters = ["f814w"]
@@ -172,7 +174,7 @@ def test_the_map_build_takes_every_instruments_bands_in_wavelength_order(
     _mosaic_on_disk(tmp_path, "nircam", "cosmos", "f444w", "A1")
     _mosaic_on_disk(tmp_path, "nircam", "cosmos", "f115w", "A1")
     other = _mosaic_on_disk(tmp_path, second_instrument, "cosmos", "f814w", "A1")
-    _mosaic_on_disk(tmp_path, second_instrument, "cosmos", "f814w", "A9")   # not a fiducial tile
+    _mosaic_on_disk(tmp_path, second_instrument, "cosmos", "f814w", "A9")   # not a declared tile
 
     mosaics = fb.select_field_mosaics("cosmos", pixel_scale="30mas", tiles=["A1"])
     assert {(m["instrument"], m["filter"]) for m in mosaics} == {

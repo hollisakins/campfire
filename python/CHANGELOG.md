@@ -17,6 +17,16 @@ pip install campfire-jwst==X.Y.Z
 
 ## Unreleased
 
+- **Reducers: `fields.toml` is version 2** (with `campfire-pipeline`'s change
+  of the same name). The deploy commands, `campfire config` and
+  `campfire fitsgl build` read a file that opens with `config_version = 2`:
+  tiles in grids under `[<field>.tiling]`, and NIRCam's settings under
+  `[<field>.nircam]`. A version 1 file is refused. The map composite is made
+  of the default grid's tiles; `fiducial_tiles` is gone. `campfire config
+  pull` skips a field whose cloud config is still version 1: convert it
+  locally and push it.
+- A deploy of MIRI or Roman mosaics keeps that instrument's own epochs
+  (`[<field>.<instrument>.epochs]`); before, only NIRCam's were recognized.
 - `query_lines()` on a release read with proprietary data has the
   `release_part` column, as `query_spectra()` and `query_objects()` do.
 - `Campfire.sync()` checks the server's catalog model before it rebuilds an

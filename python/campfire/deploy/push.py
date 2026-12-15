@@ -522,7 +522,8 @@ def field_mosaic_tiles(field: str, filters: Optional[list[str]] = None,
             continue
         mosaics = scope_mosaics_to_fields_toml(
             deployable_mosaics(discover_mosaics(dirs, field, chosen,
-                                                imaging_profile(instrument))), field)
+                                                imaging_profile(instrument))),
+            field, imaging_profile(instrument).instrument)
         tiles |= {m['tile'] for m in mosaics if m.get('tile')}
     return tiles
 
@@ -629,7 +630,8 @@ def _push_field_instrument(
         # not have its bytes pushed to OSN (they would sit orphaned, un-indexed).
         try:
             scoped_mosaics = scope_mosaics_to_fields_toml(
-                deployable_mosaics(discover_mosaics(dirs, field, filters, profile)), field)
+                deployable_mosaics(discover_mosaics(dirs, field, filters, profile)), field,
+                profile.instrument)
         except ValueError as e:
             print(f"Error: {e}")
             return {'planned': 0, 'pushed': 0, 'failed': 0, 'skipped': 0}

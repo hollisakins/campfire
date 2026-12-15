@@ -148,7 +148,7 @@ class ImagingProfile:
     #: None when the header has none.
     detector_keyword: object = 'DETECTOR'
     #: The fields.toml table holding this instrument's settings of a field
-    #: (``[<field>.<config_table>]``); None for the field's own table.
+    #: (``[<field>.<config_table>]``); None for the instrument's name.
     config_table: object = None
     #: Nanometers per unit of the number in a filter name (F150W = 150 x 10 nm):
     #: orders the bands of a map dataset across instruments.
@@ -175,9 +175,7 @@ class ImagingProfile:
 
     def field_config(self, section):
         """This instrument's settings within a field's fields.toml section."""
-        if self.config_table is None:
-            return section or {}
-        table = (section or {}).get(self.config_table)
+        table = (section or {}).get(self.config_table or self.instrument)
         return table if isinstance(table, dict) else {}
 
 
@@ -508,7 +506,7 @@ def check_alignment(field, exposures, profile=None):
     (``CFP_ALGN = borrowed=<filter> ...``) is let through: it was aligned, and
     the catalog is the lending filter's.
 
-    For such a field (``[<field>.align].enabled = true`` in fields.toml) the
+    For such a field (``[<field>.<instrument>.align].enabled = true`` in fields.toml) the
     pipeline's process phase no longer aligns; the align phase does, after it.
     An exposure that has been processed but not aligned, or that was aligned
     to a catalog the config no longer names (the catalog was replaced and
@@ -516,7 +514,7 @@ def check_alignment(field, exposures, profile=None):
     anyone drizzling the deployed exposures would get the wrong astrometry
     without knowing. Refuse loudly; the fix is ``cfpipe nircam align``.
 
-    The catalog is ``[<field>.align].reference`` when named, else ``absolute``
+    The catalog is ``[<field>.<instrument>.align].reference`` when named, else ``absolute``
     (older name ``refcat``), in the field's ``astrom_cats`` directory; an
     exposure's ``CFP_ALGN`` carries its hash as ``rc=``. Exposures the align
     phase rejected (``CFP_ALGN = NOT_ALIGNED``) are let through: align did
@@ -935,7 +933,8 @@ def _build_nircam_plan(field, filters, *, draft, products=None, tiles=None,
     if 'mosaics' in want:
         try:
             mosaics = scope_mosaics_to_fields_toml(
-                deployable_mosaics(discover_mosaics(dirs, field, filters, profile)), field)
+                deployable_mosaics(discover_mosaics(dirs, field, filters, profile)), field,
+                profile.instrument)
         except ValueError as e:
             print(f"Error: {e}")
             sys.exit(1)
@@ -1610,7 +1609,7 @@ def mosaic_upload_tasks(mosaics):
     return list(tasks.values())
 
 
-def scope_mosaics_to_fields_toml(mosaics, field):
+def scope_mosaics_to_fields_toml(mosaics, field, instrument='nircam'):
     """Drop discovered mosaics whose ``(tile, epoch)`` the current fields.toml
     does not declare for ``field``.
 
@@ -1620,8 +1619,9 @@ def scope_mosaics_to_fields_toml(mosaics, field):
     is the source of truth for what the *current* config asks the pipeline to
     build, so the cloud-bound paths (``campfire deploy --field`` / ``campfire
     push``) run discovery through this filter: a mosaic whose tile isn't a declared
-    tile — or whose epoch isn't a declared epoch — is skipped (logged, not silently
-    dropped) and never uploaded to OSN or indexed in ``mosaics``.
+    tile — or whose epoch isn't a declared epoch of ``instrument`` — is skipped
+    (logged, not silently dropped) and never uploaded to OSN or indexed in
+    ``mosaics``.
 
     Raises ``ValueError`` if the field has mosaics on disk but no ``[<field>]``
     section in fields.toml: we can't tell declared from stray, so refuse to deploy
@@ -1637,7 +1637,7 @@ def scope_mosaics_to_fields_toml(mosaics, field):
             f"field '{field}' has {len(mosaics)} mosaic product(s) on disk but no "
             f"[{field}] section in fields.toml — refusing to deploy unscoped. Add "
             f"the [{field}] section, or remove the stray products from the tree.")
-    tiles, epochs = declared_tiles_and_epochs(section)
+    tiles, epochs = declared_tiles_and_epochs(section, instrument)
     kept, dropped = [], []
     for m in mosaics:
         tile_ok = m['tile'] in tiles

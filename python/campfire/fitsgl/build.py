@@ -299,13 +299,13 @@ def resolve_fitsgl_dir(out_dir=None) -> Path:
 
 
 def resolve_fiducial_tiles(field, *, pixel_scale='30mas'):
-    """The field's fiducial tile set (composite build), via the pipeline when present.
+    """The tiles a field composite is made of: those of the field's default
+    grid (fields.toml ``[<field>.tiling]``), which share one tangent plane.
 
-    Prefers ``campfire_pipeline.nircam.field.Field`` (reuses the co-grid WCS
-    validation in ``fiducial_tile_set``); falls back to a direct read of
-    ``$CAMPFIRE_ROOT/config/fields.toml`` ``[<field>].fiducial_tiles`` when the
-    pipeline isn't installed (deploy machines needn't carry it). Returns ``[]`` when
-    undeclared; the caller errors with guidance.
+    Read through the pipeline when it is installed (it checks the tiling);
+    otherwise straight from ``$CAMPFIRE_ROOT/config/fields.toml`` (deploy
+    machines needn't carry the pipeline). ``[]`` when the default grid has no
+    tiles; the caller errors with guidance.
     """
     try:
         from campfire_pipeline.nircam.field import Field
@@ -316,28 +316,24 @@ def resolve_fiducial_tiles(field, *, pixel_scale='30mas'):
 
 def _fields_toml_table(field):
     """The ``[<field>]`` table from ``$CAMPFIRE_ROOT/config/fields.toml``, or ``None``."""
-    import tomllib
+    from campfire.deploy.fields import read_fields_file
     root = os.environ.get('CAMPFIRE_ROOT')
     if not root:
         return None
     path = Path(root) / 'config' / 'fields.toml'
     if not path.is_file():
         return None
-    with path.open('rb') as f:
-        data = tomllib.load(f)
-    table = data.get(field)
+    table = read_fields_file(path).get(field)
     return table if isinstance(table, dict) else None
 
 
 def _fiducial_tiles_from_toml(field):
-    """Fallback: read ``[<field>].fiducial_tiles`` straight from fields.toml (no WCS check)."""
-    raw = (_fields_toml_table(field) or {}).get('fiducial_tiles', [])
-    if isinstance(raw, str):
-        raw = [raw]
-    return list(raw) if isinstance(raw, list) else []
+    """Fallback: the default grid's tiles straight from fields.toml."""
+    from campfire.deploy.fields import default_grid_tiles
+    return default_grid_tiles(_fields_toml_table(field) or {})
 
 
-# fields.toml [<field>.rgb] stretch keys → fitsgl [viewer.trilogy] knobs. Same
+# fields.toml [<field>.nircam.rgb] stretch keys → fitsgl [viewer.trilogy] knobs. Same
 # names pass through; campfire's legacy `noisesig` (black-point multiplier in the
 # old PNG stretch) maps onto fitsgl's `noisesig` — the algorithms are cousins,
 # not twins, so treat the value as a starting point and tune in fields.toml.
@@ -359,7 +355,7 @@ def _knobs_from_block(block):
 
 
 def _rgb_config_from_fields_toml(field):
-    """``(channels, knobs)`` from fields.toml ``[<field>.rgb]``, or ``(None, None)``.
+    """``(channels, knobs)`` from fields.toml ``[<field>.nircam.rgb]``, or ``(None, None)``.
 
     The same block ``cfpipe nircam rgb`` consumes: ``channels`` (filter → [r,g,b]
     weights) plus the stretch knobs (noiselum/satpercent/noisesig[0]). Pure TOML —
@@ -368,7 +364,7 @@ def _rgb_config_from_fields_toml(field):
     malformed weight entries are skipped.
     """
     table = _fields_toml_table(field)
-    block = (table or {}).get('rgb') or {}
+    block = ((table or {}).get('nircam') or {}).get('rgb') or {}
     raw = block.get('channels')
     if not isinstance(raw, dict):
         return None, None
@@ -393,7 +389,7 @@ def _rgb_config_from_imaging_toml(field):
 
     PNG-tile-era path kept for fields not yet migrated to fields.toml. Note
     ``get_rgb_configs`` resolves mosaic file globs on the local filesystem and
-    drops filters whose files are missing — prefer ``[<field>.rgb]`` in
+    drops filters whose files are missing — prefer ``[<field>.nircam.rgb]`` in
     fields.toml, which has no filesystem dependency.
     """
     try:
@@ -423,7 +419,7 @@ def _rgb_config_from_imaging_toml(field):
 def _load_rgb_config(field):
     """``(channels, knobs)`` for the default view, or ``(None, None)``.
 
-    Sources, in order: fields.toml ``[<field>.rgb]`` (preferred), then the legacy
+    Sources, in order: fields.toml ``[<field>.nircam.rgb]`` (preferred), then the legacy
     imaging.toml. Always says which source won — or why none did — so a
     single-band fallback is never silent (the failure mode that shipped EGS
     with a single-band default).
@@ -431,16 +427,16 @@ def _load_rgb_config(field):
     channels, knobs = _rgb_config_from_fields_toml(field)
     if channels:
         click.echo(
-            f"RGB default view from fields.toml [{field}.rgb]: "
+            f"RGB default view from fields.toml [{field}.nircam.rgb]: "
             f"{len(channels)} filter(s)."
         )
         return channels, knobs
     channels, knobs = _rgb_config_from_imaging_toml(field)
     if channels:
         click.echo(
-            f"RGB default view from legacy imaging.toml [{field}.rgb]: "
+            f"RGB default view from legacy imaging.toml [{field}.nircam.rgb]: "
             f"{len(channels)} filter(s). Consider moving this block to "
-            f"fields.toml [{field}.rgb]."
+            f"fields.toml [{field}.nircam.rgb]."
         )
         return channels, knobs
     click.echo(
@@ -477,9 +473,9 @@ def run_build(field, *, pixel_scale='30mas', tile=None, processes=None,
         tileset = resolve_fiducial_tiles(field, pixel_scale=pixel_scale)
         if not tileset:
             click.echo(
-                f"Error: field '{field}' declares no fiducial tiles. Add "
-                f"`fiducial_tiles = [...]` under [{field}] in fields.toml, or build a "
-                f"single tile with --tile <name>."
+                f"Error: the default grid of field '{field}' has no tiles in "
+                f"fields.toml ([{field}.tiling]). Build a single tile with "
+                f"--tile <name>."
             )
             sys.exit(1)
 
@@ -490,7 +486,7 @@ def run_build(field, *, pixel_scale='30mas', tile=None, processes=None,
     if not bands:
         click.echo(
             f"Error: no {pixel_scale} mosaics found for "
-            f"{'tile ' + tile if single_tile else 'fiducial tiles ' + ', '.join(tileset)}. "
+            f"{'tile ' + tile if single_tile else 'tiles ' + ', '.join(tileset)}. "
             f"Reduce/combine them first, or pick another --pixel-scale."
         )
         sys.exit(1)

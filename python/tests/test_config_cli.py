@@ -193,10 +193,12 @@ def test_push_fields_default_scope_empty_intersection_pushes_nothing(tmp_path, m
     """Local fields.toml has sections but nothing is deployed: the default
     deployed-data scope must push zero fields, not all of them."""
     _write_toml(tmp_path, "fields", """
-        [cosmos]
+        config_version = 2
+        [cosmos.tiling.main]
+        tangent_point = [150.1, 2.2]
+        [cosmos.nircam]
         filters = ["f444w"]
         files = ["jw01727*"]
-        tangent_point = [150.1, 2.2]
     """)
     client = FakePostgrest()   # empty deployments table
     runner = _wire(monkeypatch, tmp_path, client)
@@ -338,10 +340,12 @@ def test_retired_section_round_trip_with_pull(tmp_path, monkeypatch):
 
 def test_push_fields_resolves_program_slugs(tmp_path, monkeypatch):
     _write_toml(tmp_path, "fields", """
-        [cosmos]
+        config_version = 2
+        [cosmos.tiling.main]
+        tangent_point = [150.1, 2.2]
+        [cosmos.nircam]
         filters = ["f444w"]
         files = ["jw01727*", "jw05893*", "jw09999*"]
-        tangent_point = [150.1, 2.2]
     """)
     client = FakePostgrest(tables={"observations": [
         {"observation": "o1", "jwst_program_id": 1727, "program_slug": "cweb"},
@@ -361,10 +365,12 @@ def test_push_fields_unresolved_omits_programs_key(tmp_path, monkeypatch):
     """No matching observation rows: the programs key must be absent so the
     upsert keeps whatever the cloud column already holds."""
     _write_toml(tmp_path, "fields", """
-        [cosmos]
+        config_version = 2
+        [cosmos.tiling.main]
+        tangent_point = [150.1, 2.2]
+        [cosmos.nircam]
         filters = ["f444w"]
         files = ["jw09999*"]
-        tangent_point = [150.1, 2.2]
     """)
     client = FakePostgrest()
     runner = _wire(monkeypatch, tmp_path, client)
@@ -380,13 +386,15 @@ def test_push_fields_in_sync_still_backfills_programs(tmp_path, monkeypatch):
     programs value — it gets a narrow programs-only upsert (config mirror and
     its updated_at stamp untouched)."""
     _write_toml(tmp_path, "fields", """
-        [cosmos]
+        config_version = 2
+        [cosmos.tiling.main]
+        tangent_point = [150.1, 2.2]
+        [cosmos.nircam]
         filters = ["f444w"]
         files = ["jw01727*"]
-        tangent_point = [150.1, 2.2]
     """)
-    section = {"filters": ["f444w"], "files": ["jw01727*"],
-               "tangent_point": [150.1, 2.2]}
+    section = {"tiling": {"main": {"tangent_point": [150.1, 2.2]}},
+               "nircam": {"filters": ["f444w"], "files": ["jw01727*"]}}
     client = FakePostgrest(tables={
         "fields": [{"field": "cosmos", "config": section,
                     "config_hash": cs.config_hash(section),
@@ -404,13 +412,15 @@ def test_push_fields_in_sync_still_backfills_programs(tmp_path, monkeypatch):
 
 def test_push_fields_in_sync_with_matching_programs_writes_nothing(tmp_path, monkeypatch):
     _write_toml(tmp_path, "fields", """
-        [cosmos]
+        config_version = 2
+        [cosmos.tiling.main]
+        tangent_point = [150.1, 2.2]
+        [cosmos.nircam]
         filters = ["f444w"]
         files = ["jw01727*"]
-        tangent_point = [150.1, 2.2]
     """)
-    section = {"filters": ["f444w"], "files": ["jw01727*"],
-               "tangent_point": [150.1, 2.2]}
+    section = {"tiling": {"main": {"tangent_point": [150.1, 2.2]}},
+               "nircam": {"filters": ["f444w"], "files": ["jw01727*"]}}
     client = FakePostgrest(tables={
         "fields": [{"field": "cosmos", "config": section,
                     "config_hash": cs.config_hash(section),
@@ -423,3 +433,80 @@ def test_push_fields_in_sync_with_matching_programs_writes_nothing(tmp_path, mon
     assert result.exit_code == 0, result.output
     assert "(in sync)" in result.output
     assert client.upserts == []
+
+
+# --- fields.toml version 2 ----------------------------------------------------
+
+_CLOUD_FIELD = {"tiling": {"main": {"tangent_point": [150.1, 2.2]}},
+                "nircam": {"filters": ["f444w"], "files": ["jw01727*"]}}
+
+
+def _field_row(name, section):
+    return {"field": name, "config": section,
+            "config_hash": cs.config_hash(section),
+            "config_updated_at": "2026-08-01T00:00:00Z", "retired_at": None}
+
+
+def test_pull_starts_a_new_fields_file_with_its_version(tmp_path, monkeypatch):
+    client = FakePostgrest(tables={"fields": [_field_row("cosmos", _CLOUD_FIELD)]})
+    runner = _wire(monkeypatch, tmp_path, client)
+    result = runner.invoke(config_group, ["pull", "--field", "cosmos"])
+    assert result.exit_code == 0, result.output
+    text = (tmp_path / "config" / "fields.toml").read_text()
+    assert text.startswith("config_version = 2\n")
+    assert cs.load_sections("fields") == {"cosmos": _CLOUD_FIELD}
+
+
+def test_pull_adds_a_field_to_a_version_2_file(tmp_path, monkeypatch):
+    _write_toml(tmp_path, "fields", """
+        config_version = 2
+        [uds.tiling.main]
+        tangent_point = [34.4, -5.2]
+    """)
+    client = FakePostgrest(tables={"fields": [_field_row("cosmos", _CLOUD_FIELD)]})
+    runner = _wire(monkeypatch, tmp_path, client)
+    result = runner.invoke(config_group, ["pull", "--field", "cosmos"])
+    assert result.exit_code == 0, result.output
+    assert sorted(cs.load_sections("fields")) == ["cosmos", "uds"]
+
+
+def test_pull_skips_a_version_1_field_from_the_cloud(tmp_path, monkeypatch):
+    old = {"filters": ["f444w"], "files": ["jw01727*"], "tangent_point": [150.1, 2.2],
+           "A1": {"30mas": {"crpix": [1, 1], "naxis": [2, 2]}}}
+    client = FakePostgrest(tables={"fields": [_field_row("cosmos", old)]})
+    runner = _wire(monkeypatch, tmp_path, client)
+    result = runner.invoke(config_group, ["pull", "--field", "cosmos"])
+    assert result.exit_code == 0, result.output
+    assert "cloud config is version 1" in result.output
+    assert not (tmp_path / "config" / "fields.toml").exists()
+
+
+def test_the_version_is_not_pushed_as_a_field(tmp_path, monkeypatch):
+    _write_toml(tmp_path, "fields", """
+        config_version = 2
+        [cosmos.tiling.main]
+        tangent_point = [150.1, 2.2]
+        [cosmos.nircam]
+        filters = ["f444w"]
+        files = ["jw01727*"]
+    """)
+    monkeypatch.setenv("CAMPFIRE_ROOT", str(tmp_path))
+    assert cs.load_sections("fields") == {"cosmos": _CLOUD_FIELD}
+    assert cs.config_hash(cs.load_sections("fields")["cosmos"]) == cs.config_hash(_CLOUD_FIELD)
+
+
+def test_diff_names_a_version_1_cloud_field_and_a_local_only_one(tmp_path, monkeypatch):
+    _write_toml(tmp_path, "fields", """
+        config_version = 2
+        [cosmos.tiling.main]
+        tangent_point = [150.1, 2.2]
+        [uds.tiling.main]
+        tangent_point = [34.4, -5.2]
+    """)
+    old = {"filters": ["f444w"], "files": ["jw01727*"], "tangent_point": [150.1, 2.2]}
+    client = FakePostgrest(tables={"fields": [_field_row("cosmos", old)]})
+    runner = _wire(monkeypatch, tmp_path, client)
+    result = runner.invoke(config_group, ["diff", "--fields"])
+    assert result.exception is None or isinstance(result.exception, SystemExit), result.output
+    assert "cosmos: the cloud config is version 1" in result.output
+    assert "uds: local-only" in result.output
