@@ -907,9 +907,11 @@ def get_stale_tiles(field, filtname, stage_config, tiles=None, epoch=None):
         tile_polygon = Polygon(field.get_tile_corners(tile))
         selected = select_overlapping_files(candidate_files, tile_polygon)
 
+        from campfire_pipeline.imaging import flags as _flags
         changed, reasons = check_inputs_changed(
             manifest_path, selected,
-            flags_dir=field.filter_dir(filtname, work=True))
+            flags_dir=_flags.for_epoch(
+                field.filter_dir(filtname, work=True), epoch))
 
         if not changed:
             if check_config_changed(manifest_path, stage_config, pixel_scale):

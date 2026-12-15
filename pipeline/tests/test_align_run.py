@@ -84,23 +84,6 @@ def test_pending_pools_judges_every_member(tmp_path):
     assert [p.key for p in pending] == ['done', 'partial']   # overwrite: all
 
 
-def test_visit_membership_detects_dropped_member():
-    # The cheap outlier pre-scan must re-run a visit whose membership changed
-    # (e.g. a NOT_ALIGNED quarantine dropped an exposure) — otherwise resample
-    # reuses CR masks computed with the now-absent exposure still pooled.
-    from campfire_pipeline.nircam.orchestrate import _visit_membership_matches
-    manifest = {'inputs': [
-        {'filename': 'jw001_001_001_nrca1.fits'},
-        {'filename': 'jw001_001_002_nrca1.fits'},
-        {'filename': 'jw002_001_001_nrca1.fits'},     # cross-visit overlap
-    ]}
-    all_members = ['/w/jw001_001_001_nrca1.fits', '/w/jw001_001_002_nrca1.fits']
-    assert _visit_membership_matches(manifest, 'jw001', all_members)  # unchanged
-    assert not _visit_membership_matches(manifest, 'jw001', all_members[:1])
-    assert not _visit_membership_matches(
-        manifest, 'jw001', all_members + ['/w/jw001_001_003_nrca1.fits'])
-
-
 def test_process_steps_never_align():
     from campfire_pipeline.nircam.orchestrate import PROCESS_STEPS
     names = [n for n, _ in PROCESS_STEPS]

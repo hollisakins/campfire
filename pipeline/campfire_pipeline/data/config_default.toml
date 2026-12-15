@@ -478,18 +478,16 @@
     grow_negative = true
     grow_edge_buffer = 50
 
-    max_radius = 20
+    compare = "observation" # exposures one is compared with: "all" that overlap it, or those of its "program", "observation" or "visit"
+    protect_stars = true # leave unflagged the cores of catalog stars that moved between the exposures compared
+    protect_radius = 0.4 # arcsec
+    protect_min_motion = 0.15 # native pixels, first to last exposure compared
     good_bits = "~DO_NOT_USE"
-    weight_type = "ivm"
     pixfrac = 1.0
     kernel = "square"
-    fillval = "INDEF"
     maskpt = 0.1
     scale = "1.2 0.7"
-    snr = "3.0 2.0"
-    backg = 0.0
-    resample_data = true
-    cross_program_overlap = false
+    snr = "3.0 2.0" # in sigma of the scatter measured on the exposure
     plot = true
 
 [nircam.resample]
@@ -876,22 +874,18 @@
         snr_min = 20.0
 
 [miri.outlier]
-    # NIRCam's per-visit outlier engine with the stock jwst thresholds
-    # (snr, scale, maskpt are the OutlierDetectionStep defaults, which is
-    # what the published reductions run).
+    # snr, scale and maskpt are the jwst OutlierDetectionStep defaults.
     grow_large_regions = false
-    max_radius = 20
+    compare = "observation" # exposures one is compared with: "all" that overlap it, or those of its "program", "observation" or "visit"
+    protect_stars = true # leave unflagged the cores of catalog stars that moved between the exposures compared
+    protect_radius = 0.4 # arcsec
+    protect_min_motion = 0.15 # native pixels, first to last exposure compared
     good_bits = "~DO_NOT_USE"
-    weight_type = "ivm"
     pixfrac = 1.0
     kernel = "square"
-    fillval = "INDEF"
     maskpt = 0.7
     scale = "1.2 0.7"
     snr = "5.0 4.0"
-    backg = 0.0
-    resample_data = true
-    cross_program_overlap = false
     plot = true
 
 [miri.resample]
@@ -1111,15 +1105,7 @@
     # thresholds of the stcal test. The ramp fit of the Level 2 file has
     # already removed most cosmic rays; what is left is what it missed and
     # what moves between dithers.
-    # "block": on the projection region's own grid at the detector's scale,
-    # in blocks of block_cells x block_cells sky cells. An exposure is
-    # compared with every exposure of its program that overlaps it, whatever
-    # tiles the run is for, and its flags are the same whatever the block;
-    # it is flagged again when one of those exposures changes. "filter": one
-    # pass per program on one grid, each exposure drizzled once (a grid the
-    # size of the field); "visit": NIRCam's per-visit pass.
-    scope = "block"
-    block_cells = 8
+    block_cells = 8 # the work is done in blocks of block_cells x block_cells sky cells
     # Temporary directory of the outlier pass (default: $CAMPFIRE_SCRATCH/tmp
     # when set, otherwise the work directory).
     scratch_dir = ""
@@ -1128,7 +1114,10 @@
     kernel = "square"
     scale = "1.2 0.7"
     snr = "5.0 4.0"
-    cross_program_overlap = false
+    compare = "program" # exposures one is compared with: "all" that overlap it, or those of its "program", "observation" or "visit"
+    protect_stars = true # leave unflagged the cores of catalog stars that moved between the exposures compared
+    protect_radius = 0.4 # arcsec
+    protect_min_motion = 0.15 # native pixels, first to last exposure compared
     grow_large_regions = false
     plot = false
 

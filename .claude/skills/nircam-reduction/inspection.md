@@ -62,7 +62,8 @@ Then run combine as above.
 Each exposure's directory holds per-step diagnostics next to the FITS:
 `<rootname>_bkg.pdf` (background and striping model), `_wisp.pdf` where a wisp
 template was fit, `_diag_striping.pdf` where that correction ran, and
-`_outlier.pdf` after combine. Each mosaic has a `_quicklook.png` and a
+`_outlier.pdf` after combine (in the filter's work directory, beside the
+flag files). Each mosaic has a `_quicklook.png` and a
 `_bkgsub.png` (the mosaic background model), and `cfpipe nircam expmap` writes
 per-filter exposure maps. Look at the images, not only the summary numbers:
 residual structure that the statistics average away is what the masks are for.

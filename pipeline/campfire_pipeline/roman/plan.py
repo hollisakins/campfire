@@ -124,7 +124,7 @@ def block_name(cells):
     return f"{m[0]['prefix']}x{span(xs)}y{span(ys)}"
 
 
-def field_blocks(field, filter_name, block_cells=4, cross_program=False,
+def field_blocks(field, filter_name, block_cells=4, compare='program',
                  tiles=None):
     """The field's blocks of one filter (:class:`Block`), in a fixed order:
     its covered cells (of *tiles* when given) in squares of *block_cells*,
@@ -140,7 +140,7 @@ def field_blocks(field, filter_name, block_cells=4, cross_program=False,
     rows = field.l2_index()
     sets, _ = block_comparison_sets(
         every, [rows[l2_name(p)]['footprint'] for p in every],
-        cross_program=cross_program)
+        compare=compare)
     out = []
     for cells in _blocks.group_cells(list(coverage), block_cells):
         inputs = sorted({p for c in cells for p in coverage[c]})
@@ -153,14 +153,14 @@ def field_blocks(field, filter_name, block_cells=4, cross_program=False,
 def config_blocks(field, config, filter_name, tiles=None):
     """:func:`field_blocks` with the block size and the comparison rule of
     the configuration (``[romanwfi.resample] block_cells``,
-    ``[romanwfi.outlier] cross_program_overlap``)."""
+    ``[romanwfi.outlier] compare``)."""
     from campfire_pipeline.config import get_step_config
+    from campfire_pipeline.imaging.steps.outlier import compare_of
     resample = get_step_config('resample', config, field)
     outlier = get_step_config('outlier', config, field)
     return field_blocks(
         field, filter_name, block_cells=int(resample.get('block_cells', 4)),
-        cross_program=bool(outlier.get('cross_program_overlap', False)),
-        tiles=tiles)
+        compare=compare_of(outlier), tiles=tiles)
 
 
 def find_block(field, config, filter_name, name):
@@ -198,7 +198,8 @@ def cell_tokens(field, config, filter_name):
     )
     from campfire_pipeline.imaging.manifest import _resample_config_hash
     from campfire_pipeline.imaging.steps import apply_masks
-    from campfire_pipeline.imaging.steps.outlier import block_comparison_sets
+    from campfire_pipeline.imaging.steps.outlier import (
+        block_comparison_sets, compare_of)
     from campfire_pipeline.roman import align
     from campfire_pipeline.roman.disk_index import l2_name
 
@@ -234,7 +235,7 @@ def cell_tokens(field, config, filter_name):
                 apply_masks.reg_file_for(canonical, field.mask_dir)))])
     sets, _ = block_comparison_sets(
         every, [rows[l2_name(p)]['footprint'] for p in every],
-        cross_program=bool(outlier.get('cross_program_overlap', False)))
+        compare=compare_of(outlier))
     # an input with what it is compared with, once per exposure
     with_set = {p: hashlib.sha256('\n'.join(
         [state[p]] + [state[q] for q in sets[p]]).encode()).hexdigest()

@@ -32,6 +32,15 @@ small file per exposure, ``<flags_dir>/<rootname>_flags.fits``:
   by the reference-catalog build to drizzle with its own joint solution without
   writing it to the exposures.
 
+Outlier flags belong to a selection of exposures: the full field, or an
+epoch, which is flagged against its own exposures only so that a source
+that varies between epochs is not rejected. An epoch's outlier flags are in
+a file of their own beside the main one, ``<rootname>_flags_<epoch>.fits``,
+holding the ``OUT`` plane, its stamp and hash, ``OUTSET`` and a ``FLAGID``;
+everything else is read from the main file. A run for an epoch names its
+flag directory with :func:`for_epoch`, and every function here then reads
+and writes that epoch's outlier flags and leaves the full field's alone.
+
 ``flags_dir`` is ``Field.filter_dir(<filter>, work=True)``. An exposure is part
 of the combine exactly when it has a flag file (``Field.prepare_flags`` is the
 one gate). Readers take ``flags_dir=None`` to mean "the exposure as it is on
@@ -58,10 +67,48 @@ _MAP_KEYS = ('TIERA0', 'TIEDE0', 'TIERAC', 'TIEDEC', 'TIEDX', 'TIEDY',
              'TIEXX', 'TIEXY', 'TIEYX', 'TIEYY')
 
 
+#: Card of what an exposure's outlier flags were derived from
+#: (``steps/outlier.py``).
+SET_CARD = 'OUTSET'
+#: The cards that belong to the outlier flags, and so to a selection.
+_OUT_CARDS = (STAMPS['OUT'], cfp.hash_key(STAMPS['OUT']), SET_CARD)
+
+
+class EpochDir(str):
+    """A flag directory as one epoch reads it (:func:`for_epoch`)."""
+
+    def __new__(cls, path, epoch):
+        self = super().__new__(cls, path)
+        self.epoch = str(epoch)
+        return self
+
+    def __reduce__(self):
+        return (EpochDir, (str(self), self.epoch))
+
+
+def for_epoch(flags_dir, epoch):
+    """*flags_dir* for a run on *epoch*: the same directory, with the
+    outlier flags read from and written to the epoch's own files. Without
+    an epoch, *flags_dir* itself."""
+    if not epoch or flags_dir is None:
+        return flags_dir
+    return EpochDir(str(flags_dir), epoch)
+
+
 def flag_path(flags_dir, exposure_path):
     """The flag file of a canonical exposure."""
     root = os.path.basename(exposure_path).removesuffix('.fits')
     return os.path.join(flags_dir, root + SUFFIX)
+
+
+def out_path(flags_dir, exposure_path):
+    """The file holding the exposure's outlier flags: its flag file, or for
+    an epoch (:func:`for_epoch`) the epoch's file beside it."""
+    path = flag_path(flags_dir, exposure_path)
+    epoch = getattr(flags_dir, 'epoch', None)
+    if not epoch:
+        return path
+    return f"{path.removesuffix('.fits')}_{epoch}.fits"
 
 
 def rootname_of(flag_file):
@@ -205,10 +252,26 @@ def _fresh_header(exposure_path, fuse_spike):
 
 
 def read_header(flags_dir, exposure_path):
-    """Primary header of the exposure's flag file, or ``None`` if absent."""
+    """Primary header of the exposure's flag file, or ``None`` if absent.
+    For an epoch (:func:`for_epoch`), with the outlier cards of the epoch's
+    file in place of the main file's, and a ``FLAGID`` of both."""
     if flags_dir is None:
         return None
-    path = flag_path(flags_dir, exposure_path)
+    header = _header_of(flag_path(flags_dir, exposure_path))
+    if header is None or not getattr(flags_dir, 'epoch', None):
+        return header
+    own = _header_of(out_path(flags_dir, exposure_path))
+    for card in _OUT_CARDS:
+        header.remove(card, ignore_missing=True)
+        if own is not None and card in own:
+            header[card] = own[card]
+    header['FLAGID'] = (f"{header.get('FLAGID', '')}"
+                        f":{'' if own is None else own.get('FLAGID', '')}")
+    return header
+
+
+def _header_of(path):
+    """Primary header of the flag file at *path*, or ``None``."""
     # One read per version of the file: a combine asks for an exposure's
     # header eight times over, and a block compares thousands. A write
     # here forgets it (:func:`_write`); another process's replaces the
@@ -321,7 +384,7 @@ def read_plane(flags_dir, exposure_path, name):
     """The bits a step added (uint32 array), or ``None``."""
     if flags_dir is None:
         return None
-    path = flag_path(flags_dir, exposure_path)
+    path = (out_path if name == 'OUT' else flag_path)(flags_dir, exposure_path)
     if not os.path.exists(path):
         return None
     with fits.open(path, memmap=False) as hdul:
@@ -360,9 +423,15 @@ def set_plane(flags_dir, exposure_path, name, bits, stamp_value, cards=None):
     header. When the plane and the step's config hash are what the file
     already holds, the flags have not changed: the file keeps its
     ``FLAGID``, so no mosaic is rebuilt for it, and only *cards* are
-    brought up to date. Returns True when the flags changed."""
+    brought up to date. Returns True when the flags changed. An epoch's
+    outlier plane goes to the epoch's file (:func:`out_path`)."""
     path = flag_path(flags_dir, exposure_path)
-    header, planes = _read_all(path)
+    if name == 'OUT' and getattr(flags_dir, 'epoch', None):
+        if not os.path.exists(path):
+            raise FileNotFoundError(path)
+        path = out_path(flags_dir, exposure_path)
+    header, planes = (_read_all(path) if os.path.exists(path)
+                      else (fits.Header(), {}))
     bits = np.asarray(bits, dtype=np.uint32)
     key = STAMPS[name]
     step_hash = cfp.config_hashes().get(key)
@@ -384,8 +453,16 @@ def set_plane(flags_dir, exposure_path, name, bits, stamp_value, cards=None):
 
 
 def clear_step(flags_dir, exposure_path, name):
-    """Drop a step's plane and stamp. Returns True if anything was removed."""
+    """Drop a step's plane and stamp. Returns True if anything was removed.
+    For an epoch, its outlier flags only."""
     path = flag_path(flags_dir, exposure_path)
+    if name == 'OUT' and getattr(flags_dir, 'epoch', None):
+        path = out_path(flags_dir, exposure_path)
+        if not os.path.exists(path):
+            return False
+        os.remove(path)
+        _HEADER_MEMO.pop(path, None)
+        return True
     if not os.path.exists(path):
         return False
     header, planes = _read_all(path)

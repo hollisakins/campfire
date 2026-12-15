@@ -770,6 +770,36 @@ class Field:
             result = self.filter_files_to_epoch(result, epoch)
         return result
 
+    def native_pixel_scale(self, filter_name):
+        """The detector's pixel scale in *filter_name*, in arcsec."""
+        raise NotImplementedError(
+            f"{type(self).__name__} gives no native pixel scale")
+
+    def outlier_grid(self, filter_name):
+        """The grid the outlier pass stacks *filter_name* on in blocks
+        (``imaging/steps/outlier.py``): north-up at the detector's scale, on
+        the field's tangent point. It has no extent; the pass takes windows
+        of it. ``None`` where the pass uses the grids of the Roman sky map's
+        projection regions."""
+        from campfire_pipeline.imaging.grid import TileGrid
+        ra, dec = self.tangent_point
+        return TileGrid(crval=(float(ra), float(dec)), crpix=(0.0, 0.0),
+                        shape=(1, 1), rotation=0.0,
+                        pixel_scale=float(self.native_pixel_scale(filter_name)))
+
+    def flags_dir(self, filter_name, epoch=None):
+        """The directory of *filter_name*'s combine flag files, as a run on
+        *epoch* reads it (``imaging/flags.py:for_epoch``)."""
+        from campfire_pipeline.imaging import flags as _flags
+        return _flags.for_epoch(self.filter_dir(filter_name, work=True), epoch)
+
+    def align_catalog(self, align_cfg):
+        """Path of the catalog the field is aligned to, from its align
+        config (``align/run.py:_resolve_align_refcat``). Raises when the
+        config names none, or one that is not on disk."""
+        from campfire_pipeline.imaging.align.run import _resolve_align_refcat
+        return _resolve_align_refcat(align_cfg, self.refcat_dir)
+
     def get_exposure_files(self, filter_name, skip=None, with_step=None,
                            status=None, work=False, tiles=None, epoch=None):
         """Get canonical per-exposure files from the filter's flat dir.
@@ -825,7 +855,7 @@ class Field:
         """
         from campfire_pipeline.imaging import flags as _flags
 
-        flags_dir = self.filter_dir(filter_name, work=True) if work else None
+        flags_dir = self.flags_dir(filter_name, epoch) if work else None
         result = self._exposure_candidates(filter_name)
 
         effective_skip = (list(self.skip)
@@ -903,9 +933,11 @@ class Field:
 
     def prepare_flags(self, filter_name, status=None, overwrite=False,
                       exclude_not_aligned=False, fuse_spike=False,
-                      wcs_maps=None, reset=(), keep_spike_setting=False):
+                      wcs_maps=None, reset=(), keep_spike_setting=False,
+                      epoch=None):
         """Bring a filter's combine flag files up to date; return the admitted
-        canonical exposure paths.
+        canonical exposure paths. The stamps loaded into *status* are those
+        of a run on *epoch*.
 
         The combine phase must not modify the canonical per-exposure FITS (the
         frozen process-phase output that gets deployed). It reads them and
@@ -963,12 +995,16 @@ class Field:
             _flags.ensure(work_dir, src, fuse_spike=fuse,
                           overwrite=overwrite or os.path.basename(src) in reset,
                           wcs_map=(wcs_maps or {}).get(os.path.basename(src)))
+        roots = {name.removesuffix(_flags.SUFFIX) for name in wanted}
         for name in os.listdir(work_dir):
             if name.endswith(_flags.SUFFIX) and name not in wanted:
                 os.remove(os.path.join(work_dir, name))
+            elif ('_flags_' in name and name.endswith('.fits')
+                  and name.split('_flags_')[0] not in roots):
+                os.remove(os.path.join(work_dir, name))      # an epoch's
 
         if status is not None:
-            status.load_flags(canon, work_dir)
+            status.load_flags(canon, _flags.for_epoch(work_dir, epoch))
         return sorted(canon)
 
     def has_alignment(self, path, header):

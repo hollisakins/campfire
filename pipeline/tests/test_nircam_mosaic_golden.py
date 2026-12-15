@@ -4,7 +4,8 @@ Four small synthetic exposures (real ``ImageModel`` FITS with a persisted
 JWST-structured gwcs, compact sources, noise and cosmic rays) go through the
 two steps every production field runs in the combine phase:
 
-1. ``outlier_detect_for_visit`` — the campfire-native per-visit outlier step;
+1. ``flag_chips_block`` — the outlier pass (``imaging/outlier.py``), on a
+   north-up grid at the detector's scale;
 2. ``drizzle_tile`` — the campfire-native tile drizzle.
 
 The resulting mosaic planes (SCI, ERR, WHT, EXPTIME, NEXP) and each input's
@@ -137,7 +138,9 @@ def _run(workdir):
     from jwst.datamodels.dqflags import pixel as pixel_flags
 
     from campfire_pipeline.nircam.drizzle import drizzle_tile
-    from campfire_pipeline.nircam.outlier_detect import outlier_detect_for_visit
+    from campfire_pipeline.imaging import flags, outlier
+    from campfire_pipeline.imaging.exposure import open_chips
+    from campfire_pipeline.imaging.grid import TileGrid
 
     rng = np.random.default_rng(20261111)
     cosd = np.cos(np.deg2rad(-30.0))
@@ -153,11 +156,20 @@ def _run(workdir):
         _build_exposure(path, i, rng, sky_sources)
         files.append(path)
 
-    outlier_detect_for_visit(files, files, in_memory=True, plot=False,
-                             tempdir=str(workdir))
+    work = os.path.join(workdir, 'work')
+    for f in files:
+        flags.ensure(work, f)
+    chips = open_chips(files, flags_dir=work, jwst=True)
+    for chip in chips:
+        chip.flag_planes = ('BPIX',)
+    grid = TileGrid(crval=(80.0, -30.0), crpix=(0.0, 0.0), shape=(1, 1),
+                    rotation=0.0, pixel_scale=_IN_SCALE)
+    outlier.flag_chips_block(chips, files, work, grid, snr=(3.0, 2.0),
+                             scale=(1.2, 0.7))
 
     i2d = os.path.join(workdir, 'mosaic_nircam_f200w_golden_30mas_T_i2d.fits')
-    drizzle_tile(files, i2d, reduction_version='golden', **_TILE)
+    drizzle_tile(files, i2d, reduction_version='golden', flags_dir=work,
+                 **_TILE)
 
     out = {}
     with fits.open(i2d) as hdul:
@@ -168,9 +180,9 @@ def _run(workdir):
         out['nexp'] = hdul['NEXP'].data.astype('int16')
     outlier_bit = int(pixel_flags['OUTLIER'])
     for i, f in enumerate(files):
-        with fits.open(f) as hdul:
-            out[f'outlier_{i}'] = (
-                (hdul['DQ'].data & outlier_bit) != 0).astype('uint8')
+        out[f'outlier_{i}'] = (
+            (flags.read_plane(work, f, 'OUT') & outlier_bit) != 0
+        ).astype('uint8')
     return out
 
 

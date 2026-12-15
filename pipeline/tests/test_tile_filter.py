@@ -1,15 +1,14 @@
 """Tests for the ``--tiles`` exposure pre-filter (Phase 8).
 
-Covers the ``S_REGION``-based coarse overlap gate that lets ``process`` /
-``align`` / ``combine`` reduce a single tile without touching the rest of the
-field:
+Covers the ``S_REGION``-based coarse overlap gate that lets ``combine`` build
+a single tile without touching the rest of the field:
 
 - ``geometry`` primitives: ``polygon_from_sregion``, ``read_sregion_polygon``,
   ``select_overlapping_by_sregion`` (per-file + exposure-union + fail-open),
   ``tiles_union_polygon`` (buffer + unknown-tile error), ``filter_exposures_to_tiles``.
 - ``Field.get_exposure_files(tiles=)`` / ``Field.get_uncal_files(tiles=)`` and
   ``build_exposure_groups(tiles=)`` end-to-end on real FITS carrying ``S_REGION``.
-- CLI wiring: ``--tiles`` on ``process``/``align`` and the relaxed ``run`` guard.
+- CLI wiring: ``--tiles`` on ``combine`` and its steps only.
 
 Everything here is pure (astropy FITS + shapely) — no CRDS / jwst / assign_wcs.
 """
@@ -196,17 +195,20 @@ def test_build_exposure_groups_tiles(tmp_path):
 
 # --- CLI wiring -------------------------------------------------------------
 
-def test_cli_process_align_have_tiles():
+def test_cli_only_the_combine_has_tiles():
     from click.testing import CliRunner
     from campfire_pipeline.nircam.cli import main
     runner = CliRunner()
-    for cmd in ('process', 'align'):
+    for cmd, has in (('process', False), ('combine', True), ('run', True)):
         out = runner.invoke(main, [cmd, '--help'])
         assert out.exit_code == 0
-        assert '--tiles' in out.output
+        assert ('--tiles' in out.output) is has
 
 
-def test_cli_run_tiles_allowed_with_process(monkeypatch):
+def test_cli_tiles_never_reach_the_process_phase(monkeypatch):
+    """``--tiles`` chooses what the combine builds: ``run --process`` works
+    on the whole field, and ``process`` and the steps of the process phase
+    do not take it."""
     from click.testing import CliRunner
     import campfire_pipeline.nircam.cli as cli
 
@@ -216,12 +218,26 @@ def test_cli_run_tiles_allowed_with_process(monkeypatch):
     monkeypatch.setattr(cli, '_setup', lambda c, f: ({}, field))
     monkeypatch.setattr(cli, '_filters', lambda flt, fo: ['f200w'])
     monkeypatch.setattr(cli, 'run_process',
-                        lambda *a, **k: calls.setdefault('tiles', k.get('tiles')))
-    monkeypatch.setattr(cli, 'run_step', lambda *a, **k: None)  # align is a step now
-    monkeypatch.setattr(cli, 'run_combine', lambda *a, **k: None)
+                        lambda *a, **k: calls.setdefault('process', k))
+    monkeypatch.setattr(cli, 'run_step',
+                        lambda *a, **k: calls.setdefault('step', k))
+    monkeypatch.setattr(cli, 'run_combine',
+                        lambda *a, **k: calls.setdefault('combine', k))
 
     out = CliRunner().invoke(
-        cli.main, ['run', '--field', 'cosmos', '--process', '--tiles', 'A4'])
-    # The old "only combine" guard is gone; --tiles reaches run_process.
+        cli.main, ['run', '--field', 'cosmos', '--process', '--combine',
+                   '--tiles', 'A4'])
     assert out.exit_code == 0, out.output
-    assert calls['tiles'] == ['A4']
+    assert 'tiles' not in calls['process']
+    assert calls['combine']['tiles'] == ['A4']
+
+    out = CliRunner().invoke(
+        cli.main, ['process', '--field', 'cosmos', '--tiles', 'A4'])
+    assert out.exit_code != 0 and 'No such option' in out.output
+    out = CliRunner().invoke(
+        cli.main, ['bkg', '--field', 'cosmos', '--tiles', 'A4'])
+    assert out.exit_code != 0 and 'No such option' in out.output
+    out = CliRunner().invoke(
+        cli.main, ['outlier', '--field', 'cosmos', '--tiles', 'A4'])
+    assert out.exit_code == 0, out.output
+    assert calls['step']['tiles'] == ['A4']

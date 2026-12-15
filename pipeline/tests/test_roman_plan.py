@@ -111,7 +111,7 @@ def test_blocks_hold_their_inputs_and_what_they_are_compared_with(
     cells = [c for b in found for c in b.cells]
     assert sorted(cells) == sorted(plan.cell_coverage(field, 'f087'))
     # with programs compared, the two on one spot are
-    mixed = plan.field_blocks(field, 'f087', block_cells=4, cross_program=True)
+    mixed = plan.field_blocks(field, 'f087', block_cells=4, compare='all')
     assert all(set(b.inputs) <= set(b.compared) for b in mixed)
     # a block is the same whatever else is asked for
     only = plan.field_blocks(field, 'f087', block_cells=4, tiles=first.cells)
