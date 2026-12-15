@@ -556,7 +556,7 @@ def outlier_filter_campfire(visits, filter_files, sregions, field, step_config,
 #: from (:func:`_comparison_digest`).
 SET_CARD = 'OUTSET'
 #: Bump when the block pass changes what it finds from the same inputs.
-_BLOCK_PASS_VERSION = 1
+_BLOCK_PASS_VERSION = 2
 #: Grid pixels (110 mas) by which two exposures' outlines may miss each
 #: other and still be compared: beyond what the pass reads around a chip.
 _NEAR = 48
@@ -775,7 +775,11 @@ def outlier_block_campfire(target_files, filter_files, sregions, field,
                 pixfrac=float(step_config.get('pixfrac', 1.0)),
                 kernel=step_config.get('kernel', 'square'),
                 processes=processes, workdir=workdir,
-                store=store, scope=region, keep=keep[n - 1])
+                store=store, scope=region, keep=keep[n - 1],
+                grow=(_grow_kwargs(step_config)
+                      if step_config.get('grow_large_regions', False)
+                      else None),
+                plot=bool(step_config.get('plot', False)))
     finally:
         store.close()
     if store.reused:

@@ -184,3 +184,89 @@ def test_each_instrument_s_outlier_grid():
     assert Field(**kw).outlier_grid('f200w').pixel_scale == 0.031
     assert MiriField(**kw).outlier_grid('f770w').pixel_scale == 0.11
     assert RomanField(**kw).outlier_grid('f158') is None
+
+
+# -- the noise the test counts in ---------------------------------------------
+
+def test_noise_scale_is_the_measured_scatter_over_the_stated():
+    from campfire_pipeline.imaging.outlier import noise_scale
+
+    rng = np.random.default_rng(1)
+    yy, xx = np.mgrid[:200, :200]
+    sky = rng.normal(scale=0.8, size=(200, 200))
+    sky += 0.01 * xx                                  # a slope on the sky
+    sky += 40 * np.exp(-((xx - 60) ** 2 + (yy - 90) ** 2) / 18.0)  # a source
+    good = np.ones(sky.shape, bool)
+    good[::17] = False
+    stated = np.ones(sky.shape, 'f4')                 # says sigma = 1
+    assert noise_scale(sky, stated, good) == pytest.approx(0.8, rel=0.03)
+    assert noise_scale(sky, 4 * stated, good) == pytest.approx(0.4, rel=0.03)
+    # too little to measure on: the stated noise stands
+    assert noise_scale(sky[:20, :20], stated[:20, :20], good[:20, :20]) == 1.0
+    assert noise_scale(sky, stated, np.zeros(sky.shape, bool)) == 1.0
+
+
+def test_the_test_counts_in_measured_sigma():
+    """The background variance handed to the test is the chip's measured
+    one, whatever its variance arrays state; the source term keeps the
+    stated excess."""
+    from campfire_pipeline.imaging.outlier import _noise_terms
+
+    rng = np.random.default_rng(2)
+    data = rng.normal(scale=2.0, size=(120, 120)).astype('f4')
+    for stated in (1.0, 4.0, 9.0):
+        prep = {'data': data,
+                'weight': np.full(data.shape, 1.0 / stated, 'f4'),
+                'var_total': np.full(data.shape, stated + 0.5, 'f4')}
+        good, var_bg, _, factor = _noise_terms(prep)
+        assert good.all()
+        assert float(np.median(var_bg)) == pytest.approx(4.0, rel=0.06)
+        assert factor == pytest.approx(2.0 / np.sqrt(stated), rel=0.03)
+
+
+# -- growing large regions, and the plot --------------------------------------
+
+def test_the_pass_grows_large_regions_and_draws_the_exposure(tmp_path):
+    """``grow_large_regions`` runs on each exposure after its test, as in
+    the per-visit pass: the wings the test left around a large flagged
+    region are flagged too, and ``CFP_OUT`` says what was grown."""
+    from astropy.io import fits
+
+    from campfire_pipeline.imaging import flags
+    from campfire_pipeline.imaging.steps import outlier as step
+
+    field = _Field(tmp_path)
+    work = field.filter_dir('f444w', work=True)
+    paths = _exposures(tmp_path, shifts=SHIFTS[:3], hit=None)
+    yy, xx = np.mgrid[:48, :64]
+    r = np.hypot(yy - 24, xx - 32)
+    with fits.open(paths[0], mode='update') as hdul:  # a glint and its wings
+        hdul['SCI'].data += np.where(r < 3.5, 60.0, 0.0).astype('f4')
+        hdul['SCI'].data += np.where((r >= 3.5) & (r < 6.5), 2.5,
+                                     0.0).astype('f4')
+    flags.ensure(work, paths[0])
+    cfg = dict(CFG, grow_large_regions=True, grow_min_area=20,
+               grow_edge_buffer=0, grow_deblend=False, plot=True)
+
+    plain = _Field(tmp_path / 'plain')
+    for p in paths:
+        flags.ensure(plain.filter_dir('f444w', work=True), p)
+    step.outlier_block_campfire(paths, paths, _sregions(paths), plain, CFG,
+                                grid=_grid())
+    step.outlier_block_campfire(paths, paths, _sregions(paths), field, cfg,
+                                grid=_grid())
+
+    before = flags.read_plane(plain.filter_dir('f444w', work=True),
+                              paths[0], 'OUT') > 0
+    after = flags.read_plane(work, paths[0], 'OUT') > 0
+    core, wings = r < 3.5, (r >= 3.5) & (r < 6.5)
+    assert before[core].mean() > 0.9 and before[wings].mean() < 0.3
+    assert after[core].mean() > 0.9 and after[wings].mean() > 0.9
+    assert (after | ~before).all()                    # growth only adds
+    stamp = flags.read_header(work, paths[0])['CFP_OUT']
+    assert stamp.startswith('grow_large_regions: 1 regions, +')
+    assert flags.read_header(work, paths[1])['CFP_OUT'] == \
+        'grow_large_regions: 0 regions, +0 px'
+    name = paths[0].rsplit('/', 1)[-1].removesuffix('.fits')
+    assert (tmp_path / 'work' / f'{name}_outlier.pdf').exists()
+    assert not (tmp_path / 'plain' / 'work' / f'{name}_outlier.pdf').exists()

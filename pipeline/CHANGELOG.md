@@ -34,6 +34,18 @@ published to PyPI when that PR merges.
   limits unless a config sets it to `false`. The CRDS guard is unchanged: the
   extension refuses to run when the flats or the photometric calibration
   resolve to versions other than those it was derived against.
+- **The block outlier pass counts `snr` in measured sigma.** Part of step 6
+  of the imaging restructure. The background noise the test compares
+  against is each exposure's stated background variance scaled to the
+  pixel-to-pixel scatter measured on the exposure
+  (`imaging/outlier.py:noise_scale`), so `snr` means the same for every
+  instrument. On NIRCam the stated read-noise variance ran 12% (F444W) and
+  22% (F200W) above the scatter on RXCJ2211, and the pass flagged half as
+  many pixels as it does now. **Roman WFI outlier flags change**: every
+  exposure is flagged again at the next combine. NIRCam and MIRI are
+  unchanged unless `scope = "block"` is set. The block pass also takes
+  `grow_large_regions` (and its `grow_*` settings) and `plot`, as the
+  per-visit pass does; `CFP_OUT` records what was grown.
 
 ### Algorithm
 
