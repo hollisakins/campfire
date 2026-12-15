@@ -28,6 +28,12 @@ published to PyPI when that PR merges.
 ## Unreleased
 
 ### Infrastructure
+- **`get_step_config` replaces `get_nircam_step_config`.** Last part of the
+  second step of the imaging restructure; no output changes. The getter was
+  already instrument-neutral; it is renamed (the old name stays as an
+  alias). The rule that MIRI and Roman take their `align` defaults from
+  `[nircam.align]` was written into the getter; each instrument's
+  description now declares it (`config_from`).
 - **MIRI and Roman import nothing from NIRCam.** Part of the second step of
   the imaging restructure; no output or command changes. The command-line
   options every imaging command takes (`--field`, `--filters`, `--tiles`,

@@ -19,7 +19,7 @@ from astropy.io import fits
 
 from campfire_pipeline.common import cfp
 from campfire_pipeline.config import (
-    get_nircam_step_config,
+    get_step_config,
     HASHED_STEPS, _load_package_defaults, hashed_steps, resolve_imaging_config,
     step_config_hashes,
 )
@@ -213,7 +213,7 @@ def test_process_plans_what_each_exposure_still_needs(config, field,
     # nothing made yet: every step, in one pass
     assert plan() == [['ingest', 'bkg', 'preview']]
     fp = detect.fingerprint(detect.settings(
-        get_nircam_step_config('detect', config, field), 'f087'))
+        get_step_config('detect', config, field), 'f087'))
     expected = step_config_hashes(config, field)
     path = _write_exposure(_canonical(field), hashes=_process_hashes(expected),
                            stamps=['CFP_SRC', 'CFP_PREV'], cards={'SRCFP': fp})

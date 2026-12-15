@@ -444,7 +444,7 @@ def check(config, field, filters, tiles, epoch):
     ``combine``/``resample --epoch`` would build) instead of the full field.
     """
     from campfire_pipeline.nircam.manifest import get_stale_tiles
-    from campfire_pipeline.config import get_nircam_step_config
+    from campfire_pipeline.config import get_step_config
 
     cfg, field_obj = _setup(config, field)
     filter_list = _resolve_filters(filters, field_obj)
@@ -457,7 +457,7 @@ def check(config, field, filters, tiles, epoch):
         # ``get_stale_tiles`` expects a stage_config-shaped dict with a
         # 'resample' sub-block, matching the legacy [nircam.stage3] layout.
         # Wrap the new flat config in that shape so the helper still works.
-        resample_cfg = get_nircam_step_config('resample', cfg, field_obj)
+        resample_cfg = get_step_config('resample', cfg, field_obj)
         files_to_skip = resample_cfg.get('files_to_skip', [])
         wrapped = {
             'resample': resample_cfg,

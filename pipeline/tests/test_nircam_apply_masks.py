@@ -321,7 +321,7 @@ class TestDispatchFilter:
 
         fld = SimpleNamespace(mask_dir=field.mask_dir,
                               get_exposure_files=lambda *a, **k: [path])
-        with mock.patch.object(orchestrate, "get_nircam_step_config",
+        with mock.patch.object(orchestrate, "get_step_config",
                                return_value={}), \
              mock.patch.object(orchestrate, "dispatch",
                                side_effect=lambda fn, items, **kw:

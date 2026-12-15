@@ -7,6 +7,8 @@ from campfire_pipeline.imaging.instrument import (
 INSTRUMENT = Instrument(
     name='romanwfi',
     runners='campfire_pipeline.roman.orchestrate:_RUNNERS',
+    # the align settings are NIRCam's; [romanwfi.align] names what differs
+    config_from={'align': 'nircam'},
     process=[
         # ingest has no parameters today (a fixed conversion of the Level 2
         # file); it is hashed so its card is paired like the others and a

@@ -14,7 +14,7 @@ from astropy.modeling import models
 from astropy.time import Time
 
 from campfire_pipeline.common import cfp
-from campfire_pipeline.config import get_nircam_step_config, load_config
+from campfire_pipeline.config import get_step_config, load_config
 from campfire_pipeline.imaging import exposure as seam
 from campfire_pipeline.nircam import association
 from campfire_pipeline.nircam.field import Field
@@ -284,18 +284,18 @@ def test_workspace_and_raw_files(fields_file, tmp_path, monkeypatch):
 def test_step_config_routing(fields_file):
     f = RomanField.load('deep', fields_file)
     cfg = load_config()
-    b = get_nircam_step_config('bkg', cfg, f)
+    b = get_step_config('bkg', cfg, f)
     assert b['n_iterations'] == 2
     assert b['striping']['rows'] is True             # the Roman default
-    o = get_nircam_step_config('outlier', cfg, f)
+    o = get_step_config('outlier', cfg, f)
     assert o['snr'] == '4.0 3.0'                     # the field's override
     assert o['scope'] == 'block'                     # the Roman default
-    a = get_nircam_step_config('align', cfg, f)
+    a = get_step_config('align', cfg, f)
     assert a['enabled'] is True and a['absolute'] == 'deep_gaia.ecsv'
     assert a['tie']['detector_shift'] == 'all'       # [romanwfi.align.tie]
-    d = get_nircam_step_config('detect', cfg, f)
+    d = get_step_config('detect', cfg, f)
     assert d['minarea'] == 5 and d['fwhm_by_filter']['f158'] == 1.6
-    r = get_nircam_step_config('resample', cfg, f)
+    r = get_step_config('resample', cfg, f)
     assert r['pixel_scale'] == '60mas'                # nests in NIRCam's 30 mas
     assert 'romanwfi' in r['mosaic_name']
 

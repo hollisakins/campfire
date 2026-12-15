@@ -370,26 +370,31 @@ def _widen_stage1_ranges_for_extension(stage1_config):
     return merged
 
 
-def get_nircam_step_config(step_name, config, field):
-    """Build effective config for a single NIRCam pipeline step.
+def get_step_config(step_name, config, field):
+    """The effective config of one step of *field*'s instrument.
 
-    Reads from the flat ``[nircam.<step>]`` layout in
-    ``config_default.toml`` and the matching flat ``[<field>.<step>]``
-    layout in ``fields.toml``. A field of another imaging instrument
-    (``field.instrument``, e.g. ``miri``) reads ``[<instrument>.<step>]``
-    and its own overrides the same way.
+    Reads ``[<instrument>.<step>]`` of ``config_default.toml`` (the instrument
+    is ``field.instrument``) and the field's own overrides for the step in
+    ``fields.toml``.
 
     Merges (highest priority wins):
         1. Field-specific step overrides  (fields.toml [<field>.<step>])
         2. Config defaults + user overrides (already merged in load_config)
+        3. For a section the instrument takes from another
+           (``Instrument.config_from``, e.g. MIRI's ``align`` from NIRCam's),
+           that instrument's section: the instrument's own table then only
+           names what differs.
     """
-    instrument = getattr(field, 'instrument', 'nircam')
-    base = config.get(instrument, {}).get(step_name, {})
-    if instrument != 'nircam' and step_name == 'align':
-        # The align phase is NIRCam's; another instrument's table only names
-        # what differs.
-        base = deep_merge(config.get('nircam', {}).get('align', {}), base)
+    instrument = instruments.of(field)
+    base = config.get(instrument.name, {}).get(step_name, {})
+    other = instrument.config_from.get(step_name)
+    if other:
+        base = deep_merge(config.get(other, {}).get(step_name, {}), base)
     return deep_merge(base, field.step_overrides.get(step_name, {}))
+
+
+# The earlier name (NIRCam was the only imaging instrument).
+get_nircam_step_config = get_step_config
 
 
 # ---------------------------------------------------------------------------
@@ -512,7 +517,7 @@ def align_enabled(config, field):
     """
     if getattr(field, 'instrument', 'nircam') == 'nircam':
         return True
-    return bool(get_nircam_step_config('align', config, field).get(
+    return bool(get_step_config('align', config, field).get(
         'enabled', False))
 
 
@@ -521,7 +526,7 @@ def step_enabled(step_name, config, field):
     defaults = hashed_steps(field).enabled_default
     if step_name not in defaults:
         return True
-    cfg = get_nircam_step_config(step_name, config, field)
+    cfg = get_step_config(step_name, config, field)
     return bool(cfg.get('enabled', defaults[step_name]))
 
 
@@ -529,13 +534,13 @@ def step_hash_config(step_name, config, field):
     """What a hashed step's hash is taken over: its own section, and the parts
     of other sections it runs with (``_HASH_EXTRA``), pixel-affecting keys
     only."""
-    own = _pixel_config(get_nircam_step_config(step_name, config, field))
+    own = _pixel_config(get_step_config(step_name, config, field))
     extra = _HASH_EXTRA.get(getattr(field, 'instrument', 'nircam'), {}).get(
         step_name)
     if not extra:
         return own
     def section(other, key):
-        cfg = get_nircam_step_config(other, config, field)
+        cfg = get_step_config(other, config, field)
         return cfg if key is None else cfg.get(key, {})
     return {'step': own, 'with': {
         (other if key is None else f'{other}.{key}'):
@@ -567,7 +572,7 @@ def resolve_imaging_config(config, field):
     section = config.get(getattr(field, 'instrument', 'nircam'), {})
     steps = set(section) | set(field.step_overrides)
     resolved = {
-        step: get_nircam_step_config(step, config, field)
+        step: get_step_config(step, config, field)
         for step in sorted(steps)
         if isinstance(section.get(step, {}), dict)
     }

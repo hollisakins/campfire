@@ -17,7 +17,7 @@ import numpy as np
 
 from campfire_pipeline.common import cfp
 from campfire_pipeline.common.io import log
-from campfire_pipeline.config import align_enabled, get_nircam_step_config
+from campfire_pipeline.config import align_enabled, get_step_config
 from campfire_pipeline.imaging.orchestrate import (
     algn_refcat_hash as _algn_refcat_hash,
     dispatch,
@@ -208,7 +208,7 @@ def _run_align(field, config, filtname, n_processes, overwrite, status,
     phase never passes it: an exposure has one WCS and a visit can straddle
     tiles, so align works on the whole field.
     """
-    align_cfg = get_nircam_step_config('align', config, field)
+    align_cfg = get_step_config('align', config, field)
     if not align_enabled(config, field):
         return 0
 
@@ -441,7 +441,7 @@ def run_align(field, config, filters=None, n_processes=1, overwrite=False,
     catalog, a changed set of exposures) costs the fits, not the detection.
     """
     filters = _resolve_filters(filters, field)
-    align_cfg = get_nircam_step_config('align', config, field)
+    align_cfg = get_step_config('align', config, field)
     if not align_enabled(config, field):
         log(f"align: not enabled for field '{field.name}' "
             f"([<field>.align].enabled); nothing to do")

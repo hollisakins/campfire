@@ -156,3 +156,23 @@ def test_a_step_is_run_by_its_own_function_or_its_instruments_table():
         inst = instruments.get(name)
         for step in inst.steps:
             assert callable(inst.runner(step.name)), (name, step.name)
+
+
+def test_a_section_taken_from_another_instrument_fills_what_the_own_leaves():
+    """MIRI and Roman take the align defaults from NIRCam; their own table and
+    the field's overrides win. No other section crosses instruments."""
+    import types
+    cfg = {'nircam': {'align': {'a': 1, 'b': 1}, 'bkg': {'x': 1}},
+           'miri': {'align': {'b': 2}}, 'romanwfi': {}}
+    def field(name, **overrides):
+        return types.SimpleNamespace(instrument=name, step_overrides=overrides)
+    assert config.get_step_config('align', cfg, field('miri')) == {'a': 1, 'b': 2}
+    assert config.get_step_config(
+        'align', cfg, field('miri', align={'a': 3})) == {'a': 3, 'b': 2}
+    assert config.get_step_config('align', cfg, field('romanwfi')) == {
+        'a': 1, 'b': 1}
+    assert config.get_step_config('bkg', cfg, field('miri')) == {}
+    assert config.get_step_config('align', cfg, field('nircam')) == {
+        'a': 1, 'b': 1}
+    assert instruments.get('nircam').config_from == {}
+    assert config.get_nircam_step_config is config.get_step_config

@@ -27,6 +27,10 @@ know about a step without running it:
   instrument's own table (``Instrument.runners``). Either is looked up when
   the step is run, so naming it imports nothing.
 
+An instrument may take a config section's defaults from another instrument
+(``config_from={'align': 'nircam'}``): its own section then only names what
+differs (``config.get_step_config``).
+
 The steps every instrument's combine has are here (:data:`APPLY_MASK`,
 :data:`OUTLIER`, :data:`RESAMPLE`); their functions are in
 ``imaging/orchestrate.py``.
@@ -95,6 +99,7 @@ class Instrument:
     process: tuple
     combine: tuple
     runners: str = None
+    config_from: dict = dataclasses.field(default_factory=dict)
 
     def __post_init__(self):
         object.__setattr__(self, 'process', tuple(self.process))

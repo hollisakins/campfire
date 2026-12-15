@@ -7,6 +7,8 @@ from campfire_pipeline.imaging.instrument import (
 INSTRUMENT = Instrument(
     name='miri',
     runners='campfire_pipeline.miri.orchestrate:_RUNNERS',
+    # the align settings are NIRCam's; [miri.align] names what differs
+    config_from={'align': 'nircam'},
     process=[
         Step('detector1', 'CFP_DET1', hashed=True, crds=True),
         Step('image2', 'CFP_IMG2', hashed=True, crds=True),

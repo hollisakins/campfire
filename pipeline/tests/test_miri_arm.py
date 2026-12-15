@@ -7,7 +7,7 @@ import numpy as np
 import pytest
 
 from campfire_pipeline.common import cfp
-from campfire_pipeline.config import get_nircam_step_config, load_config
+from campfire_pipeline.config import get_step_config, load_config
 from campfire_pipeline.miri import constants, masks
 from campfire_pipeline.miri.field import MiriField
 from campfire_pipeline.nircam.field import Field
@@ -177,17 +177,17 @@ def test_step_config_follows_the_field_instrument(fields_file):
     config = load_config(None)
     m = MiriField.load('goodss', fields_file)
     n = Field.load('goodss', fields_file)
-    sb = get_nircam_step_config('superbg', config, m)
+    sb = get_step_config('superbg', config, m)
     assert sb['min_pool'] == 8 and sb['warm_nsigma'] == 5.0
-    assert get_nircam_step_config('bkg', config, m)['subtract_2d'] is True
-    assert get_nircam_step_config('bkg', config, n)['subtract_2d'] is False
-    assert get_nircam_step_config('resample', config, m)[
+    assert get_step_config('bkg', config, m)['subtract_2d'] is True
+    assert get_step_config('bkg', config, n)['subtract_2d'] is False
+    assert get_step_config('resample', config, m)[
         'mosaic_name'].startswith('mosaic_miri_')
-    assert get_nircam_step_config('resample', config, n)[
+    assert get_step_config('resample', config, n)[
         'mosaic_name'].startswith('mosaic_nircam_')
     # align: NIRCam's table with MIRI's differences on top
-    am = get_nircam_step_config('align', config, m)
-    an = get_nircam_step_config('align', config, n)
+    am = get_step_config('align', config, m)
+    an = get_step_config('align', config, n)
     assert am['tie']['detector_shift'] == 'none'
     assert an['tie']['detector_shift'] == 'sw'
     assert am['psf_fwhm_by_filter']['f770w'] == 2.4

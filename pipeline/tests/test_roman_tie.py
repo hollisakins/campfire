@@ -11,7 +11,7 @@ from astropy.io import fits
 from astropy.table import Table
 
 from campfire_pipeline.common import cfp
-from campfire_pipeline.config import get_nircam_step_config, load_config
+from campfire_pipeline.config import get_step_config, load_config
 from campfire_pipeline.imaging import flags
 from campfire_pipeline.nircam.align import tie as tie_mod
 from campfire_pipeline.roman import tie
@@ -125,7 +125,7 @@ def env(tmp_path, monkeypatch):
 
 
 def _tie(env, **kw):
-    cfg = get_nircam_step_config('align', load_config(), env.field)
+    cfg = get_step_config('align', load_config(), env.field)
     return tie.tie_filter(env.field, cfg, 'f087', env.refcat, 1, **kw)
 
 
@@ -157,7 +157,7 @@ def test_the_tie_is_redone_only_when_what_it_depends_on_changed(env):
     _tie(env)
     assert env.ties == 3
     # a setting of the tie
-    cfg = get_nircam_step_config('align', load_config(), env.field)
+    cfg = get_step_config('align', load_config(), env.field)
     cfg['tie'] = dict(cfg['tie'], sig_catalog=5.0)
     tie.tie_filter(env.field, cfg, 'f087', env.refcat, 1)
     assert env.ties == 4

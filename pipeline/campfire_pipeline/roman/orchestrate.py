@@ -36,7 +36,7 @@ import os
 
 from campfire_pipeline.common import cfp
 from campfire_pipeline.common.io import log
-from campfire_pipeline.config import get_nircam_step_config as get_step_config
+from campfire_pipeline.config import get_step_config
 from campfire_pipeline.imaging import orchestrate as _shared
 from campfire_pipeline.roman.instrument import INSTRUMENT
 from campfire_pipeline.imaging.status import StepStatus

@@ -194,7 +194,7 @@ def test_alignment_record_copies_the_catalog_into_the_products_tree(tmp_path, mo
     field = types.SimpleNamespace(name='cosmos', refcat_dir=str(refcat_dir),
                                   products_dir=str(products))
     steps = {'align': {'enabled': True, 'refcat': 'gaia_cosmos.fits'}, 'jhat': {}}
-    monkeypatch.setattr(O, 'get_nircam_step_config', lambda step, config, f: steps[step])
+    monkeypatch.setattr(O, 'get_step_config', lambda step, config, f: steps[step])
 
     rec = O.alignment_record(field, {}, 'f444w')
     cat = rec['catalogs'][0]

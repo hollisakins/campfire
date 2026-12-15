@@ -41,7 +41,7 @@ from campfire_pipeline.common.io import log
 from campfire_pipeline.common.parallel import dispatch as _dispatch
 from campfire_pipeline import instruments
 from campfire_pipeline.config import (
-    align_enabled, get_nircam_step_config, hashed_steps, step_config_hashes,
+    align_enabled, get_step_config, hashed_steps, step_config_hashes,
 )
 from campfire_pipeline.imaging.status import StepStatus
 
@@ -635,7 +635,7 @@ def check_resample_inputs(field, config, filtname, expected, status,
 
 def spike_fuse(field, config):
     """True when the spike mask should be applied in the combine."""
-    cfg = get_nircam_step_config('spike_mask', config, field)
+    cfg = get_step_config('spike_mask', config, field)
     return bool(cfg.get('enabled', False)) and cfg.get('mode', 'mask') == 'mask'
 
 
@@ -656,7 +656,7 @@ def run_outlier(field, config, filtname, n_processes, overwrite, status,
     scoping (the default) keeps overlap small. Set ``--processes 1`` for a
     strictly sequential, ordering-stable run.
     """
-    cfg = get_nircam_step_config('outlier', config, field)
+    cfg = get_step_config('outlier', config, field)
     require_campfire_engine(cfg, 'outlier')
     from campfire_pipeline.imaging.steps.outlier import outlier_step_campfire
 
@@ -865,7 +865,7 @@ def alignment_record(field, config, filtname, exposures=None):
             rec['role'] = role
         return rec
 
-    align_cfg = get_nircam_step_config('align', config, field)
+    align_cfg = get_step_config('align', config, field)
     aligned = align_enabled(config, field)
     donor = _borrowed_donor(exposures) if aligned else None
     if donor:
@@ -971,7 +971,7 @@ def run_resample(field, config, filtname, n_processes, overwrite, status,
         log(f"resample: no CFP_OUT-stamped exposures for {filtname}")
         return
     from campfire_pipeline.imaging.steps.resample import resample_step
-    cfg = get_nircam_step_config('resample', config, field)
+    cfg = get_step_config('resample', config, field)
     require_campfire_engine(cfg, 'resample')
     resample_step(filtname, exposures, field, cfg, reduction_version,
                   overwrite=overwrite, tiles=tiles, epoch=epoch,
@@ -996,7 +996,7 @@ def run_apply_mask(field, config, filtname, n_processes, overwrite, status,
     if not pending:
         return
     from campfire_pipeline.imaging.steps.apply_masks import apply_masks_step
-    cfg = get_nircam_step_config('apply_mask', config, field)
+    cfg = get_step_config('apply_mask', config, field)
     pending = detector_sorted(pending)
     log(f"apply_mask: dispatching {len(pending)} exposures for {filtname}")
     dispatch(apply_masks_step, pending, n_processes=n_processes,

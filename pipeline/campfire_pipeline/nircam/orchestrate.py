@@ -29,7 +29,7 @@ from campfire_pipeline.common import cfp
 from campfire_pipeline.common.io import log
 from campfire_pipeline.common.parallel import dispatch as _dispatch
 from campfire_pipeline.config import (
-    align_enabled, get_nircam_step_config, hashed_steps, step_config_hashes,
+    align_enabled, get_step_config, hashed_steps, step_config_hashes,
 )
 
 from campfire_pipeline.imaging.align.run import (  # noqa: F401
@@ -222,7 +222,7 @@ def _run_detector1(field, config, filtname, n_processes, overwrite, status,
         return
 
     from campfire_pipeline.nircam.steps.detector1 import detector1_step
-    cfg = get_nircam_step_config('detector1', config, field)
+    cfg = get_step_config('detector1', config, field)
     pending = _detector_sorted(pending)
     log(f"detector1: dispatching {len(pending)} files for {filtname}")
     dispatch(detector1_step, pending, n_processes=n_processes,
@@ -244,7 +244,7 @@ def _run_jackknife(field, config, filtname, n_processes, overwrite, status,
                    tiles=None):
     """Jackknife ramp-fit zero-point correction. On by default; a field or
     user config can disable it via ``[nircam.jackknife].enabled = false``."""
-    cfg = get_nircam_step_config('jackknife', config, field)
+    cfg = get_step_config('jackknife', config, field)
     if not cfg.get('enabled', True):
         log(f"jackknife: disabled by config; skipping {filtname}")
         return
@@ -265,12 +265,12 @@ def _run_persistence(field, config, filtname, n_processes, overwrite, status,
             f"exposures for {filtname}; skipping")
         return
     from campfire_pipeline.nircam.steps.persistence import persistence_step
-    cfg = dict(get_nircam_step_config('persistence', config, field))
+    cfg = dict(get_step_config('persistence', config, field))
     # The jackknife step's only input is the _jump.fits sidecar this step
     # deletes. Tell persistence whether jackknife is enabled so it retains
     # sidecars for exposures the correction has not stamped yet (standalone
     # `cfpipe nircam persistence` invocations, interrupted runs).
-    jk_cfg = get_nircam_step_config('jackknife', config, field)
+    jk_cfg = get_step_config('jackknife', config, field)
     cfg['jackknife_enabled'] = bool(jk_cfg.get('enabled', True))
     # Exposures left under another config (see _held_exposures) stay in the
     # batch, since an earlier exposure's saturation flags the ones after it,
@@ -305,7 +305,7 @@ def _run_per_exposure(step_name, field, config, filtname,
     if not pending:
         return
     fn = _load_step(module_basename, func_name)
-    cfg = get_nircam_step_config(step_name, config, field)
+    cfg = get_step_config(step_name, config, field)
     pending = _detector_sorted(pending)
     log(f"{step_name}: dispatching {len(pending)} exposures for {filtname}")
     dispatch(fn, pending, n_processes=n_processes,
@@ -318,7 +318,7 @@ def _run_diag_striping(field, config, filtname, n_processes, overwrite, status,
                        tiles=None):
     """Opt-in scattered-light diagonal striping. Disabled unless a field
     sets ``[field.diag_striping].enabled = true``."""
-    cfg = get_nircam_step_config('diag_striping', config, field)
+    cfg = get_step_config('diag_striping', config, field)
     if not cfg.get('enabled', False):
         log(f"diag_striping: disabled by config; skipping {filtname}")
         return
@@ -370,7 +370,7 @@ def _run_wcs_shift(field, config, filtname, n_processes, overwrite, status,
                                  overwrite)
     if not pending:
         return
-    cfg = dict(get_nircam_step_config('wcs_shift', config, field))
+    cfg = dict(get_step_config('wcs_shift', config, field))
     cfg['rules'] = rules
     log(f"wcs_shift: dispatching {len(pending)} exposures for {filtname}")
     dispatch(wcs_shift_step, pending, n_processes=n_processes,
@@ -391,7 +391,7 @@ def _run_spike_mask(field, config, filtname, n_processes, overwrite, status,
     roll angle cover the same sky, so the whole filter is recomputed whenever
     any exposure lacks ``CFP_SPKE``. Writes the canonical's CFSPIKE extension.
     """
-    cfg = get_nircam_step_config('spike_mask', config, field)
+    cfg = get_step_config('spike_mask', config, field)
     if not cfg.get('enabled', False):
         log(f"spike_mask: disabled by config; skipping {filtname}")
         return
@@ -424,7 +424,7 @@ def _run_spike_mask(field, config, filtname, n_processes, overwrite, status,
 
 def _run_bad_pixel(field, config, filtname, n_processes, overwrite, status,
                    tiles=None, epoch=None):
-    cfg = get_nircam_step_config('bad_pixel', config, field)
+    cfg = get_step_config('bad_pixel', config, field)
     # Opt-in step: only useful in the many-exposure regime where the empirical
     # DO_NOT_USE rate beats the CRDS prior. Disabled by default; enable per
     # field via [nircam.bad_pixel].enabled = true. Asked before the exposures
@@ -569,7 +569,7 @@ def run_process(field, config, filters=None, n_processes=1, overwrite=False,
                                overwrite=overwrite)
     active_steps = PROCESS_STEPS
     if any(name == 'wisp' for name, _ in active_steps):
-        wisp_method = get_nircam_step_config('wisp', config, field).get(
+        wisp_method = get_step_config('wisp', config, field).get(
             'method', 'nmf')
         _prefetch_wisp_templates(field, filters, method=wisp_method)
     for filt in filters:
@@ -659,7 +659,7 @@ def build_reference_catalog(field, config, n_processes=1, overwrite=False,
         make_meta, read_refcat, write_refcat,
     )
 
-    align_cfg = get_nircam_step_config('align', config, field)
+    align_cfg = get_step_config('align', config, field)
     build_cfg = _ref.settings(align_cfg)
     # The catalog is centroided like the exposures that are aligned to it:
     # the same fixed window, converted from detector pixels to sky.
@@ -671,7 +671,7 @@ def build_reference_catalog(field, config, n_processes=1, overwrite=False,
     if not ref_filters:
         raise ValueError("[nircam.align.build].filters is empty")
     for step in ('outlier', 'resample'):
-        _require_campfire_engine(get_nircam_step_config(step, config, field), step)
+        _require_campfire_engine(get_step_config(step, config, field), step)
     absolute_path, _ = align_catalogs(align_cfg, field.refcat_dir)
     if not absolute_path or not os.path.exists(absolute_path):
         raise FileNotFoundError(
