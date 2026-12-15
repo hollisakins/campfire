@@ -27,6 +27,20 @@ published to PyPI when that PR merges.
 
 ## Unreleased
 
+## v1.0.8 — 2026-12-14
+
+### Algorithm
+- **The fixed-slit optimal-extraction profile is bounded to the target's own
+  light.** Since #260 the fixed-slit profile used the whole cross-dispersion
+  cut, so a brighter source sharing the slit took over the extraction: GO 6954's
+  z ≈ 13.5 target came out as the spectrum of a z ≈ 1.04 neighbour 17 px away.
+  The profile now keeps the contiguous region around the target's expected
+  position: seeded in the nominal aperture, moved up to the peak it belongs to,
+  and grown outward until the light turns non-positive or rises again
+  (`extraction.contiguous_source_mask`). It is never narrower than the nominal
+  aperture, so extended sources keep their wings. Optimal `fnu`/`flam` of
+  fixed-slit sources change; boxcar extractions and MSA sources do not.
+
 ## v1.0.7 — 2026-12-14
 
 ### Algorithm
