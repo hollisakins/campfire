@@ -135,13 +135,21 @@ def test_the_table_has_a_column_per_instrument_and_filter(root):
         'cosx52y50   1 not on disk   -',
     ]
     # the most pressing thing per instrument
-    assert nxt == ['cfpipe download --instrument nircam --field cosmos',
+    assert nxt == ['cfpipe download --instrument nircam --program 1727',
                    'cfpipe miri process --field cosmos']
 
 
 def test_another_grid_and_an_unknown_one(root):
-    lines, _ = status.by_tile(_fields(root), grid='primer')
+    fields = _fields(root)
+    lines, nxt = status.by_tile(fields, grid='primer')
     assert lines == ['tile     nircam f444w', 'primer   2 raw only']
+    assert nxt == ['cfpipe nircam process --field cosmos']
+    # the command to build it names the grid, unless it is the default
+    _process(fields[0][1], 'jw01727001001_02101_00001_nrcalong')
+    assert status.by_tile(fields, grid='primer')[1] == [
+        'cfpipe nircam combine --field cosmos --grid primer']
+    assert status.by_tile(fields, grid='cos')[1][0] == (
+        'cfpipe download --instrument nircam --program 1727')
     with pytest.raises(ValueError, match="has no grid 'nope'"):
         status.by_tile(_fields(root), grid='nope')
 
@@ -167,7 +175,7 @@ def test_the_command_prints_the_table_and_what_to_run(root):
     assert result.exit_code == 0, result.output
     assert "cosmos, grid 'cos'" in result.output
     assert 'cosx51y50   1 raw only      1 raw only' in result.output
-    assert 'Next:\n  cfpipe download --instrument nircam --field cosmos' in (
+    assert 'Next:\n  cfpipe download --instrument nircam --program 1727' in (
         result.output)
     result = CliRunner().invoke(top_cli.main, ['status', 'nowhere'])
     assert result.exit_code == 1 and "'nowhere' not found" in result.output
