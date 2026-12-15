@@ -171,6 +171,86 @@ def run_chain(sci, err, dq, dq_fit, *, sb, sb_det, n_iter, remask,
             'srcbits': srcbits, 'det_struct': det_struct}
 
 
+# Edges of the groups a variance model is fitted on: a pixel's read variance
+# over the exposure's typical one.
+_VARIANCE_GROUPS = (0.0, 0.5, 0.7, 0.85, 1.0, 1.15, 1.35, 1.6, 2.0, 2.5, 3.2,
+                    4.0, 5.0, 6.5, 8.0, 11.0, 16.0, np.inf)
+
+
+def _clipped_variance(values):
+    """Sigma-clipped variance of *values* (3 sigma about the median, the
+    spread from the median absolute deviation)."""
+    from astropy.stats import sigma_clip
+    kept = sigma_clip(values, sigma=3.0, maxiters=5, cenfunc='median',
+                      stdfunc='mad_std', masked=False)
+    return float(np.var(kept))
+
+
+def variance_model(sci, var_rnoise, mask, least=400, min_groups=6):
+    """The sky variance of a pixel as a line in its read variance:
+    ``variance = a * var_rnoise + b``. Returns ``(a, b, groups fitted)``.
+
+    ``VAR_RNOISE`` is weighted by in the drizzle and counted in by the
+    outlier test, so it has to be the variance of a sky pixel, not of its
+    read noise alone. Unmasked pixels are grouped by read variance over the
+    exposure's typical one (:data:`_VARIANCE_GROUPS`; a group needs *least*
+    pixels), the sigma-clipped variance of ``sci`` is measured in each, and
+    the line is fitted to those by least squares on the relative error,
+    weighted by the pixels in a group. ``b`` is the noise every pixel has
+    whatever its read noise (the sky's Poisson noise); ``a`` is above 1
+    because a pixel with more read noise, one with a shorter ramp, has more
+    of every other noise too.
+
+    One factor on ``VAR_RNOISE`` (:func:`variance_rescale`) is this line
+    with ``b = 0``. Where the sky dominates, that scales the read-noise
+    pattern up with the sky: on RXCJ2211 F444W (factor about 23) it stated
+    1.3 to 1.7 times the sigma measured for pixels above twice the typical
+    read variance, where the line is within 9% (F200W: 14 to 18% low
+    between two and eight times typical, where the scatter steps up).
+
+    Falls back when the line cannot be trusted. Fewer than *min_groups*
+    groups, or a slope below 1: ``a = 1`` and ``b`` the measured sky
+    variance less the typical read variance. A negative ``b`` (read noise
+    dominates): ``b = 0`` and one factor, on pixels not blocks.
+    """
+    var = np.asarray(var_rnoise, dtype=np.float64)
+    data = np.asarray(sci, dtype=np.float64)
+    use = ~np.asarray(mask, dtype=bool) & np.isfinite(data) \
+        & np.isfinite(var) & (var > 0)
+    if use.sum() < int(least):
+        return 1.0, 0.0, 0
+    var, data = var[use], data[use]
+    typical = float(np.median(var))
+    total = _clipped_variance(data)
+
+    def one_factor():
+        return total / typical, 0.0
+
+    def added():
+        return (1.0, total - typical) if total >= typical else one_factor()
+
+    which = np.digitize(var / typical, _VARIANCE_GROUPS[1:-1])
+    rows = []
+    for group in range(len(_VARIANCE_GROUPS) - 1):
+        members = which == group
+        n = int(members.sum())
+        if n >= int(least):
+            measured = _clipped_variance(data[members])
+            if measured > 0:
+                rows.append((float(np.median(var[members])), measured, n))
+    if len(rows) < int(min_groups):
+        return (*added(), len(rows))
+    read, measured, n = np.array(rows).T
+    weight = np.sqrt(n)
+    design = np.stack([read / measured, 1.0 / measured], axis=1)
+    (a, b), *_ = np.linalg.lstsq(design * weight[:, None], weight, rcond=None)
+    if not (np.isfinite(a) and np.isfinite(b)) or a < 1.0:
+        return (*added(), len(rows))
+    if b < 0.0:
+        return (*one_factor(), len(rows))
+    return float(a), float(b), len(rows)
+
+
 def variance_rescale(sci, var_rnoise, mask, block_size):
     """Return the factor that rescales ``VAR_RNOISE`` to the measured sky variance.
 

@@ -34,6 +34,22 @@ published to PyPI when that PR merges.
   limits unless a config sets it to `false`. The CRDS guard is unchanged: the
   extension refuses to run when the flats or the photometric calibration
   resolve to versions other than those it was derived against.
+- **NIRCam `VAR_RNOISE` is a line in the read variance, not one factor on
+  it.** The background step wrote `factor * read variance`, the factor set
+  so block sums of it matched the sky's. It now writes `a * read variance +
+  b`, fitted per exposure to the sigma-clipped scatter of sky pixels grouped
+  by read variance (`imaging/bkg_chain.py:variance_model`); `CFP_BKG`
+  records `var_factor` (`a`) and `var_add` (`b`). Where the sky dominates,
+  one factor scaled the read-noise pattern up with the sky: on RXCJ2211
+  F444W it stated 1.3 to 2.0 times the measured sigma for pixels above
+  twice the typical read variance (5% of pixels), where the line is within
+  16%. **Drizzle weights and the mosaics' error arrays change**: such
+  pixels gain weight (more than 1.25 times on 8.5% of an F444W exposure's
+  pixels, 2.3% of an F200W one's), and the sigma stated for a typical pixel
+  falls 12% (F444W) to 22% (F200W), to the pixel-to-pixel scatter the block
+  sums overstated. The step's config hash changes, so exposures take the
+  bkg step again. `[nircam.bkg.variance] model = "scale"` keeps the factor.
+  MIRI and Roman are unchanged.
 
 ### Algorithm
 
