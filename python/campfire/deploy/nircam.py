@@ -1630,14 +1630,17 @@ def scope_mosaics_to_fields_toml(mosaics, field, instrument='nircam'):
     """
     if not mosaics:
         return mosaics
-    from campfire.deploy.fields import declared_tiles_and_epochs, load_fields_toml
+    from campfire.deploy.fields import (
+        declared_tiles_and_epochs, load_fields_toml, tile_is_declared)
     section = load_fields_toml().get(field)
     if section is None:
         raise ValueError(
             f"field '{field}' has {len(mosaics)} mosaic product(s) on disk but no "
             f"[{field}] section in fields.toml — refusing to deploy unscoped. Add "
             f"the [{field}] section, or remove the stray products from the tree.")
-    tiles, epochs = declared_tiles_and_epochs(section, instrument)
+    _, epochs = declared_tiles_and_epochs(section, instrument)
+    # a tile a grid declares, or any tile of a grid by rule
+    tiles = {m['tile'] for m in mosaics if tile_is_declared(section, m['tile'])}
     kept, dropped = [], []
     for m in mosaics:
         tile_ok = m['tile'] in tiles

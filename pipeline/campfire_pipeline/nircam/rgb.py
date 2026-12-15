@@ -214,7 +214,8 @@ def run_rgb(
         resample pixel scale, so the RGB subcommand picks the same
         scale ``cfpipe nircam combine`` produced).
     tiles
-        Optional iterable of tile names; defaults to ``field.tiles.keys()``.
+        Optional iterable of tile names; defaults to the default grid's
+        tiles (``Field.grid_tiles``).
     pixel_scale
         Optional override (e.g. ``'30mas'``). Falls back to the
         resample step config (``[nircam.resample].pixel_scale``).
@@ -232,16 +233,13 @@ def run_rgb(
         pixel_scale = resample_cfg.get('pixel_scale', '60mas')
     pixel_scale_str = _resolve_pixel_scale_str(pixel_scale)
 
-    tile_names = list(tiles) if tiles else list(field.tiles.keys())
+    tile_names = list(tiles) if tiles else field.grid_tiles()
     if not tile_names:
-        log(f"Field '{field.name}' has no tiles defined; nothing to do.")
+        log(f"Field '{field.name}' has no tiles to render on its default "
+            "grid; name them with --tiles.")
         return
-    unknown = [t for t in tile_names if t not in field.tiles]
-    if unknown:
-        raise ValueError(
-            f"Unknown tiles for field '{field.name}': {unknown}. "
-            f"Available: {list(field.tiles.keys())}"
-        )
+    for t in tile_names:
+        field._tile(t)                   # ValueError for an unknown tile
 
     log(
         f"RGB: field={field.name}, tiles={tile_names}, "

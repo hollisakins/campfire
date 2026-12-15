@@ -41,6 +41,35 @@ published to PyPI when that PR merges.
   plane is another grid. A version 1 file is refused with notes on converting
   it by hand; unknown keys in a field table are errors. Mosaics and config
   hashes are unchanged.
+- **A grid can be made by rule.** `[<field>.tiling.<grid>]` with `scheme = 1`,
+  a `tangent_point`, `pixel_scale`, `naxis` and `overlap` places tiles
+  `<grid>x<ix>y<iy>` a fixed step apart, `x50y50` centered on the tangent
+  point (`imaging/gridrule.py`). A tile exists when it is named:
+  `--tiles cosx50y50`, or a block `cosx49-51y49-51`. Half a tile and the step
+  must be multiples of 4 pixels, so the tiles at 2 and 4 times the pixel scale
+  are exact binnings; a pixel scale at which the tiles would not sit on whole
+  pixels is refused. A grid of one tile can give the tile's numbers directly
+  (`[<field>.tiling.<grid>.30mas]`); the tile takes the grid's name. For a
+  grid by list, `resample` now warns when its tiles are not whole pixels
+  apart at the scale being drizzled (COSMOS `A6`–`B10` and EGS at 60 mas);
+  those mosaics are unchanged. New tiles only.
+- **A field keeps a record of its resolved tiling.** `resample` writes each
+  grid's definition and the numbers of every tile it builds to
+  `$CAMPFIRE_ROOT/reference/fields/<field>/tiling.toml`
+  (`imaging/tilingrecord.py`) and holds later runs against it. If a grid by
+  rule or on the Roman sky map, or one of their tiles, no longer resolves to
+  what was recorded, the run stops before anything is built: the tile's name
+  would otherwise come to mean other pixels. An edit to a grid by list in
+  `fields.toml` is followed and reported. No mosaic changes.
+- **`combine` builds the default grid; `--grid` builds another.** With no
+  tile named, `combine`, `run`, `resample`, `check` and `rgb` act on the tiles
+  of the field's default grid, where they used to take every tile the field
+  declares. `--grid <grid>` (on `combine`, `run` and `resample`) stands for
+  another grid's tiles and scopes the run as `--tiles` with those names does.
+  A grid by rule has the tiles built on it before, so its first tiles are
+  named with `--tiles`. **Command change** for a field with more than one
+  grid (COSMOS `primer`): its other grids are built with `--grid` or
+  `--tiles`. No mosaic changes.
 
 ### Infrastructure
 - **The phase and per-step commands are built once, for every imaging

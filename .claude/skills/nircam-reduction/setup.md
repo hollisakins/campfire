@@ -97,7 +97,16 @@ outside the array, because the tangent point is the field centre.
 A tile on another tangent point or rotation is another grid, as COSMOS `primer`
 is: a grid of one tile. A field with more than one grid names the main one
 (`[<field>.tiling]`, `default = "<grid>"`). The default grid's tiles are the
-web map composite and what a reference catalog is extracted on.
+web map composite, what a reference catalog is extracted on, and what
+`combine` builds when no tile is named. Build another grid with `--grid <grid>`
+or its tiles with `--tiles`.
+
+A grid can also be made by rule (`scheme = 1` with `pixel_scale`, `naxis` and
+`overlap`; see `pipeline/fields.example.toml`): its tiles are named
+`<grid>x50y50` and so on, and exist when named with `--tiles`. Once built, they
+are the grid's tile set. `$CAMPFIRE_ROOT/reference/fields/<field>/tiling.toml`
+records every tile built; a run stops if a rule or sky-map tile no longer
+resolves to what is recorded there.
 
 **Memory**: resampling holds the whole tile in memory, and the drizzle context
 cube costs `tile area × 4 B × ceil(N_inputs / 32)`. Keep tiles to about 0.5 Gpix

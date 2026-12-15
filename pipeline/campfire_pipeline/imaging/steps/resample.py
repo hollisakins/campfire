@@ -37,6 +37,39 @@ from campfire_pipeline.common.io import log
 from campfire_pipeline.imaging.geometry import select_overlapping_files
 
 
+_OFF_GRID_WARNED = set()
+
+
+def _warn_off_grid(field, tiles, pixel_scale_str):
+    """Say, once per grid and pixel scale, which tiles of a grid by list do
+    not share one pixel grid at this scale (``Field.off_grid_tiles``). Each
+    tile is still correct alone; a grid by rule cannot get here."""
+    grid_of = getattr(field, 'grid_of', None)
+    if grid_of is None:              # a field with no grids
+        return
+    for grid in dict.fromkeys(grid_of(t) for t in tiles):
+        key = (field.name, grid, pixel_scale_str)
+        if grid is None or key in _OFF_GRID_WARNED:
+            continue
+        _OFF_GRID_WARNED.add(key)
+        try:
+            off = field.off_grid_tiles(grid, pixel_scale_str)
+        except ValueError:
+            continue
+        if not off:
+            continue
+        log('!' * 72)
+        log(f"WARNING: grid '{grid}' of field '{field.name}' is not one "
+            f"pixel grid at {pixel_scale_str}.")
+        log(f"  {len(off)} tile(s) sit a fraction of a pixel from "
+            f"'{field.grids[grid]['tiles'][0]}': "
+            + ', '.join(f'{t} ({dx:+.2f}, {dy:+.2f})'
+                        for t, (dx, dy) in off.items()))
+        log("  Each mosaic is correct alone, but these tiles cannot be cut "
+            "from or added to the others without resampling.")
+        log('!' * 72)
+
+
 def _resolve_pixel_scale(value):
     """Return ``(scale_arcsec_float, scale_str)`` from a config value."""
     if isinstance(value, str):
@@ -177,8 +210,9 @@ def resample_step(filtname, exposure_files, field, step_config,
         as ``CMPFRVER``.
     overwrite : bool
     tiles : str, list of str, or None
-        Tile name(s) to drizzle. ``None`` (the default) resamples every tile
-        in the field. Tile selection is a runtime CLI parameter (``--tiles``),
+        Tile name(s) to drizzle. ``None`` (the default) resamples the tiles
+        of the field's default grid (``tilingrecord.grid_tiles``). Tile
+        selection is a runtime CLI parameter (``--tiles``),
         not a config key — passing a subset only limits which mosaics are
         built; each tile is drizzled from the same exposure set it would use
         in a whole-field run.
@@ -212,10 +246,17 @@ def resample_step(filtname, exposure_files, field, step_config,
     if mode != 'tile':
         raise NotImplementedError(f"resample mode {mode!r} not supported")
 
+    from campfire_pipeline.imaging import tilingrecord
     if tiles is None:
-        tiles = list(field.tiles.keys())
+        # No tiles named: the field's default grid.
+        tiles = tilingrecord.grid_tiles(field)
+        if not tiles and getattr(field, 'grids', None):
+            raise ValueError(tilingrecord.no_tiles_message(field))
     elif isinstance(tiles, str):
         tiles = [tiles]
+    _warn_off_grid(field, tiles, pixel_scale_str)
+    # Tile names must still mean the pixels their mosaics were built on.
+    tilingrecord.check(field, tiles)
 
     flags_dir = field.filter_dir(filtname, work=True)
 

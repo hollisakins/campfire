@@ -352,3 +352,24 @@ naxis = [2, 2]
 """)
     assert _fiducial_tiles_from_toml("cosmos") == ["A1", "B2"]
     assert _fiducial_tiles_from_toml("uds") == []
+
+
+def test_the_composite_set_of_a_rule_grid_is_the_tiles_built(tmp_path, monkeypatch):
+    from campfire.fitsgl.build import _fiducial_tiles_from_toml
+    _write_fields_toml(tmp_path, monkeypatch, """
+config_version = 2
+
+[cosmos.tiling.cos]
+scheme = 1
+tangent_point = [150.1, 2.2]
+pixel_scale = "30mas"
+naxis = [20000, 20000]
+overlap = 400
+""")
+    assert _fiducial_tiles_from_toml("cosmos") == []
+    record = tmp_path / "reference" / "fields" / "cosmos"
+    record.mkdir(parents=True)
+    (record / "tiling.toml").write_text(
+        'version = 1\n[grids.cos.tiles.cosx50y50.30mas]\n'
+        'crpix = [1, 1]\nnaxis = [2, 2]\n')
+    assert _fiducial_tiles_from_toml("cosmos") == ["cosx50y50"]

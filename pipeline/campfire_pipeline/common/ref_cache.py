@@ -221,3 +221,6 @@ class _file_lock:
         finally:
             os.close(self._fd)
             self._fd = None
+
+
+file_lock = _file_lock

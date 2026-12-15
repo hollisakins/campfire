@@ -348,9 +348,8 @@ class Field:
     # Parsed [<field>.<instrument>.epochs.<name>] tables (combine-time exposure subsets).
     # {name: {files: [globs] | None, date_range: (start, end) | None}}.
     epochs: dict = field(default_factory=dict)
-    # The field's grids (``imaging/fieldsfile.py``): ``{grid: {'tangent_point',
-    # 'rotation', 'tiles': [names], 'region'}}`` and the default grid's name.
-    # Empty for a field built without a fields file.
+    # The field's grids (``fieldsfile.Tiling.grids``) and the default grid's
+    # name. Empty for a field built without a fields file.
     grids: Dict[str, dict] = field(default_factory=dict)
     default_grid: Optional[str] = None
     # A projection region of the Roman sky map (``261p72``): the field's
@@ -1032,6 +1031,14 @@ class Field:
             other values match the tile config directly.
         """
         tile = self._tile(tile_name)
+        rule = self._rule_of(tile_name)
+        if rule is not None:
+            problem = rule.check_scale(pixel_scale)
+            if problem:
+                raise ValueError(
+                    f"Tile '{tile_name}': grid '{rule.name}' of field "
+                    f"'{self.name}' has no whole-pixel tiles at "
+                    f"{pixel_scale}: {problem}.")
         forced = self.tile_pixel_scale(tile_name)
         if forced is not None and pixel_scale != forced:
             raise ValueError(
@@ -1066,28 +1073,53 @@ class Field:
         crval = list(tile.get('tangent_point', list(self.tangent_point)))
         return crpix, crval, shape, rotation
 
+    def _rule_of(self, tile_name):
+        """The rule of the grid by rule that *tile_name* (a tile or a range)
+        belongs to (``imaging/gridrule.py``), or ``None``. A declared tile
+        is never a rule's."""
+        if tile_name in self.tiles:
+            return None
+        for grid in self.grids.values():
+            rule = grid.get('rule')
+            if rule is not None and rule.names(tile_name):
+                return rule
+        return None
+
+    def _tile_examples(self):
+        """What a tile argument may be besides a declared tile, for an
+        error message."""
+        rules = [g['rule'] for g in self.grids.values() if g.get('rule')]
+        return ''.join(f", a tile of grid '{r.name}' (e.g. {r.central_tile})"
+                       for r in rules)
+
     def _tile(self, tile_name):
-        """The tile table of *tile_name*: the field's own, or else, for a
-        name like ``149p03x33y40``, that Roman sky cell
-        (``imaging/skycells.py``). Sky cells are not added to ``tiles``, so
-        they are drizzled only when named."""
+        """The tile table of *tile_name*, found in this order: a tile the
+        field declares; a tile of one of its grids by rule (``cosx50y50``);
+        a Roman sky cell by full name (``149p03x33y40``,
+        ``imaging/skycells.py``). A grid name starts with a letter and a sky
+        cell with a digit, so the last two never collide. Rule tiles and sky
+        cells are not in ``tiles``, so they are drizzled only when named."""
         if tile_name in self.tiles:
             return self.tiles[tile_name]
+        rule = self._rule_of(tile_name)
+        if rule is not None:
+            return rule.tile(tile_name)
         from campfire_pipeline.imaging import skycells
         if skycells.is_skycell(tile_name):
             return skycells.skycell_tile(tile_name)
         raise ValueError(
             f"Tile '{tile_name}' not found for field '{self.name}'. "
-            f"Available: {list(self.tiles.keys())}, or a Roman sky cell "
-            f"(e.g. 149p03x33y40)"
+            f"Available: {list(self.tiles.keys())}{self._tile_examples()}, "
+            f"or a Roman sky cell (e.g. 149p03x33y40)"
         )
 
     def resolve_tiles(self, names):
-        """The tile names a ``--tiles`` argument gives, with sky cells
-        spelled in full: a tile of the field stays as it is, a cell name or
-        range expands (:func:`~campfire_pipeline.imaging.skycells.expand_cells`,
-        relative to :attr:`region`). Order kept, duplicates dropped; ``None``
-        for no names. ``ValueError`` for a name that is neither."""
+        """The tile names a ``--tiles`` argument gives, each spelled in
+        full: a tile of the field stays as it is; a tile or range of a grid
+        by rule expands (``cosx49-51y50``); a sky cell name or range expands
+        (:func:`~campfire_pipeline.imaging.skycells.expand_cells`, relative
+        to :attr:`region`). Order kept, duplicates dropped; ``None`` for no
+        names. ``ValueError`` for a name that is none of these."""
         if not names:
             return None
         from campfire_pipeline.imaging import skycells
@@ -1095,12 +1127,15 @@ class Field:
         for name in names:
             if name in self.tiles:
                 out.append(name)
+            elif self._rule_of(name) is not None:
+                out.extend(self._rule_of(name).expand(name))
             elif skycells.is_cells(name):
                 out.extend(skycells.expand_cells(name, self.region))
             else:
                 raise ValueError(
                     f"Tile '{name}' not found for field '{self.name}'. "
-                    f"Available: {list(self.tiles.keys())}, or a Roman sky "
+                    f"Available: {list(self.tiles.keys())}"
+                    f"{self._tile_examples()}, or a Roman sky "
                     "cell (e.g. 149p03x33y40"
                     + (", x33y40 or x30-35y38-42" if self.region else "")
                     + ")")
@@ -1110,7 +1145,7 @@ class Field:
         """The pixel scale *tile_name* must be drizzled at whatever the
         instrument's ``pixel_scale`` (``'55mas'`` for a Roman sky cell), or
         ``None`` for a tile of the field."""
-        if tile_name in self.tiles:
+        if tile_name in self.tiles or self._rule_of(tile_name) is not None:
             return None
         from campfire_pipeline.imaging import skycells
         return skycells.PIXEL_SCALE if skycells.is_skycell(tile_name) else None
@@ -1127,21 +1162,50 @@ class Field:
         )
 
     def fiducial_tile_set(self, pixel_scale='30mas'):
-        """The tiles of the field's default grid, in the order declared: the
+        """The tiles of the field's default grid (:meth:`grid_tiles`): the
         set a field composite is made of (FitsGL) and a reference catalog is
         extracted on. They share one tangent plane by construction, so they
-        co-grid. ``[]`` for a default grid with no tiles of its own (a grid
-        on the Roman sky map) and for a field built without a fields file."""
+        co-grid. ``[]`` for a default grid with no tiles to list (a grid on
+        the Roman sky map, a grid by rule nothing is built on yet) and for a
+        field built without a fields file."""
         if not self.default_grid:
             return []
-        return list(self.grids[self.default_grid]['tiles'])
+        return self.grid_tiles()
+
+    def grid_tiles(self, grid=None):
+        """The tiles of *grid* (the default grid when ``None``) that a run
+        builds when none are named (``tilingrecord.grid_tiles``): declared
+        tiles, or for a grid by rule the tiles built before."""
+        from campfire_pipeline.imaging import tilingrecord
+        return tilingrecord.grid_tiles(self, grid)
 
     def grid_of(self, tile_name):
         """The name of the grid *tile_name* belongs to, or ``None``."""
         for name, grid in self.grids.items():
             if tile_name in grid['tiles']:
                 return name
-        return None
+        rule = self._rule_of(tile_name)
+        return rule.name if rule is not None else None
+
+    def off_grid_tiles(self, grid_name, pixel_scale):
+        """The declared tiles of *grid_name* that do not sit a whole number
+        of *pixel_scale* pixels from its first tile, as ``{tile: (dx, dy)}``
+        fractions of a pixel. Empty when the grid's tiles are windows of one
+        pixel grid at that scale, which is what lets a mosaic of one be cut
+        from, or added to, a mosaic of another. A grid by rule cannot fail
+        this (``get_tile_wcs`` refuses the scale instead)."""
+        tiles = self.grids[grid_name]['tiles']
+        if len(tiles) < 2:
+            return {}
+        first = self.get_tile_wcs(tiles[0], pixel_scale)[0]
+        off = {}
+        for tile in tiles[1:]:
+            crpix = self.get_tile_wcs(tile, pixel_scale)[0]
+            frac = tuple(float((c - f + 0.5) % 1.0 - 0.5)
+                         for c, f in zip(crpix, first))
+            if any(abs(v) > 1e-6 for v in frac):
+                off[tile] = frac
+        return off
 
     def get_tile_corners(self, tile_name):
         """Get sky corners for a tile.

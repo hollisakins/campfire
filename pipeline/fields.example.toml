@@ -36,6 +36,19 @@
 #       region = "261p72"     x66-70y58-62). A field named after a region has
 #                             this grid without a tiling table.
 #
+#   [field.tiling.<grid>]     a grid of one tile, named as the grid
+#       tangent_point = [RA, Dec]
+#       [field.tiling.<grid>.30mas]
+#           crpix = [x, y]
+#           naxis = [nx, ny]
+#
+#   [field.tiling.<grid>]     a grid by rule: tiles <grid>x50y50, ... exist
+#       scheme = 1            when named (`--tiles cosx50y50`, or a block
+#       tangent_point = [RA, Dec]             cosx49-51y49-51); x50y50 is
+#       pixel_scale = "30mas"                 centered on the tangent point
+#       naxis = [20000, 20000]   # tile size, in pixels of pixel_scale
+#       overlap = 400            # shared by neighbors; step = naxis - overlap
+#
 #   [field.nircam]            (likewise [field.miri], [field.romanwfi])
 #       filters = list of filters to reduce
 #       files   = glob pattern(s) matching fileset prefixes
