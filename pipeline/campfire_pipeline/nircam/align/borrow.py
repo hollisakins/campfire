@@ -41,12 +41,12 @@ import numpy as np
 from astropy.io import fits
 
 from campfire_pipeline.common.io import log
-from campfire_pipeline.nircam.align import tiemap
+from campfire_pipeline.imaging.align import tiemap
 from campfire_pipeline.nircam.align.apply import (
     ALGN_BAK_EXTNAME, ALGN_DIAG_COMMENTS, ALGN_UNDEF, NOT_ALIGNED_SENTINEL,
     _deserialize_gwcs_from_hdu, _stamp_algn, _write_solution,
 )
-from campfire_pipeline.nircam.align.tie import _project
+from campfire_pipeline.imaging.align.tie import _project
 
 BORROWED_PREFIX = 'borrowed='
 
@@ -112,7 +112,7 @@ def fit_visit_map(displacements, outlier_mas=50.0):
     cy, *_ = np.linalg.lstsq(design, dy, rcond=None)
     rms = float(np.sqrt(np.mean((design @ cx - dx) ** 2
                                 + (design @ cy - dy) ** 2)))
-    from campfire_pipeline.nircam.align.tie import _deproject
+    from campfire_pipeline.imaging.align.tie import _deproject
     rac, decc = _deproject(np.array([xc]), np.array([yc]), ra0, dec0)
     m = dict(ra0=ra0, dec0=dec0, rac=float(rac[0]), decc=float(decc[0]),
              dx=float(cx[0]), dy=float(cy[0]),

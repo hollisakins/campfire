@@ -568,7 +568,7 @@ def _fit_nmf(exposure_file, step_config, rootname, detector, filtname):
     log(f"Wisp removed (NMF {ver}): {rootname}")
 
     if plot:
-        from campfire_pipeline.nircam.steps._plots import plot_two
+        from campfire_pipeline.imaging.plots import plot_two
         wisp_pdf = os.path.join(
             os.path.dirname(exposure_file), f'{rootname}_wisp.pdf',
         )
@@ -742,7 +742,7 @@ def _fit_template(exposure_file, field, step_config, rootname, detector,
     log(f"Wisp removed: {rootname}")
 
     if plot:
-        from campfire_pipeline.nircam.steps._plots import plot_two
+        from campfire_pipeline.imaging.plots import plot_two
         wisp_pdf = os.path.join(
             os.path.dirname(exposure_file), f'{rootname}_wisp.pdf',
         )

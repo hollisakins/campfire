@@ -676,7 +676,7 @@ def resample_step(filtname, exposure_files, field, step_config,
                     f"(`cfpipe nircam mosaic-exp` backfills _exp.fits)")
 
         if do_plot:
-            from campfire_pipeline.nircam.steps._plots import (
+            from campfire_pipeline.imaging.plots import (
                 plot_mosaic_bkgsub, plot_mosaic_thumbnail,
             )
             downsample = int(step_config.get('plot_downsample', 4))

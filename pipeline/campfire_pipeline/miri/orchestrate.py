@@ -51,7 +51,7 @@ def scaled_align_config(cfg, filt):
     the filter's PSF (centroid errors grow with the PSF width, and so must the
     radii that decide two positions are one source). Off with
     ``psf_scaling = false``."""
-    from campfire_pipeline.nircam.align import tie as _tie
+    from campfire_pipeline.imaging.align import tie as _tie
     out = dict(cfg)
     k = _psf_factor(filt)
     if not cfg.get('psf_scaling', True) or k == 1.0:

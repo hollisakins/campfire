@@ -196,7 +196,7 @@ def filter_exposures_to_tiles(field, files, tiles, *,
     """
     if not tiles:
         return files
-    from campfire_pipeline.nircam.association import exposure_key
+    from campfire_pipeline.imaging.association import exposure_key
     tile_polygon = tiles_union_polygon(field, tiles, buffer_deg=buffer_deg)
     return select_overlapping_by_sregion(files, tile_polygon,
                                          key_fn=exposure_key)

@@ -119,8 +119,8 @@ def tie_filter(field, align_cfg, filtname, refcat_path, n_processes=1,
     """Tie *filtname*'s exposures of the field and write its map table.
     Returns the table, or ``None`` when nothing was done."""
     from campfire_pipeline.nircam import orchestrate as _nircam
-    from campfire_pipeline.nircam.align import tie as _tie
-    from campfire_pipeline.nircam.align import tiemap
+    from campfire_pipeline.imaging.align import tie as _tie
+    from campfire_pipeline.imaging.align import tiemap
     from campfire_pipeline.nircam.refcat.io import read_refcat
 
     tie_cfg = {**_tie.DEFAULTS, **(align_cfg.get('tie') or {})}

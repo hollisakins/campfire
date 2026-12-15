@@ -50,7 +50,7 @@ import numpy as np
 
 from campfire_pipeline.common.io import log, atomic_save
 from campfire_pipeline.common import cfp
-from campfire_pipeline.nircam.steps._plots import _block_reduce, _zscale_limits
+from campfire_pipeline.imaging.plots import _block_reduce, _zscale_limits
 
 # Render-format marker stamped into ``CFP_PREV``. The skip check requires it, so
 # a canonical file whose ``CFP_PREV`` predates the SNR renderer (a bare ISO
