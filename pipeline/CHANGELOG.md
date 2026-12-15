@@ -27,6 +27,13 @@ published to PyPI when that PR merges.
 
 ## Unreleased
 
+### Infrastructure
+- **`cfpipe download --msa-only` fetches just the NIRSpec MSA metadata
+  files, leaving the uncal files on MAST.** Useful when a reduction already
+  has its rate products and the raw tree is missing a metafile: the MAST
+  query is unchanged (it finds both in one request), only the download list
+  shrinks. `--obs-id` still scopes the search. Other instruments reject the
+  flag.
 ### Calibration
 - **MIRI `detector1` runs with the CRDS parameters at every filter**
   (`[miri.detector1] shower_filters = []`, was F560W, F770W, F1000W). The
