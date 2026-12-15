@@ -69,10 +69,10 @@ class TilingChanged(ValueError):
 
 def path(field):
     """Where *field*'s record is kept: under the root its workspace was set
-    up in (``Field.setup_workspace``)."""
+    up in (``Field.setup_workspace``), else ``$CAMPFIRE_ROOT``."""
     from campfire_layout import field_reference_dir
-    return str(field_reference_dir(field.name, root=field.campfire_root)
-               / FILENAME)
+    root = getattr(field, 'campfire_root', None)
+    return str(field_reference_dir(field.name, root=root) / FILENAME)
 
 
 def load(field):
@@ -111,8 +111,6 @@ def grid_tiles(field, grid=None):
             f"{', '.join(grids)}.")
     if grids[name].get('kind') != 'rule':
         return list(grids[name]['tiles'])
-    if getattr(field, 'campfire_root', None) is None:
-        return []
     return recorded_tiles(field, name)
 
 
@@ -265,7 +263,8 @@ def check(field, tiles):
     by the sky map, or such a grid, no longer resolves as recorded.
 
     A field with no grids, or whose workspace is not set up, keeps no
-    record: the record lives in the workspace's root and nowhere else."""
+    record: one is written in a workspace's root and nowhere else. (Reading
+    one, as :func:`grid_tiles` does, needs no workspace.)"""
     if (not tiles or not getattr(field, 'grids', None)
             or getattr(field, 'campfire_root', None) is None):
         return

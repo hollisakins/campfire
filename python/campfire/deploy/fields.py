@@ -9,6 +9,12 @@ fields.toml is version 2 (:data:`CONFIG_VERSION`): a field section holds a
 ``tiling`` table of named grids, each with its tiles, and one table per
 instrument. :func:`read_fields_file` is the one reader of the file here.
 
+A grid by rule (``scheme``) declares no tiles: its tiles are named
+``<grid>x<ix>y<iy>`` and exist once built. The ones built are listed in the
+pipeline's tiling record (``reference/fields/<field>/tiling.toml``,
+:func:`read_tiling_record`), which is where the registry's tile columns and
+the field composite get them.
+
 `coverage_area_*`, `expmap_pixel_scale_arcsec`, `latest_deployment_id` (NIRCam's)
 and `instrument_coverage` (the other imaging instruments', one key each) are
 **deploy-owned** — written by `deploy_nircam` from `<field>_layout.json` — so
@@ -33,6 +39,10 @@ _PID_RE = re.compile(r"jw(\d{5})")
 
 # A pixel-scale WCS subsection key, e.g. ``30mas``.
 _PIXEL_SCALE_RE = re.compile(r"^\d+mas$")
+
+# A tile of a grid by rule: ``<grid>x<ix>y<iy>`` (the pipeline's
+# ``imaging/gridrule.py``).
+_RULE_TILE_RE = re.compile(r"^([A-Za-z][A-Za-z0-9]*)x\d\dy\d\d$")
 
 #: The version of fields.toml this client reads (``config_version`` at the top
 #: of the file). The pipeline's reader is ``campfire_pipeline.imaging.fieldsfile``,
@@ -100,8 +110,13 @@ def is_version_2(section) -> bool:
 
 
 def field_grids(section: dict) -> dict[str, dict]:
-    """The grids a field section declares: ``{grid: {'tangent_point',
-    'rotation', 'region', 'tiles': {tile: table}}}``, in file order."""
+    """The grids a field section declares: ``{grid: {'kind', 'tangent_point',
+    'rotation', 'region', 'tiles': {tile: table}}}``, in file order.
+
+    ``kind`` is ``'list'``, ``'skymap'``, ``'single'`` (one tile, given as
+    ``[<field>.tiling.<grid>.<N>mas]`` and named as the grid) or ``'rule'``
+    (``scheme``), whose ``tiles`` is empty: see :func:`tile_is_declared`.
+    """
     tiling = (section or {}).get("tiling")
     if not isinstance(tiling, dict):
         return {}
@@ -109,15 +124,63 @@ def field_grids(section: dict) -> dict[str, dict]:
     for name, grid in tiling.items():
         if not isinstance(grid, dict):
             continue
-        tiles = grid.get("tiles")
+        listed = grid.get("tiles")
+        tiles = ({k: v for k, v in listed.items() if isinstance(v, dict)}
+                 if isinstance(listed, dict) else {})
+        scales = {k: v for k, v in grid.items()
+                  if _PIXEL_SCALE_RE.match(k) and isinstance(v, dict)
+                  and "crpix" in v and "naxis" in v}
+        if "scheme" in grid:
+            kind, tiles = "rule", {}
+        elif "skymap" in grid:
+            kind = "skymap"
+        elif scales and not tiles:
+            kind, tiles = "single", {name: scales}
+        else:
+            kind = "list"
         out[name] = {
+            "kind": kind,
             "tangent_point": grid.get("tangent_point"),
             "rotation": grid.get("rotation", 0),
             "region": grid.get("region") if "skymap" in grid else None,
-            "tiles": {k: v for k, v in (tiles or {}).items()
-                      if isinstance(v, dict)} if isinstance(tiles, dict) else {},
+            "tiles": tiles,
         }
     return out
+
+
+def grid_of_tile(section: dict, tile: str) -> str | None:
+    """The grid of a field section that *tile* belongs to: the one that
+    declares it, or the grid by rule whose name it carries
+    (``cosx50y50`` is a tile of the rule grid ``cos``). None for neither."""
+    grids = field_grids(section)
+    for name, grid in grids.items():
+        if tile in grid["tiles"]:
+            return name
+    m = _RULE_TILE_RE.match(str(tile))
+    if m and grids.get(m.group(1), {}).get("kind") == "rule":
+        return m.group(1)
+    return None
+
+
+def tile_is_declared(section: dict, tile: str) -> bool:
+    """True if the config asks for *tile*: a tile a grid declares, or any
+    tile of a grid by rule."""
+    return grid_of_tile(section, tile) is not None
+
+
+def read_tiling_record(field: str) -> dict[str, list[str]] | None:
+    """``{grid: [tiles built]}`` from the field's tiling record under
+    ``$CAMPFIRE_ROOT``, or None when there is no record to read."""
+    root = os.environ.get("CAMPFIRE_ROOT")
+    if not root:
+        return None
+    from campfire_layout import field_reference_dir
+    path = field_reference_dir(field, root=Path(root)) / "tiling.toml"
+    if not path.is_file():
+        return None
+    grids = _load_toml(path).get("grids") or {}
+    return {name: list((grid or {}).get("tiles") or {})
+            for name, grid in grids.items() if isinstance(grid, dict)}
 
 
 def default_grid(section: dict) -> str | None:
@@ -130,11 +193,18 @@ def default_grid(section: dict) -> str | None:
     return next(iter(grids), None)
 
 
-def default_grid_tiles(section: dict) -> list[str]:
-    """The tiles of a field section's default grid, in file order: the set a
-    field composite is made of."""
-    grid = default_grid(section)
-    return list(field_grids(section)[grid]["tiles"]) if grid else []
+def default_grid_tiles(section: dict, field: str | None = None) -> list[str]:
+    """The tiles of a field section's default grid: the set a field composite
+    is made of. In file order for declared tiles; for a grid by rule, the
+    tiles built on it, from *field*'s tiling record (``[]`` without one)."""
+    name = default_grid(section)
+    if not name:
+        return []
+    grid = field_grids(section)[name]
+    if grid["kind"] != "rule":
+        return list(grid["tiles"])
+    record = read_tiling_record(field) if field else None
+    return list((record or {}).get(name, []))
 
 
 def instrument_table(section: dict, instrument: str = "nircam") -> dict:
@@ -150,8 +220,10 @@ def declared_tiles_and_epochs(section: dict,
     The single authority for "what did the *current* config ask the pipeline to
     produce" — used both to lift the `fields` registry columns and to scope
     mosaic discovery at deploy time (drop stray on-disk products from a former
-    config). Tiles are those of every grid of the field's ``tiling``; epochs
-    are the ``[<field>.<instrument>.epochs.<name>]`` tables.
+    config). Tiles are those the grids of the field's ``tiling`` declare by
+    name; a grid by rule declares none, so a tile is tested with
+    :func:`tile_is_declared`. Epochs are the
+    ``[<field>.<instrument>.epochs.<name>]`` tables.
     """
     tiles = {t for grid in field_grids(section).values() for t in grid["tiles"]}
     epochs = set((instrument_table(section, instrument).get("epochs") or {}).keys())
@@ -185,6 +257,11 @@ def field_config_row(field: str, section: dict) -> dict:
     default grid's (the composite set), and the center is the default grid's
     tangent point. ``filters``, ``file_globs`` and ``epochs`` are NIRCam's, as
     they were when NIRCam's keys sat in the field table.
+
+    The tiles of a grid by rule are the ones built, from the field's tiling
+    record. On a machine without that record they are unknown, so the row
+    then omits ``tiles`` and ``fiducial_tiles`` and the write leaves the
+    cloud's values alone (the ``programs`` contract below).
     Program ids are the 5-digit ids embedded in the ``files`` globs (``jwPPPPP*``).
     Program *slugs* are resolved separately at write time by
     :func:`resolve_field_programs` (programs.toml carries no program-id map, so
@@ -204,12 +281,12 @@ def field_config_row(field: str, section: dict) -> dict:
     pids = sorted({int(m.group(1)) for g in globs
                    for m in [_PID_RE.search(g)] if m})
     tiles, epochs = declared_tiles_and_epochs(section)
-    return {
+    row = {
         "field": field,
         "display_name": section.get("display_name"),  # None -> RPC derives upper()
         "filters": _as_list(nircam.get("filters")),
         "tiles": sorted(tiles),
-        "fiducial_tiles": default_grid_tiles(section),
+        "fiducial_tiles": default_grid_tiles(section, field),
         "epochs": sorted(epochs),
         "jwst_program_ids": pids,
         "file_globs": globs,
@@ -217,6 +294,22 @@ def field_config_row(field: str, section: dict) -> dict:
         "center_dec": tp[1] if len(tp) > 1 else None,
         "config": section,
     }
+    rule_grids = [name for name, g in field_grids(section).items()
+                  if g["kind"] == "rule"]
+    if rule_grids:
+        record = read_tiling_record(field)
+        if record is None:
+            del row["tiles"], row["fiducial_tiles"]
+        else:
+            row["tiles"] = sorted(tiles | {t for name in rule_grids
+                                           for t in record.get(name, [])})
+    return row
+
+
+def _n_tiles(row: dict):
+    """A row's tile count for a message: ``?`` when the row leaves the tile
+    columns to the cloud (:func:`field_config_row`)."""
+    return len(row["tiles"]) if "tiles" in row else "?"
 
 
 def resolve_field_programs(client, row: dict) -> dict:
@@ -343,7 +436,7 @@ def upsert_field_on_deploy(client, products_dir, field: str,
             print(f"  fields: no {field}_layout.json for {instrument} — coverage "
                   f"not recorded (run `cfpipe {instrument} expmap --field {field}`)")
         print(f"  fields: upserted '{field}' "
-              f"({len(row['filters'])} filters, {len(row['tiles'])} tiles{area_msg})")
+              f"({len(row['filters'])} filters, {_n_tiles(row)} tiles{area_msg})")
         return True
     if deployment_id is not None:
         row["latest_deployment_id"] = deployment_id
@@ -360,7 +453,7 @@ def upsert_field_on_deploy(client, products_dir, field: str,
         row["expmap_pixel_scale_arcsec"] = coverage["pixel_scale_arcsec"]
     upsert_field(client, row)
     print(f"  fields: upserted '{field}' "
-          f"({len(row['filters'])} filters, {len(row['tiles'])} tiles{area_msg})")
+          f"({len(row['filters'])} filters, {_n_tiles(row)} tiles{area_msg})")
     return True
 
 
@@ -387,7 +480,7 @@ def sync_fields(client, field_names=None, *, dry_run=False) -> int:
         row = field_config_row(name, section)
         if dry_run:
             print(f"  would sync {name} "
-                  f"({len(row['filters'])} filters, {len(row['tiles'])} tiles, "
+                  f"({len(row['filters'])} filters, {_n_tiles(row)} tiles, "
                   f"pids {row['jwst_program_ids']})")
             continue
         upsert_field(client, row)

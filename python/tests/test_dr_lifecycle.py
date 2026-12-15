@@ -614,6 +614,11 @@ def test_the_same_tiles_declared_in_grids_are_the_same_tiling():
     moved = {'tiling': {**new['tiling'],
                         'cw': {**new['tiling']['cw'], 'rotation': 21}}}
     assert D.tiling_of(moved) != D.tiling_of(new)
+    # a grid of one tile given directly is that tile
+    direct = {'tiling': {**new['tiling'],
+                         'primer': {'tangent_point': [150.12, 2.33], **tile}}}
+    assert D.tiling_of(direct) == D.tiling_of(new)
+
     # a tile an older config kept in an instrument's table is the same tile
     inner = {'tangent_point': [150.1, 2.2], 'miri': {'B2': tile}}
     assert D.tiling_of(inner) == D.tiling_of(
@@ -622,6 +627,15 @@ def test_the_same_tiles_declared_in_grids_are_the_same_tiling():
     assert D.tiling_of(cells) == D.tiling_of({'region': '149p03'})
     assert D.tiling_of(cells) != D.tiling_of(
         {'tiling': {'cells': {'skymap': 'roman', 'region': '261p72'}}})
+
+
+def test_a_grid_by_rule_is_part_of_the_tiling():
+    rule = {'scheme': 1, 'tangent_point': [150.1, 2.2], 'pixel_scale': '30mas',
+            'naxis': [20000, 20000], 'overlap': 400}
+    a = {'tiling': {'cos': rule}, 'nircam': {'filters': ['f444w']}}
+    assert D.tiling_of(a) == {'grid:cos': rule}
+    assert D.tiling_of(a) == D.tiling_of({**a, 'nircam': {'filters': ['f200w']}})
+    assert D.tiling_of(a) != D.tiling_of({'tiling': {'cos': {**rule, 'overlap': 800}}})
 
 
 # ---------------------------------------------------------------------------

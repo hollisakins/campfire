@@ -304,8 +304,9 @@ def resolve_fiducial_tiles(field, *, pixel_scale='30mas'):
 
     Read through the pipeline when it is installed (it checks the tiling);
     otherwise straight from ``$CAMPFIRE_ROOT/config/fields.toml`` (deploy
-    machines needn't carry the pipeline). ``[]`` when the default grid has no
-    tiles; the caller errors with guidance.
+    machines needn't carry the pipeline). A grid by rule has the tiles built
+    on it, from the field's tiling record. ``[]`` when the default grid has
+    no tiles; the caller errors with guidance.
     """
     try:
         from campfire_pipeline.nircam.field import Field
@@ -330,7 +331,7 @@ def _fields_toml_table(field):
 def _fiducial_tiles_from_toml(field):
     """Fallback: the default grid's tiles straight from fields.toml."""
     from campfire.deploy.fields import default_grid_tiles
-    return default_grid_tiles(_fields_toml_table(field) or {})
+    return default_grid_tiles(_fields_toml_table(field) or {}, field)
 
 
 # fields.toml [<field>.nircam.rgb] stretch keys → fitsgl [viewer.trilogy] knobs. Same

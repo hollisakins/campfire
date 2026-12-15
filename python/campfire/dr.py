@@ -723,19 +723,29 @@ def tiling_of(config) -> dict:
     and ``tangent_point`` in the field table, per-tile ``rotation``). Both
     shapes reduce to ``{tile: table + plane}``, so re-declaring the same tiles
     in grids is not a change. The Roman sky map's own cells are fixed by the
-    region, which is kept as ``region``.
+    region, which is kept as ``region``. A grid of one tile given directly is
+    that tile, named as the grid. A grid by rule has no tile tables: what
+    defines its pixels is the rule, kept whole under ``grid:<name>``.
     """
     if not isinstance(config, dict):
         return {}
     out = {}
     tiling = config.get('tiling')
     if isinstance(tiling, dict):                      # version 2
-        for grid in tiling.values():
+        for gname, grid in tiling.items():
             if not isinstance(grid, dict):
                 continue
             if 'skymap' in grid and grid.get('region'):
                 out['region'] = grid['region']
-            for name, tile in (grid.get('tiles') or {}).items():
+            if 'scheme' in grid:
+                out[f'grid:{gname}'] = {
+                    k: v for k, v in grid.items() if not isinstance(v, dict)}
+                continue
+            tiles = grid.get('tiles')
+            if not isinstance(tiles, dict) and _is_tile_table(grid):
+                tiles = {gname: {k: v for k, v in grid.items()
+                                 if isinstance(v, dict)}}
+            for name, tile in (tiles or {}).items():
                 if isinstance(tile, dict):
                     out[name] = _tile_on_plane(
                         tile, grid.get('tangent_point'), grid.get('rotation'))

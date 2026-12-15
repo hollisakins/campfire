@@ -73,16 +73,19 @@ def test_a_grids_tiles_are_the_ones_it_declares(tmp_path):
         f.grid_tiles('nope')
 
 
-def test_a_rule_grids_tiles_are_the_ones_built_before(tmp_path):
+def test_a_rule_grids_tiles_are_the_ones_built_before(tmp_path, monkeypatch):
     f = _load(tmp_path, default='cos')
     assert f.grid_tiles() == [] == f.fiducial_tile_set()
     tilingrecord.check(f, ['cosx50y50', 'cosx51y50', 'A1'])
     assert f.grid_tiles() == ['cosx50y50', 'cosx51y50']
     assert f.fiducial_tile_set() == ['cosx50y50', 'cosx51y50']
     assert f.grid_tiles('cw') == ['A1', 'A2']
-    # without a workspace there is no record to read
+    # without a workspace the record is read from $CAMPFIRE_ROOT
     f.campfire_root = None
+    monkeypatch.setenv('CAMPFIRE_ROOT', str(tmp_path / 'elsewhere'))
     assert f.grid_tiles() == []
+    monkeypatch.setenv('CAMPFIRE_ROOT', str(tmp_path / 'root'))
+    assert f.grid_tiles() == ['cosx50y50', 'cosx51y50']
 
 
 # --- resample -------------------------------------------------------------------

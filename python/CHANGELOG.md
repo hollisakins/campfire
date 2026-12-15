@@ -25,6 +25,15 @@ pip install campfire-jwst==X.Y.Z
   of the default grid's tiles; `fiducial_tiles` is gone. `campfire config
   pull` skips a field whose cloud config is still version 1: convert it
   locally and push it.
+- **Reducers: grids by rule.** The deploy commands, `campfire config` and
+  `campfire fitsgl build` read a grid made by rule (`scheme = 1`) and a grid
+  of one tile given directly (`[<field>.tiling.<grid>.30mas]`). A deploy keeps
+  the mosaics of a rule grid's tiles (`<grid>x50y50`). Which of them exist
+  comes from the pipeline's record,
+  `$CAMPFIRE_ROOT/reference/fields/<field>/tiling.toml`: the map composite of
+  a rule default grid is the tiles built on it, and so are the `fields`
+  table's tile columns. `campfire config push` from a machine without that
+  record leaves those two columns as they are in the cloud.
 - A deploy of MIRI or Roman mosaics keeps that instrument's own epochs
   (`[<field>.<instrument>.epochs]`); before, only NIRCam's were recognized.
 - `query_lines()` on a release read with proprietary data has the
