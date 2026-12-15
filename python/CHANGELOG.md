@@ -17,6 +17,10 @@ pip install campfire-jwst==X.Y.Z
 
 ## Unreleased
 
+- **`campfire dr release` leaves unwritten documentation pages out of a
+  draft.** A docs page that is empty, a stub of under 60 words, or still says
+  "coming soon", "work in progress" or "lorem ipsum" is not copied into the
+  release's `docs/`, and the command names each page it left out and why.
 - **Reducers: `fields.toml` is version 2** (with `campfire-pipeline`'s change
   of the same name). The deploy commands, `campfire config` and
   `campfire fitsgl build` read a file that opens with `config_version = 2`:

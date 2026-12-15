@@ -258,7 +258,7 @@ spectra = Table.read('tables/spectra.ecsv')
 files = Table.read('tables/files.ecsv')
 
 secure = objects[(objects['redshift_quality'] == 4) & (objects['redshift'] > 6)]
-prism = spectra[spectra['grating'] == 'PRISM']
+prism = spectra[(spectra['grating'] == 'PRISM') & (spectra['observation'] == 'ceers1')]   # the observation pulled above
 prism = join(prism, secure['object_id', 'redshift'], keys='object_id', metadata_conflicts='silent')
 
 spec_files = files[files['product_type'] == 'nirspec_spec']
