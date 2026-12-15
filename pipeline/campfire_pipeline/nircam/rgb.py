@@ -5,7 +5,7 @@ For each tile in the field, locates the per-filter NIRCam mosaic i2d
 cubes produced by `cfpipe nircam combine` and combines them into a
 trilogy-style RGB PNG (one native-resolution image plus one downsampled
 preview). Filter→color mapping and stretch tunables come from the
-optional ``[<field>.rgb]`` block in fields.toml; reused trilogy stretch
+optional ``[<field>.nircam.rgb]`` block in fields.toml; reused trilogy stretch
 core lives in ``campfire_pipeline.nircam.trilogy``.
 
 This step does not produce a tile pyramid — that's the deploy layer's
@@ -82,7 +82,7 @@ def _load_sci_wht(path):
 
 
 def _validate_rgb_config(field):
-    """Pull ``[<field>.rgb]`` off the Field and check it against ``field.filters``."""
+    """Pull ``[<field>.nircam.rgb]`` off the Field and check it against ``field.filters``."""
     rgb_block = field.rgb
     if not rgb_block:
         raise ValueError(

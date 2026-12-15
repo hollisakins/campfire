@@ -48,7 +48,7 @@ def epoch_option(f):
     """``--epoch``: runtime epoch selection.
 
     A runtime parameter, not a config key. Selects one named epoch from
-    fields.toml (``[<field>.epochs.<name>]``) — a subset of the field's
+    fields.toml (``[<field>.<instrument>.epochs.<name>]``) — a subset of the field's
     exposures, defined by file globs and/or a date range. It scopes the whole
     combine phase (apply_mask → resample) to that subset, mirroring ``--tiles``,
     and adds the epoch name as a trailing segment on the mosaic filename

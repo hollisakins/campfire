@@ -27,12 +27,14 @@ from campfire_pipeline.nircam.align import borrow
 from campfire_pipeline.nircam.status import StepStatus
 
 FIELDS_TOML = """
-[goodss]
-tangent_point = [53.15, -27.81]
+config_version = 2
 
 [goodss.miri]
 filters = ["f770w", "f1000w"]
 files = ["jw01207*"]
+
+[goodss.tiling.main]
+tangent_point = [53.15, -27.81]
 
 [goodss.miri.align]
 enabled = true

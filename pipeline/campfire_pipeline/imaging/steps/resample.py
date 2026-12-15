@@ -183,7 +183,7 @@ def resample_step(filtname, exposure_files, field, step_config,
         built; each tile is drizzled from the same exposure set it would use
         in a whole-field run.
     epoch : str, optional
-        Epoch name (fields.toml ``[<field>.epochs.<name>]``) for a subset
+        Epoch name (fields.toml ``[<field>.<instrument>.epochs.<name>]``) for a subset
         mosaic. Appended as a trailing filename segment and recorded in the
         manifest. ``None`` (the default) builds the full-field mosaics with no
         epoch segment.

@@ -378,7 +378,7 @@ def get_step_config(step_name, config, field):
     ``fields.toml``.
 
     Merges (highest priority wins):
-        1. Field-specific step overrides  (fields.toml [<field>.<step>])
+        1. Field-specific step overrides  (fields.toml [<field>.<instrument>.<step>])
         2. Config defaults + user overrides (already merged in load_config)
         3. For a section the instrument takes from another
            (``Instrument.config_from``, e.g. MIRI's ``align`` from NIRCam's),

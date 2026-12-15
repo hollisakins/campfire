@@ -1,10 +1,7 @@
 """Roman WFI view of a field in ``fields.toml``.
 
-As for MIRI, the field's table owns the tangent point and the tiles, and the
-instrument's exposures and step overrides live in a sub-table::
-
-    [hlwas]
-    tangent_point = [9.6, -45.2]
+As for MIRI, the field's ``tiling`` holds the grids and tiles, and the
+instrument's exposures and step overrides live in its own table::
 
     [hlwas.romanwfi]
     filters = ["f158", "f129"]
@@ -15,14 +12,18 @@ instrument's exposures and step overrides live in a sub-table::
     enabled = true
     absolute = "hlwas_gaia.ecsv"
 
-    [hlwas.t1.60mas]             # a tile, shared with the other instruments
+    [hlwas.tiling.main]          # a grid, shared with the other instruments
+    tangent_point = [9.6, -45.2]
+    [hlwas.tiling.main.tiles.t1.60mas]
     crpix = [...]
     naxis = [...]
 
-A field can instead sit on a projection region of the Roman sky map::
+A field can instead have a grid on a projection region of the Roman sky map
+(a field named after a region, ``261p72``, has it without a ``tiling``)::
 
-    [nep]
-    region = "261p72"            # or name the field 261p72; no tangent_point
+    [nep.tiling.cells]
+    skymap = "roman"
+    region = "261p72"
 
 Its tiles are then the region's sky cells, named relatively on the command
 line (``--tiles x68y60``, or a block ``x66-70y58-62``; ``Field.resolve_tiles``).
@@ -40,7 +41,7 @@ overlaps, and is accepted only on a field with a region. MAST is never
 queried here: ``cfpipe download --field`` brings the files up to date.
 
 :class:`RomanField` is the shared :class:`~campfire_pipeline.imaging.field.Field`
-reading that sub-table; file selection, flag files, epochs and tile geometry
+reading that table; file selection, flag files, epochs and tile geometry
 are inherited. It aligns to a catalog in the field's NIRCam ``astrom_cats``
 directory, so the instruments of a field share one; its alignment is kept
 with the field, in ``reference/romanwfi/<field>/align/`` (``roman/align.py``),
@@ -108,8 +109,8 @@ class RomanField(Field):
         if bare and f.region is None and not f.tiles:
             raise ValueError(
                 f"Field '{name}': `files` entries that don't start with "
-                f"{cls.pid_hint} ({bare}) need a `region` or tiles to limit "
-                "them.")
+                f"{cls.pid_hint} ({bare}) need a grid on the Roman sky map "
+                "(a `region`) or tiles to limit them.")
         shared = sorted(PROCESS_STEPS & set(f.step_overrides))
         if shared:
             raise ValueError(
@@ -118,19 +119,6 @@ class RomanField(Field):
                 "canonical exposures, which every field shares. Set them in "
                 f"[{INSTRUMENT}.<step>] in your config.")
         return f
-
-    @classmethod
-    def _instrument_table(cls, name, fc):
-        table = fc.get(INSTRUMENT)
-        if not isinstance(table, dict):
-            raise ValueError(
-                f"Field '{name}' has no [{name}.{INSTRUMENT}] table in "
-                f"fields.toml (it needs `filters` and `files`).")
-        for key in ('filters', 'files'):
-            if key not in table:
-                raise ValueError(
-                    f"Field '{name}': [{name}.{INSTRUMENT}] is missing `{key}`.")
-        return table
 
     def l2_index(self, processes=1):
         """``{name: row}`` of every Level 2 file on disk

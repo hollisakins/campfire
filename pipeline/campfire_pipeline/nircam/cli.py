@@ -159,8 +159,8 @@ add_commands(main, sys.modules[__name__], steps=STEP_NAMES, help={
     One filter at a
     time, over the whole field: each visit is fitted to the catalog, then the
     filter's visits are tied to each other ([nircam.align].tie_visits, on by
-    default). The catalog is [<field>.align].reference when the config names
-    one, else [<field>.align].absolute; `cfpipe nircam refcat build` makes a
+    default). The catalog is [<field>.nircam.align].reference when the config names
+    one, else [<field>.nircam.align].absolute; `cfpipe nircam refcat build` makes a
     reference catalog from the field's own data. Detections are stored with
     the exposures and reused, so re-aligning is cheap. There is no --tiles: an
     exposure has one WCS and a visit can straddle tiles.

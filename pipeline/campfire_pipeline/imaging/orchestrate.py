@@ -1045,7 +1045,7 @@ def run_combine(field, config, filters=None, n_processes=1, overwrite=False,
     default) runs the full field.
 
     ``epoch`` scopes the whole combine phase to one named epoch's exposure
-    subset (fields.toml ``[<field>.epochs.<name>]``) in the same way ``tiles``
+    subset (fields.toml ``[<field>.<instrument>.epochs.<name>]``) in the same way ``tiles``
     does, and the resulting mosaics carry the epoch name as a trailing filename
     segment. The same ensemble-truncation caveat applies: an epoch mosaic is
     reduced from only the epoch's exposures by design. ``None`` (the default)

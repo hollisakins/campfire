@@ -11,9 +11,13 @@ import os
 from campfire_pipeline.nircam.field import Field
 
 FIELDS_TOML = """
-[cosmos]
+config_version = 2
+
+[cosmos.nircam]
 filters = ["f444w"]
 files = ["jw01727"]
+
+[cosmos.tiling.main]
 tangent_point = [150.0, 2.0]
 """
 

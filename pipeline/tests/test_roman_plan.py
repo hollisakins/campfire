@@ -14,7 +14,10 @@ from test_roman_refcat import _square, sky  # noqa: F401
 
 REGION = skycells.region_at(10.0, -45.0)
 TOML = f"""
-[wide]
+config_version = 2
+
+[wide.tiling.cells]
+skymap = "roman"
 region = "{REGION}"
 
 [wide.romanwfi]

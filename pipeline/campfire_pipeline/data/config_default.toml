@@ -284,7 +284,7 @@
     # bulk shift (delta_ra, delta_dec, delta_roll, scale) to the GWCS to
     # bring them close enough for JHAT to finish the alignment.
     #
-    # Rules live entirely under [<field>.wcs_shift] in fields.toml as an
+    # Rules live entirely under [<field>.nircam.wcs_shift] in fields.toml as an
     # array of tables — there are no defaults.
     # 
     # Example fields.toml:
@@ -317,7 +317,7 @@
 [nircam.align]
     # Astrometric alignment (replaces the deprecated jhat step).
     # Requires catalogs assigned per-field in fields.toml:
-    # [<field>.align]
+    # [<field>.<instrument>.align]
     #    
     #    absolute  = "<file>.ecsv"   # external, absolute catalog (Gaia / Legacy Surveys / HSC)
     #    reference = "<file>.ecsv"   # optional: a denser catalog in the same frame, e.g. from `cfpipe nircam refcat build`
