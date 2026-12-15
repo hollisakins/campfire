@@ -30,7 +30,7 @@ from campfire_pipeline.common.io import log
 from campfire_pipeline.common import cfp as cfp_mod
 from campfire_pipeline.common.cli import VariadicOption, resolve_tiles
 from campfire_pipeline.imaging.cli import (  # noqa: F401
-    add_commands, common_options, config_check_options, epoch_option, processing_options,
+    add_commands, common_options, echo_tile_status, tile_status_options, config_check_options, epoch_option, processing_options,
     run_checked as _run_checked, tile_option,
 )
 from campfire_pipeline.nircam.orchestrate import (
@@ -293,65 +293,6 @@ def mosaic_exp(config, field, filters, processes, overwrite, tiles):
     )
 
 
-# ---------------------------------------------------------------------------
-# Tile-staleness probe (kept from legacy CLI)
-# ---------------------------------------------------------------------------
-
-@main.command()
-@common_options
-@click.option('--filters', multiple=True, default=None, cls=VariadicOption,
-              help='Filters to check (default: all from field).')
-@tile_option
-@epoch_option
-def check(config, field, filters, tiles, epoch):
-    """Report which mosaic tiles are stale and need re-mosaicking.
-
-    ``--epoch`` reports staleness for the named epoch's mosaics (matching what
-    ``combine``/``resample --epoch`` would build) instead of the full field.
-    """
-    from campfire_pipeline.nircam.manifest import get_stale_tiles
-    from campfire_pipeline.config import get_step_config
-
-    cfg, field_obj = _setup(config, field)
-    filter_list = _filters(filters, field_obj)
-    tile_list = resolve_tiles(field_obj, tiles)
-
-    _report_config_state(cfg, field_obj, filter_list, tile_list, epoch)
-
-    any_stale = False
-    for filtname in filter_list:
-        # ``get_stale_tiles`` expects a stage_config-shaped dict with a
-        # 'resample' sub-block, matching the legacy [nircam.stage3] layout.
-        # Wrap the new flat config in that shape so the helper still works.
-        resample_cfg = get_step_config('resample', cfg, field_obj)
-        files_to_skip = resample_cfg.get('files_to_skip', [])
-        wrapped = {
-            'resample': resample_cfg,
-            'files_to_skip': files_to_skip,
-        }
-        results = get_stale_tiles(field_obj, filtname, wrapped, tiles=tile_list,
-                                  epoch=epoch)
-        if not results:
-            log(f'{filtname}: no tiles configured')
-            continue
-
-        stale = [r for r in results if r['stale']]
-        fresh = [r for r in results if not r['stale']]
-
-        if stale:
-            any_stale = True
-            for r in stale:
-                reasons = '; '.join(r['reasons'])
-                log(f'{filtname}/{r["tile"]}: STALE ({r["n_inputs"]} inputs)'
-                    f' — {reasons}')
-        for r in fresh:
-            log(f'{filtname}/{r["tile"]}: up to date '
-                f'({r["n_inputs"]} inputs)')
-
-    if not any_stale:
-        log('All tiles are up to date.')
-
-
 def _report_config_state(cfg, field_obj, filter_list, tile_list, epoch):
     """Log, per filter, the exposures whose config hashes differ from the
     current config (``process`` would reprocess them) or that carry none."""
@@ -395,10 +336,18 @@ def _report_config_state(cfg, field_obj, filter_list, tile_list, epoch):
 @common_options
 @click.option('--filters', multiple=True, default=None, cls=VariadicOption,
               help='Filters to check (default: all from field).')
-def status(config, field, filters):
-    """Show CFP_* completion status for each canonical exposure."""
+@tile_status_options
+def status(config, field, filters, by, grid, check, epoch):
+    """Show CFP_* completion status for each canonical exposure, or with
+    ``--by tile`` how far each tile's exposures have come."""
     cfg, field_obj = _setup(config, field)
     filter_list = _filters(filters, field_obj)
+    if by == 'tile':
+        echo_tile_status(cfg, field_obj, filter_list, grid, check, epoch)
+        if check:
+            click.echo()
+            _report_config_state(cfg, field_obj, filter_list, None, epoch)
+        return
 
     # Steps that stamp a CFP key (resample doesn't — it produces mosaics).
     steps_with_cfp = [(n, k) for n, k in CFP_STEPS if k is not None]

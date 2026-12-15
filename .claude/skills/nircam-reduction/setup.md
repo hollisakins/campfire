@@ -105,7 +105,8 @@ A grid can also be made by rule (`scheme = 1` with `pixel_scale`, `naxis` and
 `overlap`; see `pipeline/fields.example.toml`): its tiles are named
 `<grid>x50y50` and so on. `combine` builds the ones the field's exposures on
 disk touch; `--tiles` names others (`cosx50y50`, or a block `cosx49-51y49-51`).
-`cfpipe status <field>` lists the tiles the data touch and where each stands.
+`cfpipe nircam status --field <field> --by tile` lists the tiles the data touch
+and where each stands.
 `$CAMPFIRE_ROOT/reference/fields/<field>/tiling.toml` records every tile built; a run stops if a rule or sky-map tile no longer
 resolves to what is recorded there.
 

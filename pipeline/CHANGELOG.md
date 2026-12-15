@@ -78,13 +78,16 @@ published to PyPI when that PR merges.
   `s_region` (NIRCam, MIRI) or the Level 2 index (Roman), saying whether the
   field selects it and whether it is on disk. `tiling.toml` now lists a tile
   once it has exposures, not when it is named. New tiles only.
-- **`cfpipe status <field>`** shows a field tile by tile, across its
-  instruments: for each tile of the default grid (`--grid` for another) and
-  each filter, how many selected exposures touch it and how far they have
-  come (`not on disk`, `raw only`, `to build`, `built`), then the command to
-  run next per instrument. `--check` also tests each built mosaic against
-  the current exposures and config and marks it `stale` (slow). The
-  per-instrument `status` commands (per exposure) are unchanged.
+- **`cfpipe <instrument> status --by tile`** shows a field tile by tile:
+  for each tile of the default grid (`--grid` for another) and each filter,
+  how many selected exposures touch it and how far they have come (`not on
+  disk`, `raw only`, `to build`, `built`), then the command to run next.
+  `--check` also tests each built mosaic against the current exposures and
+  config, marks it `stale` and says why (slow); `--epoch` shows an epoch's
+  exposures and mosaics. `status` without `--by tile` is unchanged.
+- **`cfpipe nircam check` is removed.** `cfpipe nircam status --by tile
+  --check` reports the stale mosaics, their reasons, and the exposures
+  processed under a different config.
 
 ### Infrastructure
 - **The phase and per-step commands are built once, for every imaging

@@ -55,6 +55,50 @@ def grid_option(f):
                              "default grid's (not with --tiles).")(f)
 
 
+def tile_status_options(f):
+    """``--by``, ``--grid``, ``--check`` and ``--epoch`` of a ``status``
+    command (``imaging/tilestatus.py``)."""
+    f = click.option(
+        '--epoch', default=None,
+        help="With --by tile: the named epoch's exposures and "
+             "mosaics.")(f)
+    f = click.option(
+        '--check', is_flag=True,
+        help='With --by tile: test each built mosaic against the current '
+             'exposures and config, and say why a stale one is (slow: '
+             'opens every exposure).')(f)
+    f = click.option(
+        '--grid', default=None,
+        help="With --by tile: this grid's tiles instead of the default "
+             "grid's.")(f)
+    f = click.option(
+        '--by', type=click.Choice(['exposure', 'tile']), default='exposure',
+        show_default=True,
+        help='A line per exposure (the steps each has finished) or per '
+             'tile (how far the exposures that touch it have come).')(f)
+    return f
+
+
+def echo_tile_status(cfg, field_obj, filters, grid=None, check=False,
+                     epoch=None):
+    """Print ``status --by tile`` for one field."""
+    from campfire_pipeline.imaging import tilestatus
+    try:
+        lines = tilestatus.by_tile(field_obj, cfg, grid=grid, filters=filters,
+                                   check=check, epoch=epoch)
+    except ValueError as e:
+        raise click.ClickException(str(e))
+    scope = f", epoch '{epoch}'" if epoch else ''
+    click.echo(f"{field_obj.name} / {field_obj.instrument}, grid "
+               f"'{grid or field_obj.default_grid}'{scope}")
+    click.echo()
+    if not lines:
+        click.echo('No selected exposure touches a tile of this grid.')
+        return
+    for line in lines:
+        click.echo(line)
+
+
 def epoch_option(f):
     """``--epoch``: runtime epoch selection.
 
