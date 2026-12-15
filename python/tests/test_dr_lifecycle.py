@@ -598,6 +598,28 @@ def test_tiling_ignores_everything_but_the_grids():
     assert D.tiling_of(base) != D.tiling_of({**base, 'B1': {'corners': [[0, 0]]}})
 
 
+def test_the_same_tiles_declared_in_grids_are_the_same_tiling():
+    tile = {'30mas': {'crpix': [1, 1], 'naxis': [5, 5]}}
+    old = {'tangent_point': [150.1, 2.2], 'filters': ['f444w'],
+           'fiducial_tiles': ['A1'],
+           'A1': {**tile, 'rotation': 20, 'fiducial': True},
+           'primer': {**tile, 'tangent_point': [150.12, 2.33]}}
+    new = {'tiling': {'default': 'cw',
+                      'cw': {'tangent_point': [150.1, 2.2], 'rotation': 20,
+                             'tiles': {'A1': tile}},
+                      'primer': {'tangent_point': [150.12, 2.33],
+                                 'tiles': {'primer': tile}}},
+           'nircam': {'filters': ['f444w']}}
+    assert D.tiling_of(old) == D.tiling_of(new)
+    moved = {'tiling': {**new['tiling'],
+                        'cw': {**new['tiling']['cw'], 'rotation': 21}}}
+    assert D.tiling_of(moved) != D.tiling_of(new)
+    cells = {'tiling': {'cells': {'skymap': 'roman', 'region': '149p03'}}}
+    assert D.tiling_of(cells) == D.tiling_of({'region': '149p03'})
+    assert D.tiling_of(cells) != D.tiling_of(
+        {'tiling': {'cells': {'skymap': 'roman', 'region': '261p72'}}})
+
+
 # ---------------------------------------------------------------------------
 # dr retire: a field release keeps its record and gives up its mosaics
 # ---------------------------------------------------------------------------

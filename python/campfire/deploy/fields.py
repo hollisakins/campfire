@@ -1,9 +1,13 @@
 """fields.toml -> the cloud `fields` table (issue #303).
 
-The NIRCam field registry: the third leg of the cloud-as-source-of-truth config
+The field registry: the third leg of the cloud-as-source-of-truth config
 loop (programs / observations / fields). The full fields.toml section is mirrored
 losslessly into the `config` jsonb column; the commonly-queried bits are lifted
 into typed columns.
+
+fields.toml is version 2 (:data:`CONFIG_VERSION`): a field section holds a
+``tiling`` table of named grids, each with its tiles, and one table per
+instrument. :func:`read_fields_file` is the one reader of the file here.
 
 `coverage_area_*`, `expmap_pixel_scale_arcsec`, `latest_deployment_id` (NIRCam's)
 and `instrument_coverage` (the other imaging instruments', one key each) are
@@ -30,17 +34,23 @@ _PID_RE = re.compile(r"jw(\d{5})")
 # A pixel-scale WCS subsection key, e.g. ``30mas``.
 _PIXEL_SCALE_RE = re.compile(r"^\d+mas$")
 
+#: The version of fields.toml this client reads (``config_version`` at the top
+#: of the file). The pipeline's reader is ``campfire_pipeline.imaging.fieldsfile``,
+#: which deploy must not import; the shape is reproduced here.
+CONFIG_VERSION = 2
 
-def _is_tile_section(value: dict) -> bool:
-    """True if a ``[<field>.<key>]`` sub-table is a tile definition.
+#: The per-instrument tables of a field section (``[<field>.<instrument>]``).
+INSTRUMENT_TABLES = ("nircam", "miri", "romanwfi")
 
-    Mirrors the pipeline's tile gate (``campfire_pipeline.nircam.field``): a tile
-    declares explicit sky ``corners`` or at least one ``<N>mas`` subsection with
-    ``crpix``+``naxis``. Deploy must not import the pipeline, so the gate is
-    reproduced here. This is what distinguishes a real tile from a step-override
-    table (``[<field>.jhat]``, ``[<field>.align]``, …), which are also dicts but
-    carry no WCS — so those are *not* tiles.
-    """
+
+# Keys only a version 1 field table holds.
+_VERSION_1_KEYS = frozenset({"filters", "files", "skip", "tangent_point",
+                             "region", "fiducial_tiles", "epochs", "rgb"})
+
+
+def _is_tile_table(value) -> bool:
+    """True for a version 1 tile table: sky ``corners`` or a ``<N>mas`` table
+    with ``crpix`` and ``naxis``."""
     if not isinstance(value, dict):
         return False
     if "corners" in value:
@@ -52,18 +62,99 @@ def _is_tile_section(value: dict) -> bool:
     )
 
 
-def declared_tiles_and_epochs(section: dict) -> tuple[set[str], set[str]]:
+class FieldsVersionError(ValueError):
+    """fields.toml, or a field's config from the cloud, is not version 2."""
+
+
+def read_fields_file(path) -> dict:
+    """``{field: section}`` of the fields.toml at *path*.
+
+    The file's ``config_version`` is checked and left out: it is not a field.
+    A version 1 file (no ``config_version``) is refused, since its sections
+    would be read as fields with no tiles and no filters.
+    """
+    data = _load_toml(Path(path))
+    version = data.pop("config_version", None)
+    if version != CONFIG_VERSION:
+        found = ("has no `config_version` (version 1)" if version is None
+                 else f"has config_version = {version!r}")
+        hint = ("Convert it by hand: any `cfpipe` imaging command on this file "
+                "prints the steps." if version in (None, 1)
+                else "Update campfire-jwst.")
+        raise FieldsVersionError(
+            f"{path} {found}; this client reads version {CONFIG_VERSION}. {hint}")
+    return {k: v for k, v in data.items() if isinstance(v, dict)}
+
+
+def is_version_2(section) -> bool:
+    """True if a field section (local, or a cloud ``fields.config``) has the
+    version 2 shape. Version 1 kept NIRCam's keys and the tiles in the field
+    table itself; version 2 has a ``tiling`` table and nothing but tables
+    (a field named after a Roman sky-map region may have no ``tiling``)."""
+    if not isinstance(section, dict):
+        return False
+    if isinstance(section.get("tiling"), dict):
+        return True
+    return not any(k in _VERSION_1_KEYS or _is_tile_table(v)
+                   for k, v in section.items())
+
+
+def field_grids(section: dict) -> dict[str, dict]:
+    """The grids a field section declares: ``{grid: {'tangent_point',
+    'rotation', 'region', 'tiles': {tile: table}}}``, in file order."""
+    tiling = (section or {}).get("tiling")
+    if not isinstance(tiling, dict):
+        return {}
+    out = {}
+    for name, grid in tiling.items():
+        if not isinstance(grid, dict):
+            continue
+        tiles = grid.get("tiles")
+        out[name] = {
+            "tangent_point": grid.get("tangent_point"),
+            "rotation": grid.get("rotation", 0),
+            "region": grid.get("region") if "skymap" in grid else None,
+            "tiles": {k: v for k, v in (tiles or {}).items()
+                      if isinstance(v, dict)} if isinstance(tiles, dict) else {},
+        }
+    return out
+
+
+def default_grid(section: dict) -> str | None:
+    """The name of a field section's default grid: the one ``default`` names,
+    or its only grid. None when the section declares no grid."""
+    grids = field_grids(section)
+    named = ((section or {}).get("tiling") or {}).get("default")
+    if named in grids:
+        return named
+    return next(iter(grids), None)
+
+
+def default_grid_tiles(section: dict) -> list[str]:
+    """The tiles of a field section's default grid, in file order: the set a
+    field composite is made of."""
+    grid = default_grid(section)
+    return list(field_grids(section)[grid]["tiles"]) if grid else []
+
+
+def instrument_table(section: dict, instrument: str = "nircam") -> dict:
+    """An instrument's table of a field section (``{}`` if it has none)."""
+    table = (section or {}).get(instrument)
+    return table if isinstance(table, dict) else {}
+
+
+def declared_tiles_and_epochs(section: dict,
+                              instrument: str = "nircam") -> tuple[set[str], set[str]]:
     """The tile + epoch names a fields.toml ``[<field>]`` section declares.
 
     The single authority for "what did the *current* config ask the pipeline to
     produce" — used both to lift the `fields` registry columns and to scope
     mosaic discovery at deploy time (drop stray on-disk products from a former
-    config). Tiles pass :func:`_is_tile_section` (so step-override tables are
-    excluded); epochs are the ``[<field>.epochs.<name>]`` sub-tables.
+    config). Tiles are those of every grid of the field's ``tiling``; epochs
+    are the ``[<field>.<instrument>.epochs.<name>]`` tables.
     """
-    tiles = {k for k, v in section.items()
-             if k != "epochs" and _is_tile_section(v)}
-    epochs = set((section.get("epochs") or {}).keys())
+    tiles = {t for grid in field_grids(section).values() for t in grid["tiles"]}
+    epochs = set((instrument_table(section, instrument).get("epochs") or {}).keys())
     return tiles, epochs
 
 
@@ -75,9 +166,9 @@ def _fields_toml_path() -> Path:
 
 
 def load_fields_toml() -> dict:
-    """Full parsed fields.toml (``{}`` if the file is absent)."""
+    """``{field: section}`` of fields.toml (``{}`` if the file is absent)."""
     path = _fields_toml_path()
-    return _load_toml(path) if path.exists() else {}
+    return read_fields_file(path) if path.exists() else {}
 
 
 def _as_list(value) -> list:
@@ -90,8 +181,10 @@ def field_config_row(field: str, section: dict) -> dict:
     """Map a fields.toml ``[<field>]`` section to the `fields` config columns.
 
     Lossless: the whole section rides in ``config`` (jsonb); the rest are lifted
-    for querying. Tile names come from :func:`declared_tiles_and_epochs` (WCS-bearing
-    sub-tables only — step-override tables like ``jhat``/``align`` are excluded).
+    for querying. ``tiles`` are those of every grid, ``fiducial_tiles`` the
+    default grid's (the composite set), and the center is the default grid's
+    tangent point. ``filters``, ``file_globs`` and ``epochs`` are NIRCam's, as
+    they were when NIRCam's keys sat in the field table.
     Program ids are the 5-digit ids embedded in the ``files`` globs (``jwPPPPP*``).
     Program *slugs* are resolved separately at write time by
     :func:`resolve_field_programs` (programs.toml carries no program-id map, so
@@ -100,17 +193,23 @@ def field_config_row(field: str, section: dict) -> dict:
     previously resolved value (PostgREST only updates columns present in the
     payload — same contract as the deploy-owned columns).
     """
-    tp = _as_list(section.get("tangent_point"))
-    globs = _as_list(section.get("files"))
+    if not is_version_2(section):
+        raise FieldsVersionError(
+            f"field '{field}': the section is not version {CONFIG_VERSION} "
+            "(no `tiling` table).")
+    nircam = instrument_table(section, "nircam")
+    grid = default_grid(section)
+    tp = _as_list(field_grids(section)[grid]["tangent_point"]) if grid else []
+    globs = _as_list(nircam.get("files"))
     pids = sorted({int(m.group(1)) for g in globs
                    for m in [_PID_RE.search(g)] if m})
     tiles, epochs = declared_tiles_and_epochs(section)
     return {
         "field": field,
         "display_name": section.get("display_name"),  # None -> RPC derives upper()
-        "filters": _as_list(section.get("filters")),
+        "filters": _as_list(nircam.get("filters")),
         "tiles": sorted(tiles),
-        "fiducial_tiles": _as_list(section.get("fiducial_tiles")),
+        "fiducial_tiles": default_grid_tiles(section),
         "epochs": sorted(epochs),
         "jwst_program_ids": pids,
         "file_globs": globs,

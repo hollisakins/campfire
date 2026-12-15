@@ -347,6 +347,7 @@ def pull_cmd(config_path, kind_programs, kind_observations, kind_fields,
     masks = _resolve_masks(*sel)
     config, sb = _client(config_path, local, service_role)
     from .toml_surgery import set_section
+    from .fields import CONFIG_VERSION, is_version_2
 
     state = cs.load_state()
     interactive = sys.stdin.isatty() and not theirs
@@ -367,6 +368,12 @@ def pull_cmd(config_path, kind_programs, kind_observations, kind_fields,
             if row.get('config') is None:
                 print(f"  ! {name}: cloud row has no mirrored config yet "
                       f"(pushed by an old client) — skipping")
+                counts['skipped'] += 1
+                continue
+            if kind == 'fields' and not is_version_2(row['config']):
+                print(f"  ! {name}: the cloud config is version 1 (pushed "
+                      f"before fields.toml version 2) — skipping; convert "
+                      f"the field and `campfire config push --field {name}`")
                 counts['skipped'] += 1
                 continue
             chash = cs.cloud_hash(row)
@@ -407,6 +414,10 @@ def pull_cmd(config_path, kind_programs, kind_observations, kind_fields,
             if dry_run:
                 print(f"  would {'add' if verdict == 'new' else 'update'} {name}")
                 continue
+            if kind == 'fields' and not path.exists():
+                # a new fields.toml opens with its version
+                path.parent.mkdir(parents=True, exist_ok=True)
+                path.write_text(f"config_version = {CONFIG_VERSION}\n\n")
             set_section(path, name, row['config'])
             cs.record_base(state, kind, {name: chash})
             counts['applied'] += 1
@@ -487,6 +498,12 @@ def diff_cmd(config_path, kind_programs, kind_observations, kind_fields,
             row = cloud.get(name)
             if row and row.get('retired_at'):
                 lines.append(f"  - {name}: retired in cloud")
+                continue
+            if kind == 'fields' and not is_version_2(row['config']):
+                print(f"  ! {name}: the cloud config is version 1 (pushed "
+                      f"before fields.toml version 2) — skipping; convert "
+                      f"the field and `campfire config push --field {name}`")
+                counts['skipped'] += 1
                 continue
             chash = cs.cloud_hash(row)
             lsec = local_sections.get(name)

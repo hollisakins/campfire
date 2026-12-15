@@ -276,7 +276,7 @@ def field_deploy(monkeypatch, tmp_path):
     monkeypatch.setattr(nircam, 'build_fits_upload_tasks', lambda *a: [])
     monkeypatch.setattr(nircam, 'discover_mosaics', lambda *a: [])
     monkeypatch.setattr(nircam, 'deployable_mosaics', lambda m: m)
-    monkeypatch.setattr(nircam, 'scope_mosaics_to_fields_toml', lambda m, f: m)
+    monkeypatch.setattr(nircam, 'scope_mosaics_to_fields_toml', lambda m, f, i: m)
     monkeypatch.setattr(nircam, '_read_field_provenance', lambda *a, **k: (None, None, None))
     monkeypatch.setattr(nircam, 'get_supabase_client', lambda config: client)
     monkeypatch.setattr(nircam, 'get_user_id_from_token', lambda config: 'u1')
