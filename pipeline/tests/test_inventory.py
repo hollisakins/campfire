@@ -132,6 +132,23 @@ def test_a_file_no_manifest_lists_is_read_for_its_footprint(cosmos):
     assert cosmos.inventory().tiles_of(row) == ['cosx50y50', 'cosx51y50']
 
 
+def test_a_manifest_row_with_no_footprint_is_read_from_its_file(cosmos):
+    raw = os.path.join(cosmos.raw_root, '1727')
+    t = Table.read(os.path.join(raw, 'manifest.ecsv'), format='ascii.ecsv')
+    t['s_region'] = [''] * len(t)
+    t.write(os.path.join(raw, 'manifest.ecsv'), format='ascii.ecsv',
+            overwrite=True)
+    name = 'jw01727001001_02101_00002_nrcalong'
+    hdu = fits.PrimaryHDU()
+    hdu.header['S_REGION'] = _square(_west(294), DEC0)
+    hdu.writeto(os.path.join(raw, 'f444w', f'{name}_uncal.fits'),
+                overwrite=True)
+    inv = cosmos.inventory(refresh=True)
+    # the one file with a header footprint; the others have none anywhere
+    assert list(inv.coverage()) == ['cosx50y50', 'cosx51y50']
+    assert [r.name for r in inv.rows if r.footprint is not None] == [name]
+
+
 def test_a_rule_grids_tiles_are_the_ones_the_data_touch(cosmos):
     cov = cosmos.inventory().coverage()
     # the exposure not downloaded yet is selected too: 900" west, on the
