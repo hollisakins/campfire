@@ -27,7 +27,7 @@ BEGIN;
 -- Fixture: zzz_fr has NIRCam and MIRI published and an ACS/WFC draft;
 -- zzz_fm has MIRI only.
 -- ---------------------------------------------------------------------------
-INSERT INTO fields (name) VALUES ('zzz_fr'), ('zzz_fm');
+INSERT INTO fields (field) VALUES ('zzz_fr'), ('zzz_fm');
 
 INSERT INTO auth.users (id, email) VALUES
   ('00000000-0000-0000-0000-0000000000a1', 'zzz-fr-admin@test.invalid');

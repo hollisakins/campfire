@@ -490,12 +490,12 @@ export default function ProfilePage() {
             <div className="grid grid-cols-1 md:grid-cols-2 gap-2">
               {grantedPrograms.map((program) => (
                 <div
-                  key={program.slug}
+                  key={program.program_slug}
                   className="flex items-center gap-2 px-3 py-2 bg-green-50 dark:bg-green-950 border border-green-200 dark:border-green-900 rounded-lg"
                 >
                   <Check className="w-4 h-4 text-green-600 dark:text-green-400 flex-shrink-0" />
                   <span className="text-sm text-text-primary truncate">
-                    {program.program_name || program.slug}
+                    {program.program_name || program.program_slug}
                   </span>
                 </div>
               ))}

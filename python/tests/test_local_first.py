@@ -24,8 +24,8 @@ def local_store(tmp_path):
 
     store.upsert_objects([
         {
-            "id": 1,
-            "object_id": "TEST-OBJ-100",
+            "object_id": 1,
+            "object_name": "TEST-OBJ-100",
             "field": "cosmos",
             "ra": 150.0,
             "dec": 2.0,
@@ -37,15 +37,14 @@ def local_store(tmp_path):
             "n_spectra": 1,
             "programs": ["test-prog"],
             "gratings": ["PRISM"],
-            "observations": ["test_obs"],
-            "member_target_ids": ["test_obj_100"],
+            "member_target_names": ["test_obj_100"],
             "max_snr": 15.0,
             "has_photometry": False,
             "is_active": True,
         },
         {
-            "id": 2,
-            "object_id": "TEST-OBJ-200",
+            "object_id": 2,
+            "object_name": "TEST-OBJ-200",
             "field": "cosmos",
             "ra": 150.1,
             "dec": 2.1,
@@ -57,8 +56,7 @@ def local_store(tmp_path):
             "n_spectra": 1,
             "programs": ["test-prog"],
             "gratings": ["PRISM"],
-            "observations": ["test_obs"],
-            "member_target_ids": ["test_obj_200"],
+            "member_target_names": ["test_obj_200"],
             "max_snr": 5.0,
             "has_photometry": False,
             "is_active": True,
@@ -67,10 +65,10 @@ def local_store(tmp_path):
 
     store.upsert_spectra([
         {
-            "id": 10,
-            "spectrum_id": "test_obs_prism_100",
-            "target_id": "test_obj_100",
-            "object_id": "TEST-OBJ-100",
+            "spectrum_id": 10,
+            "spectrum_name": "test_obs_prism_100",
+            "target_name": "test_obj_100",
+            "object_name": "TEST-OBJ-100",
             "grating": "PRISM",
             "fits_path": "spectra/test_obs/test_obs_prism_100_spec.fits",
             "file_hash": "sha256:abc",
@@ -81,10 +79,10 @@ def local_store(tmp_path):
             "field": "cosmos",
         },
         {
-            "id": 20,
-            "spectrum_id": "test_obs_prism_200",
-            "target_id": "test_obj_200",
-            "object_id": "TEST-OBJ-200",
+            "spectrum_id": 20,
+            "spectrum_name": "test_obs_prism_200",
+            "target_name": "test_obj_200",
+            "object_name": "TEST-OBJ-200",
             "grating": "PRISM",
             "fits_path": "spectra/test_obs/test_obs_prism_200_spec.fits",
             "file_hash": "sha256:def",
@@ -104,7 +102,7 @@ def local_store(tmp_path):
             "content_hash": "sha256:abc", "size_bytes": 1024,
             "content_type": "application/fits", "product_type": "nirspec_spec",
             "instrument": "nirspec", "status": "active", "observation": "test_obs",
-            "field": "cosmos", "spectrum_id": "test_obs_prism_100", "backend": "r2",
+            "field": "cosmos", "spectrum_name": "test_obs_prism_100", "backend": "r2",
             "bucket": "data", "deployment_id": 1,
         },
         {
@@ -112,7 +110,7 @@ def local_store(tmp_path):
             "content_hash": "sha256:def", "size_bytes": 1024,
             "content_type": "application/fits", "product_type": "nirspec_spec",
             "instrument": "nirspec", "status": "active", "observation": "test_obs",
-            "field": "cosmos", "spectrum_id": "test_obs_prism_200", "backend": "r2",
+            "field": "cosmos", "spectrum_name": "test_obs_prism_200", "backend": "r2",
             "bucket": "data", "deployment_id": 1,
         },
     ])
@@ -151,7 +149,8 @@ class TestLocalFirstQueryObjects:
         )
         mock_session.get.assert_not_called()
         assert len(results) == 1
-        assert results[0]["object_id"] == "TEST-OBJ-100"
+        assert results[0]["object_name"] == "TEST-OBJ-100"
+        assert results[0]["object_id"] == 1
 
     def test_queries_local_for_unknown_obs(self, local_client):
         client, mock_session, _, _ = local_client
@@ -260,7 +259,7 @@ class TestOpenSpectrum:
         spec = client.open_spectrum("test_obs_prism_100")
         mock_session.get.assert_not_called()
         assert isinstance(spec, SpectrumData)
-        assert spec.spectrum_id == "test_obs_prism_100"
+        assert spec.spectrum_name == "test_obs_prism_100"
         assert spec.grating == "PRISM"
 
     def test_downloads_and_caches(self, local_client):
@@ -298,11 +297,11 @@ class TestSpectrumData:
             fnu_err=fnu_err,
             header={"OBJECT": "test"},
             grating="PRISM",
-            spectrum_id="test_prism_123",
+            spectrum_name="test_prism_123",
         )
         assert spec.wavelength.shape == (100,)
         assert spec.grating == "PRISM"
-        assert spec.spectrum_id == "test_prism_123"
+        assert spec.spectrum_name == "test_prism_123"
         # flam is auto-computed in __post_init__
         assert spec.flam is not None
         assert spec.flam.shape == (100,)
@@ -315,7 +314,7 @@ class TestSpectrumData:
             fnu_err=np.zeros(100),
             header={},
             grating="G395M",
-            spectrum_id="obj_g395m_456",
+            spectrum_name="obj_g395m_456",
         )
         r = repr(spec)
         assert "obj_g395m_456" in r
@@ -337,7 +336,7 @@ class TestSpectrumData:
         spec = SpectrumData.from_fits(str(fits_path))
         assert spec.wavelength.shape == (50,)
         assert spec.grating == "PRISM"
-        assert spec.spectrum_id == "ember_uds_p4_prism_clear_100"
+        assert spec.spectrum_name == "ember_uds_p4_prism_clear_100"
 
     def test_from_fits_explicit_params(self, tmp_path):
         t = FitsTable(
@@ -348,7 +347,7 @@ class TestSpectrumData:
         fits_path = tmp_path / "test.fits"
         hdul.writeto(str(fits_path))
         spec = SpectrumData.from_fits(
-            str(fits_path), spectrum_id="custom_id", grating="G395M",
+            str(fits_path), spectrum_name="custom_name", grating="G395M",
         )
-        assert spec.spectrum_id == "custom_id"
+        assert spec.spectrum_name == "custom_name"
         assert spec.grating == "G395M"

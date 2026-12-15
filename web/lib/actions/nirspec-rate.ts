@@ -3,6 +3,7 @@
 import { requireAdmin as requireAdminIdentity } from '@/lib/auth/identity';
 import { NIRSPEC_RATE_SORT_KEYS } from '@/lib/admin/sort-keys';
 import type { NirspecRateExposure, MaskRegionsPayload } from '@/lib/types';
+import type { Database, Json } from '@/lib/supabase/database.types';
 
 // ---------------------------------------------------------------------------
 // Helpers
@@ -43,6 +44,13 @@ export interface RateNeighbors {
 // Sort-key whitelist lives in @/lib/admin/sort-keys (a 'use server' module may
 // only export async functions). Validate here as defense-in-depth even though the
 // client already whitelists — never pass an unvetted column into .order().
+// A query on nirspec_rate_exposures, whatever it selects: the filters below
+// only need `eq` on one of the table's columns.
+type RateRow = Database['public']['Tables']['nirspec_rate_exposures']['Row'];
+interface RateQuery<Q> {
+  eq(column: keyof RateRow & string, value: string): Q;
+}
+
 function safeSortColumn(col?: string): string {
   return col && (NIRSPEC_RATE_SORT_KEYS as readonly string[]).includes(col) ? col : 'filename';
 }
@@ -50,8 +58,7 @@ function safeSortColumn(col?: string): string {
 // nirspec_rate_exposures is admin-only via RLS, so a direct authenticated query is
 // safe and correct — no RPC needed (unlike NIRCam, whose large table used a
 // windowed-count RPC). Applies the categorical filters as equality matches.
-// eslint-disable-next-line @typescript-eslint/no-explicit-any
-function applyRateFilters(query: any, f: RateFilters) {
+function applyRateFilters<Q extends RateQuery<Q>>(query: Q, f: RateFilters): Q {
   if (f.observation) query = query.eq('observation', f.observation);
   if (f.detector) query = query.eq('detector', f.detector);
   if (f.reviewStatus) query = query.eq('review_status', f.reviewStatus);
@@ -228,7 +235,7 @@ export async function saveRateMaskRegions(
     const { data, error } = await supabase
       .from('nirspec_rate_exposures')
       .update({
-        mask_regions: hasPolygons ? regions : null,
+        mask_regions: (hasPolygons ? regions : null) as Json,
         updated_at: new Date().toISOString(),
       })
       .eq('id', id)

@@ -26,6 +26,38 @@ def campfire_root(env: Optional[Mapping[str, str]] = None) -> Path:
     return Path(e.get("CAMPFIRE_ROOT") or (Path.home() / "campfire"))
 
 
+def campfire_scratch(env: Optional[Mapping[str, str]] = None) -> Optional[Path]:
+    """Resolve ``$CAMPFIRE_SCRATCH``, or ``None`` when it is not set.
+
+    A root for working files the pipeline can make again: products registered
+    with ``scratch=True`` and temporary work directories. It is meant for fast
+    storage that may be purged (a cluster's scratch) while ``$CAMPFIRE_ROOT``
+    sits on slow, permanent storage. The layout under it is the same.
+    """
+    e = os.environ if env is None else env
+    value = e.get("CAMPFIRE_SCRATCH")
+    return Path(value) if value else None
+
+
+def base_root(product_type: str, root: Optional[Path] = None) -> Path:
+    """The root a product's local path is under: ``$CAMPFIRE_SCRATCH`` for a
+    ``scratch`` product when it is set, otherwise ``root`` (default
+    ``$CAMPFIRE_ROOT``)."""
+    if products.get(product_type).scratch:
+        scratch = campfire_scratch()
+        if scratch is not None:
+            return scratch
+    return roots(root).campfire_root
+
+
+def scratch_work_dir(env: Optional[Mapping[str, str]] = None) -> Optional[Path]:
+    """``$CAMPFIRE_SCRATCH/tmp``: where steps make their temporary work
+    directories (each removes its own), or ``None`` when ``$CAMPFIRE_SCRATCH``
+    is not set and the step keeps its own default."""
+    scratch = campfire_scratch(env)
+    return None if scratch is None else scratch / "tmp"
+
+
 # Top-level tree segments, keyed by the name the registry uses.
 _TREES = ("raw", "products", "reference", "cache", "tiles", "meta", "cutouts", "dr")
 
@@ -77,13 +109,13 @@ def dir_for(product_type: str, scope: Scope, *, root: Optional[Path] = None) -> 
     spec = products.get(product_type)
     if not spec.mirrored:
         raise LayoutError(f"product '{product_type}' has no local directory (key-only)")
-    return roots(root).campfire_root / PurePosixPath(spec.rel_dir(scope))
+    return base_root(product_type, root) / PurePosixPath(spec.rel_dir(scope))
 
 
 def local_path(product_type: str, scope: Scope, filename: Optional[str] = None,
                *, root: Optional[Path] = None) -> Path:
     """Absolute path of a single product file."""
-    return roots(root).campfire_root / PurePosixPath(local_relpath(product_type, scope, filename))
+    return base_root(product_type, root) / PurePosixPath(local_relpath(product_type, scope, filename))
 
 
 def nircam_work_dir(scope: Scope, *, root: Optional[Path] = None) -> Path:

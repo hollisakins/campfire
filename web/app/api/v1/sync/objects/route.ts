@@ -11,13 +11,13 @@ import { resolveSnapshotExtras } from '@/lib/server/sync-snapshot';
  *
  * Lightweight endpoint for Python client objects catalog sync.
  * Returns objects (cross-program grouped sky positions) with member
- * target IDs, paginated, with optional incremental filtering via
+ * target names, paginated, with optional incremental filtering via
  * updated_since.
  *
  * Query parameters:
  * - updated_since: ISO 8601 timestamp (only return objects updated after this)
  * - limit: page size (default 1000)
- * - after: keyset cursor — object_id of the previous page's last row (#103).
+ * - after: keyset cursor — object_name of the previous page's last row (#103).
  *          O(log N + limit) per page. The only pagination since T2-F (#511):
  *          a non-zero `offset` is refused with 400 and an upgrade message
  *          (client floor 0.5.0, see /api/v1/version).

@@ -57,6 +57,18 @@ Two passes run these steps:
   per-visit pass every chip near a cell reaches every group and is drizzled
   tens of times; here once. The full-grid arrays are memory-mapped files.
 
+- :func:`flag_chips_block` (``scope = "block"``, Roman's default): the one
+  pass, on a window of the projection region's own grid at the detector's
+  scale (``skycells.region_grid(prefix, binning=2)``; a pixel is 2 x 2 of a
+  sky cell's), covering only the chips to flag. A survey cannot be one grid
+  (a region is 105,000 pixels across at this scale), and what a block of it
+  finds must not depend on how it was cut into blocks. So every chip is
+  drizzled by itself onto a window of that grid holding it whole (the
+  drizzle is never asked to clip it, see ``imaging/blocks.py``), a chip is
+  read without its own earlier outlier flags, and its flags replace what the
+  file held. A chip's flags then follow from the chip and the chips that
+  overlap it, and from nothing else.
+
 Either way the flags are whole-chip and go to the filter's flag files, shared
 by every tile. The single drizzles are kept on disk in a private directory (one
 array per chip, its footprint only) and read back block by block for the
@@ -196,6 +208,17 @@ def _drizzle_single(chip, grid, out_shape, path, pixfrac, kernel, maskpt):
     return (path, prep['sly'], prep['slx'], level, coefficient)
 
 
+def _work_root(default):
+    """Where a pass makes its temporary directory: ``$CAMPFIRE_SCRATCH/tmp``
+    when it is set, otherwise *default*."""
+    from campfire_layout import scratch_work_dir
+    scratch = scratch_work_dir()
+    if scratch is None:
+        return default
+    os.makedirs(scratch, exist_ok=True)
+    return str(scratch)
+
+
 def _pool(processes, n):
     """A process pool for ``n`` jobs, or None to run them here."""
     if processes is None or processes <= 1 or n <= 1:
@@ -236,6 +259,31 @@ def _drizzle_singles(chips, grid, out_shape, tmp, *, required, pixfrac,
     return singles
 
 
+#: The most a median thread stacks at once (:func:`_median_block`).
+_STACK_BYTES = 2 ** 30
+
+
+def _nanmedian(stack):
+    """``np.nanmedian(stack, axis=0)``, bit for bit, by sorting each pixel's
+    values (NaN sorts last) and averaging the middle two. ``np.nanmedian``
+    calls a Python function per pixel: on a 3,661-chip stack that was over
+    an hour, and threads do not share it. The sort is 4x faster and
+    releases the interpreter. ``tests/test_outlier_median.py`` holds the
+    equality."""
+    ordered = np.sort(np.moveaxis(stack, 0, -1), axis=-1)
+    n = stack.shape[0] - np.isnan(stack).sum(axis=0)
+    last = stack.shape[0] - 1
+    low = np.take_along_axis(
+        ordered, np.clip((n - 1) // 2, 0, last)[..., None], axis=-1)[..., 0]
+    high = np.take_along_axis(
+        ordered, np.clip(n // 2, 0, last)[..., None], axis=-1)[..., 0]
+    del ordered
+    with np.errstate(invalid='ignore', over='ignore'):
+        med = np.mean(np.stack([low, high]), axis=0, dtype=stack.dtype)
+    med[n == 0] = np.nan
+    return med
+
+
 def _median_block(singles, out, y0, y1, x0, x1):
     """Median, minimum, the minimum's variance and the contributor count of
     one block of the grid, written into the arrays of ``out``."""
@@ -243,6 +291,16 @@ def _median_block(singles, out, y0, y1, x0, x1):
                if s[1].start < y1 and s[1].stop > y0
                and s[2].start < x1 and s[2].stop > x0]
     if not members:
+        return
+    # A thread's stack is its members times the block, and the median takes
+    # three times that: 1,000 chips deep, a 1024-pixel block is 12 GB a
+    # thread. A deep block is done in quarters (each pixel is its own).
+    if (len(members) * (y1 - y0) * (x1 - x0) * 4 > _STACK_BYTES
+            and min(y1 - y0, x1 - x0) > 64):
+        ym, xm = (y0 + y1) // 2, (x0 + x1) // 2
+        for b in ((y0, ym, x0, xm), (y0, ym, xm, x1),
+                  (ym, y1, x0, xm), (ym, y1, xm, x1)):
+            _median_block(members, out, *b)
         return
     stack = np.full((len(members), y1 - y0, x1 - x0), np.nan, dtype=np.float32)
     for k, (path, sly, slx, _, _) in enumerate(members):
@@ -254,7 +312,7 @@ def _median_block(singles, out, y0, y1, x0, x1):
     n = np.isfinite(stack).sum(axis=0).astype(np.int16)
     # all-NaN columns warn; :func:`_median_stack` silences that around all
     # the blocks (catch_warnings is not thread-safe, so not here)
-    med = np.nanmedian(stack, axis=0)
+    med = _nanmedian(stack)
     low = np.nanmin(stack, axis=0)
     which = np.argmin(np.where(np.isfinite(stack), stack, np.inf), axis=0)
     levels = np.array([m[3] for m in members], dtype=np.float32)
@@ -586,7 +644,8 @@ def flag_visit_chips(chips, visit_files, flags_dir, *, snr, scale, pixfrac=1.0,
                 <= reach + 0.5 * (_size(c) + _size(group[0]))]
         result = detect_outliers(
             near, flag_keys=[c.key for c in group], snr=snr, scale=scale,
-            pixfrac=pixfrac, kernel=kernel, maskpt=maskpt, workdir=flags_dir,
+            pixfrac=pixfrac, kernel=kernel, maskpt=maskpt,
+            workdir=_work_root(flags_dir),
             **detect)
         for chip in group:
             counts[chip.path] = _record(
@@ -697,3 +756,236 @@ def flag_chips_once(chips, target_files, flags_dir, *, snr, scale,
     log(f'  outlier: flagged {sum(counts.values())} new pixels across '
         f'{len(counts)} exposures')
     return counts
+
+
+# --- blocks of a region's grid ---------------------------------------------------
+
+#: Grid pixels a chip's window reaches beyond its outline, and the grid of a
+#: pass beyond the windows of the chips it flags: more than the test's own
+#: reach (:func:`_test_chip`: its crop's margin and a chip window's).
+WINDOW_PAD = 8
+GRID_MARGIN = 24
+
+
+def chip_window(chip, grid, pad=WINDOW_PAD):
+    """``(x0, y0, nx, ny)``: the window of *grid* that holds *chip* whole,
+    *pad* pixels to spare. It depends on the chip and the grid's parent
+    only, never on which pass asks."""
+    ny, nx = chip.shape
+    t = np.linspace(0.0, 1.0, 33)
+    xs = np.concatenate([t * (nx - 1), np.full(33, nx - 1.0),
+                         t * (nx - 1), np.zeros(33)])
+    ys = np.concatenate([np.zeros(33), t * (ny - 1),
+                         np.full(33, ny - 1.0), t * (ny - 1)])
+    x, y = grid.world_to_pixel(*chip.pixel_to_world(xs, ys))
+    x0, y0 = int(np.floor(x.min())) - pad, int(np.floor(y.min())) - pad
+    x1, y1 = int(np.ceil(x.max())) + pad + 1, int(np.ceil(y.max())) + pad + 1
+    return x0, y0, x1 - x0, y1 - y0
+
+
+def _drizzle_single_window(chip, grid, path, pixfrac, kernel, maskpt):
+    """Drizzle *chip* by itself onto its own window of *grid*
+    (:func:`chip_window`) and save it at *path*. Returns ``(path, window,
+    background variance, source coefficient)``. The chip lies wholly on the
+    window, so the single drizzle is the same in every pass."""
+    from drizzle.resample import Drizzle
+
+    from campfire_pipeline.imaging.drizzle import (
+        _add_image_kwargs, _prepare_chip_input,
+    )
+
+    window = chip_window(chip, grid)
+    x0, y0, nx, ny = window
+    prep = _prepare_chip_input(chip, grid.window(x0, y0, nx, ny), (ny, nx),
+                               weight_type='ivm')
+    if prep is None:
+        raise RuntimeError(f'outlier: {chip.key} missed its own window')
+    driz = Drizzle(out_shape=(ny, nx), kernel=kernel, fillval='NaN',
+                   disable_ctx=True)
+    driz.add_image(data=prep['data'], **_add_image_kwargs(prep, pixfrac))
+    sci, wht = driz.out_img, driz.out_wht
+    good, var_bg, coefficient = _noise_terms(prep)
+    positive = wht[wht > 0]
+    if positive.size:
+        sci = np.where(
+            (wht > 0) & (wht >= float(maskpt) * np.median(positive)),
+            sci, np.nan)
+    np.save(path, sci.astype(np.float32))
+    level = float(np.median(var_bg[good])) if good.any() else np.inf
+    return (path, window, level, coefficient)
+
+
+class SingleStore:
+    """The single drizzles of one job, kept between its passes.
+
+    A pass of :func:`flag_chips_block` drizzles every chip of its stack, and
+    a chip near the edge of a pass is in the stacks of its neighbours too.
+    Its single drizzle depends on the chip and the region's grid only
+    (:func:`_drizzle_single_window`), so the passes of a job can share it:
+    a pass makes the ones the store lacks and names those a later pass
+    needs, and the rest are deleted as it ends. ``scope`` tells apart what
+    must not be shared: the grids of two regions.
+    """
+
+    def __init__(self, directory):
+        self.directory = tempfile.mkdtemp(prefix='.outlier_singles_',
+                                          dir=directory)
+        self._made = {}
+        self._n = 0
+        self.reused = 0
+
+    def get(self, scope, chip):
+        return self._made.get((scope, chip.key))
+
+    def new_path(self):
+        self._n += 1
+        return os.path.join(self.directory, f'{self._n:07d}.npy')
+
+    def put(self, scope, chip, single):
+        self._made[(scope, chip.key)] = single
+
+    def drop(self, scope, chips):
+        """Forget, and delete, the singles of *chips*."""
+        for chip in chips:
+            single = self._made.pop((scope, chip.key), None)
+            if single is not None:
+                try:
+                    os.remove(single[0])
+                except OSError:
+                    pass
+
+    def close(self):
+        self._made.clear()
+        shutil.rmtree(self.directory, ignore_errors=True)
+
+
+def _record_block(chip, mask, stats, flags_dir, cards):
+    """Make *mask* the ``OUT`` plane of *chip*'s flag file
+    (``flags.set_plane``: it replaces the plane, and a file whose flags did
+    not change keeps its token). Returns whether the flags changed."""
+    from campfire_pipeline.common import cfp
+    from campfire_pipeline.imaging import flags
+    from jwst.datamodels.dqflags import pixel as pixel_flags
+
+    bit = np.uint32(pixel_flags['OUTLIER'] | pixel_flags['DO_NOT_USE'])
+    name = os.path.basename(chip.path).removesuffix('.fits')
+    warn_if_suspect('outlier', name,
+                    stats['n_flagged'] / max(stats['n_good'], 1), log)
+    bits = np.where(mask, bit, np.uint32(0)).astype(np.uint32)
+    return flags.set_plane(flags_dir, chip.path, 'OUT', bits, cfp.iso_now(),
+                           cards=cards)
+
+
+def flag_chips_block(chips, target_files, flags_dir, grid, *, snr, scale,
+                     cards=None, pixfrac=1.0, kernel='square', maskpt=_MASKPT,
+                     minmed_nsigma=(4.0, 3.0), minmed_max_n=3,
+                     min_contributors=2, block=1024, processes=1,
+                     workdir=None, store=None, scope=None, keep=()):
+    """Flag the chips of ``target_files`` against all of ``chips`` on a
+    window of ``grid`` (a region's grid at the detector's scale), and make
+    the result the ``OUT`` plane of their flag files. Returns ``{path:
+    (flagged pixels, whether the flags changed)}``.
+
+    ``chips`` must hold every chip that overlaps a chip to flag, read
+    without their outlier flags, in a fixed order. ``cards`` (``{path:
+    {card: value}}``) are written to each flag file with its plane. The
+    module docstring says why a chip's flags do not depend on the pass.
+
+    With a ``store`` (:class:`SingleStore`), single drizzles already in it
+    under ``scope`` are used as they are, and those of the paths in ``keep``
+    stay in it for a later pass; the flags are the same either way.
+    """
+    chips = list(chips)
+    keys = [c.key for c in chips]
+    if len(set(keys)) != len(keys):
+        raise ValueError('flag_chips_block: chip keys must be unique')
+    wanted = set(target_files)
+    targets = [c for c in chips if c.path in wanted]
+    if not targets:
+        return {}
+    windows = [chip_window(c, grid) for c in targets]
+    gx0 = min(w[0] for w in windows) - GRID_MARGIN
+    gy0 = min(w[1] for w in windows) - GRID_MARGIN
+    nx = max(w[0] + w[2] for w in windows) + GRID_MARGIN - gx0
+    ny = max(w[1] + w[3] for w in windows) + GRID_MARGIN - gy0
+    pass_grid = grid.window(gx0, gy0, nx, ny)
+    out_shape = (ny, nx)
+    log(f'outlier: block pass, {len(targets)} chips to flag of {len(chips)}, '
+        f'on a {nx}x{ny} window at {grid.pixel_scale:.3f} arcsec')
+    tmp = tempfile.mkdtemp(prefix='.outlier_', dir=workdir or flags_dir)
+    try:
+        made = [None if store is None else store.get(scope, c) for c in chips]
+        n_reused = sum(m is not None for m in made)
+        jobs = [(i, chip, store.new_path() if store is not None
+                 else os.path.join(tmp, f'{i:05d}.npy'))
+                for i, chip in enumerate(chips) if made[i] is None]
+        pool = _pool(processes, len(jobs))
+        if pool is None:
+            for i, c, path in jobs:
+                made[i] = _drizzle_single_window(c, grid, path, pixfrac,
+                                                 kernel, maskpt)
+        else:
+            with pool:
+                futures = [(i, pool.submit(_drizzle_single_window, c, grid,
+                                           path, pixfrac, kernel, maskpt))
+                           for i, c, path in jobs]
+                for i, f in futures:
+                    made[i] = f.result()
+        if store is not None:
+            for c, single in zip(chips, made):
+                store.put(scope, c, single)
+            store.reused += n_reused
+        # each single as slices of the pass's grid (it may reach beyond it)
+        singles = [(path, slice(y0 - gy0, y0 - gy0 + h),
+                    slice(x0 - gx0, x0 - gx0 + w), level, coefficient)
+                   for path, (x0, y0, w, h), level, coefficient in made]
+        log(f'outlier: {len(singles)} single drizzles done'
+            + (f' ({n_reused} from an earlier pass)' if n_reused else ''))
+        out = _grid_arrays(out_shape, directory=tmp)
+        _median_stack(singles, out, block, threads=processes)
+        if store is not None:
+            wanted_later = set(keep)
+            store.drop(scope, [c for c in chips if c.path not in wanted_later])
+        n_min = _minmed(out, minmed_nsigma, minmed_max_n)
+        for a in out.values():
+            a.flush()
+        log(f'outlier: median built; minimum taken at {n_min} grid pixels')
+        kwargs = dict(snr=snr, scale=scale, min_contributors=min_contributors)
+        median_path = os.path.join(tmp, 'median.npy')
+        count_path = os.path.join(tmp, 'count.npy')
+        results = {}
+
+        def record(c, mask, stats):
+            results[c.path] = (stats['n_flagged'], _record_block(
+                c, mask, stats, flags_dir, (cards or {}).get(c.path)))
+
+        pool = _pool(processes, len(targets))
+        if pool is None:
+            for c in targets:
+                record(c, *_test_chip(c, pass_grid, out_shape, out['median'],
+                                      out['count'], **kwargs))
+        else:
+            from concurrent.futures import FIRST_COMPLETED, wait
+            todo = iter(targets)
+            running = {}
+            with pool:
+                while True:
+                    while len(running) < 2 * int(processes):
+                        c = next(todo, None)
+                        if c is None:
+                            break
+                        running[pool.submit(_test_chip_on_disk, c, pass_grid,
+                                            out_shape, median_path,
+                                            count_path, kwargs)] = c
+                    if not running:
+                        break
+                    done, _ = wait(running, return_when=FIRST_COMPLETED)
+                    for f in done:
+                        record(running.pop(f), *f.result())
+        del out
+    finally:
+        shutil.rmtree(tmp, ignore_errors=True)
+    log(f"  outlier: {sum(n for n, _ in results.values())} pixels flagged "
+        f"across {len(results)} exposures; the flags of "
+        f"{sum(changed for _, changed in results.values())} changed")
+    return results

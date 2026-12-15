@@ -43,7 +43,7 @@ export async function GET(request: Request) {
 
   // Join requester profile + email for display.
   const userIds = [...new Set((requests || []).map((r) => r.user_id))];
-  const profilesById: Record<string, { full_name: string; username: string; can_inspect: boolean }> = {};
+  const profilesById: Record<string, { full_name: string; username: string; can_inspect: boolean | null }> = {};
   if (userIds.length > 0) {
     const { data: profiles } = await serviceClient
       .from('user_profiles')

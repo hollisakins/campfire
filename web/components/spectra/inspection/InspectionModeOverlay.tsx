@@ -31,7 +31,7 @@ interface InspectionModeOverlayProps {
 
 interface TabSpec {
   spectrum: Spectrum;
-  targetId: string;
+  targetName: string;
   observation: string;
   programName: string;
   /** Compact label shown in the header tab. */
@@ -56,11 +56,11 @@ function buildSpectrumTabs(object: ObjectDetail): TabSpec[] {
       const label = isMultiTarget ? `${setup} (${programShort})` : setup;
       tabs.push({
         spectrum: spec,
-        targetId: member.target_id,
+        targetName: member.target_name,
         observation: member.observation,
         programName: member.program_name,
         label,
-        title: `${setup} · ${member.program_name} · ${member.observation} · ${member.target_id}`,
+        title: `${setup} · ${member.program_name} · ${member.observation} · ${member.target_name}`,
       });
     }
   }
@@ -110,7 +110,7 @@ export const InspectionModeOverlay: React.FC<InspectionModeOverlayProps> = ({
   const activeTab = tabs[activeTabIdx];
 
   const initialData = useMemo(() => inspectionInitialFromObject(currentObject), [currentObject]);
-  const inspectionState = useInspectionState(currentObject.id, initialData);
+  const inspectionState = useInspectionState(currentObject.object_id, initialData);
 
   // Spectrum + zfit sidecars for every grating go through the shared
   // TanStack cache (#500), so the SpectrumPlot below finds them warm.
@@ -122,7 +122,7 @@ export const InspectionModeOverlay: React.FC<InspectionModeOverlayProps> = ({
   const { getCached: getCachedObject, setCached: setCachedObject, deleteCached: deleteCachedObject, clearCache: clearObjectCache } = useMultiObjectCache();
 
   const queue = useInspectionQueue({
-    initialObjectId: object.object_id,
+    initialObjectId: object.object_name,
     filters,
     sortColumn,
     sortDirection,
@@ -148,12 +148,12 @@ export const InspectionModeOverlay: React.FC<InspectionModeOverlayProps> = ({
         return;
       }
       try {
-        const memberIds = currentObject.member_targets.map(m => m.id);
+        const memberIds = currentObject.member_targets.map(m => m.target_id);
         const [objectRes, targetRes] = await Promise.all([
           supabase
             .from('comments')
             .select('*', { count: 'exact', head: true })
-            .eq('object_id', currentObject.id)
+            .eq('object_id', currentObject.object_id)
             .eq('is_deleted', false),
           memberIds.length > 0
             ? supabase
@@ -171,7 +171,7 @@ export const InspectionModeOverlay: React.FC<InspectionModeOverlayProps> = ({
       }
     }
     fetchCommentCount();
-  }, [currentObject.id, currentObject.member_targets, user, supabase]);
+  }, [currentObject.object_id, currentObject.member_targets, user, supabase]);
 
   // Handle queue redirect: if initial object isn't in the queue, jump to first.
   const redirectHandledRef = useRef(false);
@@ -237,7 +237,7 @@ export const InspectionModeOverlay: React.FC<InspectionModeOverlayProps> = ({
       return;
     }
     if (saveResult.saved) {
-      deleteCachedObject(currentObject.object_id);
+      deleteCachedObject(currentObject.object_name);
     }
 
     queue.goTo(objectId);
@@ -259,19 +259,19 @@ export const InspectionModeOverlay: React.FC<InspectionModeOverlayProps> = ({
     if (newTabs.length > 0) {
       setActiveKey(newTabs[0].spectrum.fits_path);
     }
-  }, [navigateTo, inspectionState, queue, getCachedObject, setCachedObject, deleteCachedObject, currentObject.object_id]);
+  }, [navigateTo, inspectionState, queue, getCachedObject, setCachedObject, deleteCachedObject, currentObject.object_name]);
 
   /** Discard the local draft and refetch the object from the server. Used
    *  from the ConflictBanner's "Discard & refresh" button. Stays on the
    *  same object — no queue advance, no page reload. */
   const handleDiscardAndRefresh = useCallback(async () => {
-    const fresh = await fetchObject(currentObject.object_id);
+    const fresh = await fetchObject(currentObject.object_name);
     if (!fresh) return;
-    deleteCachedObject(currentObject.object_id);
-    setCachedObject(currentObject.object_id, fresh);
+    deleteCachedObject(currentObject.object_name);
+    setCachedObject(currentObject.object_name, fresh);
     setCurrentObject(fresh.object);
     inspectionState.resetState(inspectionInitialFromObject(fresh.object));
-  }, [fetchObject, currentObject.object_id, deleteCachedObject, setCachedObject, inspectionState]);
+  }, [fetchObject, currentObject.object_name, deleteCachedObject, setCachedObject, inspectionState]);
 
   const handlePrev = useCallback(() => handleNavigate(queue.prev), [handleNavigate, queue.prev]);
   const handleNext = useCallback(() => handleNavigate(queue.next), [handleNavigate, queue.next]);
@@ -279,9 +279,9 @@ export const InspectionModeOverlay: React.FC<InspectionModeOverlayProps> = ({
   const handleSave = useCallback(async () => {
     const result = await inspectionState.save();
     if (result.success) {
-      deleteCachedObject(currentObject.object_id);
+      deleteCachedObject(currentObject.object_name);
     }
-  }, [inspectionState, deleteCachedObject, currentObject.object_id]);
+  }, [inspectionState, deleteCachedObject, currentObject.object_name]);
 
   const handleSaveAndNext = useCallback(() => {
     handleNavigate(queue.next);
@@ -292,8 +292,8 @@ export const InspectionModeOverlay: React.FC<InspectionModeOverlayProps> = ({
     await inspectionState.saveIfDirty();
     clearObjectCache();
     const qs = filterStr;
-    router.push(`/nirspec/objects/${encodeURIComponent(currentObject.object_id)}${qs ? `?${qs}` : ''}`);
-  }, [router, currentObject.object_id, filterStr, clearObjectCache, inspectionState]);
+    router.push(`/nirspec/objects/${encodeURIComponent(currentObject.object_name)}${qs ? `?${qs}` : ''}`);
+  }, [router, currentObject.object_name, filterStr, clearObjectCache, inspectionState]);
 
   const handleCycleGrating = useCallback(() => {
     if (tabs.length <= 1) return;
@@ -408,7 +408,7 @@ export const InspectionModeOverlay: React.FC<InspectionModeOverlayProps> = ({
         </div>
       ) : (
         <InspectionHeader
-          targetId={currentObject.object_id}
+          targetId={currentObject.object_name}
           field={currentObject.field}
           programName={programDisplay}
           index={queue.index}
@@ -493,10 +493,10 @@ export const InspectionModeOverlay: React.FC<InspectionModeOverlayProps> = ({
             {activeTab && (
               <div className="flex-1 min-h-0 overflow-auto">
                 <SpectrumPlot
-                  key={`${activeTab.targetId}-${activeTab.spectrum.grating}`}
+                  key={`${activeTab.targetName}-${activeTab.spectrum.grating}`}
                   fitsPath={activeTab.spectrum.fits_path}
                   grating={activeTab.spectrum.grating}
-                  spectrumId={activeTab.spectrum.id}
+                  spectrumId={activeTab.spectrum.spectrum_id}
                   initialRedshift={currentRedshift}
                   inspectionMode
                   onRedshiftChange={canEdit ? handleRedshiftSliderChange : undefined}

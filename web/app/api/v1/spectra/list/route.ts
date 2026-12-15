@@ -2,7 +2,9 @@ import { NextRequest, NextResponse } from 'next/server';
 import { bandFilterRpcParams, distanceReference, getAccessiblePrograms, invalidLineParam, isAdminUser, isMeasurementSort, lineFilterRpcParams, measurementColumnsRpcParams, parseCSV, parseTreeParam, resolveListIds, treeRejection } from '@/lib/api-helpers';
 import { apiFilterTree } from '@/lib/catalog-query/api-params';
 import { createServiceClient } from '@/lib/supabase/server';
+import type { Database, Json } from '@/lib/supabase/database.types';
 import { authenticateApiRequest } from '@/lib/api-auth';
+import { upgradeSortColumn, upgradeTree } from '@/lib/column-aliases';
 import { rejectReleaseParam } from '@/lib/server/bearer-release';
 import {
   cursorFingerprint,
@@ -92,14 +94,16 @@ export async function GET(request: NextRequest) {
     const includeCount = parseIncludeCount(searchParams, cursor !== null);
     const page = Math.floor(offset / limit) + 1;
 
+    // An old sort name (`target_id` / `spectrum_id`, the name sorts before the
+    // rename) reads as the new one.
     const validSortColumns = [
-      'target_id', 'spectrum_id', 'field', 'observation', 'program_slug', 'ra', 'dec',
+      'target_name', 'spectrum_name', 'field', 'observation', 'program_slug', 'ra', 'dec',
       'redshift', 'redshift_quality', 'redshift_auto', 'signal_to_noise',
       'exposure_time', 'grating', 'distance', 'line_snr', 'band_mag', 'band_snr',
     ];
-    const sortColumn = searchParams.get('sort') || 'spectrum_id';
+    const sortColumn = upgradeSortColumn(searchParams.get('sort') || 'spectrum_name');
     const sortDirection = searchParams.get('sort_dir') || 'asc';
-    const finalSortColumn = validSortColumns.includes(sortColumn) || isMeasurementSort(sortColumn) ? sortColumn : 'spectrum_id';
+    const finalSortColumn = validSortColumns.includes(sortColumn) || isMeasurementSort(sortColumn) ? sortColumn : 'spectrum_name';
 
     const lineError = invalidLineParam(searchParams);
     if (lineError) {
@@ -114,7 +118,10 @@ export async function GET(request: NextRequest) {
     if (q.error) {
       return NextResponse.json({ error: q.error }, { status: 400 });
     }
-    const tree = apiFilterTree(searchParams, 'spectra', q.tree, {
+    // Old column names in `q` (spectra.id, spectra.spectrum_id / target_id
+    // as names) read as the new ones.
+    const qTree = q.tree ? (upgradeTree(q.tree, 'spectra') as Record<string, unknown>) : null;
+    const tree = apiFilterTree(searchParams, 'spectra', qTree, {
       programs: filterPrograms,
       listIds: await resolveListIds(supabase, parseCSV(searchParams.get('lists')), userId),
     });
@@ -136,11 +143,11 @@ export async function GET(request: NextRequest) {
       ...lineFilterRpcParams(searchParams),
       ...bandFilterRpcParams(searchParams),
       ...measurementColumnsRpcParams(searchParams),
-    };
+    } as Database['public']['Functions']['get_filtered_spectra_paginated']['Args'];
     const reference = distanceReference(searchParams);
     const { data, error } = tree.tree
       ? await supabase.rpc('catalog_query_spectra', {
-          p_tree: tree.tree,
+          p_tree: tree.tree as Json,
           ...common,
           ...reference,
           // the tree runs on the service-role client: the key's user is the
@@ -165,13 +172,17 @@ export async function GET(request: NextRequest) {
 
     // The RPC returns one row per spectrum wrapped in a target-shaped object;
     // the Python client wants a flat spectra list, so hoist the single
-    // spectrum entry up to the top level.
+    // spectrum entry up to the top level. The wrapper's own key (`target_id`,
+    // the target's integer key) is left out: a spectra row has none, and the
+    // flat row never carried the target's key (the spectrum's `id` used to
+    // overwrite it).
     type RpcRow = Record<string, unknown> & { spectra?: unknown[] };
-    const flat = (result.targets || []).map((row: RpcRow) => {
+    const flat = ((result.targets || []) as RpcRow[]).map((row: RpcRow) => {
       const spectra = Array.isArray(row.spectra) ? row.spectra : [];
       const spec = (spectra[0] as Record<string, unknown> | undefined) ?? {};
-      const { spectra: _drop, ...parent } = row;
+      const { spectra: _drop, target_id: _targetKey, ...parent } = row;
       void _drop;
+      void _targetKey;
       return { ...parent, ...spec };
     });
 

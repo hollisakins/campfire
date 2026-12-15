@@ -1,6 +1,7 @@
 import 'server-only';
 
 import type { PostgrestError, SupabaseClient } from '@supabase/supabase-js';
+import type { Database } from "@/lib/supabase/database.types";
 
 /**
  * One page of a `/api/v1/sync/*` catalog stream, as its RPC returns it.
@@ -59,7 +60,7 @@ const STREAMS: Record<SyncStreamName, StreamSpec> = {
   objects: {
     rpc: 'get_objects_for_sync',
     rowsField: 'objects',
-    cursorKey: 'object_id',
+    cursorKey: 'object_name',
     args: (r) => ({
       p_program_slugs: r.programSlugs,
       p_user_id: r.userId,
@@ -67,7 +68,7 @@ const STREAMS: Record<SyncStreamName, StreamSpec> = {
       p_limit: r.limit,
       p_include_counts: r.includeCounts,
       p_include_unpublished: r.includeUnpublished,
-      p_after_object_id: r.after,
+      p_after_object_name: r.after,
       // Sent only in extras mode, so a normal walk still resolves against an
       // RPC that predates the parameter (the migration and the Vercel deploy
       // land independently on merge).
@@ -77,7 +78,7 @@ const STREAMS: Record<SyncStreamName, StreamSpec> = {
   spectra: {
     rpc: 'get_spectra_for_sync',
     rowsField: 'spectra',
-    cursorKey: 'spectrum_id',
+    cursorKey: 'spectrum_name',
     args: (r) => ({
       p_program_slugs: r.programSlugs,
       p_user_id: r.userId,
@@ -85,7 +86,7 @@ const STREAMS: Record<SyncStreamName, StreamSpec> = {
       p_limit: r.limit,
       p_include_counts: r.includeCounts,
       p_include_unpublished: r.includeUnpublished,
-      p_after_spectrum_id: r.after,
+      p_after_spectrum_name: r.after,
     }),
   },
   storage: {
@@ -104,7 +105,7 @@ const STREAMS: Record<SyncStreamName, StreamSpec> = {
   photometry: {
     rpc: 'get_photometry_for_sync',
     rowsField: 'photometry_records',
-    cursorKey: 'id',
+    cursorKey: 'match_id',
     args: (r) => ({
       p_program_slugs: r.programSlugs,
       p_updated_since: r.updatedSince,
@@ -148,7 +149,7 @@ function storageScopeArgs(r: SyncPageRequest): Record<string, string[]> {
  * requester's access.
  */
 export async function fetchSyncPage(
-  supabase: SupabaseClient,
+  supabase: SupabaseClient<Database>,
   stream: SyncStreamName,
   req: SyncPageRequest,
 ): Promise<{ page: SyncPage; error: null } | { page: null; error: PostgrestError }> {
@@ -157,7 +158,12 @@ export async function fetchSyncPage(
   const scopeArgs = stream === 'storage' ? storageScopeArgs(req) : {};
   const scoped = Object.keys(scopeArgs).length > 0;
 
-  let { data, error } = await supabase.rpc(spec.rpc, { ...baseArgs, ...scopeArgs });
+  // spec.rpc and its args are chosen at runtime from STREAMS, which the typed
+  // client cannot check: call through a view that takes a dynamic name.
+  const rpcClient = supabase as unknown as {
+    rpc(fn: string, args: Record<string, unknown>): PromiseLike<{ data: unknown[] | null; error: PostgrestError | null }>;
+  };
+  let { data, error } = await rpcClient.rpc(spec.rpc, { ...baseArgs, ...scopeArgs });
 
   // Deploy window: the Vercel build and the Supabase migration land
   // independently on merge. If this build runs against a storage RPC that does
@@ -166,7 +172,7 @@ export async function fetchSyncPage(
   // the only cost is an unfiltered page in that window.
   if (error && scoped && error.code === 'PGRST202') {
     console.warn('sync storage: RPC without scope parameters; retrying unscoped');
-    ({ data, error } = await supabase.rpc(spec.rpc, baseArgs));
+    ({ data, error } = await rpcClient.rpc(spec.rpc, baseArgs));
   }
 
   if (error) return { page: null, error };

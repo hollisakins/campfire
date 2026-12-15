@@ -1,4 +1,5 @@
 import type { SupabaseClient } from '@supabase/supabase-js';
+import type { Database } from '@/lib/supabase/database.types';
 import { isFilterableLine } from '@/lib/linelist';
 import { getAccessContext, type LinkScope } from '@/lib/auth/access-context';
 
@@ -30,7 +31,7 @@ export function parseIntCSV(value: string | null): number[] | null {
  * fails closed (owned and public lists only).
  */
 export async function resolveListIds(
-  supabase: SupabaseClient,
+  supabase: SupabaseClient<Database>,
   slugs: string[] | null,
   viewerId: string,
 ): Promise<number[] | null> {

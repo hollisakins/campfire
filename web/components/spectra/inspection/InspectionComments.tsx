@@ -52,7 +52,7 @@ export const InspectionComments: React.FC<InspectionCommentsProps> = ({ targetDb
         commentsData.map((comment) => ({
           ...comment,
           user_profile: profilesData?.find((p) => p.user_id === comment.user_id) || null,
-        }))
+        })) as unknown as CommentWithUser[]
       );
     } catch {
       // silently fail

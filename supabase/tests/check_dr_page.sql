@@ -149,7 +149,7 @@ BEGIN
   IF (SELECT page_md FROM dr_releases WHERE tag = 'DR-seed') NOT LIKE '# DR-seed%' THEN RAISE EXCEPTION 'page_md not set'; END IF;
   SELECT count(*) INTO n FROM dr_manifest
    WHERE tag = 'DR-seed' AND component = 'page' AND product_type = 'dr_page_asset' AND program_slug IS NULL
-     AND field IS NULL AND spectrum_id IS NULL AND byte_state = 'copied' AND archive_key = storage_key
+     AND field IS NULL AND spectrum_name IS NULL AND byte_state = 'copied' AND archive_key = storage_key
      AND backend = 'osn' AND bucket = 'data' AND storage_key ~ '^dr/DR-seed/page/[0-9a-f]{16}/[^/]+$';
   IF n <> 2 THEN RAISE EXCEPTION 'expected 2 copied content-addressed page rows, got %', n; END IF;
   SELECT count(*) INTO n_events FROM deploy_events WHERE action = 'page_dr' AND metadata->>'dr_tag' = 'DR-seed';

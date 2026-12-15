@@ -19,7 +19,7 @@ export default async function SnapshotLayout({
   const tag = decodeURIComponent((await params).tag);
   const opened = await openCatalog('snapshot', tag);
   if (!opened.ok) {
-    if (opened.status === 401) return <SignInPrompt title="Sign in to browse this snapshot" />;
+    if (opened.status === 401) return <SignInPrompt title="Sign in to browse proprietary data" />;
     notFound();
   }
   return children;

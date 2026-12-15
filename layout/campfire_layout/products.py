@@ -46,6 +46,7 @@ class ProductSpec:
     mirrored: bool = True                # has a local relpath (False = key-only, e.g. photometry)
     scheme_invariant: bool = False       # key identical across schemes (tiles stay on R2)
     compressed_suffixes: tuple[str, ...] = ()  # filenames ending in these are stored gzipped
+    scratch: bool = False                # a remakeable working file: under $CAMPFIRE_SCRATCH when set (paths.base_root)
     #   (cloud key gains '.gz'); the local file stays uncompressed. See design
     #   note in keys.storage_key / bijection.parse_relpath.
 
@@ -356,24 +357,45 @@ _register(ProductSpec(
 
 # --- Roman WFI imaging products/ -------------------------------------------------
 #
-# The same again under products/romanwfi/<field>/<filter>/. Local only for now
-# (``bucket=None``): nothing publishes Roman products yet. Giving one a bucket
-# also means listing it in the ``storage_objects`` product-type CHECK
-# (``python/tests/test_registry.py``).
+# Canonical exposures are processed once and shared by every field and sky
+# cell they touch, so they live in one tree keyed like raw/:
+# products/romanwfi/exposures/<pid>/<filter>/. Each field's own products
+# (mosaics) stay under products/romanwfi/<field>/<filter>/, so ``exposures``
+# is not a field name. Local only for now (``bucket=None``): nothing publishes
+# Roman products yet. Giving one a bucket also means listing it in the
+# ``storage_objects`` product-type CHECK (``python/tests/test_registry.py``).
+# The exposures are working files, never published: ``process`` makes them
+# again from the Level 2 files, so they go under $CAMPFIRE_SCRATCH when it is
+# set (``scratch=True``) and count as regenerable.
+ROMANWFI_EXPOSURES_DIR = "exposures"
+
+
+def _romanwfi_exposure_dir(s: Scope) -> str:
+    return f"romanwfi/{ROMANWFI_EXPOSURES_DIR}/{s.pid}/{s.filt}"
+
+
 _register(ProductSpec(
     name="romanwfi_exposure", instrument=RW, tree="products", bucket=None,
-    lifecycle=LC.CLOUD_PRODUCT, scope_keys=("field", "filt"),
-    subdir=_romanwfi_field_filter_dir, suffix=".fits", legacy_prefix=None,
+    lifecycle=LC.REGENERABLE, scope_keys=("pid", "filt"), scratch=True,
+    subdir=_romanwfi_exposure_dir, suffix=".fits", legacy_prefix=None,
 ))
 _register(ProductSpec(
     name="romanwfi_exposure_preview", instrument=RW, tree="products", bucket=None,
-    lifecycle=LC.CLOUD_PRODUCT, scope_keys=("field", "filt"),
-    subdir=_romanwfi_field_filter_dir, suffix="_preview.png", legacy_prefix=None,
+    lifecycle=LC.REGENERABLE, scope_keys=("pid", "filt"), scratch=True,
+    subdir=_romanwfi_exposure_dir, suffix="_preview.png", legacy_prefix=None,
 ))
 _register(ProductSpec(
     name="romanwfi_exposure_full", instrument=RW, tree="products", bucket=None,
-    lifecycle=LC.CLOUD_PRODUCT, scope_keys=("field", "filt"),
-    subdir=_romanwfi_field_filter_dir, suffix="_full.png", legacy_prefix=None,
+    lifecycle=LC.REGENERABLE, scope_keys=("pid", "filt"), scratch=True,
+    subdir=_romanwfi_exposure_dir, suffix="_full.png", legacy_prefix=None,
+))
+# What an exposure's detections are, kept where a scratch purge does not
+# reach (``scratch=False``): the align phase and a run's planning read them
+# without the exposure (``roman/sources.py``).
+_register(ProductSpec(
+    name="romanwfi_exposure_sources", instrument=RW, tree="products", bucket=None,
+    lifecycle=LC.REGENERABLE, scope_keys=("pid", "filt"),
+    subdir=_romanwfi_exposure_dir, suffix="_cat.fits", legacy_prefix=None,
 ))
 _register(ProductSpec(
     name="romanwfi_mosaic", instrument=RW, tree="products", bucket=None,
@@ -488,6 +510,14 @@ _register(ProductSpec(
     name="romanwfi_mask", instrument=RW, tree="reference", bucket=None,
     lifecycle=LC.USER_STATE, scope_keys=("field",),
     subdir=lambda s: f"romanwfi/{s.field}/masks", legacy_prefix=None,
+))
+# The WCS corrections a Roman field's align gives its exposures, one map table
+# per filter (``<field>_<filter>_maps.ecsv``; the tie method adds its unit and
+# detector tables). Kept with the field: the canonical exposures are shared.
+_register(ProductSpec(
+    name="romanwfi_align", instrument=RW, tree="reference", bucket=None,
+    lifecycle=LC.USER_STATE, scope_keys=("field",),
+    subdir=lambda s: f"romanwfi/{s.field}/align", legacy_prefix=None,
 ))
 
 # --- shared calibration references (detector/filter-scoped, deduped by hash) -----

@@ -5,6 +5,7 @@
 import 'server-only';
 
 import type { SupabaseClient } from '@supabase/supabase-js';
+import type { Database } from "@/lib/supabase/database.types";
 import type { ListShareRole, ObjectListWithMembership } from '@/lib/types';
 
 /**
@@ -12,7 +13,7 @@ import type { ListShareRole, ObjectListWithMembership } from '@/lib/types';
  * Used to attach `shared_role` to lists returned by the read paths.
  */
 export async function fetchMyShareRoles(
-  supabase: SupabaseClient,
+  supabase: SupabaseClient<Database>,
   userId: string | undefined,
 ): Promise<Map<number, ListShareRole>> {
   if (!userId) return new Map();
@@ -29,7 +30,7 @@ export async function fetchMyShareRoles(
  * RLS on object_lists / object_list_members scopes the rows.
  */
 export async function listsWithMembership(
-  supabase: SupabaseClient,
+  supabase: SupabaseClient<Database>,
   userId: string | undefined,
   objectId: number,
 ): Promise<{ lists: ObjectListWithMembership[]; error?: string }> {
@@ -51,7 +52,7 @@ export async function listsWithMembership(
 
   const memberListIds = new Set((membersResult.data ?? []).map((m: { list_id: number }) => m.list_id));
 
-  const lists: ObjectListWithMembership[] = (listsResult.data ?? []).map((list: ObjectListWithMembership) => ({
+  const lists: ObjectListWithMembership[] = ((listsResult.data ?? []) as ObjectListWithMembership[]).map((list: ObjectListWithMembership) => ({
     ...list,
     is_member: memberListIds.has(list.id),
     shared_role: shareRoles.get(list.id) ?? null,

@@ -45,6 +45,37 @@ from campfire_pipeline.common.io import log
 from campfire_pipeline.imaging import _bkg_kernels as K
 
 
+def sky_boxes(sci, wht=None, box=100, min_fraction=0.1):
+    """``(boxes, pixels)``: how many ``box`` x ``box`` squares of the image's
+    grid hold at least *min_fraction* usable pixels, and how many usable
+    pixels it has. Usable: finite, nonzero SCI and, with *wht*, a positive
+    weight.
+
+    It is what Background2D asks of an image before any source is masked:
+    at the defaults, the ring-median fit's boxes (100 pixels, ``exclude_
+    percentile`` 90) are used only with 10% of their pixels, and the fit
+    fails outright when no box is. A cell the resample leaves out for too
+    few such boxes (``min_sky_boxes``, ``nircam/steps/resample.py``) is one
+    the background could not be fitted on.
+    """
+    ny, nx = sci.shape
+    bx = -(-nx // box)
+    need = min_fraction * box * box
+    boxes = pixels = 0
+    for y0 in range(0, ny, box):
+        s = np.asarray(sci[y0:y0 + box])
+        with np.errstate(invalid='ignore'):
+            ok = np.isfinite(s) & (s != 0)
+            if wht is not None:
+                ok &= np.asarray(wht[y0:y0 + box]) > 0
+        per_col = ok.sum(axis=0)
+        pixels += int(per_col.sum())
+        padded = np.zeros(bx * box, dtype=np.int64)
+        padded[:nx] = per_col
+        boxes += int((padded.reshape(bx, box).sum(axis=1) >= need).sum())
+    return boxes, pixels
+
+
 @dataclass
 class SubtractBackground:
     """Iterative source-masking and 2-D background subtraction.
@@ -895,8 +926,6 @@ class SubtractBackground:
                 np.isfinite(sigma_map) & (sigma_map > 0),
                 1.0 / sigma_map, np.nan)
         inv_v = inv_sigma.reshape(-1)
-        sigma_fill = np.where(np.isfinite(sigma_map), sigma_map, 0.0)
-        sigma_fill_v = sigma_fill.reshape(-1)
         excl_v = exclude.reshape(-1)
         sky = ~exclude
 
@@ -919,6 +948,17 @@ class SubtractBackground:
             num = K.gaussian(f0, s, mode="reflect", threads=self.n_threads)
             with np.errstate(invalid="ignore", divide="ignore"):
                 sm = np.where(valid, num / den, np.nan)
+            # sm is the kernel average of r / sigma, so a trough of depth T
+            # (flux) reads sm = T * <1/sigma>: the correction converts back
+            # with 1 / <1/sigma> over the same kernel and weights, not with
+            # sigma at the pixel, which at drizzle slivers (WHT ~1e-10) is
+            # orders of magnitude above its neighbours' and turned a trough
+            # into single-pixel spikes of the background map.
+            num = K.gaussian(np.where(w_ok, inv_sigma, 0.0).astype(np.float32),
+                             s, mode="reflect", threads=self.n_threads)
+            with np.errstate(invalid="ignore", divide="ignore"):
+                sigma_kernel = np.where(valid & (num > 0), den / num, 0.0)
+            sigma_kernel_v = sigma_kernel.reshape(-1)
             del num
             # sm is finite exactly where valid (den > 0.05, f0 finite)
             stat_sel = valid & sky
@@ -972,7 +1012,7 @@ class SubtractBackground:
                 corr = np.minimum(sm.reshape(-1)[idx] + self.guard_trough_t * rms,
                                   0.0)
                 corr[~np.isfinite(corr)] = 0.0
-                corr = corr * sigma_fill_v[idx]
+                corr = corr * sigma_kernel_v[idx]
                 mv[idx] += corr
                 corr_min = float(corr.min())
                 if idx.size < gate.size:
@@ -989,7 +1029,7 @@ class SubtractBackground:
                 self._refresh_smoothed(sm, f0, den, valid, gate, s,
                                        self._TROUGH_BLOCK, self.n_threads)
                 del gate, idx, corr, r_new
-            del den, valid, sm, stat_sel
+            del den, valid, sm, stat_sel, sigma_kernel, sigma_kernel_v
         return m
 
     def apply_negativity_guard(

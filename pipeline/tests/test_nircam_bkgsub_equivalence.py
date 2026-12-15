@@ -31,6 +31,14 @@ def _reference_trough_pass(sb, sci, bkgmap, exclude, sigma_map):
             np.isfinite(sigma_map) & (sigma_map > 0), 1.0 / sigma_map, np.nan)
     for s in sb.guard_trough_sigmas:
         npixels = max(int(sb.guard_trough_npix * s * s), 30)
+        # the noise scale the correction converts back with: 1 / <1/sigma>
+        # over the smoothing kernel and weights (fixed: a correction is finite)
+        w = np.isfinite(np.where(exclude, np.nan, (sci - m) * inv_sigma))
+        den = gaussian_filter(w.astype(np.float32), s, mode="reflect")
+        num = gaussian_filter(np.where(w, inv_sigma, 0.0).astype(np.float32),
+                              s, mode="reflect")
+        with np.errstate(invalid="ignore", divide="ignore"):
+            sigma_kernel = np.where((den > 0.05) & (num > 0), den / num, 0.0)
         for _ in range(sb.guard_trough_max_iter):
             resid_eq = (sci - m) * inv_sigma
             sm = SubtractBackground._smooth_masked(resid_eq, exclude, s)
@@ -53,7 +61,7 @@ def _reference_trough_pass(sb, sci, bkgmap, exclude, sigma_map):
             corr = np.where(gate, np.minimum(sm + sb.guard_trough_t * rms, 0.0),
                             0.0)
             corr[~np.isfinite(corr)] = 0.0
-            corr = corr * np.where(np.isfinite(sigma_map), sigma_map, 0.0)
+            corr = corr * sigma_kernel
             m = m + corr
     return m
 

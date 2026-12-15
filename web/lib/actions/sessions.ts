@@ -40,7 +40,7 @@ export async function getUserSessions(): Promise<SessionsResult> {
       return { sessions: [], error: 'Failed to fetch sessions' };
     }
 
-    return { sessions: data || [] };
+    return { sessions: (data || []) as Session[] };
   } catch (error) {
     console.error('Error fetching sessions:', error);
     return { sessions: [], error: 'Failed to fetch sessions' };

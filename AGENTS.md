@@ -22,6 +22,7 @@ Programs carry access control: proprietary programs are visible only to their me
 | Path | What | Read |
 |---|---|---|
 | `layout/` | `campfire-layout`: the single authority for directory and storage-key layout (local paths ↔ keys). Zero-dependency Python; mirrored in TS at `web/lib/layout.ts`. | `layout/AGENTS.md` |
+| `model/` | `model.json`: the data model, every table of the live catalog (schema `catalog`) and of a data release, with columns, types, units, descriptions and the catalog views' SQL. | `supabase/AGENTS.md` |
 | `pipeline/` | `campfire-pipeline` (`cfpipe`): JWST reduction. Runs locally, doesn't interface with the cloud. | `pipeline/AGENTS.md` |
 | `python/` | `campfire` (`campfire-jwst` on PyPI): API client, CLI, sync/storage engine, deployment and data-release tooling. | `python/AGENTS.md` |
 | `web/` | Next.js portal + `/api/v1` REST API. | `web/AGENTS.md` |
@@ -44,7 +45,7 @@ Programs carry access control: proprietary programs are visible only to their me
 
 | Component | Command | CI check |
 |---|---|---|
-| web | `cd web && npm run typecheck && npm test && npm run build` (`npm run budget` for the bundle budget) | `web` |
+| web | `cd web && npm run typecheck && npm run db-check && npm test && npm run build` (`npm run budget` for the bundle budget) | `web` |
 | python client | `CAMPFIRE_ROOT=<scratch dir> pytest python -q` | `python` |
 | layout | `pytest pipeline/tests/test_layout.py -q` and `cd web && npx vitest run lib/layout.test.ts` | `python` |
 | pipeline | `pytest pipeline/tests -q` (informational in CI) | `python` |
@@ -55,7 +56,7 @@ Programs carry access control: proprietary programs are visible only to their me
 
 ## Rules that apply everywhere
 
-**Real data is not a test fixture.** Machines running agents often hold the production data tree (under `$CAMPFIRE_ROOT`). Run tests and experiments with `CAMPFIRE_ROOT` pointed at a scratch directory. A test that misses a patch can otherwise write into the real tree. 
+**Real data is not a test fixture.** Machines running agents often hold the production data tree (under `$CAMPFIRE_ROOT`). Run tests and experiments with `CAMPFIRE_ROOT` pointed at a scratch directory, and `CAMPFIRE_SCRATCH` unset or pointed at one too. A test that misses a patch can otherwise write into the real tree. 
 
 **Tests are fast.** A test never waits on the clock or the network: patch sleeps, timeouts and retry waits. Synthetic data is no larger than the code under test needs. Check a new test's time with `--durations` before pushing; in `pipeline/`, one that still takes more than ~5 s is marked `slow` (see `pipeline/AGENTS.md`).
 
@@ -67,8 +68,10 @@ Programs carry access control: proprietary programs are visible only to their me
 |---|---|---|
 | `supabase/schemas/*.sql` | `supabase/migrations/` | `supabase db schema declarative sync -f <name> --no-apply` |
 | `layout/campfire_layout/products.py` (+ `bijection.py` dispatch tables) | `web/lib/layout-products.json` | `python scripts/sync_layout_products.py` (checked by `pipeline/tests/test_layout.py`) |
+| `model/model.json` (the data model) | `supabase/schemas/catalog.sql`, `python/campfire/model.json` | `python scripts/sync_model.py` (checked by `python/tests/test_model_sync.py`); a changed description or unit of a catalog column also needs the migration `python scripts/sync_model.py --column-comments` prints |
 | `pipeline/campfire_pipeline/nirspec/linelist.py` | `web/lib/linelist.json` (read by `linelist.ts`) | `python scripts/sync_linelist.py` |
 | `etc/campfire_etc/models/` | `web/public/etc/models/` | `cd web && npm run etc-models` |
+| `supabase/schemas/*.sql` (a local database reset from them) | `web/lib/supabase/database.types.ts` | `bash scripts/sync_db_types.sh` |
 
 Never edit an applied migration, a published ETC model file, or a generated mirror by hand.
 
@@ -85,7 +88,7 @@ Never edit an applied migration, a published ETC model file, or a generated mirr
 - A release is a PR into `main` of everything on `dev`, opened with `scripts/release-pr.sh [--pipeline X.Y.Z] [--client A.B.C]` (it fills in the included PRs, migrations and staging state) and merged with a merge commit (never squash or rebase). Merging to `main` deploys production: `.github/workflows/deploy.yml` builds the web image, and `ops/scripts/deploy.sh` on the VM applies pending migrations, swaps the image, and rolls back if `/api/health` fails.
 - A hotfix is a branch `hotfix/<name>` off `main` with its PR into `main`; once it merges, a PR from `main` into `dev` brings the fix back. The required `main-source` check fails any PR into `main` except from `dev`, `release/*` or `hotfix/*`: retarget it to `dev`.
 - Production runs on one Jetstream2 VM (`ops/`): Next.js container, self-hosted Supabase (Postgres 17, PostgREST, GoTrue, Kong), Caddy behind Cloudflare. The API host is `campfire-api.hollisakins.com`; `campfire.hollisakins.com` is an alias of the portal (see `web/AGENTS.md`).
-- Versions ride on a release, never on a PR. With `--pipeline` / `--client`, `scripts/release-pr.sh` opens the PR from `release/<date>`: `dev`'s tip plus one commit that renames `## Unreleased` in `pipeline/CHANGELOG.md` / `python/CHANGELOG.md` to `## vX.Y.Z — YYYY-MM-DD` and, for the client, writes the version into `python/pyproject.toml`, `python/campfire/_version.py` and `latest` in `/api/v1/version`. When it merges, `.github/workflows/release-tag.yml` tags that commit `pipeline-vX.Y.Z` / `campfire-vA.B.C`, creates the GitHub Releases and fast-forwards `dev` to it; each released version is then published to PyPI: `campfire-pipeline`, and for the client `campfire-jwst` with `campfire-layout` (same version; `--client` writes both). Tags exist only on what reached `main`; never tag by hand.
+- Versions ride on a release, never on a PR. With `--pipeline` / `--client`, `scripts/release-pr.sh` opens the PR from `release/<date>`: `dev`'s tip plus one commit that renames `## Unreleased` in `pipeline/CHANGELOG.md` / `python/CHANGELOG.md` to `## vX.Y.Z — YYYY-MM-DD` and, for the client, writes the version into `python/pyproject.toml`, `python/campfire/_version.py` and `latest` in `/api/v1/version` (with `--enforce-floor`, also `ENFORCED_CLIENT_FLOOR`, for a client older clients cannot run against: 2.0.0). When it merges, `.github/workflows/release-tag.yml` tags that commit `pipeline-vX.Y.Z` / `campfire-vA.B.C`, creates the GitHub Releases and fast-forwards `dev` to it; each released version is then published to PyPI: `campfire-pipeline`, and for the client `campfire-jwst` with `campfire-layout` (same version; `--client` writes both). Tags exist only on what reached `main`; never tag by hand.
 
 ## Documentation
 

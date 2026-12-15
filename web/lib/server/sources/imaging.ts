@@ -1,6 +1,7 @@
 import 'server-only';
 
 import type { SupabaseClient } from '@supabase/supabase-js';
+import type { Database } from "@/lib/supabase/database.types";
 import type { NircamFieldImagesResult } from '@/lib/actions/nircam';
 import { archivePool, parseKey, PUBLIC_ROOT } from '@/lib/layout';
 import { releaseProvenanceByInstrument } from '@/lib/dr-releases';
@@ -106,7 +107,7 @@ export function releaseFieldInstruments(components: unknown, field: string): str
   return found.length > 0 ? sortImagingInstruments(found) : ['nircam'];
 }
 
-export async function loadReleaseField(supabase: SupabaseClient, release: ReleaseFieldRow): Promise<ReleaseFieldPayload | null> {
+export async function loadReleaseField(supabase: SupabaseClient<Database>, release: ReleaseFieldRow): Promise<ReleaseFieldPayload | null> {
   const field = release.field;
   if (!field) return null;
   const tag = release.tag;
@@ -117,9 +118,9 @@ export async function loadReleaseField(supabase: SupabaseClient, release: Releas
   for (let from = 0; ; from += PAGE) {
     const { data, error } = await supabase
       .from('dr_mosaics')
-      .select('id, instrument, field, tile, filter, pixel_scale, extension, epoch, file_path, file_size')
+      .select('mosaic_id, instrument, field, tile, filter, pixel_scale, extension, epoch, file_path, file_size')
       .eq('tag', tag).eq('field', field)
-      .order('instrument').order('filter').order('tile').order('id')
+      .order('instrument').order('filter').order('tile').order('mosaic_id')
       .range(from, from + PAGE - 1);
     if (error) throw new Error(`mosaic index failed: ${error.message}`);
     images.push(...((data as NircamImage[] | null) ?? []));
@@ -132,7 +133,7 @@ export async function loadReleaseField(supabase: SupabaseClient, release: Releas
     Promise.all(instruments.map((i) =>
       listReleaseInventory(supabase, tag, { component: `${i}/${field}`, productTypes: [`${i}_expmap`] }))),
     supabase.from('dr_fields').select('display_name, center_ra, center_dec, coverage_area_arcmin2, coverage_area_deg2, expmap_pixel_scale_arcsec, instrument_coverage')
-      .eq('tag', tag).eq('name', field).maybeSingle(),
+      .eq('tag', tag).eq('field', field).maybeSingle(),
   ]);
   const byKey = new Map<string, ReleaseMember | null>(members.map((m) => [m.storageKey, m]));
   const href = await hrefs(byKey);

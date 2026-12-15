@@ -23,7 +23,7 @@ dir=${CAMPFIRE_DATA_ROOT:-/srv/campfire}/pgbouncer
 # its own defaults: `ALTER ROLE campfire_reader SET search_path = pg_catalog`
 # breaks every later unqualified query). The canonical set, as in
 # supabase/roles.sql; anything else on the role is reset.
-want_cfg='{statement_timeout=30s,idle_in_transaction_session_timeout=60s,lock_timeout=5s,default_transaction_read_only=on,"search_path=reader, public"}'
+want_cfg='{statement_timeout=30s,idle_in_transaction_session_timeout=60s,lock_timeout=5s,default_transaction_read_only=on,"search_path=catalog, public"}'
 have_cfg=$($compose exec -T db psql -U postgres -d "$db_name" -Atc \
   "SELECT rolconfig FROM pg_roles WHERE rolname = 'campfire_reader'" 2>/dev/null || true)
 # database-specific overrides (ALTER ROLE … IN DATABASE … SET) take precedence
@@ -53,7 +53,7 @@ ALTER ROLE campfire_reader SET statement_timeout = '30s';
 ALTER ROLE campfire_reader SET idle_in_transaction_session_timeout = '60s';
 ALTER ROLE campfire_reader SET lock_timeout = '5s';
 ALTER ROLE campfire_reader SET default_transaction_read_only = on;
-ALTER ROLE campfire_reader SET search_path = reader, public;
+ALTER ROLE campfire_reader SET search_path = catalog, public;
 -- settings and a changed password reach new sessions only: end the pooled ones
 SELECT pg_terminate_backend(pid) FROM pg_stat_activity WHERE usename = 'campfire_reader' AND pid <> pg_backend_pid();
 SQL

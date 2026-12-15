@@ -6,7 +6,7 @@ Backfill ``science_hash`` on ``spectra`` and on the NIRSpec FITS rows of
 Streams every ``_spec.fits`` / ``_lines.fits`` once from OSN (read-only GETs,
 ~58 GB in total for the live catalog), computes the science-content hash with
 the one shared implementation (``campfire_pipeline.metadata.science_hash``) and
-writes it to the matching ``spectra`` row (by ``spectrum_id``) and registry row
+writes it to the matching ``spectra`` row (by ``spectrum_name``) and registry row
 (by ``id``) in batches of 500. Rows that already carry a hash are skipped, so
 the run is resumable: kill it and start it again.
 
@@ -47,7 +47,7 @@ from campfire_pipeline.metadata.science_hash import SCIENCE_HASH_VERSION, scienc
 
 PAGE = 1000
 WRITE_BATCH = 500
-LOOKUP_BATCH = 200   # spectrum_ids per in_() filter (URL length)
+LOOKUP_BATCH = 200   # spectrum names per in_() filter (URL length)
 PRODUCT_TYPES = ('nirspec_spec', 'nirspec_lines')
 
 
@@ -57,7 +57,7 @@ def fetch_pending(sb, product_types: tuple[str, ...], obs: str | None, limit: in
     after = 0
     while True:
         q = (sb.table('storage_objects')
-             .select('id, storage_key, spectrum_id, product_type, observation, size_bytes')
+             .select('id, storage_key, spectrum_name, product_type, observation, size_bytes')
              .eq('status', 'active').eq('backend', 'osn')
              .in_('product_type', list(product_types))
              .is_('science_hash', 'null')
@@ -74,7 +74,7 @@ def fetch_pending(sb, product_types: tuple[str, ...], obs: str | None, limit: in
 
 
 def write_batch(sb, batch: list[tuple[dict, str]]) -> None:
-    """Write one batch: per file the spectra row (by spectrum_id) FIRST, then
+    """Write one batch: per file the spectra row (by spectrum_name) FIRST, then
     the registry row (by id).
 
     The registry hash is the completion marker (fetch_pending selects on it
@@ -85,15 +85,15 @@ def write_batch(sb, batch: list[tuple[dict, str]]) -> None:
     UPDATE, not upsert: a column-subset upsert on spectra fails NOT NULL before
     ON CONFLICT (see memory note on the partial-upsert trap)."""
     for row, h in batch:
-        if row['product_type'] == 'nirspec_spec' and row.get('spectrum_id'):
-            sb.table('spectra').update({'science_hash': h}).eq('spectrum_id', row['spectrum_id']).execute()
+        if row['product_type'] == 'nirspec_spec' and row.get('spectrum_name'):
+            sb.table('spectra').update({'science_hash': h}).eq('spectrum_name', row['spectrum_name']).execute()
         sb.table('storage_objects').update({'science_hash': h}).eq('id', row['id']).execute()
 
 
 def repair_stragglers(sb, obs: str | None, dry_run: bool) -> int:
     """Copy the registry hash onto ``spectra`` rows that are still NULL.
 
-    Walks spectra with a NULL science hash (keyset on id) and, for each page,
+    Walks spectra with a NULL science hash (keyset on spectrum_id) and, for each page,
     looks up the active ``nirspec_spec`` registry rows that already carry one.
     No bytes are read: this only completes writes an earlier run (or an
     interrupted deploy) left half done. Returns the number of rows repaired
@@ -101,29 +101,29 @@ def repair_stragglers(sb, obs: str | None, dry_run: bool) -> int:
     repaired = 0
     after = 0
     while True:
-        q = (sb.table('spectra').select('id, spectrum_id')
+        q = (sb.table('spectra').select('spectrum_id, spectrum_name')
              .is_('science_hash', 'null')
-             .gt('id', after).order('id').limit(PAGE))
+             .gt('spectrum_id', after).order('spectrum_id').limit(PAGE))
         if obs:
             q = q.eq('observation', obs)
         page = q.execute().data or []
         if not page:
             return repaired
-        after = page[-1]['id']
-        ids = [r['spectrum_id'] for r in page if r.get('spectrum_id')]
-        if not ids:
+        after = page[-1]['spectrum_id']
+        names = [r['spectrum_name'] for r in page if r.get('spectrum_name')]
+        if not names:
             continue
         reg: list[dict] = []
-        for i in range(0, len(ids), LOOKUP_BATCH):  # keep the in_() URL short
-            reg.extend(sb.table('storage_objects').select('spectrum_id, science_hash')
+        for i in range(0, len(names), LOOKUP_BATCH):  # keep the in_() URL short
+            reg.extend(sb.table('storage_objects').select('spectrum_name, science_hash')
                        .eq('status', 'active').eq('product_type', 'nirspec_spec')
-                       .in_('spectrum_id', ids[i:i + LOOKUP_BATCH])
+                       .in_('spectrum_name', names[i:i + LOOKUP_BATCH])
                        .not_.is_('science_hash', 'null')
                        .execute().data or [])
         for r in reg:
             if not dry_run:
                 (sb.table('spectra').update({'science_hash': r['science_hash']})
-                 .eq('spectrum_id', r['spectrum_id']).execute())
+                 .eq('spectrum_name', r['spectrum_name']).execute())
             repaired += 1
         if len(page) < PAGE:
             return repaired

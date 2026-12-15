@@ -25,10 +25,10 @@ export async function getAccessibleProgramSlugs(): Promise<Set<string>> {
     const admin = createServiceClient();
     const { data, error } = await admin
       .from('programs')
-      .select('slug')
+      .select('program_slug')
       .eq('is_public', true);
     if (error) throw error;
-    return new Set((data ?? []).map((p: { slug: string }) => p.slug));
+    return new Set((data ?? []).map((p: { program_slug: string }) => p.program_slug));
   } catch {
     return new Set();
   }

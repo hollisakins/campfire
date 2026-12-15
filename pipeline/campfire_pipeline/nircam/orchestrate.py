@@ -277,8 +277,8 @@ def _check_combine_config(field, filters, status, expected, tiles=None,
                 hdr = fits.getheader(path, 0)
             except OSError:
                 hdr = None
-            if exclude_not_aligned and hdr is not None and cfp.step_value(
-                    hdr, 'CFP_ALGN') in (None, cfp.NOT_ALIGNED):
+            if exclude_not_aligned and hdr is not None and \
+                    not field.has_alignment(path, hdr):
                 continue
             for card, seen in calibration.items():
                 value = hdr.get(card) if hdr is not None else None
@@ -770,6 +770,8 @@ def _run_per_exposure(step_name, field, config, filtname,
     combine-phase ``apply_mask`` step); process-phase steps pass ``None``.
     """
     module_basename, func_name, cfp_key = _PER_EXPOSURE_STEPS[step_name]
+    if step_name == 'apply_mask' and getattr(field, 'MASKS_IN_FLAGS', False):
+        return          # the field applies its masks in prepare_flags
     exposures = field.get_exposure_files(filtname, tiles=tiles, epoch=epoch)
     if not exposures:
         log(f"{step_name}: no exposures for {filtname}")
@@ -912,19 +914,20 @@ def _run_spike_mask(field, config, filtname, n_processes, overwrite, status,
 
 def _run_bad_pixel(field, config, filtname, n_processes, overwrite, status,
                    tiles=None, epoch=None):
+    cfg = get_nircam_step_config('bad_pixel', config, field)
+    # Opt-in step: only useful in the many-exposure regime where the empirical
+    # DO_NOT_USE rate beats the CRDS prior. Disabled by default; enable per
+    # field via [nircam.bad_pixel].enabled = true. Asked before the exposures
+    # are listed: a Roman block's listing is thousands of file checks.
+    if not cfg.get('enabled', False):
+        log(f"bad_pixel: disabled by config; skipping {filtname}")
+        return
     # Combine phase: the exposures admitted to the combine; the step writes
     # their flag files, never the frozen canonical.
     exposures = field.get_exposure_files(filtname, work=True, tiles=tiles,
                                          epoch=epoch)
     if not exposures:
         log(f"bad_pixel: no exposures for {filtname}")
-        return
-    cfg = get_nircam_step_config('bad_pixel', config, field)
-    # Opt-in step: only useful in the many-exposure regime where the empirical
-    # DO_NOT_USE rate beats the CRDS prior. Disabled by default; enable per
-    # field via [nircam.bad_pixel].enabled = true.
-    if not cfg.get('enabled', False):
-        log(f"bad_pixel: disabled by config; skipping {filtname}")
         return
     from campfire_pipeline.nircam.steps.bad_pixel import (
         build_bad_pixel_masks, bad_pixel_step,
@@ -975,6 +978,18 @@ def _run_outlier(field, config, filtname, n_processes, overwrite, status,
                                          epoch=epoch)
     if not exposures:
         log(f"outlier: no exposures for {filtname}")
+        return
+    if cfg.get('scope', 'visit') == 'block':
+        # A region's grid, in blocks (steps/outlier.py): an exposure is
+        # compared with every admitted exposure near it, not only those of
+        # this run's tiles, and its flag file says what it was compared with.
+        from campfire_pipeline.nircam.steps.outlier import (
+            outlier_block_campfire)
+        every = field.get_exposure_files(filtname, work=True)
+        outlier_block_campfire(
+            exposures, every, _read_sregions(every), field, cfg,
+            processes=n_processes, overwrite=overwrite)
+        status.load_flags(exposures, field.filter_dir(filtname, work=True))
         return
     visits = _group_by_visit(exposures)
 
@@ -1245,7 +1260,11 @@ def _manifest_provenance(field, config, filtname, flags=None):
     one filter can hold exposures solved against different catalogs, and each
     manifest names only the ones its mosaic was built from."""
     from campfire_pipeline.config import resolve_imaging_config
+    # a field that plans its tiles (a Roman region field) records, per tile,
+    # the token its planner tells a current tile by
+    plan_tokens = getattr(field, 'plan_tokens', None)
     return {
+        'plan_token': plan_tokens(config, filtname) if plan_tokens else None,
         'config': resolve_imaging_config(config, field),
         'config_hashes': step_config_hashes(config, field),
         'alignment': functools.partial(_alignment_record, field, config,

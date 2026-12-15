@@ -19,9 +19,7 @@ from campfire.dr import (components_from_options, enqueue_freeze, format_readine
 # ---------------------------------------------------------------------------
 
 def test_components_from_options_normalises():
-    comps = components_from_options(nirspec=True,
-                                    photometry=('egs/EGS v1', 'cosmos/COSMOS v1.2', 'egs/EGS v1'))
-    assert comps == ['nirspec', 'photometry/cosmos/COSMOS v1.2', 'photometry/egs/EGS v1']
+    assert components_from_options(nirspec=True) == ['nirspec']
     # a field given twice is one field
     assert components_from_options(nirspec=False, fields=('cosmos', 'cosmos')) == ['imaging/cosmos']
 
@@ -34,11 +32,12 @@ def test_components_from_options_allows_one_scope_only():
         components_from_options(nirspec=False, fields=('egs', 'cosmos'))
 
 
-def test_components_from_options_rejects_empty_and_bad_photometry():
+def test_components_from_options_rejects_empty_and_takes_no_photometry():
     with pytest.raises(ValueError, match='nothing to freeze'):
         components_from_options(nirspec=False)
-    with pytest.raises(ValueError, match='<field>/<catalog_name>'):
-        components_from_options(nirspec=True, photometry=('cosmos',))
+    # a release carries no photometry: there is no photometry component
+    with pytest.raises(TypeError):
+        components_from_options(nirspec=True, photometry=('cosmos/COSMOS v1.2',))
 
 
 # ---------------------------------------------------------------------------
@@ -103,7 +102,7 @@ class _FakeClient:
 
 
 FROZEN = {'tag': 'DR-t', 'state': 'frozen', 'components': ['nirspec'],
-          'counts': {'spectra': 163, 'objects': 101, 'line_fits': 19, 'photometry': 0, 'manifest': 489},
+          'counts': {'spectra': 163, 'objects': 101, 'line_fits': 19, 'manifest': 489},
           'error': None, 'frozen_at': '2026-10-12T19:54:12+00:00', 'freeze_duration_ms': 20}
 
 
@@ -162,7 +161,7 @@ def test_format_release_block():
     text = format_release(FROZEN)
     assert text.splitlines()[0] == 'DR-t: frozen'
     assert 'components: nirspec' in text
-    assert 'frozen: 163 spectra · 101 objects · 19 line_fits · 0 photometry · 489 manifest files' in text
+    assert 'frozen: 163 spectra · 101 objects · 19 line_fits · 489 manifest files' in text
     assert 'frozen at 2026-10-12 19:54 UTC in 0.0 s' in text
     assert 'error' not in text
     assert 'error: boom' in format_release({**FROZEN, 'state': 'failed', 'error': 'boom'})
@@ -170,7 +169,7 @@ def test_format_release_block():
     # about every frozen file, and the row's own (public) numbers follow
     both = format_release({**FROZEN, 'counts': {'spectra': 138, 'objects': 91, 'manifest': 414},
                            'totals': FROZEN['counts']})
-    assert 'frozen: 163 spectra · 101 objects · 19 line_fits · 0 photometry · 489 manifest files' in both
+    assert 'frozen: 163 spectra · 101 objects · 19 line_fits · 489 manifest files' in both
     assert 'public: 138 spectra · 91 objects · 414 manifest files' in both
     assert 'public:' not in format_release({**FROZEN, 'totals': FROZEN['counts']})      # nothing proprietary
 

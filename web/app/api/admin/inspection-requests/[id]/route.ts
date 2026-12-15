@@ -40,7 +40,7 @@ export async function PATCH(
   const { data: req, error: fetchError } = await serviceClient
     .from('inspection_access_requests')
     .select('id, user_id, status')
-    .eq('id', id)
+    .eq('id', id as unknown as number)
     .single();
 
   if (fetchError || !req) {
@@ -71,7 +71,7 @@ export async function PATCH(
       reviewed_at: new Date().toISOString(),
       reviewed_by: user.id,
     })
-    .eq('id', id);
+    .eq('id', id as unknown as number);
 
   if (updateError) {
     console.error('Error updating inspection request:', updateError);

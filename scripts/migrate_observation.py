@@ -2,13 +2,12 @@
 """
 Migrate inspection data when observations are redefined (split or merged).
 
-Cross-matches old objects to new objects by RA/Dec, then propagates inspection
-fields that the deploy-time crossmatch doesn't handle: redshift_inspected,
-non-Secure quality values, spectral_features, object_flags, dq_flags, and
-comments.
+Cross-matches old targets to new targets by RA/Dec and moves the target
+comments onto the new targets. Inspection lives on the objects, which the
+field reconcile keeps; targets carry none. A 1:1 rename is
+``campfire deploy rename-migrate``.
 
-Handles both 1:N splits (one old → many new) and N:1 merges (many old → one new)
-with conflict resolution for the merge case.
+Handles both 1:N splits (one old → many new) and N:1 merges (many old → one new).
 
 Usage:
     # 1:N split (OCEANS)
@@ -52,23 +51,10 @@ from supabase import create_client, Client
 
 MATCH_RADIUS_ARCSEC = 0.2
 
-QUALITY_LABELS = {
-    0: 'Not Inspected',
-    1: 'Impossible',
-    2: 'Unlikely',
-    3: 'Probable',
-    4: 'Secure',
-}
-
-
 def fetch_objects(client: Client, observation: str) -> list[dict]:
-    """Fetch all targets for an observation, paginating past the 1000-row limit."""
-    fields = (
-        'id, target_id, observation, ra, dec, '
-        'redshift_auto, redshift_inspected, redshift_quality, '
-        'spectral_features, object_flags, dq_flags, '
-        'last_inspected_at, last_inspected_by'
-    )
+    """Fetch all targets for an observation (``target_id`` key, ``target_name``,
+    position), paginating past the 1000-row limit."""
+    fields = 'target_id, target_name, observation, ra, dec'
     page_size = 1000
     all_data = []
     offset = 0
@@ -77,6 +63,7 @@ def fetch_objects(client: Client, observation: str) -> list[dict]:
             client.table('targets')
             .select(fields)
             .eq('observation', observation)
+            .order('target_id')
             .range(offset, offset + page_size - 1)
             .execute()
         )
@@ -88,7 +75,7 @@ def fetch_objects(client: Client, observation: str) -> list[dict]:
 
 
 def fetch_comments(client: Client, target_ids: list[int]) -> list[dict]:
-    """Fetch all comments linked to the given target integer IDs."""
+    """Fetch all comments linked to the given target keys (comments.target_id)."""
     if not target_ids:
         return []
     all_comments = []
@@ -150,110 +137,6 @@ def crossmatch(old_objects: list[dict], new_objects: list[dict], radius_arcsec: 
     return matches, unmatched_old, unmatched_new
 
 
-def is_inspected(obj: dict) -> bool:
-    """Check if an object has any inspection data."""
-    return (
-        obj['redshift_quality'] > 0
-        or obj['redshift_inspected'] is not None
-        or obj['spectral_features'] > 0
-        or obj['object_flags'] > 0
-        or obj['dq_flags'] > 0
-    )
-
-
-def resolve_merge_updates(old_objs_with_sep: list[tuple[dict, float]], new_obj: dict):
-    """
-    Resolve inspection data from multiple old objects into one update for a new object.
-
-    Strategy:
-      - Pick the "best" old object: highest redshift_quality, then most recent inspection
-      - Copy scalar fields (quality, redshift_inspected, timestamps) from the best
-      - OR bitmask flags from ALL inspected old objects (features seen in any pointing are real)
-      - If multiple old objects have DIFFERENT redshift_inspected values, flag as conflict
-        (skip quality/redshift propagation — needs manual re-inspection)
-
-    Returns:
-        (updates dict or None, conflict_info or None)
-    """
-    inspected = [(obj, sep) for obj, sep in old_objs_with_sep if is_inspected(obj)]
-    if not inspected:
-        return None, None
-
-    # Check if the new object already has everything
-    if new_obj['redshift_quality'] > 0 and new_obj['spectral_features'] > 0:
-        # Already has quality and flags — likely already propagated
-        return None, None
-
-    # Sort by quality (desc), then last_inspected_at (desc, None last)
-    def sort_key(item):
-        obj = item[0]
-        q = obj['redshift_quality']
-        t = obj['last_inspected_at'] or ''
-        return (-q, '' if t else 'zzz', t if t else '')
-
-    inspected.sort(key=sort_key)
-    best_obj = inspected[0][0]
-
-    # Check for redshift_inspected conflicts
-    manual_redshifts = set()
-    for obj, _ in inspected:
-        if obj['redshift_inspected'] is not None:
-            manual_redshifts.add(float(obj['redshift_inspected']))
-
-    has_z_conflict = len(manual_redshifts) > 1
-
-    # OR all bitmask flags together
-    merged_sf = 0
-    merged_of = 0
-    merged_dq = 0
-    for obj, _ in inspected:
-        merged_sf |= obj['spectral_features']
-        merged_of |= obj['object_flags']
-        merged_dq |= obj['dq_flags']
-
-    updates = {}
-    conflict_info = None
-
-    if has_z_conflict:
-        # Multiple conflicting manual redshifts — don't propagate quality or redshift,
-        # flag for manual re-inspection
-        conflict_info = {
-            'type': 'redshift_conflict',
-            'values': sorted(manual_redshifts),
-            'sources': [obj['target_id'] for obj, _ in inspected if obj['redshift_inspected'] is not None],
-        }
-        # Still propagate flags — those are additive and observation-independent
-    else:
-        # No conflict — propagate quality + redshift from best
-        if best_obj['redshift_quality'] > 0 and new_obj['redshift_quality'] == 0:
-            updates['redshift_quality'] = best_obj['redshift_quality']
-            updates['last_inspected_at'] = best_obj['last_inspected_at']
-            updates['last_inspected_by'] = best_obj['last_inspected_by']
-        if best_obj['redshift_inspected'] is not None and new_obj['redshift_inspected'] is None:
-            updates['redshift_inspected'] = best_obj['redshift_inspected']
-
-    # Propagate merged flags
-    if merged_sf > 0 and new_obj['spectral_features'] == 0:
-        updates['spectral_features'] = merged_sf
-    if merged_of > 0 and new_obj['object_flags'] == 0:
-        updates['object_flags'] = merged_of
-    if merged_dq > 0 and new_obj['dq_flags'] == 0:
-        updates['dq_flags'] = merged_dq
-
-    return (updates if updates else None), conflict_info
-
-
-def print_quality_breakdown(label: str, objects: list[dict]):
-    """Print a breakdown of redshift_quality values."""
-    counts = {}
-    for obj in objects:
-        q = obj['redshift_quality']
-        counts[q] = counts.get(q, 0) + 1
-    print(f"  {label}:")
-    for q in sorted(counts):
-        print(f"    {QUALITY_LABELS.get(q, f'Unknown({q})')}: {counts[q]}")
-
-
 def run_migration(
     client: Client,
     old_obs_list: list[str],
@@ -294,10 +177,10 @@ def run_migration(
     print(f"  Unmatched new:  {len(unmatched_new)}")
 
     # ── Merge statistics ──
-    # Group matches by new object to detect N:1 merges
+    # Group matches by new target name to detect N:1 merges
     new_to_old: dict[str, list[tuple[dict, float]]] = defaultdict(list)
     for old_obj, new_obj, sep in matches:
-        new_to_old[new_obj['target_id']].append((old_obj, sep))
+        new_to_old[new_obj['target_name']].append((old_obj, sep))
 
     n_one_to_one = sum(1 for v in new_to_old.values() if len(v) == 1)
     n_many_to_one = sum(1 for v in new_to_old.values() if len(v) > 1)
@@ -307,91 +190,14 @@ def run_migration(
     print(f"    1:1 matches: {n_one_to_one}")
     print(f"    N:1 merges:  {n_many_to_one} (max {max_merge} old → 1 new)")
 
-    # ── Quality breakdown ──
-    print()
-    print_quality_breakdown('Old objects', all_old_objects)
-    print_quality_breakdown('New objects (all)', all_new_objects)
-
-    # ── Crossmatch propagation audit ──
-    auto_secured = [o for o in all_new_objects
-                    if o['redshift_quality'] == 4 and o['last_inspected_by'] is None]
-    print(f"\n  Deploy auto-secured (crossmatch on deploy): {len(auto_secured)}")
-
-    # ── Build per-new-object update plan ──
-    # Build a lookup from new object_id to new object dict
-    new_obj_map = {o['target_id']: o for o in all_new_objects}
-
-    propagation_plan = []  # (new_obj, updates, contributing_old_ids)
-    conflicts = []         # (new_obj, conflict_info)
-    already_done = 0
-    no_inspection = 0
-
-    for new_oid, old_objs_with_sep in new_to_old.items():
-        new_obj = new_obj_map[new_oid]
-        updates, conflict_info = resolve_merge_updates(old_objs_with_sep, new_obj)
-
-        if conflict_info:
-            conflicts.append((new_obj, conflict_info))
-
-        if updates:
-            old_ids = [obj['target_id'] for obj, _ in old_objs_with_sep if is_inspected(obj)]
-            propagation_plan.append((new_obj, updates, old_ids))
-        elif any(is_inspected(obj) for obj, _ in old_objs_with_sep):
-            already_done += 1
-        else:
-            no_inspection += 1
-
-    # Also count new objects with no old match
-    no_inspection += len(unmatched_new)
-
-    print(f"\n── Migration plan ──")
-    print(f"  Already propagated (no action needed): {already_done}")
-    print(f"  Not inspected (no action needed):      {no_inspection}")
-    print(f"  Need propagation:                      {len(propagation_plan)}")
-    if conflicts:
-        print(f"  Redshift conflicts (need re-inspection): {len(conflicts)}")
-
-    if propagation_plan:
-        field_counts = {}
-        for _, updates, _ in propagation_plan:
-            for field in updates:
-                field_counts[field] = field_counts.get(field, 0) + 1
-
-        print(f"\n  Fields to propagate:")
-        for field, count in sorted(field_counts.items()):
-            print(f"    {field}: {count}")
-
-        print(f"\n  Details:")
-        for new_obj, updates, old_ids in propagation_plan[:20]:
-            new_q = QUALITY_LABELS.get(new_obj['redshift_quality'], '?')
-            fields = ', '.join(updates.keys())
-            old_str = ', '.join(old_ids[:3])
-            if len(old_ids) > 3:
-                old_str += f' +{len(old_ids)-3}'
-            print(f"    {old_str} -> {new_obj['target_id']} [{fields}]")
-            print(f"      new before: q={new_q}, z_insp={new_obj['redshift_inspected']}, "
-                  f"sf={new_obj['spectral_features']}, of={new_obj['object_flags']}, dq={new_obj['dq_flags']}")
-            print(f"      will set: {updates}")
-        if len(propagation_plan) > 20:
-            print(f"    ... and {len(propagation_plan) - 20} more")
-
-    if conflicts:
-        print(f"\n  Redshift conflicts (skipped, need manual re-inspection):")
-        for new_obj, info in conflicts[:10]:
-            z_vals = ', '.join(f'{z:.6f}' for z in info['values'])
-            sources = ', '.join(info['sources'][:3])
-            print(f"    {new_obj['target_id']}: z_inspected = [{z_vals}] from [{sources}]")
-        if len(conflicts) > 10:
-            print(f"    ... and {len(conflicts) - 10} more")
-
     # ── Check for comments ──
-    old_int_ids = [o['id'] for o in all_old_objects if is_inspected(o)]
-    old_comments = fetch_comments(client, old_int_ids)
+    old_target_ids = [o['target_id'] for o in all_old_objects]
+    old_comments = fetch_comments(client, old_target_ids)
 
-    # Build old_int_id -> new_int_id map (for N:1, multiple old ids map to same new id)
+    # old target_id -> new target_id (for N:1, multiple old keys map to one new key)
     id_remap: dict[int, int] = {}
     for old_obj, new_obj, sep in matches:
-        id_remap[old_obj['id']] = new_obj['id']
+        id_remap[old_obj['target_id']] = new_obj['target_id']
 
     if old_comments:
         print(f"\n  Comments on old objects: {len(old_comments)}")
@@ -403,16 +209,6 @@ def run_migration(
     else:
         print(f"\n  Comments on old objects: 0")
 
-    # ── Unmatched inspected old objects (concerning) ──
-    unmatched_inspected = [o for o in unmatched_old if is_inspected(o)]
-    if unmatched_inspected:
-        print(f"\n  WARNING: {len(unmatched_inspected)} inspected old objects have no match:")
-        for obj in unmatched_inspected[:10]:
-            q = QUALITY_LABELS.get(obj['redshift_quality'], '?')
-            print(f"    {obj['target_id']} (q={q}, z_insp={obj['redshift_inspected']})")
-        if len(unmatched_inspected) > 10:
-            print(f"    ... and {len(unmatched_inspected) - 10} more")
-
     # ── Apply ──
     if dry_run:
         print(f"\n{'='*50}")
@@ -422,44 +218,30 @@ def run_migration(
 
     remappable_comments = [c for c in old_comments if c['target_id'] in id_remap] if old_comments else []
 
-    if not propagation_plan and not remappable_comments:
-        print("\nNothing to propagate — all inspection data already transferred.")
+    if not remappable_comments:
+        print("\nNothing to remap.")
         return
 
     # Confirm
-    total_actions = len(propagation_plan) + len(remappable_comments)
-    resp = input(f"\nApply {total_actions} updates? [y/N]: ")
+    resp = input(f"\nRemap {len(remappable_comments)} comments? [y/N]: ")
     if resp.lower() != 'y':
         print("Aborted.")
         return
 
-    # Propagate inspection fields
-    updated = 0
-    for new_obj, updates, old_ids in propagation_plan:
+    remapped = 0
+    for comment in remappable_comments:
+        new_target_id = id_remap.get(comment['target_id'])
+        if new_target_id is None:
+            continue
         try:
-            client.table('targets').update(updates).eq('id', new_obj['id']).execute()
-            updated += 1
+            client.table('comments').update(
+                {'target_id': new_target_id}
+            ).eq('id', comment['id']).execute()
+            remapped += 1
         except Exception as e:
-            print(f"  Error updating {new_obj['target_id']}: {e}")
+            print(f"  Error remapping comment {comment['id']}: {e}")
 
-    print(f"  Updated {updated}/{len(propagation_plan)} objects")
-
-    # Remap comments
-    if remappable_comments:
-        remapped = 0
-        for comment in remappable_comments:
-            new_int_id = id_remap.get(comment['target_id'])
-            if new_int_id is None:
-                continue
-            try:
-                client.table('comments').update(
-                    {'target_id': new_int_id}
-                ).eq('id', comment['id']).execute()
-                remapped += 1
-            except Exception as e:
-                print(f"  Error remapping comment {comment['id']}: {e}")
-
-        print(f"  Remapped {remapped} comments")
+    print(f"  Remapped {remapped} comments")
 
     print("\nMigration complete.")
 
@@ -508,21 +290,12 @@ def run_delete(
         print(f"\nPreparing to delete old observation: {old_obs}")
 
         old_objects = fetch_objects(client, old_obs)
-        inspected = [o for o in old_objects if is_inspected(o)]
 
-        print(f"  Objects: {len(old_objects)} ({len(inspected)} inspected)")
-
-        if inspected:
-            print(f"  WARNING: {len(inspected)} objects still have inspection data.")
-            print("  Run without --delete-old first to verify migration is complete.")
-            resp = input("  Continue anyway? [y/N]: ")
-            if resp.lower() != 'y':
-                print(f"  Skipping {old_obs}.")
-                continue
+        print(f"  Objects: {len(old_objects)}")
 
         # Check for remaining comments
-        old_int_ids = [o['id'] for o in old_objects]
-        comments = fetch_comments(client, old_int_ids)
+        old_target_ids = [o['target_id'] for o in old_objects]
+        comments = fetch_comments(client, old_target_ids)
         if comments:
             print(f"  WARNING: {len(comments)} comments still linked to old objects.")
             print("  These will be CASCADE deleted with the objects.")
@@ -540,11 +313,11 @@ def run_delete(
                 print(f"  R2 {prefix}: {len(keys)} files")
                 all_r2_keys.extend(keys)
 
-        object_ids = [o['target_id'] for o in old_objects]
+        target_names = [o['target_name'] for o in old_objects]
         print(f"\n  Will delete:")
         print(f"    {len(old_objects)} objects (+ cascade: comments, audit log)")
         print(f"    Associated spectra")
-        print(f"    Shutters and slit_regions for '{old_obs}'")
+        print(f"    Shutters for '{old_obs}'")
         print(f"    Observation record '{old_obs}'")
         if all_r2_keys:
             print(f"    {len(all_r2_keys)} R2 files")
@@ -558,22 +331,20 @@ def run_delete(
         print("  Deleting...")
 
         batch_size = 500
-        for i in range(0, len(object_ids), batch_size):
-            batch = object_ids[i:i + batch_size]
-            client.table('spectra').delete().in_('target_id', batch).execute()
+        for i in range(0, len(target_names), batch_size):
+            batch = target_names[i:i + batch_size]
+            client.table('spectra').delete().in_('target_name', batch).execute()
         print(f"    Deleted spectra")
-
-        for i in range(0, len(object_ids), batch_size):
-            batch = object_ids[i:i + batch_size]
-            client.table('targets').delete().in_('target_id', batch).execute()
-        print(f"    Deleted {len(object_ids)} targets")
 
         client.table('shutters').delete().eq('observation', old_obs).execute()
         print(f"    Deleted shutters")
-        client.table('slit_regions').delete().eq('observation', old_obs).execute()
-        print(f"    Deleted slit_regions")
 
-        client.table('observations').delete().eq('name', old_obs).execute()
+        for i in range(0, len(target_names), batch_size):
+            batch = target_names[i:i + batch_size]
+            client.table('targets').delete().in_('target_name', batch).execute()
+        print(f"    Deleted {len(target_names)} targets")
+
+        client.table('observations').delete().eq('observation', old_obs).execute()
         print(f"    Deleted observation '{old_obs}'")
 
         if all_r2_keys:
@@ -594,7 +365,7 @@ def run_delete(
 
 def main():
     parser = argparse.ArgumentParser(
-        description='Migrate inspection data between redefined observations.',
+        description='Move target comments between redefined observations.',
     )
     parser.add_argument(
         '--old-obs',

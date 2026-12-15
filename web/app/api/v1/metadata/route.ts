@@ -12,7 +12,7 @@ import { getAccessiblePrograms } from '@/lib/api-helpers';
  *
  * Response:
  * {
- *   programs: [{ slug, program_name, pi_name, is_public }],
+ *   programs: [{ program_slug, program_name, pi_name, is_public }],
  *   fields: ["COSMOS", "UDS", ...],
  *   gratings: ["PRISM", "G395M", ...],
  *   observations: ["ember_uds_p4", ...]
@@ -53,10 +53,10 @@ export async function GET(request: NextRequest) {
     // Retired programs (renamed or removed) are skipped.
     const { data: programs, error: programsError } = await supabase
       .from('programs')
-      .select('slug, program_name, pi_name, is_public')
-      .in('slug', accessibleProgramSlugs)
+      .select('program_slug, program_name, pi_name, is_public')
+      .in('program_slug', accessibleProgramSlugs)
       .is('retired_at', null)
-      .order('slug');
+      .order('program_slug');
 
     if (programsError) {
       console.error('Error fetching programs:', programsError);
@@ -66,11 +66,10 @@ export async function GET(request: NextRequest) {
       );
     }
 
-    // Fetch fields, observations, and gratings from materialized view
-    // This is much more efficient than querying the spectra table directly
+    // Fields, observations and gratings from the materialized view, its
+    // observations cut to this user's programs (get_filter_options).
     const { data: filterData, error: filterError } = await supabase
-      .from('mv_filter_options')
-      .select('fields, observations, gratings')
+      .rpc('get_filter_options', { p_program_slugs: accessibleProgramSlugs })
       .single();
 
     if (filterError) {

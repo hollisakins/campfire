@@ -54,6 +54,21 @@ def test_a_stack_that_is_not_running_is_an_error_naming_what_is_missing():
         stack.stack_from({k: v for k, v in LOCAL.items() if k != 'SERVICE_ROLE_KEY'})
 
 
+def test_sidecars_go_where_the_portal_reads_them():
+    rehearse = _load('rehearse')
+    synth = _load('synth')
+    path = 'spectra/glass/glass_prism_clear_320085_spec.fits'
+    lines = 'data/products/nirspec/glass/glass_prism_clear_320085_lines.json'
+    # the line fit is registered on OSN under its canonical key; the others are read at the spectrum's own path
+    assert rehearse.sidecar_keys(path, {lines}) == [
+        'spectra/glass/glass_prism_clear_320085_spec.json', 'spectra/glass/glass_prism_clear_320085_spec_1d.json',
+        'spectra/glass/glass_prism_clear_320085_zfit.json', lines]
+    body = json.loads(synth.spectrum_sidecar('spectra/glass/glass_prism_clear_320085_zfit.json'))
+    assert {'redshift', 'z_grid', 'chi2_grid'} <= set(body)
+    with pytest.raises(ValueError):
+        synth.spectrum_sidecar('spectra/glass/glass_prism_clear_320085_spec.fits')
+
+
 def test_the_env_file_is_never_written_inside_the_repository(tmp_path):
     for inside in (stack.REPO / 'web' / '.env.local', stack.REPO / 'local.env', stack.REPO):
         with pytest.raises(stack.StackError, match='inside the repository'):

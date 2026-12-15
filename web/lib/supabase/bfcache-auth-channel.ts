@@ -1,4 +1,5 @@
 import { isAuthRetryableFetchError, type Session, type SupabaseClient } from '@supabase/supabase-js';
+import type { Database } from './database.types';
 import { parkBroadcastChannel } from '@/lib/park-broadcast-channel';
 
 /**
@@ -70,7 +71,7 @@ export interface BfcacheGuardOptions {
 
 /** Returns an uninstall function, or a no-op if the guard could not install. */
 export function installAuthChannelBfcacheGuard(
-  client: SupabaseClient,
+  client: SupabaseClient<Database>,
   options: BfcacheGuardOptions
 ): () => void {
   const auth = client.auth as unknown as AuthInternals;

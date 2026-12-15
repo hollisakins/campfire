@@ -8,3 +8,8 @@ by ``scripts/release-pr.sh --client X.Y.Z``; don't bump it in a PR.
 """
 
 __version__ = "1.0.0"
+
+#: The User-Agent every request to the CAMPFIRE API sends (the API session,
+#: login and token refresh). The server reads the version from it to refuse a
+#: client older than its floor, so it must name the real release.
+USER_AGENT = f"campfire-python/{__version__}"

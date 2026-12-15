@@ -28,7 +28,7 @@ export interface CursorPayload {
   t: string | null;
   /** Sort value when the resolved sort column is numeric; else null. */
   n: number | null;
-  /** ORDER BY tiebreak tail (objects: [object_id]; spectra: [target_id, grating, spectrum_id]). */
+  /** ORDER BY tiebreak tail (objects: [object_name]; spectra: [target_name, grating, spectrum_name]). */
   k: string[];
 }
 

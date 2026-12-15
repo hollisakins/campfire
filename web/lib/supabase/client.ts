@@ -2,10 +2,11 @@
 
 import { createBrowserClient } from '@supabase/ssr';
 import type { SupabaseClient } from '@supabase/supabase-js';
+import type { Database } from "./database.types";
 import { browserUrl } from '@/lib/host-aliases';
 import { publicSupabaseCookieName } from './url';
 
-let browserClient: SupabaseClient | null = null;
+let browserClient: SupabaseClient<Database> | null = null;
 
 /**
  * The browser Supabase client. One instance per tab: `createBrowserClient`
@@ -17,11 +18,11 @@ let browserClient: SupabaseClient | null = null;
  * too, but keeps the primary url's cookie name: the server clients look the
  * session up under that one name whichever host the request came in on.
  */
-export const createClient = (): SupabaseClient => {
+export const createClient = (): SupabaseClient<Database> => {
   if (browserClient) return browserClient;
   const supabaseUrl = browserUrl(process.env.NEXT_PUBLIC_SUPABASE_URL!);
   const supabaseAnonKey = process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY!;
-  browserClient = createBrowserClient(supabaseUrl, supabaseAnonKey, {
+  browserClient = createBrowserClient<Database>(supabaseUrl, supabaseAnonKey, {
     cookieOptions: { name: publicSupabaseCookieName() },
   });
   return browserClient;

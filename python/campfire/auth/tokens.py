@@ -11,6 +11,7 @@ from typing import Optional, Tuple
 
 import requests
 
+from .._version import USER_AGENT
 from ..exceptions import AuthenticationError
 from ._jwt import get_exp
 from .credentials import CredentialManager, StoredCredentials
@@ -60,7 +61,7 @@ class TokenManager:
         self.refresh_endpoint = f"{self.base_url}/auth/refresh"
         self.creds_manager = credentials_manager or CredentialManager()
         self.session = requests.Session()
-        self.session.headers.update({"User-Agent": "campfire-python/0.1.0"})
+        self.session.headers.update({"User-Agent": USER_AGENT})
 
         # Refresh is serialised: the server ROTATES the refresh token, so two
         # threads refreshing at once means the loser POSTs a token the winner

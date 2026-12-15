@@ -198,6 +198,35 @@ def test_trough_correction_continuous_across_excluded_footprint():
     assert abs(corr_inside - corr_annulus) < 1.5 * SIG
 
 
+def test_trough_correction_has_no_spikes_at_low_weight_pixels():
+    """Pixels with almost no weight (drizzle slivers: sigma 1e4 times their
+    neighbours') inside a fired trough get the trough's depth, not the
+    trough's significance times their own sigma."""
+    n = 256
+    yy, xx = np.mgrid[0:n, 0:n]
+    noise = gaussian_filter(RNG.normal(size=(n, n)), 1.2, mode="wrap")
+    noise *= SIG / noise.std()
+    trough = 6 * SIG * np.exp(-(((yy - 128) ** 2 + (xx - 128) ** 2)
+                                / (2 * 30.0 ** 2)))
+    sigma_map = np.full((n, n), SIG, dtype=np.float32)
+    sliver = np.zeros((n, n), bool)
+    sliver[128, 90:170:7] = True
+    sliver[100:160:9, 140] = True
+    sigma_map[sliver] = SIG * 1e4
+    sci = (noise * sigma_map / SIG - trough).astype(np.float32)
+    sb = _guard_sb()
+
+    m = sb._gated_trough_pass(sci, np.zeros_like(sci), np.zeros_like(sliver),
+                              sigma_map)
+
+    near = (np.hypot(yy - 128, xx - 128) < 25) & ~sliver
+    assert float(np.mean(m[near])) < -2 * SIG        # the trough fired
+    assert float(np.abs(m).max()) < 2 * float(np.abs(trough).max())
+    # a sliver pixel is corrected like the sky around it
+    assert np.allclose(m[sliver], gaussian_filter(m, 3.0)[sliver],
+                       atol=1.0 * SIG)
+
+
 def test_compute_applies_guard(tmp_path):
     """End-to-end through compute(): guard on vs off differ only where the
     guard fired, and the guard never raises the background."""

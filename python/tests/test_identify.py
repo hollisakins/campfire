@@ -38,13 +38,16 @@ def test_science_hash_follows_the_pipeline_when_it_is_installed(tmp_path):
 
 
 @pytest.fixture
-def stores(tmp_path):
+def stores(tmp_path, request):
+    # the release store's manifest names the spectrum spectrum_name; a store
+    # written before the rename called that column spectrum_id
+    name_col = getattr(request, 'param', 'spectrum_name')
     live = LocalStore(tmp_path / 'meta' / 'campfire.db')
-    live.upsert_spectra([{'id': 1, 'spectrum_id': 'obs_prism_t1', 'grating': 'PRISM', 'science_hash': B,
+    live.upsert_spectra([{'spectrum_id': 1, 'spectrum_name': 'obs_prism_t1', 'grating': 'PRISM', 'science_hash': B,
                           'observation': 'obs', 'program_slug': 'pa'}])
     live.upsert_storage_objects([{'storage_key': 'spectra/obs/obs_prism_t1_spec.fits', 'content_hash': A,
                                   'product_type': 'nirspec_spec', 'status': 'active', 'observation': 'obs',
-                                  'spectrum_id': 'obs_prism_t1'}])
+                                  'spectrum_name': 'obs_prism_t1'}])
     # the bytes downloaded earlier, superseded on the server since (a sync
     # moved content_hash and kept local_file_hash)
     live.mark_object_synced('spectra/obs/obs_prism_t1_spec.fits', 'nirspec/obs/obs_prism_t1_spec.fits',
@@ -55,9 +58,9 @@ def stores(tmp_path):
     conn = sqlite3.connect(str(dr / 'campfire.db'))
     conn.executescript("""
         CREATE TABLE release_manifest (storage_key TEXT PRIMARY KEY, component TEXT, program_slug TEXT, field TEXT,
-          product_type TEXT, spectrum_id TEXT, backend TEXT, bucket TEXT, content_hash TEXT, science_hash TEXT,
+          product_type TEXT, """ + name_col + """ TEXT, backend TEXT, bucket TEXT, content_hash TEXT, science_hash TEXT,
           size_bytes INTEGER, archive_key TEXT, byte_state TEXT, stamped_hash TEXT);
-        INSERT INTO release_manifest (storage_key, product_type, spectrum_id, content_hash, science_hash, archive_key, byte_state, stamped_hash)
+        INSERT INTO release_manifest (storage_key, product_type, """ + name_col + """, content_hash, science_hash, archive_key, byte_state, stamped_hash)
         VALUES ('spectra/obs/obs_prism_t1_spec.fits', 'nirspec_spec', 'obs_prism_t1', 'sha256:old', 'sha256:oldsci', 'archive/x', 'stamped', 'sha256:""" + 'e' * 64 + """');
     """)
     conn.commit()
@@ -65,11 +68,13 @@ def stores(tmp_path):
     return tmp_path
 
 
+@pytest.mark.parametrize('stores', ['spectrum_name', 'spectrum_id'], indirect=True)
 def test_local_matches_read_the_live_mirror_and_every_release_store(stores):
     hits = local_matches(stores, A, None)
-    assert [(h['source'], h['match'], h['spectrum_id']) for h in hits] == [('live', 'file', 'obs_prism_t1')]
+    assert [(h['source'], h['match'], h['spectrum_name']) for h in hits] == [('live', 'file', 'obs_prism_t1')]
     hits = local_matches(stores, 'sha256:' + 'e' * 64, B)
     assert {(h['source'], h['match']) for h in hits} == {('live', 'science'), ('dr', 'stamped')}
+    assert {h['spectrum_name'] for h in hits} == {'obs_prism_t1'}
     assert next(h for h in hits if h['source'] == 'dr')['tag'] == 'DR-t'
     assert local_matches(stores, 'sha256:' + 'f' * 64, None) == []
     # the superseded download is told apart from a live match
@@ -147,7 +152,7 @@ def test_identify_paths_hashes_looks_up_locally_and_asks_the_server_once(stores,
     f2 = tmp_path / 'two.bin'
     f2.write_bytes(b'two')
     h1 = 'sha256:' + hashlib.sha256(b'one').hexdigest()
-    api = _FakeApi({h1: {'releases': [{'tag': 'DR-t', 'current': True, 'byte_state': 'stamped', 'spectrum_id': 'obs_prism_t1'}],
+    api = _FakeApi({h1: {'releases': [{'tag': 'DR-t', 'current': True, 'byte_state': 'stamped', 'spectrum_name': 'obs_prism_t1'}],
                          'live': [], 'collected': []}})
     out = identify_paths([f1, f2, tmp_path / 'missing.bin'], data_dir=stores, api=api)
     assert len(api.calls) == 1 and [f['sha256'] for f in api.calls[0]] == [h1, out[1].sha256]

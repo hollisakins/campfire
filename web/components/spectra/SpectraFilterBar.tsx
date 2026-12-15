@@ -39,7 +39,7 @@ export { DEFAULT_FILTERS };
 function getSearchScopeOptions(viewMode?: ViewMode): { value: SearchScope; label: string; placeholder: string }[] {
   const idLabel = viewMode === 'objects' ? 'Object ID' : 'Target ID';
   return [
-    { value: 'target_id', label: idLabel, placeholder: `Search by ${idLabel}...` },
+    { value: 'target_name', label: idLabel, placeholder: `Search by ${idLabel}...` },
     { value: 'my_comments', label: 'My Comments', placeholder: 'Search my comments...' },
     { value: 'all_comments', label: 'All Comments', placeholder: 'Search all comments...' },
   ];
@@ -124,7 +124,7 @@ export const SpectraFilterBar: React.FC<SpectraFilterBarProps> = ({
 
   // comments, lists and the map are the live catalog's
   const liveFilters = useCatalogSource().capabilities.liveFilters;
-  const searchScopeOptions = getSearchScopeOptions(viewMode).filter((o) => liveFilters || o.value === 'target_id');
+  const searchScopeOptions = getSearchScopeOptions(viewMode).filter((o) => liveFilters || o.value === 'target_name');
   const currentScope = searchScopeOptions.find(s => s.value === filters.search_scope) || searchScopeOptions[0];
   const handleScopeChange = (scope: SearchScope) => {
     onFiltersChange({ ...filters, search_scope: scope });

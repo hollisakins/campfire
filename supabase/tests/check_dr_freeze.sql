@@ -2,19 +2,21 @@
 -- Data-release freeze core.
 -- =============================================================================
 -- Proves, on a fixture with one public and one private program:
---   1. dr_enqueue_freeze validates: bad tag, unknown component, NIRCam field
---      without published mosaics, photometry component without rows, a live
---      deploy lease (refused; a stale lease is not), non-admin refused.
+--   1. dr_enqueue_freeze validates: bad tag, unknown component (a photometry
+--      component among them: a release carries no photometry), NIRCam field
+--      without published mosaics, a live deploy lease (refused; a stale lease
+--      is not), non-admin refused.
 --   2. the freeze writes every frozen table from the published rows only:
 --      draft and revoked spectra excluded (and their line fits / members),
 --      inactive objects excluded, objects without a published member
 --      excluded; the frozen rows are the live rows VERBATIM (P6b: every live
 --      column, by name) plus the extras: evidence_programs and
---      z_source_spectrum_id correct for a mixed object, line-fit staleness
---      computed in-snapshot; targets, line rows, photometry rows, mosaics,
---      fields and the filter options frozen; the exports partition line fits
+--      redshift_auto_spectrum_id the live one for a mixed object, line-fit staleness
+--      computed in-snapshot; targets, line rows, mosaics, fields and the
+--      filter options frozen, and nothing of the live photometry (no
+--      cross-match, band, photo-z or P(z) file); the exports partition line fits
 --      by their spectrum's program; members = finals + sidecars (including
---      the zfit / lines rows registered without a spectrum_id), published
+--      the zfit / lines rows registered without a spectrum_name), published
 --      mosaics only, no P(z) sidecars; counts and snapshot_xmin recorded; a
 --      deploy_events row logged.
 --   3. idempotence: re-freezing converges (same rows, no duplicates); a
@@ -33,11 +35,11 @@ BEGIN;
 -- ---------------------------------------------------------------------------
 -- Fixture
 -- ---------------------------------------------------------------------------
-INSERT INTO programs (slug, program_name, is_public) VALUES
+INSERT INTO programs (program_slug, program_name, is_public) VALUES
   ('zzz_dr_pub',  'DR Freeze Public Program',  true),
   ('zzz_dr_priv', 'DR Freeze Private Program', false);
-INSERT INTO fields (name) VALUES ('zzz_drf'), ('zzz_drf_nomosaic');
-INSERT INTO observations (name, program_slug, jwst_program_id, field) VALUES
+INSERT INTO fields (field) VALUES ('zzz_drf'), ('zzz_drf_nomosaic');
+INSERT INTO observations (observation, program_slug, jwst_program_id, field) VALUES
   ('zzz_dr_obs_pub',  'zzz_dr_pub',  9401, 'zzz_drf'),
   ('zzz_dr_obs_priv', 'zzz_dr_priv', 9402, 'zzz_drf');
 
@@ -61,7 +63,7 @@ VALUES ('zzz_dr_tok', 'dr link', 'zzz_dr_obs_pub', '00000000-0000-0000-0000-0000
 
 -- Objects: PUB (one public member), MIX (public + private members, inspected q3),
 -- PRIV (private only), DRAFTONLY (its only member is a draft), INACTIVE.
-INSERT INTO objects (object_id, field, ra, dec, programs, observations, has_published_spectrum, is_active,
+INSERT INTO objects (object_name, field, ra, dec, programs, observations, has_published_spectrum, is_active,
                      redshift_quality, redshift_inspected, last_inspected_at, version, needs_review) VALUES
   ('ZZZ-DR-PUB',       'zzz_drf', 170.00, 4.00, ARRAY['zzz_dr_pub'],               ARRAY['zzz_dr_obs_pub'],  true,  true,  4, 1.0,  now(), 1, false),
   ('ZZZ-DR-MIX',       'zzz_drf', 170.01, 4.01, ARRAY['zzz_dr_pub','zzz_dr_priv'], ARRAY['zzz_dr_obs_pub','zzz_dr_obs_priv'], true, true, 3, 2.5, now(), 4, true),
@@ -71,8 +73,8 @@ INSERT INTO objects (object_id, field, ra, dec, programs, observations, has_publ
 
 -- (the private target sits in the NIRSpec-only field zzz_drf_nomosaic: frozen
 -- through its target, visible to admins alone, as the live fields policy)
-INSERT INTO targets (target_id, field, ra, dec, program_slug, observation, object_id, has_published_spectrum)
-SELECT v.tid, v.fld, v.ra, 4.0, v.prog, v.obs, o.id, v.pub
+INSERT INTO targets (target_name, field, ra, dec, program_slug, observation, object_id, has_published_spectrum)
+SELECT v.tid, v.fld, v.ra, 4.0, v.prog, v.obs, o.object_id, v.pub
 FROM (VALUES
   ('zzz-dr-t-pub',   'zzz_drf',          170.00, 'zzz_dr_pub',  'zzz_dr_obs_pub',  'ZZZ-DR-PUB',       true),
   ('zzz-dr-t-mixp',  'zzz_drf',          170.01, 'zzz_dr_pub',  'zzz_dr_obs_pub',  'ZZZ-DR-MIX',       true),
@@ -81,17 +83,17 @@ FROM (VALUES
   ('zzz-dr-t-draft', 'zzz_drf',          170.03, 'zzz_dr_pub',  'zzz_dr_obs_pub',  'ZZZ-DR-DRAFTONLY', false),
   ('zzz-dr-t-inact', 'zzz_drf',          170.04, 'zzz_dr_pub',  'zzz_dr_obs_pub',  'ZZZ-DR-INACTIVE',  true)
 ) AS v(tid, fld, ra, prog, obs, oid, pub)
-JOIN objects o ON o.object_id = v.oid;
+JOIN objects o ON o.object_name = v.oid;
 
 -- Slit apertures: one of a target with a published spectrum (frozen with the
 -- release), one of the draft-only target (not frozen).
-INSERT INTO shutters (id, field, observation, object_id, source_id, center_ra, center_dec, position_angle, shutter_idx, dither_id)
+INSERT INTO shutters (shutter_id, field, observation, target_name, source_id, ra, dec, position_angle, shutter_idx, dither_id)
 VALUES (990000001, 'zzz_drf', 'zzz_dr_obs_pub', 'zzz-dr-t-pub', 1, 170.00, 4.00, 35, 0, 0),
        (990000002, 'zzz_drf', 'zzz_dr_obs_pub', 'zzz-dr-t-draft', 2, 170.03, 4.03, 35, 0, 0);
 
 -- Spectra. MIX: a PRISM (z=2.50, 1000 s) and a G395M whose auto agrees
 -- (2.505) -> the refined grating anchors z_source; a G140M that disagrees.
-INSERT INTO spectra (target_id, grating, fits_path, deploy_status, redshift_auto, exposure_time, file_hash, science_hash, filter) VALUES
+INSERT INTO spectra (target_name, grating, fits_path, deploy_status, redshift_auto, exposure_time, file_hash, science_hash, filter) VALUES
   ('zzz-dr-t-pub',   'PRISM', '/tmp/zzz_dr_pub_prism_spec.fits',  'published', 1.0,   500,  'sha256:' || repeat('1', 64), 'sha256:' || repeat('a', 64), 'CLEAR'),
   ('zzz-dr-t-pub',   'G395M', '/tmp/zzz_dr_pub_g395m_spec.fits',  'revoked',   1.0,   500,  'sha256:' || repeat('2', 64), 'sha256:' || repeat('b', 64), 'F290LP'),
   ('zzz-dr-t-mixp',  'PRISM', '/tmp/zzz_dr_mixp_prism_spec.fits', 'published', 2.50,  1000, 'sha256:' || repeat('3', 64), 'sha256:' || repeat('c', 64), 'CLEAR'),
@@ -101,19 +103,28 @@ INSERT INTO spectra (target_id, grating, fits_path, deploy_status, redshift_auto
   ('zzz-dr-t-draft', 'PRISM', '/tmp/zzz_dr_draft_prism_spec.fits','draft',     5.0,   500,  'sha256:' || repeat('7', 64), 'sha256:' || repeat('0', 64), 'CLEAR'),
   ('zzz-dr-t-inact', 'PRISM', '/tmp/zzz_dr_inact_prism_spec.fits','published', 6.0,   500,  'sha256:' || repeat('8', 64), 'sha256:' || repeat('9', 64), 'CLEAR');
 
--- Registry rows: spec + json + 1d (with spectrum_id) and zfit + lines.json
--- WITHOUT spectrum_id (how deploy registered them), for every spectrum.
+-- The automatic redshift and the spectrum it is taken from, as
+-- compute_object_redshift_auto leaves them (that rule counts every member,
+-- whatever its status): MIX rests on its published G395M, PUB on its revoked
+-- G395M, which no release holds.
+UPDATE objects o SET redshift_auto = s.redshift_auto, redshift_auto_spectrum_id = s.spectrum_id
+FROM spectra s
+WHERE (o.object_name, s.fits_path) IN (('ZZZ-DR-MIX', '/tmp/zzz_dr_mixq_g395m_spec.fits'),
+                                     ('ZZZ-DR-PUB', '/tmp/zzz_dr_pub_g395m_spec.fits'));
+
+-- Registry rows: spec + json + 1d (with spectrum_name) and zfit + lines.json
+-- WITHOUT spectrum_name (how deploy registered them), for every spectrum.
 INSERT INTO storage_objects (backend, bucket, storage_key, content_hash, science_hash, size_bytes, content_type,
-                             product_type, instrument, status, observation, program_slug, spectrum_id)
-SELECT 'osn', 'data', 'data/products/nirspec/' || s.observation || '/' || s.spectrum_id || k.sfx,
+                             product_type, instrument, status, observation, program_slug, spectrum_name)
+SELECT 'osn', 'data', 'data/products/nirspec/' || s.observation || '/' || s.spectrum_name || k.sfx,
        -- the final carries the spectrum's file hash (as deploy registers it)
        CASE WHEN k.pt = 'nirspec_spec' THEN s.file_hash
-            ELSE 'sha256:' || md5(s.spectrum_id || k.sfx) || md5(k.sfx) END,
+            ELSE 'sha256:' || md5(s.spectrum_name || k.sfx) || md5(k.sfx) END,
        s.science_hash, 1000 + k.i, 'application/octet-stream',
        k.pt, 'nirspec', 'active', s.observation, s.program_slug,
-       CASE WHEN k.with_sid THEN s.spectrum_id END
+       CASE WHEN k.with_sid THEN s.spectrum_name END
 FROM spectra s
-JOIN targets t ON t.target_id = s.target_id
+JOIN targets t ON t.target_name = s.target_name
 CROSS JOIN (VALUES
   ('_spec.fits',    'nirspec_spec',       true,  1),
   ('_spec.json',    'spectrum_json',      true,  2),
@@ -121,60 +132,61 @@ CROSS JOIN (VALUES
   ('_zfit.json',    'zfit',               false, 4),
   ('_lines.json',   'nirspec_lines_json', false, 5)
 ) AS k(sfx, pt, with_sid, i)
-WHERE t.target_id LIKE 'zzz-dr-t-%';
+WHERE t.target_name LIKE 'zzz-dr-t-%';
 -- a legacy R2 twin of a spec under the same key, with a provisional etag hash:
 -- the member must be the OSN row, deterministically (Codex on #599)
 INSERT INTO storage_objects (backend, bucket, storage_key, content_hash, size_bytes, content_type, product_type,
-                             instrument, status, observation, program_slug, spectrum_id)
+                             instrument, status, observation, program_slug, spectrum_name)
 SELECT 'r2', 'data', so.storage_key, 'etag:' || repeat('e', 32), so.size_bytes, so.content_type, so.product_type,
-       so.instrument, 'active', so.observation, so.program_slug, so.spectrum_id
-FROM storage_objects so JOIN spectra s ON s.spectrum_id = so.spectrum_id
+       so.instrument, 'active', so.observation, so.program_slug, so.spectrum_name
+FROM storage_objects so JOIN spectra s ON s.spectrum_name = so.spectrum_name
 WHERE s.fits_path = '/tmp/zzz_dr_pub_prism_spec.fits' AND so.product_type = 'nirspec_spec' AND so.backend = 'osn';
 -- a superseded (retained) copy of a spec that must NOT become a member
 INSERT INTO storage_objects (backend, bucket, storage_key, content_hash, size_bytes, content_type, product_type,
-                             instrument, status, observation, program_slug, spectrum_id)
-SELECT 'osn', 'data', 'data/products/nirspec/zzz_dr_obs_pub/old_' || s.spectrum_id || '_spec.fits',
+                             instrument, status, observation, program_slug, spectrum_name)
+SELECT 'osn', 'data', 'data/products/nirspec/zzz_dr_obs_pub/old_' || s.spectrum_name || '_spec.fits',
        'sha256:' || repeat('5', 64), 10, 'application/octet-stream', 'nirspec_spec', 'nirspec', 'superseded',
-       s.observation, s.program_slug, s.spectrum_id
+       s.observation, s.program_slug, s.spectrum_name
 FROM spectra s WHERE s.fits_path = '/tmp/zzz_dr_pub_prism_spec.fits';
 
 -- Line fits: PUB's fit at the current object state (q4, z=1.0, version 1: fresh); MIX's fit made
 -- at object version 2 (stale_redshift) and against an older spectrum hash
 -- (stale_spectrum); the revoked spectrum's fit (must not freeze).
-INSERT INTO line_fits (spectrum_id, target_id, grating, program_slug, observation, z_used, z_source, z_quality,
-                                object_id, object_version, fit_version, spectrum_hash, spectrum_science_hash)
-SELECT s.id, s.target_id, s.grating, t.program_slug, t.observation,
-       CASE WHEN t.target_id = 'zzz-dr-t-mixp' THEN 2.5 ELSE 1.0 END, 'inspected',
-       CASE WHEN t.target_id = 'zzz-dr-t-mixp' THEN 3 ELSE 4 END,
-       o.object_id,
-       CASE WHEN t.target_id = 'zzz-dr-t-mixp' THEN 2 ELSE o.version END,
+INSERT INTO line_fits (spectrum_id, grating, program_slug, observation, z_used, z_source, z_quality,
+                                fit_object_name, object_version, fit_version, spectrum_hash, spectrum_science_hash)
+SELECT s.spectrum_id, s.grating, t.program_slug, t.observation,
+       CASE WHEN t.target_name = 'zzz-dr-t-mixp' THEN 2.5 ELSE 1.0 END, 'inspected',
+       CASE WHEN t.target_name = 'zzz-dr-t-mixp' THEN 3 ELSE 4 END,
+       o.object_name,
+       CASE WHEN t.target_name = 'zzz-dr-t-mixp' THEN 2 ELSE o.version END,
        'v1',
-       CASE WHEN t.target_id = 'zzz-dr-t-mixp' THEN 'sha256:' || repeat('x', 64) ELSE s.file_hash END,
-       CASE WHEN t.target_id = 'zzz-dr-t-mixp' THEN 'sha256:' || repeat('0', 64) ELSE s.science_hash END
-FROM spectra s JOIN targets t ON t.target_id = s.target_id JOIN objects o ON o.id = t.object_id
+       CASE WHEN t.target_name = 'zzz-dr-t-mixp' THEN 'sha256:' || repeat('x', 64) ELSE s.file_hash END,
+       CASE WHEN t.target_name = 'zzz-dr-t-mixp' THEN 'sha256:' || repeat('0', 64) ELSE s.science_hash END
+FROM spectra s JOIN targets t ON t.target_name = s.target_name JOIN objects o ON o.object_id = t.object_id
 WHERE s.fits_path IN ('/tmp/zzz_dr_pub_prism_spec.fits', '/tmp/zzz_dr_pub_g395m_spec.fits', '/tmp/zzz_dr_mixp_prism_spec.fits');
 -- an attempt to make the PUB fit's denormalized program stale (a metadata
 -- correction after the fit, Codex on #599). Since #730 the column follows the
 -- spectrum by trigger, so this is overwritten and the fit stays zzz_dr_pub.
 UPDATE line_fits f SET program_slug = 'zzz_dr_priv'
-  FROM spectra s WHERE s.id = f.spectrum_id AND s.fits_path = '/tmp/zzz_dr_pub_prism_spec.fits';
+  FROM spectra s WHERE s.spectrum_id = f.spectrum_id AND s.fits_path = '/tmp/zzz_dr_pub_prism_spec.fits';
 
--- Photometry: a row for MIX and one for the inactive object (excluded).
+-- Photometry: a row for MIX and one for the inactive object. A release
+-- carries no photometry: none of it, nor the objects' photo-z, is frozen.
 SELECT public.catalog_matches_upsert((
   SELECT jsonb_agg(jsonb_build_object(
-           'object_id', o.id, 'field', 'zzz_drf', 'ra', o.ra, 'dec', o.dec, 'catalog_name', 'ZZZ CAT v1', 'catalog_id', o.object_id,
+           'object_id', o.object_id, 'field', 'zzz_drf', 'ra', o.ra, 'dec', o.dec, 'catalog_name', 'ZZZ CAT v1', 'catalog_id', o.object_name,
            'photometry', '{"flux_unit":"uJy","bands":{"f444w":{"flux":1.5,"flux_err":0.1,"wav":4.4},"f277w":{"flux":-0.2,"flux_err":0.3,"wav":2.77}}}'::jsonb,
            'photo_z', 2.4))
-  FROM objects o WHERE o.object_id IN ('ZZZ-DR-MIX', 'ZZZ-DR-INACTIVE')));
+  FROM objects o WHERE o.object_name IN ('ZZZ-DR-MIX', 'ZZZ-DR-INACTIVE')));
 -- a newer cross-match of MIX from a catalog the release does NOT select, and the
 -- denormalized live object rows pointing at it / at nothing frozen (Codex on #599)
 SELECT public.catalog_matches_upsert((
   SELECT jsonb_agg(jsonb_build_object(
-           'object_id', o.id, 'field', 'zzz_drf', 'ra', o.ra, 'dec', o.dec, 'catalog_name', 'ZZZ CAT v2', 'catalog_id', o.object_id,
+           'object_id', o.object_id, 'field', 'zzz_drf', 'ra', o.ra, 'dec', o.dec, 'catalog_name', 'ZZZ CAT v2', 'catalog_id', o.object_name,
            'photometry', '{"bands":{}}'::jsonb, 'photo_z', 9.9, 'updated_at', now() + interval '1 minute'))
-  FROM objects o WHERE o.object_id = 'ZZZ-DR-MIX'));
-UPDATE objects SET photo_z = 9.9, has_photometry = true WHERE object_id = 'ZZZ-DR-MIX';
-UPDATE objects SET photo_z = 7.0, has_photometry = true WHERE object_id = 'ZZZ-DR-PUB';
+  FROM objects o WHERE o.object_name = 'ZZZ-DR-MIX'));
+UPDATE objects SET photo_z = 9.9, has_photometry = true WHERE object_name = 'ZZZ-DR-MIX';
+UPDATE objects SET photo_z = 7.0, has_photometry = true WHERE object_name = 'ZZZ-DR-PUB';
 INSERT INTO storage_objects (backend, bucket, storage_key, content_hash, size_bytes, content_type, product_type, status, field)
 VALUES ('osn', 'data', 'data/products/photometry/zzz_drf/pz/zzz_1.json', 'sha256:' || repeat('a1', 32), 50, 'application/json', 'photometry_pz', 'active', 'zzz_drf');
 
@@ -253,15 +265,15 @@ BEGIN
   got := pg_temp.zzz_dr_as('authenticated', admin, $q$SELECT (public.dr_enqueue_freeze('DR-zzz', '["nircam/zzz_drf_nomosaic"]', NULL, true))::text$q$);
   IF got NOT LIKE 'ERR: component nircam/zzz_drf_nomosaic: no published nircam mosaics%' THEN RAISE EXCEPTION 'field without mosaics should be refused, got %', got; END IF;
 
-  got := pg_temp.zzz_dr_as('authenticated', admin, $q$SELECT (public.dr_enqueue_freeze('DR-zzz', '["photometry/zzz_drf/nope"]', NULL, true))::text$q$);
-  IF got NOT LIKE 'ERR: component photometry/zzz_drf/nope: no photometry rows%' THEN RAISE EXCEPTION 'photometry without rows should be refused, got %', got; END IF;
+  -- a release carries no photometry: a photometry component is unknown,
+  -- whether or not the catalog has rows
+  got := pg_temp.zzz_dr_as('authenticated', admin, $q$SELECT (public.dr_enqueue_freeze('DR-zzz', '["nirspec","photometry/zzz_drf/ZZZ CAT v1"]', NULL, true))::text$q$);
+  IF got NOT LIKE 'ERR: unknown component photometry/zzz_drf/ZZZ CAT v1%' THEN RAISE EXCEPTION 'a photometry component should be refused, got %', got; END IF;
 
   got := pg_temp.zzz_dr_as('authenticated', admin, $q$SELECT (public.dr_enqueue_freeze('DR-zzz', '[]', NULL, true))::text$q$);
   IF got NOT LIKE 'ERR: components must be a non-empty%' THEN RAISE EXCEPTION 'empty components should be refused, got %', got; END IF;
-
-  -- photometry rows hang off the frozen objects: no nirspec, no photometry (Codex on #599)
   got := pg_temp.zzz_dr_as('authenticated', admin, $q$SELECT (public.dr_enqueue_freeze('DR-zzz', '["photometry/zzz_drf/ZZZ CAT v1"]', NULL, true))::text$q$);
-  IF got NOT LIKE 'ERR: photometry components need the nirspec component%' THEN RAISE EXCEPTION 'photometry-only freeze should be refused, got %', got; END IF;
+  IF got NOT LIKE 'ERR: unknown component photometry/%' THEN RAISE EXCEPTION 'a photometry-only freeze should be refused, got %', got; END IF;
 
   -- one scope per release: the catalog and a field never share a release, and
   -- a NIRCam release is exactly one field
@@ -277,7 +289,8 @@ BEGIN
 
   -- interlock: while a release is `freezing`, a deploy cannot begin (CF409)
   INSERT INTO dr_releases (tag, state, components, freeze_started_at) VALUES ('DR-zzz-lock', 'freezing', '["nirspec"]', now());
-  got := pg_temp.zzz_dr_as('authenticated', admin, $q$SELECT (public.begin_deploy_scope('observation', 'zzz_dr_obs_priv', NULL, 'zzz-host', false))::text$q$);
+  got := pg_temp.zzz_dr_as('authenticated', admin, $q$SELECT (public.begin_deploy_scope('observation', 'zzz_dr_obs_priv', NULL, 'zzz-host', false,
+                                                                                      (SELECT m.major FROM public.catalog_model_version() m)))::text$q$);
   IF got NOT LIKE 'ERR: deploy_scope_busy: a data-release freeze is running (DR-zzz-lock)%' THEN RAISE EXCEPTION 'deploy should be refused while freezing, got %', got; END IF;
   -- and one freeze at a time: another tag is refused while it is freezing
   got := pg_temp.zzz_dr_as('authenticated', admin, $q$SELECT (public.dr_enqueue_freeze('DR-zzz', '["nirspec"]', NULL, true))::text$q$);
@@ -318,10 +331,9 @@ DECLARE
   got text; r dr_releases%ROWTYPE; rf dr_releases%ROWTYPE; n int; n2 int;
   mix int; pub_id int; z_src int; g395m int;
 BEGIN
-  -- two releases, one per scope: DR-zzz is the catalog with its photometry,
-  -- DR-zzz-f the field zzz_drf
+  -- two releases, one per scope: DR-zzz is the catalog, DR-zzz-f the field zzz_drf
   got := pg_temp.zzz_dr_as('authenticated', admin,
-    $q$SELECT (public.dr_enqueue_freeze('DR-zzz', '["nirspec","photometry/zzz_drf/ZZZ CAT v1"]', 'rehearsal', true))->>'state'$q$);
+    $q$SELECT (public.dr_enqueue_freeze('DR-zzz', '["nirspec"]', 'rehearsal', true))->>'state'$q$);
   IF got <> 'frozen' THEN RAISE EXCEPTION 'freeze did not land frozen: %', got; END IF;
   got := pg_temp.zzz_dr_as('authenticated', admin,
     $q$SELECT (public.dr_enqueue_freeze('DR-zzz-f', '["nircam/zzz_drf"]', 'field rehearsal', true, 'v9.9'))->>'state'$q$);
@@ -337,7 +349,6 @@ BEGIN
   -- a field release holds no catalog rows, and the catalog release no mosaics
   IF EXISTS (SELECT 1 FROM dr_spectra WHERE tag = 'DR-zzz-f') OR EXISTS (SELECT 1 FROM dr_objects WHERE tag = 'DR-zzz-f')
      OR EXISTS (SELECT 1 FROM dr_targets WHERE tag = 'DR-zzz-f') OR EXISTS (SELECT 1 FROM dr_line_fits WHERE tag = 'DR-zzz-f')
-     OR EXISTS (SELECT 1 FROM dr_catalog_matches WHERE tag = 'DR-zzz-f')
      OR EXISTS (SELECT 1 FROM dr_manifest WHERE tag = 'DR-zzz-f' AND component <> 'nircam/zzz_drf') THEN
     RAISE EXCEPTION 'the field release carries catalog rows';
   END IF;
@@ -365,6 +376,11 @@ BEGIN
      OR ((SELECT t.counts FROM dr_release_totals t WHERE t.tag = 'DR-zzz')->>'nirspec_programs')::int <> (SELECT count(DISTINCT program_slug) FROM dr_spectra WHERE tag = 'DR-zzz') THEN
     RAISE EXCEPTION 'by_component / nirspec_programs disagree with the frozen tables: %', (SELECT t.counts FROM dr_release_totals t WHERE t.tag = 'DR-zzz');
   END IF;
+  -- the freeze records the programs public at it, for the release-file rule
+  IF (SELECT t.public_programs FROM dr_release_totals t WHERE t.tag = 'DR-zzz') IS DISTINCT FROM dr_public_programs('DR-zzz')
+     OR cardinality(dr_public_programs('DR-zzz')) = 0 THEN
+    RAISE EXCEPTION 'the freeze did not record its public programs: %', (SELECT t.public_programs FROM dr_release_totals t WHERE t.tag = 'DR-zzz');
+  END IF;
 
   -- the program roster is not stored on the row; dr_program_roster answers
   -- with the programs public at the freeze, the same for every caller
@@ -388,7 +404,7 @@ BEGIN
        OR (r.counts->'by_component'->'nirspec'->>'bytes')::bigint <> (SELECT sum(size_bytes) FROM dr_manifest WHERE tag = 'DR-zzz' AND program_slug = ANY (pp))
        OR (SELECT sum(v::int) FROM jsonb_each_text(r.counts->'manifest_by_type') AS t(k, v)) <> (r.counts->>'manifest')::int
        OR (r.counts->>'nirspec_programs')::int <> cardinality(pp)
-       OR (r.counts->>'nirspec_fields')::int <> (SELECT count(DISTINCT t.field) FROM dr_spectra sp JOIN dr_targets t ON t.tag = sp.tag AND t.target_id = sp.target_id
+       OR (r.counts->>'nirspec_fields')::int <> (SELECT count(DISTINCT t.field) FROM dr_spectra sp JOIN dr_targets t ON t.tag = sp.tag AND t.target_name = sp.target_name
                                                  WHERE sp.tag = 'DR-zzz' AND sp.program_slug = ANY (pp))
        -- `fields` too: every frozen field minus nirspec_fields would count the proprietary-only fields
        OR (r.counts->>'fields')::int <> (r.counts->>'nirspec_fields')::int
@@ -455,88 +471,94 @@ BEGIN
   -- every frozen spectrum has its frozen target (the live join path), and
   -- the inactive object's target points at an object that is NOT frozen
   IF EXISTS (SELECT 1 FROM dr_spectra d WHERE d.tag = 'DR-zzz' AND d.fits_path LIKE '/tmp/zzz_dr_%'
-             AND NOT EXISTS (SELECT 1 FROM dr_targets t WHERE t.tag = d.tag AND t.target_id = d.target_id)) THEN
+             AND NOT EXISTS (SELECT 1 FROM dr_targets t WHERE t.tag = d.tag AND t.target_name = d.target_name)) THEN
     RAISE EXCEPTION 'a frozen spectrum has no frozen target';
   END IF;
-  SELECT count(*) INTO n FROM dr_targets WHERE tag = 'DR-zzz' AND target_id LIKE 'zzz-dr-t-%';
+  SELECT count(*) INTO n FROM dr_targets WHERE tag = 'DR-zzz' AND target_name LIKE 'zzz-dr-t-%';
   IF n <> 5 THEN RAISE EXCEPTION 'expected 5 frozen targets (those with a published spectrum), got %', n; END IF;
-  IF EXISTS (SELECT 1 FROM dr_targets d JOIN targets t ON t.id = d.id WHERE d.tag = 'DR-zzz' AND to_jsonb(d) - 'tag' <> to_jsonb(t)) THEN
+  IF EXISTS (SELECT 1 FROM dr_targets d JOIN targets t ON t.target_id = d.target_id WHERE d.tag = 'DR-zzz' AND to_jsonb(d) - 'tag' <> to_jsonb(t)) THEN
     RAISE EXCEPTION 'a frozen target differs from its live row: %',
-      (SELECT to_jsonb(d) - 'tag' FROM dr_targets d JOIN targets t ON t.id = d.id WHERE d.tag = 'DR-zzz' AND to_jsonb(d) - 'tag' <> to_jsonb(t) LIMIT 1);
+      (SELECT to_jsonb(d) - 'tag' FROM dr_targets d JOIN targets t ON t.target_id = d.target_id WHERE d.tag = 'DR-zzz' AND to_jsonb(d) - 'tag' <> to_jsonb(t) LIMIT 1);
   END IF;
-  SELECT t.object_id INTO n FROM dr_targets t WHERE t.tag = 'DR-zzz' AND t.target_id = 'zzz-dr-t-inact';
-  IF n IS NULL OR EXISTS (SELECT 1 FROM dr_objects o WHERE o.tag = 'DR-zzz' AND o.id = n) THEN
+  SELECT t.object_id INTO n FROM dr_targets t WHERE t.tag = 'DR-zzz' AND t.target_name = 'zzz-dr-t-inact';
+  IF n IS NULL OR EXISTS (SELECT 1 FROM dr_objects o WHERE o.tag = 'DR-zzz' AND o.object_id = n) THEN
     RAISE EXCEPTION 'the inactive object must not be frozen (target object_id %)', n;
   END IF;
-  IF (SELECT t.field FROM dr_targets t WHERE t.tag = 'DR-zzz' AND t.target_id = 'zzz-dr-t-inact') IS DISTINCT FROM 'zzz_drf' THEN
+  IF (SELECT t.field FROM dr_targets t WHERE t.tag = 'DR-zzz' AND t.target_name = 'zzz-dr-t-inact') IS DISTINCT FROM 'zzz_drf' THEN
     RAISE EXCEPTION 'objectless spectrum lost its target field';
   END IF;
   -- the frozen spectrum is the live row, verbatim (every live column)
-  IF EXISTS (SELECT 1 FROM dr_spectra d JOIN spectra s ON s.id = d.id
+  IF EXISTS (SELECT 1 FROM dr_spectra d JOIN spectra s ON s.spectrum_id = d.spectrum_id
              WHERE d.tag = 'DR-zzz' AND d.fits_path LIKE '/tmp/zzz_dr_%' AND to_jsonb(d) - 'tag' <> to_jsonb(s)) THEN
     RAISE EXCEPTION 'a frozen spectrum differs from its live row: %',
-      (SELECT to_jsonb(d) - 'tag' FROM dr_spectra d JOIN spectra s ON s.id = d.id
+      (SELECT to_jsonb(d) - 'tag' FROM dr_spectra d JOIN spectra s ON s.spectrum_id = d.spectrum_id
        WHERE d.tag = 'DR-zzz' AND d.fits_path LIKE '/tmp/zzz_dr_%' AND to_jsonb(d) - 'tag' <> to_jsonb(s) LIMIT 1);
   END IF;
 
   -- objects: PUB, MIX, PRIV; not DRAFTONLY, not INACTIVE
-  SELECT count(*) INTO n FROM dr_objects WHERE tag = 'DR-zzz' AND object_id LIKE 'ZZZ-DR-%';
+  SELECT count(*) INTO n FROM dr_objects WHERE tag = 'DR-zzz' AND object_name LIKE 'ZZZ-DR-%';
   IF n <> 3 THEN RAISE EXCEPTION 'expected 3 frozen objects, got %', n; END IF;
-  IF EXISTS (SELECT 1 FROM dr_objects WHERE tag = 'DR-zzz' AND object_id IN ('ZZZ-DR-DRAFTONLY', 'ZZZ-DR-INACTIVE')) THEN
+  IF EXISTS (SELECT 1 FROM dr_objects WHERE tag = 'DR-zzz' AND object_name IN ('ZZZ-DR-DRAFTONLY', 'ZZZ-DR-INACTIVE')) THEN
     RAISE EXCEPTION 'draft-only or inactive object frozen';
   END IF;
-  SELECT o.id INTO mix FROM objects o WHERE o.object_id = 'ZZZ-DR-MIX';
-  IF (SELECT evidence_programs FROM dr_objects WHERE tag = 'DR-zzz' AND id = mix) <> ARRAY['zzz_dr_priv', 'zzz_dr_pub'] THEN
-    RAISE EXCEPTION 'MIX evidence_programs wrong: %', (SELECT evidence_programs FROM dr_objects WHERE tag = 'DR-zzz' AND id = mix);
+  SELECT o.object_id INTO mix FROM objects o WHERE o.object_name = 'ZZZ-DR-MIX';
+  IF (SELECT evidence_programs FROM dr_objects WHERE tag = 'DR-zzz' AND object_id = mix) <> ARRAY['zzz_dr_priv', 'zzz_dr_pub'] THEN
+    RAISE EXCEPTION 'MIX evidence_programs wrong: %', (SELECT evidence_programs FROM dr_objects WHERE tag = 'DR-zzz' AND object_id = mix);
   END IF;
-  SELECT s.id INTO g395m FROM spectra s WHERE s.fits_path = '/tmp/zzz_dr_mixq_g395m_spec.fits';
-  SELECT z_source_spectrum_id INTO z_src FROM dr_objects WHERE tag = 'DR-zzz' AND id = mix;
-  IF z_src <> g395m THEN RAISE EXCEPTION 'MIX z_source should be the PRISM-consistent G395M (%), got %', g395m, z_src; END IF;
-  IF (SELECT redshift_quality FROM dr_objects WHERE tag = 'DR-zzz' AND id = mix) <> 3
-     OR (SELECT redshift FROM dr_objects WHERE tag = 'DR-zzz' AND id = mix) <> 2.5 THEN
+  SELECT s.spectrum_id INTO g395m FROM spectra s WHERE s.fits_path = '/tmp/zzz_dr_mixq_g395m_spec.fits';
+  SELECT redshift_auto_spectrum_id INTO z_src FROM dr_objects WHERE tag = 'DR-zzz' AND object_id = mix;
+  IF z_src IS DISTINCT FROM g395m THEN RAISE EXCEPTION 'MIX redshift_auto_spectrum_id should be the live one, its G395M (%), got %', g395m, z_src; END IF;
+  IF (SELECT redshift_quality FROM dr_objects WHERE tag = 'DR-zzz' AND object_id = mix) <> 3
+     OR (SELECT redshift FROM dr_objects WHERE tag = 'DR-zzz' AND object_id = mix) <> 2.5 THEN
     RAISE EXCEPTION 'MIX inspection state not frozen';
   END IF;
-  -- the frozen object is the live row VERBATIM (P6b): aggregates, programs,
-  -- photo-z fields, review flags and the auto redshift are the live values
-  -- (PUB's live row counts its revoked member; MIX's live redshift_auto is not
-  -- the in-snapshot anchor's: both are recorded, not corrected)
-  IF EXISTS (SELECT 1 FROM dr_objects d JOIN objects o ON o.id = d.id
-             WHERE d.tag = 'DR-zzz' AND to_jsonb(d) - 'tag' - 'evidence_programs' - 'z_source_spectrum_id' <> to_jsonb(o)) THEN
+  -- the frozen object is the live row VERBATIM (P6b) less its photometry
+  -- columns (a release carries no photometry): aggregates, programs, review
+  -- flags and the auto redshift are the live values (PUB's live row counts
+  -- its revoked member, and its automatic redshift rests on it: recorded,
+  -- not corrected)
+  IF EXISTS (SELECT 1 FROM dr_objects d JOIN objects o ON o.object_id = d.object_id
+             WHERE d.tag = 'DR-zzz' AND to_jsonb(d) - 'tag' - 'evidence_programs'
+                   <> to_jsonb(o) - 'photo_z' - 'photo_z_err_lo' - 'photo_z_err_hi' - 'has_photometry') THEN
     RAISE EXCEPTION 'a frozen object differs from its live row: %',
-      (SELECT to_jsonb(d) - 'tag' FROM dr_objects d JOIN objects o ON o.id = d.id
-       WHERE d.tag = 'DR-zzz' AND to_jsonb(d) - 'tag' - 'evidence_programs' - 'z_source_spectrum_id' <> to_jsonb(o) LIMIT 1);
+      (SELECT to_jsonb(d) - 'tag' FROM dr_objects d JOIN objects o ON o.object_id = d.object_id
+       WHERE d.tag = 'DR-zzz' AND to_jsonb(d) - 'tag' - 'evidence_programs' <> to_jsonb(o) LIMIT 1);
   END IF;
-  SELECT o.id INTO pub_id FROM objects o WHERE o.object_id = 'ZZZ-DR-PUB';
-  IF (SELECT (n_spectra, gratings) FROM dr_objects WHERE tag = 'DR-zzz' AND id = pub_id)
-     IS DISTINCT FROM (SELECT (n_spectra, gratings) FROM objects WHERE id = pub_id) THEN
+  SELECT o.object_id INTO pub_id FROM objects o WHERE o.object_name = 'ZZZ-DR-PUB';
+  IF (SELECT (n_spectra, gratings) FROM dr_objects WHERE tag = 'DR-zzz' AND object_id = pub_id)
+     IS DISTINCT FROM (SELECT (n_spectra, gratings) FROM objects WHERE object_id = pub_id) THEN
     RAISE EXCEPTION 'PUB frozen aggregates are not the live ones';
   END IF;
-  -- the live redshift_auto disagreeing with the in-snapshot anchor is counted
-  IF ((SELECT t.counts FROM dr_release_totals t WHERE t.tag = 'DR-zzz')->>'redshift_auto_mismatch')::int <> (
-       SELECT count(*) FROM dr_objects d WHERE d.tag = 'DR-zzz'
-         AND d.redshift_auto IS DISTINCT FROM (SELECT s.redshift_auto FROM spectra s WHERE s.id = d.z_source_spectrum_id)) THEN
+  -- an automatic redshift that does not rest on a frozen spectrum of the
+  -- object is counted: PUB's (its spectrum is revoked), not MIX's
+  IF ((SELECT t.counts FROM dr_release_totals t WHERE t.tag = 'DR-zzz')->>'redshift_auto_mismatch')::int <> 1
+     OR 1 <> (
+       SELECT count(*) FROM dr_objects d WHERE d.tag = 'DR-zzz' AND d.redshift_auto IS NOT NULL
+         AND NOT EXISTS (SELECT 1 FROM dr_spectra s JOIN dr_targets t ON t.tag = s.tag AND t.target_name = s.target_name
+                         WHERE s.tag = d.tag AND s.spectrum_id = d.redshift_auto_spectrum_id AND t.object_id = d.object_id
+                           AND s.redshift_auto = d.redshift_auto)) THEN
     RAISE EXCEPTION 'redshift_auto_mismatch count wrong: %', (SELECT t.counts FROM dr_release_totals t WHERE t.tag = 'DR-zzz')->>'redshift_auto_mismatch';
   END IF;
 
   -- line fits: PUB fresh, MIX stale both ways, revoked spectrum's fit absent
-  SELECT count(*) INTO n FROM dr_line_fits WHERE tag = 'DR-zzz' AND target_id LIKE 'zzz-dr-t-%';
+  SELECT count(*) INTO n FROM dr_line_fits WHERE tag = 'DR-zzz' AND spectrum_id IN (SELECT spectrum_id FROM spectra WHERE target_name LIKE 'zzz-dr-t-%');
   IF n <> 2 THEN RAISE EXCEPTION 'expected 2 frozen line fits, got %', n; END IF;
-  IF (SELECT stale_redshift OR stale_spectrum FROM dr_line_fits WHERE tag = 'DR-zzz' AND target_id = 'zzz-dr-t-pub') THEN
+  IF (SELECT stale_redshift OR stale_spectrum FROM dr_line_fits WHERE tag = 'DR-zzz' AND spectrum_id IN (SELECT spectrum_id FROM spectra WHERE target_name = 'zzz-dr-t-pub')) THEN
     RAISE EXCEPTION 'PUB line fit should be fresh';
   END IF;
-  IF NOT (SELECT stale_redshift AND stale_spectrum FROM dr_line_fits WHERE tag = 'DR-zzz' AND target_id = 'zzz-dr-t-mixp') THEN
+  IF NOT (SELECT stale_redshift AND stale_spectrum FROM dr_line_fits WHERE tag = 'DR-zzz' AND spectrum_id IN (SELECT spectrum_id FROM spectra WHERE target_name = 'zzz-dr-t-mixp')) THEN
     RAISE EXCEPTION 'MIX line fit should be stale on both axes';
   END IF;
   -- the frozen fit carries its spectrum's program: the stale copy planted
   -- above cannot survive the trigger (#730); the EXPORT also partitions by
   -- the spectrum's program (Codex on #599), which still covers releases
   -- frozen before the trigger existed
-  IF (SELECT program_slug FROM dr_line_fits WHERE tag = 'DR-zzz' AND target_id = 'zzz-dr-t-pub') <> 'zzz_dr_pub' THEN
+  IF (SELECT program_slug FROM dr_line_fits WHERE tag = 'DR-zzz' AND spectrum_id IN (SELECT spectrum_id FROM spectra WHERE target_name = 'zzz-dr-t-pub')) <> 'zzz_dr_pub' THEN
     RAISE EXCEPTION 'frozen line fit should carry its spectrum program';
   END IF;
   got := pg_temp.zzz_dr_as('authenticated', admin,
     $q$SELECT string_agg(r.row_json->>'program_slug', ',') FROM public.dr_export_rows('DR-zzz', 'line_fits', 'public', NULL, 10000) r
-       WHERE r.row_json->>'target_id' LIKE 'zzz-dr-t-%'$q$);
+       WHERE r.row_json->>'target_name' LIKE 'zzz-dr-t-%'$q$);
   IF got <> 'zzz_dr_pub,zzz_dr_pub' THEN RAISE EXCEPTION 'exported fits should carry their spectrum program, got %', got; END IF;
   -- the frozen fit is the live row verbatim (minus the in-snapshot stale_spectrum;
   -- stale_redshift is a live column since phase 2a and is copied like the rest)
@@ -559,30 +581,23 @@ BEGIN
     RAISE EXCEPTION 'a frozen line row differs from its live row';
   END IF;
 
-  -- photometry: the SELECTED catalog's row of MIX only (verbatim), its bands
-  -- with it; the object row keeps its live photo-z fields
-  SELECT count(*) INTO n FROM dr_catalog_matches WHERE tag = 'DR-zzz' AND catalog_name = 'ZZZ CAT v1';
-  IF n <> 1 OR (SELECT object_id FROM dr_catalog_matches WHERE tag = 'DR-zzz' AND catalog_name = 'ZZZ CAT v1') <> mix
-     OR EXISTS (SELECT 1 FROM dr_catalog_matches WHERE tag = 'DR-zzz' AND catalog_name <> 'ZZZ CAT v1' AND field = 'zzz_drf') THEN
-    RAISE EXCEPTION 'photometry freeze wrong (n=%)', n;
+  -- photometry: a release carries none. The live cross-matches, bands and
+  -- photo-z of MIX are there and none of it is frozen: no frozen photometry
+  -- table, no photometry column on the frozen object, no photometry count
+  IF NOT EXISTS (SELECT 1 FROM catalog_matches WHERE object_id = mix AND catalog_name = 'ZZZ CAT v1')
+     OR (SELECT count(*) FROM photometry b JOIN catalog_matches m ON m.match_id = b.match_id
+         WHERE m.object_id = mix AND m.catalog_name = 'ZZZ CAT v1') <> 2
+     OR (SELECT (photo_z, has_photometry) FROM objects WHERE object_id = mix) IS DISTINCT FROM (9.9::double precision, true) THEN
+    RAISE EXCEPTION 'fixture: the live photometry of MIX is missing';
   END IF;
-  IF EXISTS (SELECT 1 FROM dr_catalog_matches d JOIN catalog_matches p ON p.id = d.id
-             WHERE d.tag = 'DR-zzz' AND d.catalog_name = 'ZZZ CAT v1' AND to_jsonb(d) - 'tag' <> to_jsonb(p)) THEN
-    RAISE EXCEPTION 'frozen photometry row differs from live';
+  IF to_regclass('public.dr_catalog_matches') IS NOT NULL OR to_regclass('public.dr_photometry') IS NOT NULL THEN
+    RAISE EXCEPTION 'a frozen photometry table exists';
   END IF;
-  SELECT count(*) INTO n FROM dr_photometry b WHERE b.tag = 'DR-zzz'
-     AND b.match_id IN (SELECT id FROM dr_catalog_matches WHERE tag = 'DR-zzz');
-  IF n <> 2 OR n <> (SELECT count(*) FROM photometry b WHERE b.match_id IN (SELECT id FROM dr_catalog_matches WHERE tag = 'DR-zzz')) THEN
-    RAISE EXCEPTION 'frozen bands do not match the frozen photometry rows (n=%)', n;
-  END IF;
-  -- verbatim, including the generated snr / mag values
-  IF EXISTS (SELECT 1 FROM dr_photometry d JOIN photometry b ON b.match_id = d.match_id AND b.band = d.band
-             WHERE d.tag = 'DR-zzz' AND to_jsonb(d) - 'tag' <> to_jsonb(b)) THEN
-    RAISE EXCEPTION 'a frozen band row differs from its live row';
-  END IF;
-  IF (SELECT (d.photo_z, d.has_photometry) FROM dr_objects d WHERE d.tag = 'DR-zzz' AND d.id = mix)
-       IS DISTINCT FROM (9.9::double precision, true) THEN
-    RAISE EXCEPTION 'frozen object photo-z fields are not the live ones';
+  IF (SELECT to_jsonb(d) FROM dr_objects d WHERE d.tag = 'DR-zzz' AND d.object_id = mix) ?| ARRAY['photo_z', 'photo_z_err_lo', 'photo_z_err_hi', 'has_photometry']
+     OR to_jsonb(r) -> 'counts' ?| ARRAY['photometry', 'photometry_bands', 'photometry_components']
+     OR (SELECT t.counts FROM dr_release_totals t WHERE t.tag = 'DR-zzz') ?| ARRAY['photometry', 'photometry_bands', 'photometry_components']
+     OR (SELECT to_jsonb(o) FROM dr_filter_options o WHERE o.tag = 'DR-zzz') ? 'photometry_bands' THEN
+    RAISE EXCEPTION 'the freeze carries photometry: %', (SELECT t.counts FROM dr_release_totals t WHERE t.tag = 'DR-zzz');
   END IF;
 
   -- NIRCam: the published mosaics' rows, the field row, the filter options
@@ -590,35 +605,35 @@ BEGIN
   IF n <> 2 OR EXISTS (SELECT 1 FROM dr_mosaics WHERE tag = 'DR-zzz-f' AND deploy_status <> 'published') THEN
     RAISE EXCEPTION 'expected the 2 published mosaic rows, got %', n;
   END IF;
-  IF EXISTS (SELECT 1 FROM dr_mosaics d JOIN mosaics ni ON ni.id = d.id WHERE d.tag = 'DR-zzz-f' AND to_jsonb(d) - 'tag' <> to_jsonb(ni)) THEN
+  IF EXISTS (SELECT 1 FROM dr_mosaics d JOIN mosaics ni ON ni.mosaic_id = d.mosaic_id WHERE d.tag = 'DR-zzz-f' AND to_jsonb(d) - 'tag' <> to_jsonb(ni)) THEN
     RAISE EXCEPTION 'frozen mosaic row differs from live';
   END IF;
   -- the catalog release freezes the fields of its frozen targets (the
   -- NIRSpec-only one included); the field release freezes its own field only
-  IF NOT EXISTS (SELECT 1 FROM dr_fields WHERE tag = 'DR-zzz' AND name = 'zzz_drf')
-     OR NOT EXISTS (SELECT 1 FROM dr_fields WHERE tag = 'DR-zzz' AND name = 'zzz_drf_nomosaic') THEN
-    RAISE EXCEPTION 'field rows wrong: %', (SELECT array_agg(name) FROM dr_fields WHERE tag = 'DR-zzz' AND name LIKE 'zzz_%');
+  IF NOT EXISTS (SELECT 1 FROM dr_fields WHERE tag = 'DR-zzz' AND field = 'zzz_drf')
+     OR NOT EXISTS (SELECT 1 FROM dr_fields WHERE tag = 'DR-zzz' AND field = 'zzz_drf_nomosaic') THEN
+    RAISE EXCEPTION 'field rows wrong: %', (SELECT array_agg(field) FROM dr_fields WHERE tag = 'DR-zzz' AND field LIKE 'zzz_%');
   END IF;
-  IF (SELECT array_agg(name ORDER BY name) FROM dr_fields WHERE tag = 'DR-zzz-f') IS DISTINCT FROM ARRAY['zzz_drf'] THEN
-    RAISE EXCEPTION 'the field release should freeze its own field row only: %', (SELECT array_agg(name) FROM dr_fields WHERE tag = 'DR-zzz-f');
+  IF (SELECT array_agg(field ORDER BY field) FROM dr_fields WHERE tag = 'DR-zzz-f') IS DISTINCT FROM ARRAY['zzz_drf'] THEN
+    RAISE EXCEPTION 'the field release should freeze its own field row only: %', (SELECT array_agg(field) FROM dr_fields WHERE tag = 'DR-zzz-f');
   END IF;
-  IF EXISTS (SELECT 1 FROM dr_fields d JOIN fields f ON f.name = d.name WHERE d.tag IN ('DR-zzz', 'DR-zzz-f') AND to_jsonb(d) - 'tag' <> to_jsonb(f)) THEN
+  IF EXISTS (SELECT 1 FROM dr_fields d JOIN fields f ON f.field = d.field WHERE d.tag IN ('DR-zzz', 'DR-zzz-f') AND to_jsonb(d) - 'tag' <> to_jsonb(f)) THEN
     RAISE EXCEPTION 'frozen field row differs from live';
   END IF;
   -- the program and observation records and the slit apertures the release
   -- was frozen with: those of the frozen spectra and their targets, verbatim;
   -- nothing for a field release
-  IF (SELECT array_agg(slug ORDER BY slug) FROM dr_programs WHERE tag = 'DR-zzz' AND slug LIKE 'zzz\_dr\_%') IS DISTINCT FROM ARRAY['zzz_dr_priv', 'zzz_dr_pub']
-     OR (SELECT array_agg(name ORDER BY name) FROM dr_observations WHERE tag = 'DR-zzz' AND name LIKE 'zzz\_dr\_%') IS DISTINCT FROM ARRAY['zzz_dr_obs_priv', 'zzz_dr_obs_pub']
-     OR EXISTS (SELECT 1 FROM dr_programs d JOIN programs g ON g.slug = d.slug WHERE d.tag = 'DR-zzz' AND to_jsonb(d) - 'tag' <> to_jsonb(g))
-     OR EXISTS (SELECT 1 FROM dr_observations d JOIN observations ob ON ob.name = d.name WHERE d.tag = 'DR-zzz' AND to_jsonb(d) - 'tag' <> to_jsonb(ob)) THEN
+  IF (SELECT array_agg(program_slug ORDER BY program_slug) FROM dr_programs WHERE tag = 'DR-zzz' AND program_slug LIKE 'zzz\_dr\_%') IS DISTINCT FROM ARRAY['zzz_dr_priv', 'zzz_dr_pub']
+     OR (SELECT array_agg(observation ORDER BY observation) FROM dr_observations WHERE tag = 'DR-zzz' AND observation LIKE 'zzz\_dr\_%') IS DISTINCT FROM ARRAY['zzz_dr_obs_priv', 'zzz_dr_obs_pub']
+     OR EXISTS (SELECT 1 FROM dr_programs d JOIN programs g ON g.program_slug = d.program_slug WHERE d.tag = 'DR-zzz' AND to_jsonb(d) - 'tag' <> to_jsonb(g))
+     OR EXISTS (SELECT 1 FROM dr_observations d JOIN observations ob ON ob.observation = d.observation WHERE d.tag = 'DR-zzz' AND to_jsonb(d) - 'tag' <> to_jsonb(ob)) THEN
     RAISE EXCEPTION 'frozen programs or observations wrong: % / %',
-      (SELECT array_agg(slug) FROM dr_programs WHERE tag = 'DR-zzz'), (SELECT array_agg(name) FROM dr_observations WHERE tag = 'DR-zzz');
+      (SELECT array_agg(program_slug) FROM dr_programs WHERE tag = 'DR-zzz'), (SELECT array_agg(observation) FROM dr_observations WHERE tag = 'DR-zzz');
   END IF;
   -- the published target's shutter, not the draft-only target's
-  IF (SELECT array_agg(object_id ORDER BY object_id) FROM dr_shutters WHERE tag = 'DR-zzz' AND object_id LIKE 'zzz-dr-t-%') IS DISTINCT FROM ARRAY['zzz-dr-t-pub']
-     OR EXISTS (SELECT 1 FROM dr_shutters d JOIN shutters sh ON sh.id = d.id WHERE d.tag = 'DR-zzz' AND to_jsonb(d) - 'tag' <> to_jsonb(sh)) THEN
-    RAISE EXCEPTION 'frozen shutters wrong: %', (SELECT array_agg(object_id) FROM dr_shutters WHERE tag = 'DR-zzz');
+  IF (SELECT array_agg(target_name ORDER BY target_name) FROM dr_shutters WHERE tag = 'DR-zzz' AND target_name LIKE 'zzz-dr-t-%') IS DISTINCT FROM ARRAY['zzz-dr-t-pub']
+     OR EXISTS (SELECT 1 FROM dr_shutters d JOIN shutters sh ON sh.shutter_id = d.shutter_id WHERE d.tag = 'DR-zzz' AND to_jsonb(d) - 'tag' <> to_jsonb(sh)) THEN
+    RAISE EXCEPTION 'frozen shutters wrong: %', (SELECT array_agg(target_name) FROM dr_shutters WHERE tag = 'DR-zzz');
   END IF;
   IF EXISTS (SELECT 1 FROM dr_programs WHERE tag = 'DR-zzz-f') OR EXISTS (SELECT 1 FROM dr_observations WHERE tag = 'DR-zzz-f')
      OR EXISTS (SELECT 1 FROM dr_shutters WHERE tag = 'DR-zzz-f') THEN
@@ -637,8 +652,8 @@ BEGIN
   -- mosaics and the field products are the field release's
   SELECT count(*) INTO n FROM dr_manifest WHERE tag = 'DR-zzz' AND component = 'nirspec' AND storage_key LIKE 'data/products/nirspec/zzz_dr_%';
   IF n <> 30 THEN RAISE EXCEPTION 'expected 30 nirspec members, got %', n; END IF;
-  SELECT count(*) INTO n FROM dr_manifest WHERE tag = 'DR-zzz' AND product_type IN ('zfit', 'nirspec_lines_json') AND spectrum_id IS NULL;
-  IF n <> 0 THEN RAISE EXCEPTION 'key-derived sidecar members should carry the spectrum_id'; END IF;
+  SELECT count(*) INTO n FROM dr_manifest WHERE tag = 'DR-zzz' AND product_type IN ('zfit', 'nirspec_lines_json') AND spectrum_name IS NULL;
+  IF n <> 0 THEN RAISE EXCEPTION 'key-derived sidecar members should carry the spectrum_name'; END IF;
   IF EXISTS (SELECT 1 FROM dr_manifest WHERE tag = 'DR-zzz' AND storage_key LIKE '%/old_%') THEN
     RAISE EXCEPTION 'superseded registry row became a member';
   END IF;
@@ -646,7 +661,7 @@ BEGIN
   IF EXISTS (SELECT 1 FROM dr_manifest WHERE tag = 'DR-zzz' AND (backend <> 'osn' OR bucket <> 'data' OR content_hash LIKE 'etag:%')) THEN
     RAISE EXCEPTION 'a non-OSN registry row became a member';
   END IF;
-  IF EXISTS (SELECT 1 FROM dr_manifest m JOIN spectra s ON s.spectrum_id = m.spectrum_id WHERE m.tag = 'DR-zzz' AND s.deploy_status <> 'published') THEN
+  IF EXISTS (SELECT 1 FROM dr_manifest m JOIN spectra s ON s.spectrum_name = m.spectrum_name WHERE m.tag = 'DR-zzz' AND s.deploy_status <> 'published') THEN
     RAISE EXCEPTION 'member of an unpublished spectrum';
   END IF;
   SELECT count(*) INTO n FROM dr_manifest WHERE tag = 'DR-zzz-f' AND component = 'nircam/zzz_drf' AND product_type = 'nircam_mosaic';
@@ -656,7 +671,7 @@ BEGIN
   -- field's layout are not members
   SELECT count(*) INTO n FROM dr_manifest WHERE tag = 'DR-zzz-f' AND component = 'nircam/zzz_drf'
     AND product_type IN ('nircam_expmap', 'nircam_layout', 'nircam_mosaic_thumbnail', 'nircam_mosaic_quicklook')
-    AND program_slug IS NULL AND field = 'zzz_drf' AND spectrum_id IS NULL AND (storage_key LIKE '%f444w%' OR storage_key LIKE '%zzz_drf_layout.png');
+    AND program_slug IS NULL AND field = 'zzz_drf' AND spectrum_name IS NULL AND (storage_key LIKE '%f444w%' OR storage_key LIKE '%zzz_drf_layout.png');
   IF n <> 4 THEN RAISE EXCEPTION 'expected the published deployment''s expmap, layout, thumbnail and quick-look as members, got %', n; END IF;
   -- the mosaic manifest and the alignment catalog of the published deployment
   SELECT count(*) INTO n FROM dr_manifest WHERE tag = 'DR-zzz-f' AND component = 'nircam/zzz_drf'
@@ -675,9 +690,9 @@ BEGIN
      OR ((SELECT t.counts FROM dr_release_totals t WHERE t.tag = 'DR-zzz')->'by_component'->'nirspec') ? 'mosaics' THEN
     RAISE EXCEPTION 'by_component should count 8 files and 2 mosaics for the field, and no mosaics key off nircam: %', (SELECT t.counts FROM dr_release_totals t WHERE t.tag = 'DR-zzz')->'by_component';
   END IF;
-  -- P(z) sidecars are key-only products the layout cannot archive: never members (D-P4-5)
-  SELECT count(*) INTO n FROM dr_manifest WHERE tag = 'DR-zzz' AND component LIKE 'photometry/%';
-  IF n <> 0 THEN RAISE EXCEPTION 'P(z) sidecars must not be members, got %', n; END IF;
+  -- P(z) files are photometry: never members
+  SELECT count(*) INTO n FROM dr_manifest WHERE tag = 'DR-zzz' AND (component LIKE 'photometry/%' OR product_type = 'photometry_pz');
+  IF n <> 0 THEN RAISE EXCEPTION 'P(z) files must not be members, got %', n; END IF;
   IF EXISTS (SELECT 1 FROM dr_manifest WHERE tag IN ('DR-zzz', 'DR-zzz-f') AND byte_state <> 'pending') THEN
     RAISE EXCEPTION 'members should start pending';
   END IF;
@@ -706,7 +721,7 @@ DECLARE
 BEGIN
   SELECT counts INTO before FROM dr_releases WHERE tag = 'DR-zzz';
   got := pg_temp.zzz_dr_as('authenticated', admin,
-    $q$SELECT (public.dr_enqueue_freeze('DR-zzz', '["nirspec","photometry/zzz_drf/ZZZ CAT v1"]', NULL, true))->>'state'$q$);
+    $q$SELECT (public.dr_enqueue_freeze('DR-zzz', '["nirspec"]', NULL, true))->>'state'$q$);
   IF got <> 'frozen' THEN RAISE EXCEPTION 're-freeze failed: %', got; END IF;
   SELECT counts INTO after FROM dr_releases WHERE tag = 'DR-zzz';
   IF before <> after THEN RAISE EXCEPTION 're-freeze changed the counts: % -> %', before, after; END IF;
@@ -724,20 +739,20 @@ BEGIN
   -- the rows of the failed attempt are gone (the statement never ran) and a
   -- good attempt from the failed state succeeds again
   got := pg_temp.zzz_dr_as('authenticated', admin,
-    $q$SELECT (public.dr_enqueue_freeze('DR-zzz', '["nirspec","photometry/zzz_drf/ZZZ CAT v1"]', NULL, true))->>'state'$q$);
+    $q$SELECT (public.dr_enqueue_freeze('DR-zzz', '["nirspec"]', NULL, true))->>'state'$q$);
   IF got <> 'frozen' THEN RAISE EXCEPTION 'freeze after failure did not succeed: %', got; END IF;
   IF (SELECT error FROM dr_releases WHERE tag = 'DR-zzz') IS NOT NULL THEN RAISE EXCEPTION 'error not cleared'; END IF;
 
   -- an object with a public spectrum that needs review fails the freeze (a
   -- release publishes the redshift as it stands; it is inspected again first)
-  SELECT o.id INTO n FROM objects o
+  SELECT o.object_id INTO n FROM objects o
   WHERE o.is_active AND NOT o.needs_review
-    AND EXISTS (SELECT 1 FROM targets t JOIN spectra sp ON sp.target_id = t.target_id
-                WHERE t.object_id = o.id AND sp.deploy_status = 'published' AND sp.is_public)
-  ORDER BY o.id LIMIT 1;
+    AND EXISTS (SELECT 1 FROM targets t JOIN spectra sp ON sp.target_name = t.target_name
+                WHERE t.object_id = o.object_id AND sp.deploy_status = 'published' AND sp.is_public)
+  ORDER BY o.object_id LIMIT 1;
   IF n IS NULL THEN RAISE EXCEPTION 'fixture: no object with a public published spectrum'; END IF;
   ALTER TABLE objects DISABLE TRIGGER USER;
-  UPDATE objects SET needs_review = true WHERE id = n;
+  UPDATE objects SET needs_review = true WHERE object_id = n;
   ALTER TABLE objects ENABLE TRIGGER USER;
   UPDATE dr_releases SET state = 'freezing' WHERE tag = 'DR-zzz';
   PERFORM public.dr_freeze_job('DR-zzz');
@@ -746,10 +761,10 @@ BEGIN
     RAISE EXCEPTION 'a freeze with a needs-review public object must fail: %', (SELECT to_jsonb(r) FROM dr_releases r WHERE tag = 'DR-zzz');
   END IF;
   ALTER TABLE objects DISABLE TRIGGER USER;
-  UPDATE objects SET needs_review = false WHERE id = n;
+  UPDATE objects SET needs_review = false WHERE object_id = n;
   ALTER TABLE objects ENABLE TRIGGER USER;
   got := pg_temp.zzz_dr_as('authenticated', admin,
-    $q$SELECT (public.dr_enqueue_freeze('DR-zzz', '["nirspec","photometry/zzz_drf/ZZZ CAT v1"]', NULL, true))->>'state'$q$);
+    $q$SELECT (public.dr_enqueue_freeze('DR-zzz', '["nirspec"]', NULL, true))->>'state'$q$);
   IF got <> 'frozen' THEN RAISE EXCEPTION 'freeze after the review did not succeed: %', got; END IF;
 
   -- the job does nothing (and does not raise: the cron job must still get
@@ -814,7 +829,7 @@ BEGIN
   -- likewise a published spectrum whose final FITS has no active registry row
   UPDATE storage_objects so SET status = 'revoked'
     FROM spectra s
-   WHERE s.fits_path = '/tmp/zzz_dr_mixp_prism_spec.fits' AND so.spectrum_id = s.spectrum_id
+   WHERE s.fits_path = '/tmp/zzz_dr_mixp_prism_spec.fits' AND so.spectrum_name = s.spectrum_name
      AND so.product_type = 'nirspec_spec' AND so.status = 'active';
   got := pg_temp.zzz_dr_as('authenticated', admin,
     $q$SELECT (public.dr_enqueue_freeze('DR-zzz-spec', '["nirspec"]', NULL, true))->>'state'$q$);
@@ -827,7 +842,7 @@ BEGIN
   END IF;
   UPDATE storage_objects so SET status = 'active'
     FROM spectra s
-   WHERE s.fits_path = '/tmp/zzz_dr_mixp_prism_spec.fits' AND so.spectrum_id = s.spectrum_id
+   WHERE s.fits_path = '/tmp/zzz_dr_mixp_prism_spec.fits' AND so.spectrum_name = s.spectrum_name
      AND so.product_type = 'nirspec_spec' AND so.status = 'revoked';
   DELETE FROM dr_releases WHERE tag = 'DR-zzz-spec';
 
@@ -843,30 +858,16 @@ BEGIN
   UPDATE spectra SET file_hash = 'sha256:' || repeat('3', 64) WHERE fits_path = '/tmp/zzz_dr_mixp_prism_spec.fits';
   DELETE FROM dr_releases WHERE tag = 'DR-zzz-spec';
 
-  -- a selected catalog whose rows are all orphans freezes nothing: refused
-  -- rather than listed as an empty component (Codex on #599)
-  PERFORM public.catalog_matches_upsert(jsonb_build_array(jsonb_build_object(
-    'object_id', NULL, 'field', 'zzz_drf', 'ra', 170.5, 'dec', 4.5, 'catalog_name', 'ZZZ ORPHANS', 'catalog_id', 'orphan-1',
-    'photometry', '{"bands":{}}'::jsonb, 'photo_z', 1.1)));
-  got := pg_temp.zzz_dr_as('authenticated', admin,
-    $q$SELECT (public.dr_enqueue_freeze('DR-zzz-orph', '["nirspec","photometry/zzz_drf/ZZZ ORPHANS"]', NULL, true))->>'state'$q$);
-  IF got <> 'failed' OR (SELECT error FROM dr_releases WHERE tag = 'DR-zzz-orph')
-       NOT LIKE 'photometry components matching no frozen object%ZZZ ORPHANS%' THEN
-    RAISE EXCEPTION 'an all-orphan catalog should fail the freeze: % / %', got, (SELECT error FROM dr_releases WHERE tag = 'DR-zzz-orph');
-  END IF;
-  DELETE FROM dr_releases WHERE tag = 'DR-zzz-orph';
-  DELETE FROM catalog_matches WHERE catalog_name = 'ZZZ ORPHANS';
-
   -- nirspec selected with nothing published: refused, not an empty release
   -- (Codex on #599). Triggers off so the objects are left exactly as they were.
-  CREATE TEMP TABLE zzz_was_pub AS SELECT id FROM spectra WHERE deploy_status = 'published';
+  CREATE TEMP TABLE zzz_was_pub AS SELECT spectrum_id FROM spectra WHERE deploy_status = 'published';
   SET LOCAL session_replication_role = replica;
-  UPDATE spectra SET deploy_status = 'draft' WHERE id IN (SELECT id FROM zzz_was_pub);
+  UPDATE spectra SET deploy_status = 'draft' WHERE spectrum_id IN (SELECT spectrum_id FROM zzz_was_pub);
   SET LOCAL session_replication_role = origin;
   got := pg_temp.zzz_dr_as('authenticated', admin,
     $q$SELECT (public.dr_enqueue_freeze('DR-zzz-none', '["nirspec"]', NULL, true))->>'state'$q$);
   SET LOCAL session_replication_role = replica;
-  UPDATE spectra SET deploy_status = 'published' WHERE id IN (SELECT id FROM zzz_was_pub);
+  UPDATE spectra SET deploy_status = 'published' WHERE spectrum_id IN (SELECT spectrum_id FROM zzz_was_pub);
   SET LOCAL session_replication_role = origin;
   IF got <> 'failed' OR (SELECT error FROM dr_releases WHERE tag = 'DR-zzz-none')
        NOT LIKE 'the nirspec component froze no spectra%' THEN
@@ -889,18 +890,17 @@ DECLARE
   surfaces text[][] := ARRAY[
     ['dr_releases',   $q$SELECT count(*)::text FROM dr_releases WHERE tag IN ('DR-zzz', 'DR-zzz-f')$q$],
     ['dr_spectra',       $q$SELECT count(*)::text FROM dr_spectra WHERE tag = 'DR-zzz' AND fits_path LIKE '/tmp/zzz_dr_%'$q$],
-    ['dr_targets',       $q$SELECT count(*)::text FROM dr_targets WHERE tag = 'DR-zzz' AND target_id LIKE 'zzz-dr-t-%'$q$],
-    ['dr_objects',       $q$SELECT count(*)::text FROM dr_objects WHERE tag = 'DR-zzz' AND object_id LIKE 'ZZZ-DR-%'$q$],
+    ['dr_targets',       $q$SELECT count(*)::text FROM dr_targets WHERE tag = 'DR-zzz' AND target_name LIKE 'zzz-dr-t-%'$q$],
+    ['dr_objects',       $q$SELECT count(*)::text FROM dr_objects WHERE tag = 'DR-zzz' AND object_name LIKE 'ZZZ-DR-%'$q$],
     ['dr_manifest',      $q$SELECT count(*)::text FROM dr_manifest WHERE tag IN ('DR-zzz', 'DR-zzz-f') AND (storage_key LIKE 'data/products/nirspec/zzz_dr_%' OR storage_key LIKE 'data/products/nircam/zzz_drf/%')$q$],
-    ['dr_line_fits',     $q$SELECT count(*)::text FROM dr_line_fits WHERE tag = 'DR-zzz' AND target_id LIKE 'zzz-dr-t-%'$q$],
-    ['dr_catalog_matches',    $q$SELECT count(*)::text FROM dr_catalog_matches WHERE tag = 'DR-zzz' AND catalog_name = 'ZZZ CAT v1'$q$],
+    ['dr_line_fits',     $q$SELECT count(*)::text FROM dr_line_fits WHERE tag = 'DR-zzz' AND fit_object_name LIKE 'ZZZ-DR-%'$q$],
     ['dr_mosaics', $q$SELECT count(*)::text FROM dr_mosaics WHERE tag = 'DR-zzz-f' AND field = 'zzz_drf'$q$],
-    ['dr_fields',        $q$SELECT count(*)::text FROM dr_fields WHERE tag IN ('DR-zzz', 'DR-zzz-f') AND name LIKE 'zzz_drf%'$q$],
+    ['dr_fields',        $q$SELECT count(*)::text FROM dr_fields WHERE tag IN ('DR-zzz', 'DR-zzz-f') AND field LIKE 'zzz_drf%'$q$],
     ['dr_filter_options',$q$SELECT count(*)::text FROM dr_filter_options WHERE tag = 'DR-zzz'$q$],
     ['dr_exports',       $q$SELECT count(*)::text FROM dr_exports WHERE tag = 'DR-zzz'$q$],
-    ['dr_programs',      $q$SELECT count(*)::text FROM dr_programs WHERE tag = 'DR-zzz' AND slug LIKE 'zzz\_dr\_%'$q$],
-    ['dr_observations',  $q$SELECT count(*)::text FROM dr_observations WHERE tag = 'DR-zzz' AND name LIKE 'zzz\_dr\_%'$q$],
-    ['dr_shutters',      $q$SELECT count(*)::text FROM dr_shutters WHERE tag = 'DR-zzz' AND object_id LIKE 'zzz-dr-t-%'$q$]
+    ['dr_programs',      $q$SELECT count(*)::text FROM dr_programs WHERE tag = 'DR-zzz' AND program_slug LIKE 'zzz\_dr\_%'$q$],
+    ['dr_observations',  $q$SELECT count(*)::text FROM dr_observations WHERE tag = 'DR-zzz' AND observation LIKE 'zzz\_dr\_%'$q$],
+    ['dr_shutters',      $q$SELECT count(*)::text FROM dr_shutters WHERE tag = 'DR-zzz' AND target_name LIKE 'zzz-dr-t-%'$q$]
   ];
   -- frozen (unpublished): [anon, nogrant, grantee, link, admin]. anon is
   -- granted the release row, the manifest, the mosaic index and the field
@@ -913,7 +913,6 @@ DECLARE
     ['ERR', '0', '0', '0', '3'],
     ['0', '0', '0', '0', '38'],
     ['ERR', '0', '0', '0', '2'],
-    ['ERR', '0', '0', '0', '1'],
     ['0', '0', '0', '0', '2'],
     ['0', '0', '0', '0', '3'],
     ['ERR', '0', '0', '0', '1'],
@@ -925,21 +924,23 @@ DECLARE
   -- published: the release row, the file list, an imaging field's mosaics and
   -- field record follow the live rules (public-program rows for nogrant, both
   -- for grantee, link nothing, admin everything). The frozen spectroscopy
-  -- rows are staging for the index schema and the snapshot: admins only
+  -- rows are staging for the index schema and the snapshot: admins only.
+  -- Signed out (anon), the data of a release needs an account
+  -- (release_data_signed_out() is false): of the file list only the field's
+  -- layout figure, for the release pages; no mosaic or field row
+  -- (check_release_account_gate.sql reads them with the switch open)
   pub_expected text[][] := ARRAY[
     ['2', '2', '2', '0', '2'],
     ['ERR', '0', '0', '0', '6'],     -- spectra
     ['ERR', '0', '0', '0', '5'],     -- targets
     ['ERR', '0', '0', '0', '3'],     -- objects
     -- members: 3 public spectra x 5 = 15 + 2 mosaics + 6 field products = 23 ; grantee all 38
-    ['8', '23', '38', '0', '38'],
+    ['1', '23', '38', '0', '38'],
     ['ERR', '0', '0', '0', '2'],     -- line fits
-    ['ERR', '0', '0', '0', '1'],     -- photometry matches
-    ['2', '2', '2', '0', '2'],     -- published mosaics: every non-link account
+    ['0', '2', '2', '0', '2'],     -- published mosaics: every non-link account
     -- the field with a visible mosaic, in the release that holds the mosaic;
     -- the catalog release's two field rows (no mosaics there) are admin-only
-    -- (signed out too: the field record of a published release, for its public page)
-    ['1', '1', '1', '0', '3'],
+    ['0', '1', '1', '0', '3'],
     ['ERR', '0', '0', '0', '1'],     -- filter options
     ['ERR', '0', '0', '0', '1'],     -- exports: admin only
     ['ERR', '0', '0', '0', '2'],     -- programs, observations, shutters: staging too
@@ -1008,9 +1009,9 @@ BEGIN
   SELECT count(*) INTO n FROM (
     SELECT tag FROM dr_releases WHERE tag = 'DR-zzz' UNION ALL SELECT tag FROM dr_spectra WHERE tag = 'DR-zzz'
     UNION ALL SELECT tag FROM dr_objects WHERE tag = 'DR-zzz' UNION ALL SELECT tag FROM dr_manifest WHERE tag = 'DR-zzz'
-    UNION ALL SELECT tag FROM dr_line_fits WHERE tag = 'DR-zzz' UNION ALL SELECT tag FROM dr_catalog_matches WHERE tag = 'DR-zzz'
+    UNION ALL SELECT tag FROM dr_line_fits WHERE tag = 'DR-zzz'
     UNION ALL SELECT tag FROM dr_targets WHERE tag = 'DR-zzz' UNION ALL SELECT tag FROM dr_lines WHERE tag = 'DR-zzz'
-    UNION ALL SELECT tag FROM dr_photometry WHERE tag = 'DR-zzz' UNION ALL SELECT tag FROM dr_mosaics WHERE tag = 'DR-zzz'
+    UNION ALL SELECT tag FROM dr_mosaics WHERE tag = 'DR-zzz'
     UNION ALL SELECT tag FROM dr_fields WHERE tag = 'DR-zzz' UNION ALL SELECT tag FROM dr_filter_options WHERE tag = 'DR-zzz'
     UNION ALL SELECT tag FROM dr_exports WHERE tag = 'DR-zzz'
     UNION ALL SELECT tag FROM dr_programs WHERE tag = 'DR-zzz' UNION ALL SELECT tag FROM dr_observations WHERE tag = 'DR-zzz'

@@ -5,12 +5,14 @@
     python scripts/dr_rehearsal/rehearse.py sandbox [--tags TAG ...] [--stop-after STEP] [--community campfire] [--review]
     python scripts/dr_rehearsal/rehearse.py serve [--serve-port 8792]
     python scripts/dr_rehearsal/rehearse.py web-env --write-env PATH [--serve-port 8792]
+    python scripts/dr_rehearsal/rehearse.py sidecars
 
 After `supabase db reset` the seed holds published releases as rows only. `run`
 puts a small synthetic file behind every member (synth.py), then takes each
 release through the real code in python/campfire: byte pass, export, bundle,
-index schema and snapshot (spectroscopy), and finally downloads each bundle
-with its own download.sh and checks it with scripts/verify_release_tree.py.
+index schema and snapshot (spectroscopy), and finally downloads the files of
+each bundle from the addresses of its file list (the local stand-in serves the
+public pool with no account) and checks it with scripts/verify_release_tree.py.
 
 With --deposit the releases go out through the real publish sequence
 (python/campfire/dr_deposit.py: DOI reserved, bundle built with it, checked,
@@ -114,7 +116,7 @@ def set_state(stack, tags, state: str) -> None:
 def members(sb, tag):
     out, after = [], ''
     while True:
-        page = (sb.table('dr_manifest').select('storage_key,product_type,spectrum_id,component,content_hash')
+        page = (sb.table('dr_manifest').select('storage_key,product_type,spectrum_name,component,content_hash')
                 .eq('tag', tag).gt('storage_key', after).order('storage_key').limit(1000).execute().data)
         out += page
         if len(page) < 1000:
@@ -158,7 +160,7 @@ def fill(stack, sb, s3, tags, frozen: dict[str, str] | None = None) -> int:
                        f"byte_error = NULL WHERE tag = {quote(tag)} AND storage_key = {quote(key)};")
             if product == 'nirspec_spec':
                 for table in ('spectra', 'dr_spectra'):
-                    where = f"spectrum_id = {quote(m['spectrum_id'])}" + (f" AND tag = {quote(tag)}" if table == 'dr_spectra' else '')
+                    where = f"spectrum_name = {quote(m['spectrum_name'])}" + (f" AND tag = {quote(tag)}" if table == 'dr_spectra' else '')
                     sql.append(f"UPDATE {table} SET file_hash = {quote(content)}, science_hash = {quote(science)}, "
                                f"file_size = {len(logical)} WHERE {where};")
             count += 1
@@ -169,13 +171,13 @@ def fill(stack, sb, s3, tags, frozen: dict[str, str] | None = None) -> int:
 
 def fill_pz(sb, s3) -> int:
     import synth
-    objects = {o['id']: o for o in (sb.table('objects').select('id,object_id,field').execute().data or [])}
+    objects = {o['object_id']: o for o in (sb.table('objects').select('object_id,object_name,field').execute().data or [])}
     count = 0
-    for m in sb.table('catalog_matches').select('id,object_id,photo_z,catalog_name').eq('has_pz', True).execute().data or []:
+    for m in sb.table('catalog_matches').select('match_id,object_id,photo_z,catalog_name').eq('has_pz', True).execute().data or []:
         o = objects.get(m['object_id'])
         if o:
-            s3.put_object(Bucket=BUCKET, Key=f"data/photometry/{o['field']}/{o['object_id']}_pz.json",
-                          Body=synth.pz_file(m['id'], m.get('photo_z'), m.get('catalog_name')), ContentType='application/json')
+            s3.put_object(Bucket=BUCKET, Key=f"data/photometry/{o['field']}/{o['object_name']}_pz.json",
+                          Body=synth.pz_file(m['match_id'], m.get('photo_z'), m.get('catalog_name')), ContentType='application/json')
             count += 1
     return count
 
@@ -235,12 +237,30 @@ def check_sums(tree: Path) -> int:
     return len(lines)
 
 
+def fetch_files(tree: Path) -> int:
+    """Every file of the bundle's file list, from its address, at its path
+    beside the bundle's own files (verify_release_tree.py checks them)."""
+    import csv
+    import urllib.request
+    lines = [line for line in (tree / 'tables' / 'files.ecsv').read_text().splitlines() if line and not line.startswith('#')]
+    count = 0
+    for r in csv.DictReader(lines):
+        if not r['url']:
+            continue
+        target = tree / r['path']
+        target.parent.mkdir(parents=True, exist_ok=True)
+        with urllib.request.urlopen(r['url']) as answer:
+            target.write_bytes(answer.read())
+        count += 1
+    return count
+
+
 def download_and_verify(bundle: Path, out: Path) -> None:
     with tarfile.open(bundle) as tar:
         tar.extractall(out, filter='data')
     tree = out / bundle.name[:-len('.tar.gz')]
     print(f"{tree.name}: bundle, {check_sums(tree)} files checked against SHA256SUMS")
-    subprocess.run(['sh', 'download.sh'], cwd=tree, check=True, stdout=subprocess.DEVNULL)
+    fetch_files(tree)
     subprocess.run([sys.executable, str(REPO / 'scripts' / 'verify_release_tree.py'), str(tree), '--complete'], check=True)
 
 
@@ -341,6 +361,23 @@ def before_publication_sql(listed: str, *, keep_sandbox_records: bool = False) -
             f"OR (latest_doi IS NULL AND concept_doi IS NULL);\n")
 
 
+def give_pages(sb, tags) -> None:
+    """A release is published only with its page written (no text, or a TODO
+    line, is refused): a release without one gets its draft, as `dr release`
+    writes it, with each TODO line written. One already out is left alone."""
+    from campfire import dr
+    from campfire.dr_draft import draft_page
+    from campfire.dr_page import has_placeholder
+    for tag in tags:
+        release = dr.fetch_release(sb, tag)
+        if release.get('state') in ('published', 'retired', 'withdrawn') or (
+                (release.get('page_md') or '').strip() and not has_placeholder(release['page_md'])):
+            continue
+        text = '\n'.join('A rehearsal of the release, written here.' if has_placeholder(line) else line
+                         for line in draft_page(sb, release, what_changed=release.get('notes')).splitlines())
+        sb.rpc('dr_page_set', {'p_tag': tag, 'p_markdown': text + '\n', 'p_assets': []}).execute()
+
+
 def sandbox(args) -> None:
     """Publish releases of the local database on sandbox.zenodo.org."""
     stack = stack_mod.discover()
@@ -374,6 +411,7 @@ def sandbox(args) -> None:
     psql(stack, sql='ALTER TABLE dr_releases DISABLE TRIGGER USER;\n'
                     + before_publication_sql(listed, keep_sandbox_records=True)
                     + 'ALTER TABLE dr_releases ENABLE TRIGGER USER;\n')
+    give_pages(sb, tags)
     quiet = lambda *_: None  # noqa: E731
 
     def index_and_snapshot(tag):
@@ -430,6 +468,7 @@ def publish_through_the_sequence(stack, sb, s3, tags, bundles, index_and_snapsho
     psql(stack, sql='ALTER TABLE dr_releases DISABLE TRIGGER USER;\n'
                     + before_publication_sql(listed) +
                     'ALTER TABLE dr_releases ENABLE TRIGGER USER;\n')
+    give_pages(sb, tags)
     quiet = lambda *_: None  # noqa: E731
     with FakeZenodo() as fake:
         zenodo = Zenodo('local-rehearsal-not-a-token', sandbox=True, api=fake.api)
@@ -554,6 +593,47 @@ def after_publication(sb, s3, zenodo, fake, bundles, out: Path) -> None:
     print('look at it: /releases/' + ', /releases/'.join((t['retired'], t['withdrawn'], t['latest'], t['again'])))
 
 
+SIDECARS = ('spectrum_json', 'spectrum_1d_json', 'zfit', 'nirspec_lines_json')
+
+
+def sidecar_keys(fits_path: str, osn_keys: set[str]) -> list[str]:
+    """Where the portal reads the four sidecars of a spectrum (web/lib/r2.ts,
+    resolveObjectBackends): the canonical key when the registry homes it on
+    OSN, otherwise the key derived from the spectrum's own path."""
+    from campfire_layout.bijection import KeyScheme, derive_sibling, key_for_parsed, parse_key
+    out = []
+    for product in SIDECARS:
+        key = derive_sibling(fits_path, product)
+        canonical = key_for_parsed(parse_key(key), scheme=KeyScheme.CANONICAL)
+        out.append(canonical if canonical in osn_keys else key)
+    return out
+
+
+def sidecars(args) -> None:
+    """Synthetic sidecars (spectrum, 1-D spectrum, redshift fit, line fit) for
+    every live seed spectrum, and the P(z) files of the photometry matches
+    that have one, in the local bucket, so the live portal's plots draw.
+    Bytes only: no database row is written."""
+    import synth
+    stack = stack_mod.discover()
+    sb, s3 = clients(stack)
+    try:
+        s3.head_bucket(Bucket=BUCKET)
+    except Exception:  # noqa: BLE001
+        s3.create_bucket(Bucket=BUCKET)
+    osn = {r['storage_key'] for r in sb.table('storage_objects').select('storage_key')
+           .eq('backend', 'osn').eq('root', 'live').like('storage_key', '%/nirspec/%').execute().data or []}
+    paths = [r['fits_path'] for r in sb.table('spectra').select('fits_path').not_.is_('fits_path', 'null')
+             .order('spectrum_id').execute().data or []]
+    count = 0
+    for path in paths:
+        for key in sidecar_keys(path, osn):
+            s3.put_object(Bucket=BUCKET, Key=key, Body=synth.spectrum_sidecar(key), ContentType='application/json')
+            count += 1
+    print(f"wrote {count} sidecar files for {len(paths)} spectra into the local bucket '{BUCKET}'")
+    print(f"P(z) files: {fill_pz(sb, s3)}")
+
+
 def serve(args) -> None:
     stack = stack_mod.discover()
     _, s3 = clients(stack)
@@ -583,7 +663,7 @@ def web_env(args) -> None:
 def main(argv=None) -> int:
     parser = argparse.ArgumentParser(description=__doc__.split('\n')[0])
     sub = parser.add_subparsers(dest='command', required=True)
-    for name, fn in (('run', run), ('sandbox', sandbox), ('serve', serve), ('web-env', web_env)):
+    for name, fn in (('run', run), ('sandbox', sandbox), ('serve', serve), ('web-env', web_env), ('sidecars', sidecars)):
         p = sub.add_parser(name)
         p.set_defaults(fn=fn)
         p.add_argument('--serve-port', type=int, default=8792, help='port of the bucket stand-in server (default 8792)')

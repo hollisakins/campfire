@@ -8,8 +8,7 @@ import { getPlotColors } from './plotting-utils';
 import { PhotometryTable } from './PhotometryTable';
 import { useInView } from '@/lib/hooks/useInView';
 import { fetchJson } from '@/lib/fetch-json';
-import { useCatalogSource, useReadOnly } from '@/lib/sources/client';
-import { sourceUrl } from '@/lib/sources/source';
+import { useReadOnly } from '@/lib/sources/client';
 import type { ObjectPhotometry } from '@/lib/types';
 import { LazyPlot as Plot } from '@/components/plot/LazyPlot';
 
@@ -62,20 +61,13 @@ export const PhotometrySED: React.FC<PhotometrySEDProps> = ({
   // P(z) is optional, and the panel simply does not appear.
   const containerRef = useRef<HTMLDivElement>(null);
   const inView = useInView(containerRef);
+  // the SED is the live catalog's only (`capabilities.photometry`)
   const readOnly = useReadOnly();
-  // A release serves the curve from its own table; a snapshot reads the
-  // live file (it holds none).
-  const source = useCatalogSource();
-  const ownPz = source.kind === 'release';
   const pzQuery = useQuery({
-    queryKey: ['photometry-pz', objectId, ownPz ? source.key : 'live'],
+    queryKey: ['photometry-pz', objectId, 'live'],
     queryFn: ({ signal }) =>
-      fetchJson<PzSidecarData>(
-        ownPz ? sourceUrl(source, `/api/photometry-pz?object_id=${encodeURIComponent(objectId)}`) : `/api/photometry-pz?object_id=${encodeURIComponent(objectId)}`,
-        { signal },
-      ),
-    // the P(z) sidecar is a live file; the archived copy comes in P6c-2
-    enabled: photometry.has_pz && inView && (source.kind !== 'live' || !readOnly),
+      fetchJson<PzSidecarData>(`/api/photometry-pz?object_name=${encodeURIComponent(objectId)}`, { signal }),
+    enabled: photometry.has_pz && inView && !readOnly,
     staleTime: 24 * 60 * 60 * 1000,
   });
   const pzData = pzQuery.data ?? null;

@@ -33,14 +33,15 @@ def _ref_dir(obs) -> Path:
 
 
 def fetch_target_redshifts(client, obs: str) -> list[dict]:
-    """``[{target_id, object_id, redshift, quality, version, inspected_at}]`` for one observation.
+    """``[{target_name, object_name, redshift, quality, version, inspected_at}]`` for one observation.
 
     Targets with no object row (never reconciled) are returned with
     ``quality = 0`` and no redshift so the pipeline reports them as
     uninspected rather than silently missing.
     """
+    # targets.object_id is the integer key of the target's object
     resp = (client.table('targets')
-            .select('target_id, object_id')
+            .select('target_name, object_id')
             .eq('observation', obs)
             .execute())
     targets = resp.data or []
@@ -50,23 +51,23 @@ def fetch_target_redshifts(client, obs: str) -> list[dict]:
     for i in range(0, len(object_ids), _BATCH):
         chunk = object_ids[i:i + _BATCH]
         r = (client.table('objects')
-             .select('id, object_id, redshift, redshift_quality, version, last_inspected_at')
-             .in_('id', chunk)
+             .select('object_id, object_name, redshift, redshift_quality, version, last_inspected_at')
+             .in_('object_id', chunk)
              .execute())
         for row in r.data or []:
-            objects[row['id']] = row
+            objects[row['object_id']] = row
 
     out = []
     for t in targets:
         o = objects.get(t.get('object_id'))
         if o is None:
-            out.append(dict(target_id=t['target_id'], object_id=None, redshift=None,
+            out.append(dict(target_name=t['target_name'], object_name=None, redshift=None,
                             quality=0, version=None, inspected_at=None))
             continue
         z = o.get('redshift')
         out.append(dict(
-            target_id=t['target_id'],
-            object_id=o.get('object_id'),
+            target_name=t['target_name'],
+            object_name=o.get('object_name'),
             redshift=float(z) if z is not None else None,
             quality=int(o.get('redshift_quality') or 0),
             version=int(o['version']) if o.get('version') is not None else None,
@@ -114,8 +115,10 @@ def pull_redshifts(obs, config, dry_run=False, generated_by='campfire pull'):
         print(f"\nDry run — would write {out_file}")
         return stats
 
-    entries = [RedshiftEntry(target_id=r['target_id'], redshift=r['redshift'], quality=r['quality'],
-                             object_id=r['object_id'], version=r['version'],
+    # The pipeline's RedshiftEntry calls the target's name target_id and the
+    # object's name object_id (the pipeline is not renamed).
+    entries = [RedshiftEntry(target_id=r['target_name'], redshift=r['redshift'], quality=r['quality'],
+                             object_id=r['object_name'], version=r['version'],
                              inspected_at=r['inspected_at']) for r in rows]
     write_redshifts(entries, str(out_file), obs, generated_at=_utcnow_iso(), generated_by=generated_by)
     print(f"\nWrote {out_file}")
