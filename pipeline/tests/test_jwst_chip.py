@@ -1,9 +1,7 @@
 """The exposure adapter of a JWST datamodel file (``imaging/jwstchip.py``).
 
-It has to hand the outlier pass what the JWST route of the drizzle reads from
-the same file (``imaging/drizzle.py:_prepare_drizzle_input``): the same pixels,
-weights and sky mapping, so that moving NIRCam and MIRI onto the adapter does
-not change what is compared.
+It has to hand the outlier pass and the drizzle what the file holds as a
+datamodel: the same pixels, weights and sky mapping.
 """
 
 import numpy as np
@@ -132,40 +130,51 @@ def test_the_flag_file_is_applied_plane_by_plane(exposure, tmp_path):
 
 
 @pytest.mark.parametrize('rotation', [0.0, 20.0])
-def test_the_drizzle_input_is_the_jwst_route_s(exposure, rotation):
+def test_the_drizzle_input_follows_the_datamodel(exposure, rotation):
+    """What the drizzle takes of a JWST file, against the datamodel and the
+    gwcs ``stcal`` builds for the tile."""
+    from stdatamodels.jwst.datamodels import ImageModel
+
     from campfire_pipeline.imaging.drizzle import (
-        _build_output_wcs, _prepare_chip_input, _prepare_drizzle_input)
+        _build_output_wcs, _prepare_chip_input)
     from campfire_pipeline.imaging.exposure import open_chips
     from campfire_pipeline.imaging.grid import TileGrid
 
     crpix, shape = (99.5, 99.5), (200, 200)
     grid = TileGrid(crval=_CRVAL, crpix=crpix, shape=shape, rotation=rotation,
                     pixel_scale=0.03)
-    out_shape = grid.array_shape
-    jwst = _prepare_drizzle_input(
-        exposure, _build_output_wcs([exposure], crpix, _CRVAL, shape, rotation,
-                                    0.03),
-        out_shape, weight_type='ivm', good_bits='~DO_NOT_USE')
     chip, = open_chips([exposure], jwst=True)
-    mine = _prepare_chip_input(chip, grid, out_shape, weight_type='ivm')
+    mine = _prepare_chip_input(chip, grid, grid.array_shape,
+                               weight_type='ivm')
+    with ImageModel(exposure) as model:
+        data = np.array(model.data, 'f4')
+        var = np.array(model.var_rnoise, 'f4')
+        wcs = model.meta.wcs
+        iy, ix = np.indices(data.shape, dtype=float)
+        ra, dec = wcs(ix, iy)                       # NaN off the bounding box
+        tile = _build_output_wcs([exposure], crpix, _CRVAL, shape, rotation,
+                                 0.03)
+        x, y = tile.invert(ra, dec, with_bounding_box=False)
+        exptime = float(model.meta.exposure.exposure_time)
+        area = model.meta.photometry.pixelarea_arcsecsq
 
-    np.testing.assert_array_equal(mine['data'], jwst['data'])
-    # off the bounding box the JWST route has no place for a pixel; the
-    # adapter gives it no weight
-    placed = np.isfinite(jwst['pixmap']).all(axis=-1)
+    np.testing.assert_array_equal(mine['data'], data)
+    placed = np.isfinite(x) & np.isfinite(y)
     assert placed[:-2, 4:].all() and not placed[:, :4].any()
-    assert np.abs(mine['pixmap'][placed] - jwst['pixmap'][placed]).max() < 1e-6
+    assert np.isfinite(mine['pixmap']).all()
+    assert np.abs(mine['pixmap'][..., 0][placed] - x[placed]).max() < 1e-6
+    assert np.abs(mine['pixmap'][..., 1][placed] - y[placed]).max() < 1e-6
+    # no weight off the bounding box, nor for a pixel that is not finite
     assert not mine['weight'][~placed].any()
-    # a pixel that is not finite and not flagged: weighted by the JWST route,
-    # not by the adapter
-    assert jwst['weight'][5, 7] > 0 and mine['weight'][5, 7] == 0
-    placed[5, 7] = False
-    np.testing.assert_array_equal(mine['weight'][placed], jwst['weight'][placed])
-    # the flagged pixel and the two without a usable variance
-    assert (mine['weight'][placed] == 0).sum() == 3
-    assert mine['exptime'] == jwst['exptime']
-    assert mine['xposure'] == jwst['xposure']
-    assert mine['input_pixelarea_a2'] == jwst['input_pixelarea_a2']
+    assert mine['weight'][5, 7] == 0
+    # elsewhere the inverse read variance; zero for the flagged pixel and
+    # the two without a usable variance
+    weight = mine['weight'][placed]
+    on = weight > 0
+    np.testing.assert_array_equal(weight[on], (1 / var[placed][on]))
+    assert (~on).sum() == 4
+    assert mine['exptime'] == exptime
+    assert mine['input_pixelarea_a2'] == area
 
 
 def test_the_outlier_pass_takes_jwst_chips(tmp_path):
