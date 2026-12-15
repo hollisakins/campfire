@@ -16,10 +16,13 @@
  *    (noiselum / saturate % / noise σ / black σ), levels derived live from the
  *    precomputed per-band stats.
  *
+ * Both RGB sub-modes share the composite color sliders (saturation and
+ * temperature, FitsGL's post-stretch uniforms).
+ *
  * No north-up control — it is forced on (decision 4). Controlled: stretch mode,
  * channel assignment, weights and trilogy params flow up to the parent's
- * `ExplorerState` (→ `deriveViewerConfig`); black/white points, contrast and
- * saturation are pushed imperatively (see `useDisplayStretch`).
+ * `ExplorerState` (→ `deriveViewerConfig`); black/white points, contrast,
+ * saturation and temperature are pushed imperatively (see `useDisplayStretch`).
  */
 
 import { COLORMAP_NAMES, type BandWeight, type ColormapName, type StretchMode, type TrilogyParams } from '@fitsgl/core';
@@ -54,6 +57,8 @@ interface DisplayPanelProps {
   contrast: number;
   /** Composite color saturation (1 = neutral, 0 = grayscale). */
   saturation: number;
+  /** Composite color temperature (0 = neutral, >0 warmer, <0 cooler). */
+  temperature: number;
   onSetStretch: (mode: StretchMode) => void;
   /** Switch between the simple 3-band composite and the weighted trilogy. */
   onSetRgbSubMode: (mode: 'simple' | 'trilogy') => void;
@@ -67,10 +72,11 @@ interface DisplayPanelProps {
   onSetSharedRange: (min: number, max: number) => void;
   onSetContrast: (contrast: number) => void;
   onSetSaturation: (saturation: number) => void;
+  onSetTemperature: (temperature: number) => void;
   onApplyPreset: (preset: LimitPreset) => void;
 }
 
-/** A labeled slider row in campfire chrome (contrast / saturation). */
+/** A labeled slider row in campfire chrome (contrast / saturation / temperature). */
 function SliderRow({
   label,
   value,
@@ -121,6 +127,7 @@ export function DisplayPanel({
   sharedRange,
   contrast,
   saturation,
+  temperature,
   onSetStretch,
   onSetRgbSubMode,
   onSetRgbRole,
@@ -133,6 +140,7 @@ export function DisplayPanel({
   onSetSharedRange,
   onSetContrast,
   onSetSaturation,
+  onSetTemperature,
   onApplyPreset,
 }: DisplayPanelProps) {
   const single = state.mode === 'single';
@@ -153,6 +161,19 @@ export function DisplayPanel({
         <button type="button" onClick={() => onApplyPreset('minmax')} className={chipClass(false)} title="Full data min–max in view">minmax</button>
         <button type="button" onClick={() => onApplyPreset('p995')} className={chipClass(false)} title="0.25–99.75% in view">99.5%</button>
       </div>
+    </div>
+  );
+
+  /** Composite color sliders: contrast (simple RGB only — trilogy has its own
+   *  levels), then saturation and temperature (both RGB sub-modes). */
+  const colorRow = (
+    <div className="space-y-1.5">
+      <span className={PANEL_CAP}>Color</span>
+      {!trilogy && (
+        <SliderRow label="Contrast" value={contrast} min={0.25} max={4} step={0.05} neutral={1} onChange={onSetContrast} />
+      )}
+      <SliderRow label="Saturation" value={saturation} min={0} max={2} step={0.05} neutral={1} onChange={onSetSaturation} />
+      <SliderRow label="Temp" value={temperature} min={-1} max={1} step={0.05} neutral={0} onChange={onSetTemperature} />
     </div>
   );
 
@@ -250,6 +271,7 @@ export function DisplayPanel({
           <div className="fgl-embed [&_.fgl-tri-lbl]:min-w-[52px] [&_.fgl-tri-range]:w-full [&_.fgl-tri-range]:min-w-0 [&_.fgl-tri-val]:min-w-[34px]">
             <TrilogyControls params={state.trilogyParams} missing={!hasTrilogy} onChange={onSetTrilogyParams} />
           </div>
+          {colorRow}
         </div>
       ) : (
         /* RGB · simple — 3 channel picks + ONE shared stretch. */
@@ -293,11 +315,7 @@ export function DisplayPanel({
             )}
           </div>
 
-          <div className="space-y-1.5">
-            <span className={PANEL_CAP}>Color</span>
-            <SliderRow label="Contrast" value={contrast} min={0.25} max={4} step={0.05} neutral={1} onChange={onSetContrast} />
-            <SliderRow label="Saturation" value={saturation} min={0} max={2} step={0.05} neutral={1} onChange={onSetSaturation} />
-          </div>
+          {colorRow}
         </>
       )}
     </div>
