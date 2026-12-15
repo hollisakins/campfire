@@ -32,14 +32,14 @@ def store(tmp_path):
     s.close()
 
 
-def _so(key, product_type, content_hash, spectrum_id=None, exposure_ref=None,
+def _so(key, product_type, content_hash, spectrum_name=None, exposure_ref=None,
         observation="test_obs", field="cosmos", filter=None, instrument="nirspec"):
     return {
         "storage_key": key, "backend": "r2", "bucket": "data",
         "content_hash": content_hash, "size_bytes": len(CONTENT),
         "content_type": "application/fits", "product_type": product_type,
         "instrument": instrument, "status": "active", "observation": observation,
-        "field": field, "filter": filter, "spectrum_id": spectrum_id,
+        "field": field, "filter": filter, "spectrum_name": spectrum_name,
         "exposure_ref": exposure_ref, "deployment_id": 1,
     }
 

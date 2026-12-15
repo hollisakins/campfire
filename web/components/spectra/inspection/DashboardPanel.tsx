@@ -36,14 +36,14 @@ export const DashboardPanel: React.FC<DashboardPanelProps> = ({
   onSave,
   onSaveAndNext,
 }) => {
-  const memberTargetIds = object.member_targets.map(m => m.id);
+  const memberTargetIds = object.member_targets.map(m => m.target_id);
 
   return (
     <div className="flex-shrink-0 w-[320px] border-l border-border
                     flex flex-col overflow-hidden bg-background">
       <div className="p-4 flex justify-center border-b border-border flex-shrink-0">
         <TileThumbnail
-          targetId={object.object_id}
+          targetName={object.object_name}
           kind="object"
           size={560}
           displaySize={280}
@@ -70,12 +70,12 @@ export const DashboardPanel: React.FC<DashboardPanelProps> = ({
         <NearbyObjectsPreview
           ra={object.ra}
           dec={object.dec}
-          currentObjectId={object.object_id}
+          currentObjectId={object.object_name}
           queueIds={queueIds}
           onNavigate={onNavigateToObject}
         />
         <CommentsPreview
-          objectDbId={object.id}
+          objectDbId={object.object_id}
           memberTargetIds={memberTargetIds}
           commentCount={commentCount}
         />

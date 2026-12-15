@@ -18,7 +18,7 @@
    metadata is set, the checksums Zenodo reports are compared, and the record
    is published.
 6. **activate** the record is confirmed public, a public file is fetched
-   signed out again, and ``dr_publish`` makes the release visible, stamped
+   from its address again, and ``dr_publish`` makes the release visible, stamped
    with the date the bundle carries.
 
 A re-run reads the record and goes on from the first step that is not done.
@@ -61,7 +61,7 @@ from .cite import SITE_URL
 COMMUNITY = 'campfire'
 UMBRELLA = 'umbrella'
 UMBRELLA_TITLE = 'CAMPFIRE data releases'
-#: How many public files the gate fetches signed out, and how large at most.
+#: How many public files the gate fetches from their addresses, and how large at most.
 SAMPLE_FILES = 3
 SAMPLE_MAX_BYTES = 256 * 1024 * 1024
 STEPS = ('reserve', 'build', 'check', 'review', 'deposit', 'activate')
@@ -287,17 +287,57 @@ def _ecsv_rows(data: bytes) -> list[dict]:
     return list(csv.DictReader(io.StringIO('\n'.join(lines))))
 
 
+PORTAL_HOSTS = frozenset({'campfire-jwst.org', 'campfire.hollisakins.com'})
+
+
+def signed_in_fetch(session) -> Callable[[str], str]:
+    """A ``fetch`` for :func:`fetch_public_sample` that reads a file as a
+    signed-in reader does (a release's data needs an account): the address
+    is followed by hand, and *session*'s credential (an ``APISession``) goes
+    to the portal only (the host of its ``base_url``, whose file route takes
+    a bearer), never to the download host before it or to the object store
+    after it. Returns the sha256 of the bytes."""
+    import requests
+    from urllib.parse import urljoin, urlsplit
+
+    portal = urlsplit(session.base_url).netloc
+    # The portal answers under two names; a session on one is the same
+    # account on the other (the download host redirects to the primary).
+    trusted = PORTAL_HOSTS if portal in PORTAL_HOSTS else {portal}
+
+    def fetch(url: str) -> str:
+        for _ in range(5):
+            own = urlsplit(url).netloc in trusted
+            resp = (session.get(url, timeout=300, stream=True, allow_redirects=False) if own
+                    else requests.get(url, timeout=300, stream=True, allow_redirects=False))
+            if resp.status_code in (301, 302, 303, 307, 308) and resp.headers.get('Location'):
+                url = urljoin(url, resp.headers['Location'])
+                resp.close()
+                continue
+            if resp.status_code != 200:
+                raise RuntimeError(f"HTTP {resp.status_code}")
+            h = hashlib.sha256()
+            for chunk in resp.iter_content(1 << 20):
+                h.update(chunk)
+            return h.hexdigest()
+        raise RuntimeError('too many redirects')
+    return fetch
+
+
 def fetch_public_sample(members: dict[str, bytes], *, fetch: Optional[Callable[[str], Any]] = None,
                         count: int = SAMPLE_FILES) -> dict:
-    """Fetch a few of the release's public files with no credential and
-    compare each with the sha256 the file list states: the smallest ones, so
-    the check costs little. A release with no public file passes."""
+    """Fetch a few of the release's public files from the addresses its file
+    list gives and compare each with the sha256 the list states: the
+    smallest ones, so the check costs little. With no *fetch*, with no
+    credential (where the server serves a release's data signed out); the
+    publish command passes :func:`signed_in_fetch`. A release with no public
+    file passes."""
     table = members.get('tables/files.ecsv')
     if table is None:
         return _bad('the bundle has no tables/files.ecsv')
     rows = [r for r in _ecsv_rows(table) if r.get('url') and r.get('sha256')]
     if not rows:
-        return _ok('no file is served signed out')
+        return _ok('no file has a public address')
 
     def size(r):
         try:
@@ -311,7 +351,7 @@ def fetch_public_sample(members: dict[str, bytes], *, fetch: Optional[Callable[[
         import requests
 
         def fetch(url):
-            resp = requests.get(url, timeout=300, stream=True)      # no credential: the reader's request
+            resp = requests.get(url, timeout=300, stream=True)      # no credential
             if resp.status_code != 200:
                 raise RuntimeError(f"HTTP {resp.status_code}")
             h = hashlib.sha256()
@@ -322,16 +362,16 @@ def fetch_public_sample(members: dict[str, bytes], *, fetch: Optional[Callable[[
         try:
             got = fetch(r['url'])
         except Exception as e:  # noqa: BLE001 - reported as the check's failure
-            return _bad(f"{r.get('path')}: not fetched signed out ({str(e)[:120]})")
+            return _bad(f"{r.get('path')}: not fetched from its address ({str(e)[:120]})")
         if got != r['sha256']:
             return _bad(f"{r.get('path')}: fetched sha256 {got[:16]}…, the file list says {r['sha256'][:16]}…")
-    return _ok(f"{len(rows)} file(s) fetched signed out and verified")
+    return _ok(f"{len(rows)} file(s) fetched from their addresses and verified")
 
 
 def bundle_checks(release: dict, d: dict, data: bytes, *, fetch=None) -> dict:
     """The checks a bundle answers by itself: its own checksums, the DOI and
-    date it carries, its columns, its file list, a signed-out fetch, and for
-    a field every mosaic's inputs."""
+    date it carries, its columns, its file list, a fetch of a few public
+    files from their addresses, and for a field every mosaic's inputs."""
     from .dr_ecsv import undocumented
     checks: dict[str, dict] = {}
     members = bundle_members(data)
@@ -578,7 +618,7 @@ def activate(client, release: dict, d: dict, *, known_issues: Optional[str] = No
              get=None, s3=None, bucket: Optional[str] = None, fetch=None) -> dict:
     """Make the release visible (``dr_publish``); returns the release row.
     With a DOI record: it is public first, and a public file is fetched
-    signed out once more."""
+    from its address once more."""
     tag = release['tag']
     if d.get('provider') == 'zenodo':
         public = record_is_public(d, get=get)
@@ -606,12 +646,15 @@ def run_publish(client, s3, bucket: str, tag: str, *, zenodo: Optional[zn.Zenodo
     elsewhere). *after_build* runs after the bundle is built (the database
     index and the snapshot are loaded from it). *stop_after* ends the run
     after that step (``reserve`` … ``deposit``), for a rehearsal of resuming.
+    A release with no page text, or a TODO line left in it
+    (``dr_page.page_problem``), is refused before the first step.
 
     Before the deposit the proposed record is reviewed (:func:`review_step`):
     written to *review_dir*, the run stops (``stopped``: ``review``) until it
     is run again. ``review=False`` approves CAMPFIRE's proposal as it is.
     Returns ``{release, deposit, steps}`` (and ``stopped``, ``review_dir``)."""
     from .dr_bundle import fetch_bundle_release
+    from .dr_page import page_problem
     steps: list[str] = []
 
     def done(step: str) -> bool:
@@ -621,6 +664,10 @@ def run_publish(client, s3, bucket: str, tag: str, *, zenodo: Optional[zn.Zenodo
     release = fetch_bundle_release(client, tag)
     if release.get('state') in ('published', 'retired'):
         raise DepositError(f"{tag} is already {release['state']}")
+    # the page goes into the bundle: written before anything is reserved or built
+    problem = page_problem(tag, release.get('page_md'))
+    if problem:
+        raise DepositError(problem)
     existing = fetch_deposit(client, tag)
     if existing and existing.get('provider') == 'zenodo' and zenodo is None:
         raise DepositError(f"{tag} has a DOI record in progress ({existing.get('doi') or existing.get('deposition_id')}"
@@ -936,8 +983,8 @@ def suggest_authors(client, release: dict, *, page: int = 1000) -> list[dict]:
     counts: dict[str, int] = {}
     start = 0
     while True:
-        rows = (client.table('dr_objects').select('id,last_inspected_by').eq('tag', release['tag'])
-                .order('id').range(start, start + page - 1).execute().data) or []
+        rows = (client.table('dr_objects').select('object_id,last_inspected_by').eq('tag', release['tag'])
+                .order('object_id').range(start, start + page - 1).execute().data) or []
         for r in rows:
             name = str(r.get('last_inspected_by') or '').strip()
             if name:

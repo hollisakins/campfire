@@ -31,17 +31,17 @@ export const CSV_EXPORT_ROW_LIMIT = 50000;
 // Spectra-mode sort columns (must match get_filtered_spectra_paginated whitelist)
 // 'line_snr' is honoured by the RPCs only while a line filter is set (p_line); otherwise they fall back to the default sort.
 // 'band_mag' / 'band_snr' are the same deal on the photometry side (p_band).
-export const SPECTRA_SORT_COLUMNS = ['spectrum_id', 'target_id', 'field', 'observation', 'program_slug', 'ra', 'dec', 'redshift', 'redshift_quality', 'redshift_auto', 'signal_to_noise', 'exposure_time', 'grating', 'distance', 'line_snr', 'band_mag', 'band_snr'] as const;
+export const SPECTRA_SORT_COLUMNS = ['spectrum_name', 'target_name', 'field', 'observation', 'program_slug', 'ra', 'dec', 'redshift', 'redshift_quality', 'redshift_auto', 'signal_to_noise', 'exposure_time', 'grating', 'distance', 'line_snr', 'band_mag', 'band_snr'] as const;
 
 // Objects-mode sort columns (must match get_filtered_objects_paginated whitelist).
-export const OBJECTS_SORT_COLUMNS = ['object_id', 'field', 'ra', 'dec', 'redshift', 'redshift_quality', 'n_targets', 'n_spectra', 'max_snr', 'max_exposure_time', 'photo_z', 'distance', 'line_snr', 'band_mag', 'band_snr'] as const;
+export const OBJECTS_SORT_COLUMNS = ['object_name', 'field', 'ra', 'dec', 'redshift', 'redshift_quality', 'n_targets', 'n_spectra', 'max_snr', 'max_exposure_time', 'photo_z', 'distance', 'line_snr', 'band_mag', 'band_snr'] as const;
 
 // Union of all valid sort columns (all modes)
 export const VALID_SORT_COLUMNS = [
-  'spectrum_id', 'target_id', 'field', 'observation', 'program_slug', 'ra', 'dec', 'redshift', 'redshift_quality',
+  'spectrum_name', 'target_name', 'field', 'observation', 'program_slug', 'ra', 'dec', 'redshift', 'redshift_quality',
   'redshift_auto',
   'max_snr', 'max_exposure_time', 'signal_to_noise', 'exposure_time', 'grating', 'distance',
-  'object_id', 'n_targets', 'n_spectra', 'photo_z', 'line_snr', 'band_mag', 'band_snr'
+  'object_name', 'n_targets', 'n_spectra', 'photo_z', 'line_snr', 'band_mag', 'band_snr'
 ] as const;
 /** A fixed column, or a measurement column keyed by its line / band
  *  (phase 3c, #660): 'line_snr:Halpha', 'band_mag:f444w', 'band_snr:f444w'. */
@@ -55,7 +55,7 @@ export function measurementSort(column: string): { kind: 'line_snr' | 'band_mag'
 
 /** Default sort column for a given view mode */
 export function defaultSortColumn(viewMode: ViewMode): SortColumn {
-  return viewMode === 'objects' ? 'object_id' : 'spectrum_id';
+  return viewMode === 'objects' ? 'object_name' : 'spectrum_name';
 }
 
 /** Check if a sort column is valid for the given view mode */

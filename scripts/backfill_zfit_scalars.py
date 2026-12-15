@@ -49,8 +49,8 @@ def fetch_rows(sb, obs: str | None) -> list[dict]:
     rows: list[dict] = []
     offset = 0
     while True:
-        q = (sb.table('spectra').select('id, fits_path, observation, redshift_auto')
-             .is_('chi2_min', 'null').order('id').range(offset, offset + PAGE - 1))
+        q = (sb.table('spectra').select('spectrum_id, fits_path, observation, redshift_auto')
+             .is_('chi2_min', 'null').order('spectrum_id').range(offset, offset + PAGE - 1))
         if obs:
             q = q.eq('observation', obs)
         page = q.execute().data or []
@@ -89,11 +89,11 @@ def main() -> int:
             obj = s3.get_object(Bucket=bcfg.bucket, Key=key)
             data = json.load(obj['Body'])
         except s3.exceptions.NoSuchKey:
-            return row['id'], None, 'no-fit'
+            return row['spectrum_id'], None, 'no-fit'
         except Exception as e:  # noqa: BLE001
             if 'NoSuchKey' in str(e) or '404' in str(e):
-                return row['id'], None, 'no-fit'
-            return row['id'], None, f'error: {e}'
+                return row['spectrum_id'], None, 'no-fit'
+            return row['spectrum_id'], None, f'error: {e}'
         patch = {'chi2_min': _finite(data.get('chi2_min')), 'confidence': _finite(data.get('confidence'))}
         # Pre-Phase-B rows carry no per-grating redshift_auto; the fit summary
         # reads the redshift from the row once the scalars are present, so fill
@@ -103,8 +103,8 @@ def main() -> int:
             if z is not None:
                 patch['redshift_auto'] = z
         if patch['chi2_min'] is None and patch['confidence'] is None:
-            return row['id'], None, 'no-scalars'
-        return row['id'], patch, 'ok'
+            return row['spectrum_id'], None, 'no-scalars'
+        return row['spectrum_id'], patch, 'ok'
 
     def write(rid: int, patch: dict) -> None:
         """One row UPDATE, surviving a dropped connection: PostgREST (behind
@@ -114,7 +114,7 @@ def main() -> int:
         nonlocal sb
         for attempt in range(3):
             try:
-                sb.table('spectra').update(patch).eq('id', rid).execute()
+                sb.table('spectra').update(patch).eq('spectrum_id', rid).execute()
                 return
             except Exception:  # noqa: BLE001
                 if attempt == 2:

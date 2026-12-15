@@ -80,7 +80,7 @@ export async function GET(request: NextRequest) {
     // is (program access, publish gate, share-link scope — all under RLS).
     const { data: spectrum, error: spectrumError } = await supabase
       .from('spectra')
-      .select('id')
+      .select('spectrum_id')
       .eq('fits_path', fitsPath)
       .single();
 

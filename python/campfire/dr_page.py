@@ -8,6 +8,8 @@ manifest rows of component ``page``. The page says what the release is, in
 words: the data is frozen, the page is not. It can be set from the freeze
 onwards and edited after publication (the database then dates the edit); only
 a withdrawn release refuses. The CLI checks the row before uploading anything.
+A release is published only with page text and no draft placeholder left
+(:func:`page_problem`), and a published page never gets a placeholder back.
 
 A ``docs/`` subdirectory holds the documentation pages the release keeps as its
 own copy (``docs/<name>.md``, shown under ``/releases/<tag>/docs/<slug>``):
@@ -44,10 +46,33 @@ README = 'README.md'
 EDITABLE_STATES = frozenset({'frozen', 'failed', 'exporting', 'exported', 'copying', 'ready', 'published', 'retired'})
 DOCS_DIR = 'docs'
 MAX_DOCS = 20
+#: A line still to be written: it begins with TODO (case-sensitive, no letter
+#: or digit after it), after optional list, quote, heading or emphasis markers. The drafts
+#: write their placeholders so (``dr_draft.py``, ``data/release_page_*.md``).
+#: The database's copy is ``dr_page_has_placeholder``; a release with no page
+#: text or such a line is not published (``dr_publish``), and a published
+#: page never gets one back (``dr_page_set``).
+PLACEHOLDER_RE = re.compile(r'^[ \t]*(?:[-*+>#_]+[ \t]*|[0-9]+[.)][ \t]*)*TODO(?![A-Za-z0-9])', re.M)
 
 
 class PageError(ValueError):
     """A page directory or release that cannot be pushed (the message says why)."""
+
+
+def has_placeholder(markdown: str | None) -> bool:
+    """Whether *markdown* still has a placeholder line (:data:`PLACEHOLDER_RE`)."""
+    return bool(PLACEHOLDER_RE.search(markdown or ''))
+
+
+def page_problem(tag: str, markdown: str | None, directory: str | os.PathLike = '<dir>') -> str | None:
+    """What keeps release *tag* from being published with page text
+    *markdown*, or None: no text, or a placeholder line left."""
+    if not (markdown or '').strip():
+        return f"Release {tag} has no page text. Write it and run: campfire dr page push {tag} {directory}"
+    if has_placeholder(markdown):
+        return (f"The page text of release {tag} still has a TODO line. "
+                f"Edit it and run: campfire dr page push {tag} {directory}")
+    return None
 
 
 @dataclass
@@ -259,7 +284,10 @@ def push_page(client, s3, bucket: str, tag: str, directory: str | os.PathLike, *
     say = log or (lambda m: None)
     doc = collect_page_dir(directory)
     state = check_editable(client, tag)
-    plan = [{'name': a.name, 'storage_key': a.storage_key(tag), 'content_hash': a.content_hash,
+    if state in ('published', 'retired') and has_placeholder(doc.markdown):
+        raise PageError(f"The page text still has a TODO line, and release {tag} is {state}. "
+                        f"Edit it and push it again.")
+    plan =[{'name': a.name, 'storage_key': a.storage_key(tag), 'content_hash': a.content_hash,
              'size_bytes': a.size_bytes, 'content_type': a.content_type} for a in doc.assets]
     say(f"{tag} ({state}): {len(doc.markdown.encode('utf-8')):,} bytes of markdown, {len(plan)} asset(s)"
         + (f", {len(doc.docs)} docs page(s)" if doc.docs is not None else ''))

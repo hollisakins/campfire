@@ -11,17 +11,17 @@ Usage
 >>> from campfire.imaging import plot_cutout
 >>>
 >>> cf = Campfire()
->>> path = cf.get_cutout('cosmos_ddt_66964', fov=3.2)
->>> result = cf.get_shutters('cosmos_ddt_66964', fov=3.2)
+>>> path = cf.get_cutout('J100024.09+021412.6', fov=3.2)
+>>> result = cf.get_shutters('J100024.09+021412.6', fov=3.2)
 >>>
 >>> fig, ax = plt.subplots(figsize=(5, 5))
->>> plot_cutout(path, shutters=result, object_id='cosmos_ddt_66964', fov=3.2, ax=ax)
+>>> plot_cutout(path, shutters=result, target_names={'cosmos_ddt_66964'}, fov=3.2, ax=ax)
 >>> fig.savefig('cutout.pdf')  # vector output
 """
 
 import math
 from pathlib import Path
-from typing import Dict, List, Optional, Tuple, Union
+from typing import Dict, Iterable, List, Optional, Tuple, Union
 
 # Fallback MSA shutter dimensions, used when a shutter dict omits the
 # per-aperture aperture_width_arcsec / aperture_height_arcsec fields.
@@ -108,7 +108,7 @@ def _draw_shutter_corners(ax, cx, cy, w, h, angle, style):
 def plot_cutout(
     image_path: Union[str, Path],
     shutters: Optional[Union[List[dict], dict]] = None,
-    object_id: Optional[str] = None,
+    target_names: Optional[Iterable[str]] = None,
     fov: float = 5.0,
     center_ra: Optional[float] = None,
     center_dec: Optional[float] = None,
@@ -130,8 +130,9 @@ def plot_cutout(
         Either the full result dict from ``Campfire.get_shutters()``
         (with ``shutters`` and ``meta`` keys — center_ra/center_dec
         are extracted automatically), or a plain list of shutter dicts.
-    object_id : str, optional
-        Current object ID. This object's shutters are highlighted.
+    target_names : iterable of str, optional
+        Names of the current object's member targets: their shutters are
+        highlighted (each shutter names its target, ``target_name``).
     fov : float, optional
         Field of view in arcseconds (must match the cutout). Default 5.
     center_ra : float, optional
@@ -166,7 +167,7 @@ def plot_cutout(
     >>> fig.savefig('figure.pdf')
 
     >>> # Corner markers instead of full boxes:
-    >>> plot_cutout(path, shutters=result, object_id='obj', fov=3.2, ax=ax,
+    >>> plot_cutout(path, shutters=result, target_names={'obs_123'}, fov=3.2, ax=ax,
     ...            shutter_style={"target": {"marker": "corners"}})
     """
     try:
@@ -211,11 +212,12 @@ def plot_cutout(
             for k, v in DEFAULT_SHUTTER_STYLE.items()
         }
         cos_dec = math.cos(math.radians(center_dec))
+        targets = set(target_names) if target_names is not None else set()
 
         for shutter in shutter_list:
             # Offset from center in arcseconds
-            dra = (shutter["center_ra"] - center_ra) * cos_dec * 3600
-            ddec = (shutter["center_dec"] - center_dec) * 3600
+            dra = (shutter["ra"] - center_ra) * cos_dec * 3600
+            ddec = (shutter["dec"] - center_dec) * 3600
 
             # Pixel coordinates: +X = East = -RA, +Y = up = +Dec
             cx = -dra
@@ -225,7 +227,7 @@ def plot_cutout(
             if abs(cx) > half + 1 or abs(cy) > half + 1:
                 continue
 
-            is_target = object_id and shutter.get("object_id") == object_id
+            is_target = bool(targets) and shutter.get("target_name") in targets
             is_stuck = shutter.get("shutter_state") == "stuck_closed"
 
             if is_stuck:
@@ -306,7 +308,8 @@ def _draw_scalebar(ax, fov: float, length: Optional[float] = None):
 
 def shutters_to_ds9_region(
     shutters: Union[List[dict], dict],
-    target_object_id: Optional[str] = None,
+    target_names: Optional[Iterable[str]] = None,
+    object_name: Optional[str] = None,
 ) -> str:
     """Serialize NIRSpec shutter geometry as a DS9 region file (fk5).
 
@@ -319,12 +322,15 @@ def shutters_to_ds9_region(
     ----------
     shutters : list of dict or dict
         Either the full ``Campfire.get_shutters()`` result or its bare
-        ``shutters`` list. Each entry needs ``center_ra``, ``center_dec``,
-        ``position_angle``, ``observation``, ``source_id``, ``object_id``,
+        ``shutters`` list. Each entry needs ``ra``, ``dec``,
+        ``position_angle``, ``observation``, ``source_id``, ``target_name``,
         ``shutter_idx``, ``dither_id``, ``shutter_state``.
-    target_object_id : str, optional
-        Highlight slitlets belonging to this object in green; everything
-        else is drawn grey. Stuck-closed shutters are always red dashed.
+    target_names : iterable of str, optional
+        Names of the object's member targets: their slitlets are drawn
+        green; everything else is drawn grey. Stuck-closed shutters are
+        always red dashed.
+    object_name : str, optional
+        The object's name, written in the header comment.
     """
     if isinstance(shutters, dict) and "shutters" in shutters:
         shutter_list = shutters["shutters"]
@@ -337,12 +343,12 @@ def shutters_to_ds9_region(
         key = (s.get("observation", ""), int(s.get("source_id", 0)))
         groups.setdefault(key, []).append(s)
 
-    # Order slitlets: member shutters first (if a target object is named),
+    # Order slitlets: member shutters first (if member targets are named),
     # then by observation/source_id for determinism.
+    members = set(target_names) if target_names is not None else set()
+
     def _is_member(key: Tuple[str, int]) -> bool:
-        if target_object_id is None:
-            return False
-        return any(s.get("object_id") == target_object_id for s in groups[key])
+        return any(s.get("target_name") in members for s in groups[key])
 
     ordered_keys = sorted(
         groups.keys(),
@@ -356,8 +362,8 @@ def shutters_to_ds9_region(
         "# Region file format: DS9 version 4.1",
         "# Generated by CAMPFIRE (campfire.imaging.shutters_to_ds9_region)",
     ]
-    if target_object_id is not None:
-        lines.append(f"# Target object: {target_object_id}")
+    if object_name is not None:
+        lines.append(f"# Target object: {object_name}")
     lines.append(
         "# Shutter dimensions: "
         f"{w_arcsec}\" (dispersion) x {h_arcsec}\" (cross-dispersion)"
@@ -370,7 +376,7 @@ def shutters_to_ds9_region(
 
     for key in ordered_keys:
         obs, src = key
-        target_id = f"{obs}_{src}" if obs else str(src)
+        target_name = f"{obs}_{src}" if obs else str(src)
         member = _is_member(key)
         group = groups[key]
         n_open = sum(1 for s in group if s.get("shutter_state") != "stuck_closed")
@@ -378,13 +384,13 @@ def shutters_to_ds9_region(
         lines.append("")
         lines.append(
             f"# Slitlet observation={obs} source_id={src} "
-            f"-> target {target_id} {marker}".rstrip()
+            f"-> target {target_name} {marker}".rstrip()
         )
         lines.append(f"#   shutters: {len(group)} ({n_open} open)")
 
         for s in group:
-            ra = s["center_ra"]
-            dec = s["center_dec"]
+            ra = s["ra"]
+            dec = s["dec"]
             pa = s["position_angle"]
             state = s.get("shutter_state", "open")
             is_stuck = state == "stuck_closed"

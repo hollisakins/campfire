@@ -273,13 +273,13 @@ def fetch_jades_objects(supabase) -> list[dict]:
         resp = (
             supabase.table("objects")
             .select(
-                "id, object_id, field, ra, dec, programs, "
+                "object_id, object_name, field, ra, dec, programs, "
                 "redshift_auto, redshift_inspected, redshift_quality, "
                 "is_active"
             )
             .eq("is_active", True)
             .ov("programs", JADES_PROGRAM_SLUGS)
-            .order("id")
+            .order("object_id")
             .range(offset, offset + PAGE_SIZE - 1)
             .execute()
         )
@@ -332,7 +332,7 @@ def match_to_objects(deduped: list[dict], objects: list[dict],
             if sep_arcsec[i] <= radius_arcsec:
                 print(
                     f"  note: ({entry['ra']:.6f}, {entry['dec']:.6f}) also "
-                    f"matched object {objects[j]['object_id']} but a nearer "
+                    f"matched object {objects[j]['object_name']} but a nearer "
                     "input source claimed it — treating as unmatched"
                 )
             matches.append((entry, None))
@@ -393,7 +393,7 @@ def process_inspections(supabase, input_path: Path, jwt_secret: str,
         stats["review"][reason] += 1
         manual_review.append({
             "reason": reason,
-            "object_id": obj["object_id"],
+            "object_name": obj["object_name"],
             "field": obj["field"],
             "ra": entry["ra"],
             "dec": entry["dec"],
@@ -432,7 +432,7 @@ def process_inspections(supabase, input_path: Path, jwt_secret: str,
         if abs(z - z_auto) > REDSHIFT_DISAGREEMENT_THRESHOLD:
             defer(entry, obj, "disagreement")
             print(
-                f"  [{obj['object_id']}] DISAGREE z_jades={z:.6f} vs "
+                f"  [{obj['object_name']}] DISAGREE z_jades={z:.6f} vs "
                 f"z_auto={z_auto:.6f} (dz={abs(z - z_auto):.4f}) — deferred"
             )
             continue
@@ -444,7 +444,7 @@ def process_inspections(supabase, input_path: Path, jwt_secret: str,
         # rather than a typed override.
         stats["updated"][quality] += 1
         print(
-            f"  [{obj['object_id']}] z_jades={z:.6f} auto={z_auto} "
+            f"  [{obj['object_name']}] z_jades={z:.6f} auto={z_auto} "
             f"dz={abs(z - z_auto):.4f} → q={quality} (auto-pinned)"
             f"{' [DRY RUN]' if dry_run else ''}"
         )
@@ -458,7 +458,7 @@ def process_inspections(supabase, input_path: Path, jwt_secret: str,
                     "last_inspected_at": now,
                     "last_inspected_by_uuid": inspector_uuid,
                 })
-                .eq("id", obj["id"])
+                .eq("object_id", obj["object_id"])
                 .execute()
             )
 
@@ -514,7 +514,7 @@ def process_inspections(supabase, input_path: Path, jwt_secret: str,
         with open(path, "w", newline="") as f:
             w = csv.DictWriter(
                 f,
-                fieldnames=["reason", "object_id", "field", "ra", "dec",
+                fieldnames=["reason", "object_name", "field", "ra", "dec",
                             "z_jades", "flag_jades", "z_auto", "delta_z"],
             )
             w.writeheader()

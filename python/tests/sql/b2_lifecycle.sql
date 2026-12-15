@@ -28,15 +28,15 @@ BEGIN;
 
 -- ---- fixtures (bootstrap superuser, bypasses RLS) ---------------------------
 CREATE TEMP TABLE _o3tgt AS
-  SELECT t.id, t.target_id FROM public.targets t WHERE t.object_id = 3;
+  SELECT t.target_id, t.target_name FROM public.targets t WHERE t.object_id = 3;
 CREATE TEMP TABLE _o3spec AS
-  SELECT s.id FROM public.spectra s JOIN _o3tgt t ON s.target_id = t.target_id;
+  SELECT s.spectrum_id FROM public.spectra s JOIN _o3tgt t ON s.target_name = t.target_name;
 
 DO $$ BEGIN
   IF (SELECT count(*) FROM _o3spec) = 0 THEN
     RAISE EXCEPTION 'FIXTURE EMPTY: object 3 has no member spectra — seed shape changed';
   END IF;
-  IF (SELECT count(*) FROM public.objects WHERE id = 3 AND has_published_spectrum) = 0 THEN
+  IF (SELECT count(*) FROM public.objects WHERE object_id = 3 AND has_published_spectrum) = 0 THEN
     RAISE EXCEPTION 'FIXTURE: object 3 is not published at start — seed shape changed';
   END IF;
 END $$;
@@ -44,7 +44,7 @@ END $$;
 -- A spectrum_exposures row so the admin-only RLS on that table is exercised
 -- against real data (it is otherwise empty here). The table no longer FKs to
 -- spectra (review-loop P4 revived it as the nods grid, re-keyed to
--- observations.name), so a standalone row is valid.
+-- observations.observation), so a standalone row is valid.
 INSERT INTO public.spectrum_exposures
     (observation, exposure_root, nod, detector, source_id, filename, stage)
   VALUES ('harness_obs', 'jw_harness_1', '00001', 'nrs1', 999,
@@ -91,15 +91,15 @@ END $$;
 DO $$
 DECLARE ids int[]; flag boolean;
 BEGIN
-  SELECT array_agg(id) INTO ids FROM _o3spec;
+  SELECT array_agg(spectrum_id) INTO ids FROM _o3spec;
   PERFORM public.set_spectra_deploy_status(
     p_spectrum_db_ids := ids, p_to := 'revoked', p_action := 'revoke',
     p_actor := '11111111-1111-1111-1111-111111111111'::uuid);
 
-  IF EXISTS (SELECT 1 FROM public.spectra WHERE id = ANY(ids) AND deploy_status <> 'revoked') THEN
+  IF EXISTS (SELECT 1 FROM public.spectra WHERE spectrum_id = ANY(ids) AND deploy_status <> 'revoked') THEN
     RAISE EXCEPTION 'STATUS: a member spectrum was not set revoked';
   END IF;
-  SELECT has_published_spectrum INTO flag FROM public.objects WHERE id = 3;
+  SELECT has_published_spectrum INTO flag FROM public.objects WHERE object_id = 3;
   IF flag IS NOT FALSE THEN
     RAISE EXCEPTION 'RECOMPUTE: object 3 has_published_spectrum=% after revoke (expected false)', flag;
   END IF;
@@ -120,10 +120,10 @@ SELECT set_config('request.jwt.claims',
 DO $$
 DECLARE n int;
 BEGIN
-  SELECT count(*) INTO n FROM public.objects WHERE id = 3;
+  SELECT count(*) INTO n FROM public.objects WHERE object_id = 3;
   IF n <> 0 THEN RAISE EXCEPTION 'LEAK: non-admin sees revoked object 3 (got %, expected 0)', n; END IF;
 
-  SELECT count(*) INTO n FROM public.spectra WHERE id IN (SELECT id FROM _o3spec);
+  SELECT count(*) INTO n FROM public.spectra WHERE spectrum_id IN (SELECT spectrum_id FROM _o3spec);
   IF n <> 0 THEN RAISE EXCEPTION 'LEAK: non-admin sees % revoked spectra of object 3', n; END IF;
 
   -- Admin-only audit log: rows exist (the revoke above), non-admin sees none.
@@ -144,12 +144,12 @@ SELECT set_config('request.jwt.claims',
 DO $$
 DECLARE ids int[]; flag boolean; n int;
 BEGIN
-  SELECT array_agg(id) INTO ids FROM _o3spec;
+  SELECT array_agg(spectrum_id) INTO ids FROM _o3spec;
   PERFORM public.set_spectra_deploy_status(
     p_spectrum_db_ids := ids, p_to := 'published', p_action := 'recover',
     p_actor := '11111111-1111-1111-1111-111111111111'::uuid);
 
-  SELECT has_published_spectrum INTO flag FROM public.objects WHERE id = 3;
+  SELECT has_published_spectrum INTO flag FROM public.objects WHERE object_id = 3;
   IF flag IS NOT TRUE THEN
     RAISE EXCEPTION 'RECOMPUTE: object 3 has_published_spectrum=% after recover (expected true)', flag;
   END IF;
@@ -169,7 +169,7 @@ SELECT set_config('request.jwt.claims',
 DO $$
 DECLARE n int;
 BEGIN
-  SELECT count(*) INTO n FROM public.objects WHERE id = 3;
+  SELECT count(*) INTO n FROM public.objects WHERE object_id = 3;
   IF n <> 1 THEN RAISE EXCEPTION 'REGRESSION: non-admin cannot see recovered object 3 (got %, expected 1)', n; END IF;
 END $$;
 
@@ -225,14 +225,14 @@ BEGIN
 
   -- Revoke the whole deployment: every published spectrum of the obs -> revoked.
   r := public.set_deployment_status(v_dep, 'revoked');
-  IF EXISTS (SELECT 1 FROM public.spectra s JOIN public.targets t ON s.target_id = t.target_id
+  IF EXISTS (SELECT 1 FROM public.spectra s JOIN public.targets t ON s.target_name = t.target_name
              WHERE t.observation = v_obs AND s.deploy_status = 'published') THEN
     RAISE EXCEPTION 'DEPLOY REVOKE: a published spectrum survived the deployment revoke';
   END IF;
 
   -- Recover the whole deployment: the revoked spectra MUST become published again.
   r := public.set_deployment_status(v_dep, 'published');
-  IF EXISTS (SELECT 1 FROM public.spectra s JOIN public.targets t ON s.target_id = t.target_id
+  IF EXISTS (SELECT 1 FROM public.spectra s JOIN public.targets t ON s.target_name = t.target_name
              WHERE t.observation = v_obs AND s.deploy_status = 'revoked') THEN
     RAISE EXCEPTION 'DEPLOY RECOVER BUG (#233): spectra still revoked after deployment recover';
   END IF;

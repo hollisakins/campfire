@@ -148,9 +148,9 @@ BEGIN
   -- an earlier, published release stamped s2 from the same science
   INSERT INTO dr_releases (tag, state, components, frozen_at, published_at)
   VALUES ('DR-zzz-prev', 'published', '["nirspec"]', (SELECT frozen_at FROM dr_releases WHERE tag = 'DR-seed') - interval '1 day', now());
-  INSERT INTO dr_manifest (tag, storage_key, component, program_slug, product_type, spectrum_id, backend, bucket,
+  INSERT INTO dr_manifest (tag, storage_key, component, program_slug, product_type, spectrum_name, backend, bucket,
                           content_hash, science_hash, size_bytes, byte_state, archive_key, stamped_hash)
-  SELECT 'DR-zzz-prev', m.storage_key, m.component, m.program_slug, m.product_type, m.spectrum_id, m.backend, m.bucket,
+  SELECT 'DR-zzz-prev', m.storage_key, m.component, m.program_slug, m.product_type, m.spectrum_name, m.backend, m.bucket,
          m.content_hash, m.science_hash, m.size_bytes, 'stamped', prev_key, 'sha256:' || repeat('c', 64)
   FROM dr_manifest m WHERE m.tag = 'DR-seed' AND m.storage_key = p.s2;
   INSERT INTO storage_objects (backend, bucket, storage_key, root, status, content_hash, science_hash, size_bytes,
@@ -177,9 +177,9 @@ BEGIN
   -- stamp, so DR-seed is offered it
   INSERT INTO dr_releases (tag, state, components, frozen_at, published_at)
   VALUES ('DR-zzz-later', 'published', '["nirspec"]', (SELECT frozen_at FROM dr_releases WHERE tag = 'DR-seed') + interval '1 day', now());
-  INSERT INTO dr_manifest (tag, storage_key, component, program_slug, product_type, spectrum_id, backend, bucket,
+  INSERT INTO dr_manifest (tag, storage_key, component, program_slug, product_type, spectrum_name, backend, bucket,
                           content_hash, science_hash, size_bytes, byte_state, archive_key, stamped_hash)
-  SELECT 'DR-zzz-later', m.storage_key, m.component, m.program_slug, m.product_type, m.spectrum_id, m.backend, m.bucket,
+  SELECT 'DR-zzz-later', m.storage_key, m.component, m.program_slug, m.product_type, m.spectrum_name, m.backend, m.bucket,
          m.content_hash, m.science_hash, m.size_bytes, 'stamped', 'archive/' || repeat('7', 64) || '/later.fits', 'sha256:' || repeat('7', 64)
   FROM dr_manifest m WHERE m.tag = 'DR-seed' AND m.storage_key = p.s1;
   INSERT INTO storage_objects (backend, bucket, storage_key, root, status, content_hash, science_hash, size_bytes,
@@ -302,7 +302,7 @@ BEGIN
                  WHERE so.storage_key = s1_key AND so.root = 'archive' AND so.status = 'archived'
                    AND so.content_hash = 'sha256:' || repeat('f', 64) AND so.science_hash = m.science_hash
                    AND so.size_bytes = 12345 AND so.archived_from_key = p.s1 AND so.observation IS NULL AND so.deployment_id IS NULL AND so.program_slug IS NOT DISTINCT FROM m.program_slug
-                   AND so.spectrum_id IS NOT DISTINCT FROM m.spectrum_id AND so.cfpipe_version = '9.9.9'
+                   AND so.spectrum_name IS NOT DISTINCT FROM m.spectrum_name AND so.cfpipe_version = '9.9.9'
                    AND so.product_type = 'nirspec_spec') THEN
     RAISE EXCEPTION 'stamped archive row wrong: %', (SELECT to_jsonb(so) FROM storage_objects so WHERE so.storage_key = s1_key);
   END IF;

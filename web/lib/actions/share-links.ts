@@ -253,13 +253,13 @@ export async function getShareableScopes(): Promise<ScopeOptions> {
     const { supabase } = await requireAdmin();
 
     const [obsResult, fieldResult] = await Promise.all([
-      supabase.from('observations').select('name').order('name'),
-      supabase.from('fields').select('name').order('name'),
+      supabase.from('observations').select('observation').order('observation'),
+      supabase.from('fields').select('field').order('field'),
     ]);
 
     return {
-      observations: (obsResult.data ?? []).map((o: { name: string }) => o.name),
-      fields: (fieldResult.data ?? []).map((f: { name: string }) => f.name),
+      observations: (obsResult.data ?? []).map((o: { observation: string }) => o.observation),
+      fields: (fieldResult.data ?? []).map((f: { field: string }) => f.field),
     };
   } catch (err) {
     return {

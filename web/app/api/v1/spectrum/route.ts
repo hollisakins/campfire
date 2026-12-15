@@ -19,14 +19,15 @@ export interface SpectrumData {
 }
 
 /**
- * GET /api/v1/spectrum?spectrum_id=X
+ * GET /api/v1/spectrum?spectrum_name=X
  * GET /api/v1/spectrum?path=<fits_path>
  *
  * Fetches the JSON spectrum data for plotting.
  * Requires API key authentication.
  *
  * Query parameters:
- * - spectrum_id: Stable per-spectrum identifier (from spectra.spectrum_id)
+ * - spectrum_name: the spectrum's name (spectra.spectrum_name). The old
+ *   parameter name `spectrum_id` is accepted, and always read as the name.
  * OR
  * - path: Direct FITS path (from query results)
  */
@@ -51,12 +52,12 @@ export async function GET(request: NextRequest) {
 
     // Parse query parameters
     const searchParams = request.nextUrl.searchParams;
-    const spectrumId = searchParams.get('spectrum_id');
+    const spectrumName = searchParams.get('spectrum_name') || searchParams.get('spectrum_id');
     const pathParam = searchParams.get('path');
 
-    if (!spectrumId && !pathParam) {
+    if (!spectrumName && !pathParam) {
       return NextResponse.json(
-        { error: 'Missing required parameters: either spectrum_id or path' },
+        { error: 'Missing required parameters: either spectrum_name or path' },
         { status: 400 }
       );
     }
@@ -64,7 +65,7 @@ export async function GET(request: NextRequest) {
     // Get accessible programs for this user. Service-role reads bypass RLS,
     // so unpublished spectra are gated here: a non-admin must never receive
     // flux/wave/2D JSON for a draft/revoked spectrum, whether resolved by
-    // spectrum_id or by fits_path. No-op in B1.
+    // spectrum_name or by fits_path. No-op in B1.
     const [accessibleProgramSlugs, isAdmin] = await Promise.all([
       getAccessiblePrograms(userId),
       isAdminUser(userId),
@@ -86,7 +87,7 @@ export async function GET(request: NextRequest) {
       .select('fits_path, program_slug');
     rowQuery = pathParam
       ? rowQuery.eq('fits_path', pathParam)
-      : rowQuery.eq('spectrum_id', spectrumId!);
+      : rowQuery.eq('spectrum_name', spectrumName!);
     if (!isAdmin) {
       rowQuery = rowQuery.eq('deploy_status', 'published');
     }
@@ -94,7 +95,7 @@ export async function GET(request: NextRequest) {
 
     if (spectrumRowError || !spectrumRow) {
       return NextResponse.json(
-        { error: pathParam ? 'Spectrum not found' : `No spectrum found for ${spectrumId}` },
+        { error: pathParam ? 'Spectrum not found' : `No spectrum found for ${spectrumName}` },
         { status: 404 }
       );
     }

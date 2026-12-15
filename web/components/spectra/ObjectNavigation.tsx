@@ -9,7 +9,7 @@ import type { SortColumn, SortDirection } from '@/lib/actions/spectra-types';
 import { useCatalogSource } from '@/lib/sources/client';
 
 interface ObjectNavigationProps {
-  /** IAU object_id of the current object. */
+  /** Name of the current object (objects.object_name). */
   targetId: string;
   sortColumn: SortColumn;
   sortDirection: SortDirection;

@@ -2,7 +2,7 @@ import 'server-only';
 
 import type { FilterOptions } from '@/lib/actions/filter-params';
 import type { PaginatedSpectraResult } from '@/lib/actions/spectra';
-import type { SortColumn, SortDirection, ViewMode } from '@/lib/actions/spectra-types';
+import { measurementSort, type SortColumn, type SortDirection, type ViewMode } from '@/lib/actions/spectra-types';
 import type { FilterOptionsResult } from '@/app/api/filter-options/route';
 import type { ObjectLinesResponse } from '@/app/api/objects/lines/route';
 import type { NearbyObject } from '@/app/api/objects/near/route';
@@ -10,9 +10,9 @@ import type { Shutter } from '@/lib/actions/map';
 import type {
   DatabaseOverview, ObservationOverview, ObservationStat, ProgramOverview,
 } from '@/lib/server/programs';
-import type { TreeNode } from '@/lib/catalog-query/tree';
+import { isAnd, isExists, isOr, isPredicate, type TreeNode } from '@/lib/catalog-query/tree';
 import type { SpectrumSidecarUrls } from '@/lib/spectrum-sidecars';
-import type { ObjectHeader, ObjectPhotometry, Pointing, SpectrumTarget } from '@/lib/types';
+import type { ObjectHeader, Pointing, SpectrumTarget } from '@/lib/types';
 import type { Row, SchemaReader, SourceSummary } from './reader';
 import type { FitsRef } from './bulk';
 
@@ -33,25 +33,16 @@ export interface ListArgs {
   includeCount: boolean;
 }
 
-/** What the SED's P(z) panel plots (the shape of a live `<object>_pz.json`). */
-export interface PzCurve {
-  label: string;
-  color: string;
-  z_best: number;
-  chi2: number;
-  z_grid?: number[];
-  pz?: number[];
-  template_wav?: number[];
-  template_flux_ujy?: number[];
-}
-
 /** Which sidecar of a spectrum a streaming fallback asks for. */
 export type SidecarKind = 'spectrum' | 'spectrum_1d' | 'zfit' | 'lines';
 
-/** What the object page renders from. */
+/**
+ * What the object page renders from. A release (and its proprietary data)
+ * carries no photometry: the header's photometry fields are empty and the
+ * page offers none (`capabilities.photometry`).
+ */
 export interface ObjectPayload {
   object: ObjectHeader;
-  photometry: ObjectPhotometry | null;
   /** fits_path -> where its sidecars are served from. */
   sidecars: Record<string, SpectrumSidecarUrls>;
   /** fits_paths with a plot payload, and with the FITS itself. */
@@ -60,6 +51,11 @@ export interface ObjectPayload {
   /** fits_path -> a link to the FITS, where the source has a public one. */
   downloads: Record<string, string>;
 }
+
+/** The photometry fields of an object header from a source without photometry. */
+export const NO_PHOTOMETRY_HEADER: Pick<ObjectHeader, 'photo_z' | 'photo_z_err_lo' | 'photo_z_err_hi' | 'has_photometry'> = {
+  photo_z: null, photo_z_err_lo: null, photo_z_err_hi: null, has_photometry: false,
+};
 
 export interface CatalogAdapter {
   list(args: ListArgs): Promise<PaginatedSpectraResult>;
@@ -73,8 +69,6 @@ export interface CatalogAdapter {
   lines(spectrumIds: number[]): Promise<ObjectLinesResponse>;
   /** The FITS of every spectrum a filtered list selects (objects view: of its objects), up to `limit` spectra. */
   listFits(args: Pick<ListArgs, 'filters' | 'viewMode' | 'sortColumn' | 'sortDirection'>, limit: number): Promise<{ files: FitsRef[]; total: number } | { error: string }>;
-  /** The photometric-redshift curve and best-fit template of an object, in the P(z) file's shape; null when the source has none. */
-  pz(name: string): Promise<PzCurve | null>;
   /** The object before and after `name` in the filtered, sorted objects list. */
   adjacent(name: string, args: Pick<ListArgs, 'filters' | 'sortColumn' | 'sortDirection'>): Promise<{ prev: string | null; next: string | null; currentIndex: number; total: number }>;
   /** The apertures within `radiusArcsec` of a position (the cutout's slit overlay). */
@@ -121,35 +115,63 @@ export function strings(v: unknown): string[] {
   return Array.isArray(v) ? v.filter((x): x is string => typeof x === 'string') : [];
 }
 
-/** The lines and bands whose measurements the table shows: the filtered one and the shown ones. */
-export function measurementsWanted(filters: Partial<FilterOptions>): { lines: string[]; bands: string[] } {
+/** The lines whose measurements the table shows: the filtered one and the shown ones. (A release has no bands.) */
+export function measurementsWanted(filters: Partial<FilterOptions>): { lines: string[] } {
   const uniq = (values: (string | null | undefined)[]) => [...new Set(values.map((v) => v?.trim()).filter((v): v is string => !!v))];
-  return { lines: uniq([filters.line, ...(filters.show_lines ?? [])]), bands: uniq([filters.band, ...(filters.show_bands ?? [])]) };
+  return { lines: uniq([filters.line, ...(filters.show_lines ?? [])]) };
 }
 
 type LineCell = { snr: number | null; flux: number | null };
-type BandCell = { mag: number | null; snr: number | null };
 
 /**
- * The measurement columns of one list row, as the live list RPCs give them:
- * each shown line's S/N and flux (the best of the row's spectra), each shown
- * band's magnitude and S/N, and the filtered line's / band's on their own.
+ * The line columns of one list row, as the live list RPCs give them: each
+ * shown line's S/N and flux (the best of the row's spectra), and the
+ * filtered line's on its own.
  */
 export function measurementColumns(
   filters: Partial<FilterOptions>,
   lines: Map<string, LineCell>,
-  bands: Map<string, BandCell>,
-): Pick<SpectrumTarget, 'line_snr' | 'band_mag' | 'band_snr' | 'line_columns' | 'band_columns'> {
+): Pick<SpectrumTarget, 'line_snr' | 'line_columns'> {
   const wanted = measurementsWanted(filters);
   const line = filters.line?.trim();
-  const band = filters.band?.trim();
   return {
     line_snr: line ? lines.get(line)?.snr ?? null : null,
-    band_mag: band ? bands.get(band)?.mag ?? null : null,
-    band_snr: band ? bands.get(band)?.snr ?? null : null,
     line_columns: wanted.lines.length ? Object.fromEntries(wanted.lines.map((l) => [l, lines.get(l) ?? { snr: null, flux: null }])) : null,
-    band_columns: wanted.bands.length ? Object.fromEntries(wanted.bands.map((b) => [b, bands.get(b) ?? { mag: null, snr: null }])) : null,
   };
+}
+
+/**
+ * The refusal of a filter or sort on photometry: a release carries none. The
+ * page offers no such control (`capabilities.photometry`); this answers an
+ * address that names one anyway.
+ */
+export const NO_PHOTOMETRY = 'A release has no photometry.';
+
+/**
+ * The source's sort for a line column (`line_snr:<line>`, or `line_snr` with
+ * the filtered line): the row's best S/N in that line. Null for any other
+ * column, a band's among them (a release has none).
+ */
+export function lineSort(sortColumn: string, filteredLine: string | null | undefined): string | null {
+  const m = measurementSort(sortColumn);
+  const key = m ? (m.kind === 'line_snr' ? m.key : null) : sortColumn === 'line_snr' ? filteredLine?.trim() || null : null;
+  return key && /^[A-Za-z0-9_.+-]{1,60}$/.test(key) ? `max:lines.snr:line=${key}` : null;
+}
+
+const PHOTOMETRY_TABLES =new Set(['photometry', 'catalog_matches']);
+const PHOTOMETRY_COLUMNS = new Set(['photo_z', 'photo_z_err_lo', 'photo_z_err_hi', 'has_photometry']);
+
+/** Whether a filter tree (in the live vocabulary) asks for photometry: a band, a match, Photo-z, Has photometry. */
+export function asksForPhotometry(node: TreeNode | null | undefined): boolean {
+  if (!node) return false;
+  if (isAnd(node)) return node.and.some(asksForPhotometry);
+  if (isOr(node)) return node.or.some(asksForPhotometry);
+  if (isExists(node)) return PHOTOMETRY_TABLES.has(node.exists as string) || (node.where ?? []).some(asksForPhotometry);
+  if (isPredicate(node)) {
+    const col = node.col.includes('.') ? node.col.slice(node.col.indexOf('.') + 1) : node.col;
+    return PHOTOMETRY_COLUMNS.has(col);
+  }
+  return false;
 }
 
 /** The best (highest S/N) measurement of each line among some line rows. */
@@ -162,14 +184,6 @@ export function bestLines(rows: Row[]): Map<string, LineCell> {
     if (!have || (snr ?? -Infinity) > (have.snr ?? -Infinity)) out.set(name, { snr, flux: num(l.flux) });
   }
   return out;
-}
-
-/** AB magnitude and S/N of a flux in microjansky. */
-export function magnitudeOf(flux: number | null, err: number | null): BandCell {
-  return {
-    mag: flux !== null && flux > 0 ? 23.9 - 2.5 * Math.log10(flux) : null,
-    snr: flux !== null && err !== null && err > 0 ? flux / err : null,
-  };
 }
 
 /** An empty page carrying a message the table shows. */
@@ -192,7 +206,7 @@ function intOr0(v: unknown): number {
 
 export function programsOf(summary: SourceSummary): ProgramOverview[] {
   return summary.programs.map((p) => ({
-    slug: p.slug,
+    program_slug: p.slug,
     program_name: str(p.program_name),
     pi_name: str(p.pi_name),
     description: str(p.description),
@@ -247,7 +261,7 @@ function pointingOf(row: unknown): Pointing {
 }
 
 export function observationsOf(summary: SourceSummary): ObservationOverview[] {
-  const programs = new Map(programsOf(summary).map((p) => [p.slug, p]));
+  const programs = new Map(programsOf(summary).map((p) => [p.program_slug, p]));
   return summary.observations.map((o) => {
     // a release from before the pointings table has only their number
     const pointings = Array.isArray(o.pointings) ? o.pointings.map(pointingOf) : null;
@@ -298,15 +312,15 @@ export function overviewOf(summary: SourceSummary): DatabaseOverview {
   };
 }
 
-/** The filter menus: programs, fields, observations and bands of the source. */
+/** The filter menus: programs, fields and observations of the source (no bands: a release has no photometry). */
 export function filterOptionsOf(summary: SourceSummary): FilterOptionsResult {
   return {
     programs: programsOf(summary).map((p) => ({
-      slug: p.slug, program_name: p.program_name ?? p.slug, pi_name: p.pi_name, description: p.description,
+      program_slug: p.program_slug, program_name: p.program_name ?? p.program_slug, pi_name: p.pi_name, description: p.description,
       is_public: p.is_public, cycle: p.cycle, jwst_pids: p.jwst_pids, created_at: '',
     })),
     fields: [...summary.fields].sort(),
     observations: summary.observations.map((o) => o.observation).sort(),
-    photometry_bands: summary.bands,
+    photometry_bands: [],
   };
 }

@@ -53,10 +53,10 @@ function fakeDb(fx: Fixture, calls: string[] = []): SupabaseClient<Database> {
 
 const U = '00000000-0000-0000-0000-00000000000a';
 const programs = [
-  { slug: 'pub1', is_public: true },
-  { slug: 'pub2', is_public: true },
-  { slug: 'priv1', is_public: false },
-  { slug: 'priv2', is_public: false },
+  { program_slug: 'pub1', is_public: true },
+  { program_slug: 'pub2', is_public: true },
+  { program_slug: 'priv1', is_public: false },
+  { program_slug: 'priv2', is_public: false },
 ];
 
 beforeEach(() => {
@@ -115,7 +115,7 @@ describe('getAccessContext — mirrors accessible_program_slugs()', () => {
         share_links: [
           { link_user_id: U, observation: 'obs-1', field: null, allow_download: true, include_drafts: false, revoked_at: null, expires_at: null },
         ],
-        observations: [{ name: 'obs-1', program_slug: 'priv1' }],
+        observations: [{ observation: 'obs-1', program_slug: 'priv1' }],
       })
     );
     expect(ctx.isAdmin).toBe(false);
@@ -150,7 +150,7 @@ describe('getAccessContext — mirrors accessible_program_slugs()', () => {
           user_profiles: [{ user_id: U, is_link_account: true }],
           programs,
           share_links: [{ link_user_id: U, observation: 'obs-1', field: null, ...link }],
-          observations: [{ name: 'obs-1', program_slug: 'priv1' }],
+          observations: [{ observation: 'obs-1', program_slug: 'priv1' }],
         })
       );
       expect(ctx.linkScope).toEqual(DEAD_LINK_SCOPE);

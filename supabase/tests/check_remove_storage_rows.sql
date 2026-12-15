@@ -17,8 +17,8 @@ INSERT INTO user_profiles (user_id, username, full_name, is_admin, is_link_accou
   ('00000000-0000-0000-0000-0000000f3c01', 'zzz-rs-admin', 'ZZZ RS Admin', true,  false, true, true),
   ('00000000-0000-0000-0000-0000000f3c02', 'zzz-rs-user',  'ZZZ RS User',  false, false, true, true);
 
-INSERT INTO programs (slug, program_name, is_public) VALUES ('zzz_rs_p', 'RS', true);
-INSERT INTO observations (name, program_slug, jwst_program_id, field) VALUES
+INSERT INTO programs (program_slug, program_name, is_public) VALUES ('zzz_rs_p', 'RS', true);
+INSERT INTO observations (observation, program_slug, jwst_program_id, field) VALUES
   ('zzz_rs_obs', 'zzz_rs_p', 9404, 'zzz_rs_field'),
   ('zzz_rs_other', 'zzz_rs_p', 9404, 'zzz_rs_field');
 

@@ -30,11 +30,11 @@ DECLARE
   v_ids       TEXT[];
 BEGIN
   -- Fixtures ------------------------------------------------------------------
-  INSERT INTO programs (slug, program_name, is_public) VALUES
+  INSERT INTO programs (program_slug, program_name, is_public) VALUES
     ('zzz_of_pub',  'Observation Filter Test Public',  true),
     ('zzz_of_prop', 'Observation Filter Test Private', false);
 
-  INSERT INTO observations (name, program_slug, jwst_program_id, field) VALUES
+  INSERT INTO observations (observation, program_slug, jwst_program_id, field) VALUES
     ('of_obs_pub',  'zzz_of_pub',  9995, 'zzz_of_field'),
     ('of_obs_pub2', 'zzz_of_pub',  9996, 'zzz_of_field'),
     ('of_obs_prop', 'zzz_of_prop', 9997, 'zzz_of_field');
@@ -42,7 +42,7 @@ BEGIN
   -- Stored aggregates deliberately span everything, mirroring the deploy-time
   -- builder (python/campfire/deploy/objects.py): publication-status-blind and
   -- across all member programs.
-  INSERT INTO objects (object_id, field, ra, dec,
+  INSERT INTO objects (object_name, field, ra, dec,
                        n_targets, n_spectra, programs, gratings, observations,
                        max_snr, max_exposure_time)
   VALUES
@@ -53,18 +53,18 @@ BEGIN
      2, 2, ARRAY['zzz_of_pub'], ARRAY['PRISM'],
      ARRAY['of_obs_pub','of_obs_pub2'], 20.0, 1500.0);
 
-  SELECT id INTO v_obj_mixed FROM objects WHERE object_id = 'TEST-OF-MIXED';
-  SELECT id INTO v_obj_draft FROM objects WHERE object_id = 'TEST-OF-DRAFT';
+  SELECT object_id INTO v_obj_mixed FROM objects WHERE object_name = 'TEST-OF-MIXED';
+  SELECT object_id INTO v_obj_draft FROM objects WHERE object_name = 'TEST-OF-DRAFT';
 
   -- has_published_spectrum is the deploy-maintained member gate the helper
   -- tests (no trigger keeps it — set it as reconcile would).
-  INSERT INTO targets (target_id, field, ra, dec, program_slug, observation, object_id, has_published_spectrum) VALUES
+  INSERT INTO targets (target_name, field, ra, dec, program_slug, observation, object_id, has_published_spectrum) VALUES
     ('test-of-pub',      'zzz_of_field', 150.0, 2.0, 'zzz_of_pub',  'of_obs_pub',  v_obj_mixed, true),
     ('test-of-prop',     'zzz_of_field', 150.0, 2.0, 'zzz_of_prop', 'of_obs_prop', v_obj_mixed, true),
     ('test-of-draftpub', 'zzz_of_field', 150.2, 2.2, 'zzz_of_pub',  'of_obs_pub',  v_obj_draft, true),
     ('test-of-draft',    'zzz_of_field', 150.2, 2.2, 'zzz_of_pub',  'of_obs_pub2', v_obj_draft, false);
 
-  INSERT INTO spectra (target_id, grating, fits_path, signal_to_noise, exposure_time, deploy_status) VALUES
+  INSERT INTO spectra (target_name, grating, fits_path, signal_to_noise, exposure_time, deploy_status) VALUES
     ('test-of-pub',      'PRISM', '/tmp/of_pub_prism.fits',      10.0, 1000.0, 'published'),
     ('test-of-prop',     'PRISM', '/tmp/of_prop_prism.fits',     30.0, 2000.0, 'published'),
     ('test-of-draftpub', 'PRISM', '/tmp/of_draftpub_prism.fits', 15.0, 1200.0, 'published'),
@@ -149,7 +149,7 @@ BEGIN
       p_fields        => ARRAY['zzz_of_field'],
       p_observations  => ARRAY['of_obs_prop']
     );
-  IF v_count <> 1 OR (v_json -> 0 ->> 'object_id') <> 'TEST-OF-MIXED' THEN
+  IF v_count <> 1 OR (v_json -> 0 ->> 'object_name') <> 'TEST-OF-MIXED' THEN
     RAISE EXCEPTION 'paginated obs=of_obs_prop wrong rows for full-access viewer: count=%, rows=%', v_count, v_json;
   END IF;
 
@@ -162,12 +162,12 @@ BEGIN
       p_observations  => ARRAY['of_obs_pub2'],
       p_include_unpublished => true
     );
-  IF v_count <> 1 OR (v_json -> 0 ->> 'object_id') <> 'TEST-OF-DRAFT' THEN
+  IF v_count <> 1 OR (v_json -> 0 ->> 'object_name') <> 'TEST-OF-DRAFT' THEN
     RAISE EXCEPTION 'paginated obs=of_obs_pub2 include_unpublished wrong rows: count=%, rows=%', v_count, v_json;
   END IF;
 
   -- 3) get_filtered_object_ids must agree with the paginated RPC -------------
-  SELECT COALESCE(array_agg(f.object_id ORDER BY f.object_id), '{}') INTO v_ids
+  SELECT COALESCE(array_agg(f.object_name ORDER BY f.object_name), '{}') INTO v_ids
     FROM public.get_filtered_object_ids(
       p_program_slugs => ARRAY['zzz_of_pub'],
       p_fields        => ARRAY['zzz_of_field'],
@@ -176,7 +176,7 @@ BEGIN
   IF v_ids <> '{}'::text[] THEN
     RAISE EXCEPTION 'object_ids obs=of_obs_prop leaked rows: %', v_ids;
   END IF;
-  SELECT COALESCE(array_agg(f.object_id ORDER BY f.object_id), '{}') INTO v_ids
+  SELECT COALESCE(array_agg(f.object_name ORDER BY f.object_name), '{}') INTO v_ids
     FROM public.get_filtered_object_ids(
       p_program_slugs => ARRAY['zzz_of_pub'],
       p_fields        => ARRAY['zzz_of_field'],
@@ -189,7 +189,7 @@ BEGIN
   -- 4) get_adjacent_objects reuses the same helper + pre-filter --------------
   SELECT total_count INTO v_total
     FROM public.get_adjacent_objects(
-      p_current_object_id => 'TEST-OF-MIXED',
+      p_current_object_name => 'TEST-OF-MIXED',
       p_program_slugs     => ARRAY['zzz_of_pub'],
       p_fields            => ARRAY['zzz_of_field'],
       p_observations      => ARRAY['of_obs_prop']
@@ -199,7 +199,7 @@ BEGIN
   END IF;
   SELECT total_count INTO v_total
     FROM public.get_adjacent_objects(
-      p_current_object_id => 'TEST-OF-MIXED',
+      p_current_object_name => 'TEST-OF-MIXED',
       p_program_slugs     => ARRAY['zzz_of_pub','zzz_of_prop'],
       p_fields            => ARRAY['zzz_of_field'],
       p_observations      => ARRAY['of_obs_prop']
@@ -221,7 +221,7 @@ BEGIN
   IF v_count <> 2 THEN
     RAISE EXCEPTION 'paginated: empty p_observations must be a no-op filter: count=%', v_count;
   END IF;
-  SELECT COALESCE(array_agg(f.object_id ORDER BY f.object_id), '{}') INTO v_ids
+  SELECT COALESCE(array_agg(f.object_name ORDER BY f.object_name), '{}') INTO v_ids
     FROM public.get_filtered_object_ids(
       p_program_slugs => ARRAY['zzz_of_pub'],
       p_fields        => ARRAY['zzz_of_field'],
@@ -232,7 +232,7 @@ BEGIN
   END IF;
   SELECT total_count INTO v_total
     FROM public.get_adjacent_objects(
-      p_current_object_id => 'TEST-OF-MIXED',
+      p_current_object_name => 'TEST-OF-MIXED',
       p_program_slugs     => ARRAY['zzz_of_pub'],
       p_fields            => ARRAY['zzz_of_field'],
       p_observations      => '{}'::text[]

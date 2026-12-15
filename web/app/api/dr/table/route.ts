@@ -1,7 +1,8 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { GetObjectCommand } from '@aws-sdk/client-s3';
 import { getSignedUrl } from '@aws-sdk/s3-request-presigner';
-import { requestReleaseViewer } from '@/lib/server/dr-viewer';
+import { requestReleaseDataViewer } from '@/lib/server/dr-viewer';
+import { RELEASE_SIGN_IN_ERROR } from '@/lib/server/release-data';
 import { parseDrTag } from '@/lib/dr/tag';
 import { releaseTables } from '@/lib/dr-releases';
 import { getReadableRelease } from '@/lib/server/dr-releases';
@@ -9,13 +10,13 @@ import { getBucketNameForBackend, getS3ClientForBackend } from '@/lib/storage';
 
 export const runtime = 'nodejs';
 
-/** The tables a release may carry (`python/campfire/dr_tables.json`), by the
- * name asked for; `manifest` is the file list's stream name. */
+/** The tables a release may carry (the release tables of `model/model.json`), by
+ * the name asked for; `manifest` is the file list's stream name. */
 const TABLE_NAME: Record<string, string> = {
-  objects: 'objects', spectra: 'spectra', line_fits: 'line_fits', lines: 'lines', photometry: 'photometry', photometry_bands: 'photometry_bands', photometry_pz: 'photometry_pz',
+  objects: 'objects', spectra: 'spectra', line_fits: 'line_fits', lines: 'lines',
   programs: 'programs', observations: 'observations', pointings: 'pointings', shutters: 'shutters',
   // an imaging field release
-  mosaics: 'mosaics', mosaic_inputs: 'mosaic_inputs',
+  mosaics: 'mosaics', mosaic_inputs: 'mosaic_inputs', fields: 'fields',
   files: 'files', manifest: 'files',
 };
 
@@ -25,12 +26,20 @@ const TABLE_NAME: Record<string, string> = {
  * One table of a release as a gzip ECSV file. A release is public and the
  * same for every reader, so each table is built once with the release
  * (`campfire dr bundle`, recorded on `dr_releases.bundle.tables`); this
- * redirects to it in the object store. Nothing is built here.
+ * redirects to it in the object store. Nothing is built here. The tables
+ * are the release's data: any account (a cookie session, or a bearer key),
+ * signed out only while the database serves a release's data signed out
+ * (else a 401).
  */
 export async function GET(request: NextRequest) {
   const notFound = () => NextResponse.json({ error: 'Not found' }, { status: 404 });
-  const viewer = await requestReleaseViewer();
-  if (!viewer) return notFound();
+  const opened = await requestReleaseDataViewer(request);
+  if ('status' in opened) {
+    return opened.status === 401
+      ? NextResponse.json({ error: RELEASE_SIGN_IN_ERROR }, { status: 401, headers: { 'Cache-Control': 'private, no-store' } })
+      : notFound();
+  }
+  const { viewer } = opened;
 
   const tag = parseDrTag(request.nextUrl.searchParams.get('tag'));
   const table = TABLE_NAME[request.nextUrl.searchParams.get('stream') ?? ''];

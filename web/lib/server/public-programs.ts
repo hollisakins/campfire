@@ -23,10 +23,10 @@ export async function publicProgramSlugs(): Promise<Set<string>> {
   try {
     const { data, error } = await createServiceClient()
       .from('programs')
-      .select('slug')
+      .select('program_slug')
       .eq('is_public', true);
     if (error) throw error;
-    const slugs = new Set<string>((data ?? []).map((p: { slug: string }) => p.slug));
+    const slugs = new Set<string>((data ?? []).map((p: { program_slug: string }) => p.program_slug));
     memo = { slugs, at: Date.now() };
     return slugs;
   } catch (err) {

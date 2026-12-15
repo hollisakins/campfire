@@ -29,7 +29,7 @@ const PRIVATE_LONG = 'private, max-age=604800, stale-while-revalidate=86400';
 const STORE_REDIRECT_CACHE = 'private, max-age=86400';
 
 /**
- * GET /api/v1/cutout?object_id=<id>&size=<px>&fov=<arcsec>
+ * GET /api/v1/cutout?object_name=<name>&size=<px>&fov=<arcsec>
  *
  * Returns a PNG cutout image centered on the object. Fields with a deployed
  * FitsGL pyramid render North-up from the FITS tiles (epic #337, Phase 5);
@@ -38,7 +38,8 @@ const STORE_REDIRECT_CACHE = 'private, max-age=86400';
  * patches in Python).
  *
  * Query parameters:
- * - object_id (required): Object identifier (IAU name from objects.object_id)
+ * - object_name (required): the object's name (objects.object_name). The old
+ *   parameter name `object_id` is accepted, and always read as the name.
  * - size (optional): Output size in pixels. Defaults to native resolution
  *   for the requested FOV. Clamped to 16–2048.
  * - fov (optional, default 5): Field of view in arcseconds, clamped to 1–30.
@@ -77,10 +78,11 @@ export async function GET(request: NextRequest) {
 
     // Parse params
     const params = request.nextUrl.searchParams;
-    const objectId = params.get('object_id');
-    if (!objectId) {
+    // `object_id` is the parameter's old name (it always took the name).
+    const objectName = params.get('object_name') || params.get('object_id');
+    if (!objectName) {
       return NextResponse.json(
-        { error: 'Missing required parameter: object_id' },
+        { error: 'Missing required parameter: object_name' },
         { status: 400 }
       );
     }
@@ -100,7 +102,7 @@ export async function GET(request: NextRequest) {
     let objQuery = supabase
       .from('objects')
       .select('ra, dec, field, programs')
-      .eq('object_id', objectId);
+      .eq('object_name', objectName);
     if (!isAdmin) {
       objQuery = objQuery.eq('has_published_spectrum', true);
     }

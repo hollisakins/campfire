@@ -6,7 +6,7 @@
 -- 1. A seed field release frozen before its mosaic manifests were registered
 --    gets them as members, as a real freeze would.
 ALTER TABLE dr_manifest DISABLE TRIGGER USER;
-INSERT INTO dr_manifest (tag, storage_key, component, program_slug, field, product_type, spectrum_id, backend, bucket,
+INSERT INTO dr_manifest (tag, storage_key, component, program_slug, field, product_type, spectrum_name, backend, bucket,
                          content_hash, science_hash, size_bytes, registry_id)
 SELECT r.tag, so.storage_key, so.instrument || '/' || so.field, NULL, so.field, so.product_type, NULL, so.backend, so.bucket,
        so.content_hash, so.science_hash, so.size_bytes, so.id

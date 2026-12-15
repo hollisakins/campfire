@@ -38,16 +38,16 @@ def fetch_rows(sb) -> list[dict]:
     rows: list[dict] = []
     last = None
     while True:
-        q = (sb.table('objects').select('id, last_inspected_by_uuid')
+        q = (sb.table('objects').select('object_id, last_inspected_by_uuid')
              .not_.is_('last_inspected_by_uuid', 'null').is_('last_inspected_by', 'null')
-             .order('id').limit(PAGE))
+             .order('object_id').limit(PAGE))
         if last is not None:
-            q = q.gt('id', last)
+            q = q.gt('object_id', last)
         page = q.execute().data or []
         rows.extend(page)
         if len(page) < PAGE:
             return rows
-        last = page[-1]['id']
+        last = page[-1]['object_id']
 
 
 def main() -> int:
@@ -61,7 +61,7 @@ def main() -> int:
     rows = fetch_rows(sb)
     by_inspector: dict[str, list[int]] = defaultdict(list)
     for r in rows:
-        by_inspector[r['last_inspected_by_uuid']].append(r['id'])
+        by_inspector[r['last_inspected_by_uuid']].append(r['object_id'])
     print(f"{len(rows)} inspected objects without a name, {len(by_inspector)} inspectors")
 
     written = unnamed = 0
@@ -78,7 +78,7 @@ def main() -> int:
             chunk = ids[i:i + CHUNK]
             (sb.table('objects')
              .update({'last_inspected_by': name, 'updated_at': datetime.now(timezone.utc).isoformat()})
-             .in_('id', chunk).is_('last_inspected_by', 'null').execute())
+             .in_('object_id', chunk).is_('last_inspected_by', 'null').execute())
             written += len(chunk)
     print(f"{'would write' if args.dry_run else 'wrote'} {written if not args.dry_run else len(rows) - unnamed} rows; {unnamed} without a profile name")
     return 0

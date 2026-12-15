@@ -10,7 +10,7 @@ interface CachedObjectData {
 }
 
 // Module-level cache (persists across renders, shared within session).
-// Keyed by IAU object_id. LRU eviction: on read/write we reinsert so
+// Keyed by IAU object name. LRU eviction: on read/write we reinsert so
 // Map.keys() iteration order reflects recency — oldest key is evicted first.
 const objectCache = new Map<string, CachedObjectData>();
 const CACHE_TTL = 30 * 60 * 1000; // 30 minutes

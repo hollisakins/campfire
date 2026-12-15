@@ -118,8 +118,9 @@ land atomically.
 
 **Catalog sources.** The catalog a page reads is its address, never a
 parameter (`lib/sources/source.ts`): `/nirspec/...` is the live catalog,
-`/releases/<tag>/browse/...` a release (public data, the same for everyone,
-readable signed out), `/snapshots/<tag>/...` its snapshot (the frozen catalog
+`/releases/<tag>/browse/...` a release (public data, the same for every
+account; signed out only while a release's data is served signed out, below),
+`/snapshots/<tag>/...` its snapshot (the frozen catalog
 of every program, for signed-in members, scoped by the database to the
 programs they may read).
 - The three share one set of page components. A component never asks which
@@ -143,14 +144,16 @@ programs they may read).
   holds the hooks to the source's routes.
 - **Parity.** A release or snapshot page offers every read feature its live
   page has (cutouts, slit overlays, previous / next, measurement columns,
-  downloads, exports): leave out only what writes. A feature the live page
+  downloads, exports): leave out only what writes, and photometry (a release
+  carries none: `capabilities.photometry` hides it). A feature the live page
   gains is added to the adapters in the same change; a gap is a defect, not
   scope. An imaging release's browser is the field page itself
   (`/releases/<tag>/browse/mosaics`), loaded by the server from the release's
   own rows (`lib/server/sources/imaging.ts`).
 - Cutouts on a release or snapshot page are asked for by position
-  (`/api/tile-thumbnail?field&ra&dec`), which needs no account and renders
-  public imagery only; never name a live catalog row there. A release and
+  (`/api/tile-thumbnail?field&ra&dec`), which needs no account once the pages
+  are public (map tiles are public) and renders public imagery only; never
+  name a live catalog row there. A release and
   a snapshot each draw their own shutters (their `shutters` table, frozen with
   the release), never the live overlay.
 - A snapshot object's counts, programs and gratings are recomputed from the
@@ -170,15 +173,26 @@ programs they may read).
 - The release pages and `/api/dr/*` take a `ReleaseViewer`
   (`lib/server/dr-releases.ts`), never a principal. Under
   `NEXT_PUBLIC_DR_PAGES=public` a signed-out visitor is one, reading as
-  `anon`: the database policies decide what they see (a published or retired
-  release's row, docs, mosaic index and program-less manifest rows), never
-  the service client. Its browser (`/releases/<tag>/browse`) follows the
-  same flag.
-- `/api/dr/file/<key>` hands out any key under `public/` with no account and
-  no database read. That is safe only because nothing but the byte pass
+  `anon`: the database policies decide what they see, never the service
+  client.
+- **A release's page is public; its data needs an account.** The page (row,
+  written page, docs, errata, counts, citation, DOI) shows signed out; the
+  data (the browser and object pages, `/api/catalog/release/*`, the tables,
+  the bundle, every file, `/api/v1/dr/*`) needs a signed-in account (any
+  account reads a release's public data). The one switch is the database's
+  `release_data_signed_out()` (false): its anon policies and `release_query`
+  read it, and the web reads it through `lib/server/release-data.ts`
+  (`releaseDataReadable`, `releaseDataViewer` in `app/releases/gate.ts`,
+  `requestReleaseDataViewer`). Never decide it with an env var or a second
+  flag; a new release data route asks `releaseDataReadable`. Signed out, a
+  page that shows data renders the sign-in prompt and loads nothing; a data
+  route answers 401. Guard: `check_release_account_gate.sql`.
+- `/api/dr/file/<key>` hands out any key under `public/` with no database
+  read of the file. That is safe only because nothing but the byte pass
   writes there (`python/AGENTS.md`); never widen it to another prefix. It
-  follows the pages flag: before the pages are public it answers only the
-  accounts the pages admit.
+  follows the pages flag (before the pages are public it answers only the
+  accounts the pages admit) and then the switch above; it takes a cookie
+  session or a bearer credential.
 - A release names its files by their public address (`files.url`, on the
   download host). That address is for a person or `curl`: it redirects, and
   the object store sends no CORS header. What the page itself fetches (a
@@ -204,7 +218,7 @@ programs they may read).
   newer release format adds may be absent from an older release, and the page
   then hides that feature for it. Never make a release-browsable page require
   something an already published release lacks.
-- A release is public and the same for every reader. Its tables are built
+- A release is the same for every reader. Its tables are built
   once with the release (`python/campfire/dr_ecsv.py`); the web app only
   redirects to them (`/api/dr/table`). Never build, merge or filter a
   release's tables per viewer here.

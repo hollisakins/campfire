@@ -17,12 +17,14 @@ import { parseSortingFromURL } from '@/lib/utils/url-params';
 
 /** How many member spectra get a 1-D preload hint from the HTML (as on the live page). */
 const PRELOAD_1D_MAX = 8;
+/** A release carries no photometry (`capabilities.photometry`). */
+const NO_PHOTOMETRY = Promise.resolve(null);
 
 /**
  * The object page of a release or snapshot: the live page's client tree
  * (UnifiedObjectPage), rendered from the source's own tables
  * (lib/server/sources). Nothing here reads the live catalog; what the
- * source cannot offer (inspection, comments, lists) the tree leaves out by
+ * source cannot offer (inspection, comments, lists, photometry) the tree leaves out by
  * the source's capabilities.
  */
 export async function SourceObjectPage({
@@ -78,7 +80,7 @@ export async function SourceObjectPage({
           { label: 'Releases', href: '/releases' },
           { label: tag, href: `/releases/${encodeURIComponent(tag)}` },
           { label: 'Objects', href: backHref },
-          { label: object.object_id },
+          { label: object.object_name },
         ]}
         className="mb-3"
       />
@@ -86,12 +88,12 @@ export async function SourceObjectPage({
         <Link href={backHref} className="flex items-center gap-1 text-sm text-primary hover:text-primary-hover">
           &larr; Back to List
         </Link>
-        <ObjectNavigation targetId={object.object_id} sortColumn={sortColumn} sortDirection={sortDirection} filterStr={filterStr} />
+        <ObjectNavigation targetId={object.object_name} sortColumn={sortColumn} sortDirection={sortDirection} filterStr={filterStr} />
       </div>
       <HydrationBoundary state={dehydrateSidecarUrls(new Map(Object.entries(sidecars)), source.key)}>
         <UnifiedObjectPage
           object={object}
-          photometry={Promise.resolve(payload.photometry)}
+          photometry={NO_PHOTOMETRY}
           releaseFiles={{ plottable, downloadable }}
         />
       </HydrationBoundary>
