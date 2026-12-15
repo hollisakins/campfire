@@ -27,6 +27,14 @@ published to PyPI when that PR merges.
 
 ## Unreleased
 
+### Calibration
+- **Extended wavelength coverage for G140M and G235M is on by default**
+  (`[nirspec.stage2].extend_g140m_g235m = true`, was `false`). G140M/F070LP,
+  G140M/F100LP and G235M/F170LP spectra are extracted past their nominal red
+  limits unless a config sets it to `false`. The CRDS guard is unchanged: the
+  extension refuses to run when the flats or the photometric calibration
+  resolve to versions other than those it was derived against.
+
 ### Algorithm
 
 - **`fields.toml` is version 2 (breaking).** The file opens with
@@ -70,6 +78,42 @@ published to PyPI when that PR merges.
   named with `--tiles`. **Command change** for a field with more than one
   grid (COSMOS `primer`): its other grids are built with `--grid` or
   `--tiles`. No mosaic changes.
+- **A grid by rule takes its tiles from the data.** With no tile named,
+  `combine` on a grid by rule builds the tiles its selected exposures on disk
+  touch, after the ones built before; step 4 needed them named. Which tiles
+  an exposure touches comes from the new inventory (`imaging/inventory.py`):
+  one row per exposure of a field's instrument, from the download manifests'
+  `s_region` (NIRCam, MIRI) or the Level 2 index (Roman), saying whether the
+  field selects it and whether it is on disk. `tiling.toml` now lists a tile
+  once it has exposures, not when it is named. New tiles only.
+- **`cfpipe <instrument> status --by tile`** shows a field tile by tile:
+  for each tile of the default grid (`--grid` for another) and each filter,
+  how many selected exposures touch it and how far they have come (`not on
+  disk`, `raw only`, `to build`, `built`), then the command to run next.
+  `--check` also tests each built mosaic against the current exposures and
+  config, marks it `stale` and says why (slow); `--epoch` shows an epoch's
+  exposures and mosaics. `status` without `--by tile` is unchanged.
+- **`cfpipe nircam check` is removed.** `cfpipe nircam status --by tile
+  --check` reports the stale mosaics, their reasons, and the exposures
+  processed under a different config.
+- **`cfpipe <instrument> discover --field <field> --radius <arcmin>`**, for
+  NIRCam, MIRI and Roman: a cone search of the archive (`--center RA DEC`;
+  default the tangent point of the field's default grid). It lists the
+  programs with imaging there (filters, exposures, first date), says which
+  the field's `files` take, marks a program not in the last search `NEW`,
+  and prints the `files` line that would take the rest. It works before any
+  file is downloaded and changes nothing. The last search is kept in
+  `reference/fields/<field>/discover.json`, and `discover --field <field>`
+  alone repeats it.
+- **`cfpipe <instrument> download --field <field>`**, for NIRCam, MIRI and
+  Roman: downloads the raw files the field's `files` select (less `skip`,
+  in its filters) that are not on disk, program by program, and updates the
+  download manifests. `cfpipe download` is by `--program` only now:
+  **`cfpipe download --field`, `--discover` and `--download-discovered`
+  (Roman) are removed**; use `cfpipe romanwfi download --field` and
+  `cfpipe romanwfi discover`. A Roman field whose `files` name no program
+  downloads the programs it has on disk and those its last `discover`
+  found.
 
 ### Infrastructure
 - **The phase and per-step commands are built once, for every imaging

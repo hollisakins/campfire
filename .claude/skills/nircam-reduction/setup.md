@@ -10,6 +10,16 @@ Files land in `$CAMPFIRE_ROOT/raw/nircam/<PID>/<filter>/*_uncal.fits`. Proprieta
 data needs a MAST token (`--token` or `$MAST_API_TOKEN`). `--dry-run` lists what
 would be fetched.
 
+`cfpipe nircam discover --field <field> --radius 30` lists the programs MAST
+holds within 30 arcmin of the field's tangent point (`--center RA DEC` for
+another center) and the `files` line that would add the ones not in the config.
+It needs only the field's tiling, so it is the first thing to run on a new
+field; later, `discover --field <field>` alone repeats the search and marks new
+programs. It changes nothing.
+
+`cfpipe nircam download --field <field>` then fetches what the field's `files`
+select (less `skip`, in its filters) and is not on disk.
+
 With a CAMPFIRE account, `campfire config pull --fields` writes the database's
 field definitions into your `fields.toml`. Use the production fields as worked
 examples.
@@ -103,9 +113,11 @@ or its tiles with `--tiles`.
 
 A grid can also be made by rule (`scheme = 1` with `pixel_scale`, `naxis` and
 `overlap`; see `pipeline/fields.example.toml`): its tiles are named
-`<grid>x50y50` and so on, and exist when named with `--tiles`. Once built, they
-are the grid's tile set. `$CAMPFIRE_ROOT/reference/fields/<field>/tiling.toml`
-records every tile built; a run stops if a rule or sky-map tile no longer
+`<grid>x50y50` and so on. `combine` builds the ones the field's exposures on
+disk touch; `--tiles` names others (`cosx50y50`, or a block `cosx49-51y49-51`).
+`cfpipe nircam status --field <field> --by tile` lists the tiles the data touch
+and where each stands.
+`$CAMPFIRE_ROOT/reference/fields/<field>/tiling.toml` records every tile built; a run stops if a rule or sky-map tile no longer
 resolves to what is recorded there.
 
 **Memory**: resampling holds the whole tile in memory, and the drizzle context

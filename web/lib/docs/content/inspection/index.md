@@ -1,78 +1,74 @@
-# Visual Inspection Guide
+# Visual Inspection
 
-Visual inspection is a critical step in spectroscopic analysis. While automated pipelines can extract spectra and fit redshifts, human eyes are essential for quality assessment, identifying subtle features, and catching errors that algorithms might miss.
+Every spectrum in CAMPFIRE is fit for a redshift automatically. The automated fit is a starting point: a person then inspects the object, confirms or corrects the redshift, grades how reliable it is, and records problems with the data. The results of that inspection are part of the catalog, and anyone using CAMPFIRE redshifts should know how to read them.
 
-## Why We Inspect
+## What inspection records
 
-The automated redshift fitting pipeline provides a starting point, but human inspection is necessary to:
+For each object, an inspection records three things.
 
-- **Validate redshift measurements** - Confirm that the automated fit is correct
-- **Identify spectral features** - Note which features (emission lines, breaks, continuum) were used
-- **Flag data quality issues** - Mark contamination, chip gaps, or other problems
-- **Classify object types** - Identify AGN, LAEs, quiescent galaxies, and other categories
-- **Build team consensus** - Create a reliable catalog through systematic review
+| Quantity | Meaning | Described in |
+|---|---|---|
+| **Redshift** | The automated redshift, or the value the inspector entered in its place. | below |
+| **Redshift quality** | How reliable the redshift is, in five levels from not inspected to secure. | [Redshift Quality](/docs/inspection/redshift-quality) |
+| **Flags** | Problems with the data that affect the spectrum, such as contamination or a detector gap. | [Flags](/docs/inspection/flags) |
 
-## The Inspection Workflow
+An object that has not been inspected has redshift quality "Not Inspected" and carries only the automated redshift. Not every object has been inspected, and the fraction that has is stated on each data release's page.
 
-1. **Navigate to a spectrum** - Use the spectra table to find objects needing inspection
-2. **Review all available data** - Check the 1D/2D spectra, redshift fits, and photometry
-3. **Assess the redshift** - Determine your confidence in the redshift measurement
-4. **Tag relevant features and flags** - Document what you observed
-5. **Save your inspection** - Your assessment is recorded with your name and timestamp
-6. **Add comments if needed** - Use the discussion section for notes or questions
+### Which redshift to use
 
-## Interface Overview
+The catalog gives three redshift columns. `redshift_auto` is the automated fit. `redshift_inspected` is the value an inspector set, when they did. `redshift` is the best available value: the inspected redshift when there is one, otherwise the automated one. It is empty when the quality is "Impossible", meaning no redshift could be determined.
 
-The spectrum detail page has six tabs:
+For most purposes, use `redshift` together with `redshift_quality`, and select on the quality appropriate to the analysis. "Secure" and "Probable" redshifts are suitable for most work. "Tentative" redshifts rest on limited evidence, often a single emission line. An uninspected redshift has not been checked by anyone.
 
-| Tab | Purpose |
+## For inspectors
+
+Inspection requires an account with inspection access, which can be requested from the Profile page. The rest of this page describes the inspection workflow.
+
+### The workflow
+
+1. **Open an object.** Use the catalog to find objects that have not been inspected.
+2. **Review all the data.** Check the 1D and 2D spectra in every grating, the redshift fit, and the photometry.
+3. **Assess the redshift.** Decide whether the automated redshift is correct, and how confident you are in it.
+4. **Record flags.** Mark any problems with the data.
+5. **Save the inspection.** It is recorded with your name and the time.
+6. **Comment if needed.** Use the discussion section for notes or questions.
+
+### The object page
+
+The object page is a single column of sections, with the redshift, its quality and any flags at the top.
+
+| Section | Purpose |
 |-----|---------|
-| **PRISM / G140M / G235M / G395M** | View 1D and 2D spectra for each grating |
-| **REDSHIFT** | Review the automated redshift fits and chi-squared curves |
-| **PHOTOMETRY** | View the SED fit (if available) |
-| **INSPECT** | Set redshift quality, tag features, and classify the object |
-| **CONTEXT** | Find nearby objects within 1 arcminute |
+| **Spectrum Comparison** | The 1D spectra of the object in every grating, plotted together |
+| **Spectra** | The 1D and 2D spectrum of each grating |
+| **Redshift Fit Summary** | The automated redshift fit of each spectrum |
+| **Emission Lines** | Line fluxes measured at the inspected redshift |
+| **Photometry** | The photometry and SED, when the object is matched to a photometric catalog |
+| **Discussion** | Comments on the object |
+| **Nearby Objects** | Other objects within 1 arcminute |
+
+Accounts with inspection access also have the inspection panel, which stays on screen beside these sections.
 
 ![Spectrum detail page overview](/docs/inspection-overview.png)
 
-## The Inspect Panel
+### The Inspect panel
 
-The Inspect tab contains the main inspection controls:
+**Redshift override.** If the automated redshift is wrong, enter the correct value. Leave the field empty to accept the automated fit.
 
-### Redshift Override
+**Redshift quality.** This is the most important field. Select your confidence in the redshift. See [Redshift Quality](/docs/inspection/redshift-quality).
 
-If you disagree with the automated redshift, you can enter a manual override value. Leave this empty to accept the auto-fit value.
+**Flags.** Mark any problems with the data. See [Flags](/docs/inspection/flags).
 
-### Redshift Quality
+### Good practice
 
-**This is the most important field.** Select your confidence level in the redshift measurement. See [Redshift Quality](/docs/inspection/redshift-quality) for detailed guidance.
+- **Inspect systematically.** Work through objects in order, without selecting the interesting ones.
+- **Use all the information.** Check every grating, the 2D spectrum and the photometry.
+- **Be conservative with quality.** When in doubt, use the lower level.
+- **Record your reasoning.** Add a comment for ambiguous cases.
+- **Ask for a second opinion.** Use comments to bring an object to others' attention.
 
-### Feature Tagging
+### Working with the plots
 
-Tag which spectral features informed your redshift assessment. See [Spectral Features](/docs/inspection/spectral-features) for definitions.
-
-### Flags
-
-Classify the object type and flag any data quality issues. See [Flags](/docs/inspection/flags) for the complete list.
-
-## Best Practices
-
-- **Inspect systematically** - Work through objects consistently, don't cherry-pick
-- **Use all available information** - Check multiple gratings, the 2D spectrum, and photometry
-- **Be conservative with quality ratings** - When in doubt, use a lower confidence level
-- **Document your reasoning** - Add comments for ambiguous cases
-- **Ask for second opinions** - Use comments to flag objects for team discussion
-
-## Keyboard Shortcuts
-
-The spectrum plots support standard Plotly interactions. 
-
-- **Click and drag** to zoom in; drag horizontally or vertically to zoom one axis only
-- **Drag an axis** to pan along it, or pick the pan tool in the plot toolbar
+- **Click and drag** to zoom; drag horizontally or vertically to zoom one axis only
+- **Drag an axis** to pan along it, or select the pan tool in the plot toolbar
 - **Double-click** to reset the view
-
-## Next Steps
-
-- [Redshift Quality](/docs/inspection/redshift-quality) - Learn the five quality levels
-- [Spectral Features](/docs/inspection/spectral-features) - What each feature tag means
-- [Flags](/docs/inspection/flags) - Object types and data quality flags

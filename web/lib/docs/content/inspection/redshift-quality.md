@@ -1,22 +1,24 @@
 # Redshift Quality
 
-The redshift quality rating is the most important field in visual inspection. It indicates your confidence that the redshift measurement is correct, enabling downstream science to appropriately weight or filter the catalog.
+The redshift quality is the grade an inspector assigns to an object's redshift after visual inspection. It states how confident the inspector is that the redshift is correct, so that an analysis can select or weight the catalog accordingly. It is stored in the catalog as `redshift_quality`, an integer from 0 to 4.
 
 ## The Five Quality Levels
 
-| Quality | Color | Confidence | When to Use |
-|---------|-------|------------|-------------|
-| **Not Inspected** | Gray | N/A | Default state, no one has reviewed this object |
-| **Impossible** | Red | 0% | Impossible to determine a redshift from available data |
-| **Tentative** | Orange | ~50% | Uncertain but feasible |
-| **Probable** | Yellow | ~80% | Likely correct, but some doubt remains |
-| **Secure** | Green | >95% | Highly confident, multiple features confirm |
+| Value | Quality | Color | Confidence | Meaning |
+|-------|---------|-------|------------|---------|
+| 0 | **Not Inspected** | Gray | N/A | No one has inspected the object; the redshift is the automated fit |
+| 1 | **Impossible** | Red | 0% | No redshift can be determined from the available data |
+| 2 | **Tentative** | Orange | ~50% | Uncertain but feasible |
+| 3 | **Probable** | Yellow | ~80% | Likely correct, but some doubt remains |
+| 4 | **Secure** | Green | >95% | Highly confident; multiple features agree |
 
-## Detailed Guidance
+## How each level is assigned
+
+The criteria below are the guidance given to inspectors.
 
 ### Not Inspected (Gray)
 
-This is the default state for all objects before visual inspection. You should never explicitly select this (and in fact, you can't); instead, always assign one of the other four levels.
+This is the state of every object before visual inspection. It cannot be selected by an inspector, who always assigns one of the other four levels.
 
 ### Impossible (Red)
 
@@ -57,5 +59,5 @@ Use this when you are **highly confident** in the redshift:
 
 ## Overriding the Automated Redshift
 
-If you identify a different redshift than the automated fit, enter that value in the "Override" field. You'll have to also select a quailty rating. It may be useful to add a comment explaining why you applied a manual override. 
+When an inspector identifies a different redshift from the automated fit, they enter it in the "Override" field and assign a quality to it. The value is stored as `redshift_inspected`, and the catalog's `redshift` column then gives it in place of the automated redshift. Inspectors are encouraged to add a comment explaining the override.
 

@@ -1,50 +1,38 @@
 # Getting Started
 
-This guide will help you get set up with CAMPFIRE and start accessing spectroscopic data.
+This quickstart guide will help you get set up with CAMPFIRE and start accessing data products.
 
-## Creating an Account
+## Creating an account
+Anyone can create an account. Go to [/signup](/signup), enter your name, email and a password, then follow the confirmation link sent to your email. With an account you can browse the live archive of public data, tag/comment on objects in the spectroscopic database, and explore the imaging mosaics.
 
-Anyone can create an account on CAMPFIRE. Go to [/signup](/signup), enter your name, email, and a password, then click the confirmation link we email you to activate your account. Once confirmed, you can sign in to browse public programs, comment on objects, and organize them with tags.
+By default, new accounts cannot submit visual inspections (redshift quality and flags). To contribute inspections, open your [profile](/profile) page and **request inspection access**. If you were given the login of a group account, you can use it to browse, but a group account cannot inspect objects, comment, or create tags.
 
-By default, new accounts cannot submit inspections (redshift sign-offs and quality flags). If you'd like to contribute inspections, open your Profile page and use **Request inspection access** under "Role & permissions" — an administrator will review the request and email you.
+### Access to proprietary data
 
-If you were provided with login credentials for a "group account," you can use those, but group accounts cannot inspect objects, comment, or create tags.
+All users by default have access to any public data on CAMPFIRE. To access proprietary data (i.e., from programs still under the exclusive access period), you'll need to be given explicit access. This is typically done by entering an "access code" provided to you, or being granted access directly by an administrator. You can enter an access code on your [profile](/profile) page. 
 
-### Access to Proprietary Data
+## Finding your way around
 
-All users by default have access to any public data on CAMPFIRE. To access proprietary data (i.e., from programs still under the exclusive access period), you'll need to be given explicit access. This is typically done by entering an "access code" provided to you (or granted directly by an administrator). Access codes grant you permission to access specific programs.
+The navigation bar has four sections.
 
-To redeem an access code, 
-1. Navigate to your Profile page
-2. Enter the access code in the redemption form
-3. Click "Redeem"
-4. The associated programs will appear in your access list
+| Section | What is there |
+|---|---|
+| **Imaging** | The imaging fields. Each field page shows the mosaics in every filter, with previews and downloads. Imaging data releases are listed here as well. |
+| **Spectroscopy** | The NIRSpec spectroscopic database. **Catalog** is the searchable table of objects, **Tags** describes the object tagging system, and **Metadata** provides an overview of the programs and observations. The spectroscopic data releases are listed here as well. |
+| **Map** | An interactive map of the CAMPFIRE imaging fields. The stretch and color compositing of the images can be updated on-the-fly, and the NIRSpec objects and MSA shutters can be displayed as an overlay.     |
+| **Docs** | This documentation. You are here! |
 
-## Navigating the Interface
+### The catalog
 
-*Documentation coming soon!*
+The NIRSpec catalog lists one row per object. It can be filtered by field, program, grating, redshift, redshift quality, flags, emission-line and photometric measurements, and searched by name or by coordinates. A filtered selection can be exported as a table, and its spectra can be downloaded together.
 
-### Home Page
+### The object page
 
-Lorem ipsum dolor sit amet...
+Selecting an object opens its page, which shows the 1D and 2D spectra of each grating the object was observed with, followed by the redshift fit, the emission lines, the photometry and nearby objects. The redshift, its quality and any flags are shown at the top. Accounts with inspection access also see the inspection controls. The meaning of the redshift quality and the flags is described under [Visual Inspection](/docs/inspection).
 
-### Spectra Catalog
+## Next steps
 
-Lorem ipsum dolor sit amet...
-
-### Spectrum Detail View
-
-Lorem ipsum dolor sit amet...
-
-## First Steps
-
-*Documentation coming soon!*
-
-1. Step one
-2. Step two
-3. Step three
-
-## Next Steps
-
-- [Visual Inspection Guide](/docs/inspection) - Learn how to inspect spectra
-- [Data Products](/docs/data-products) - Understand the data formats
+- [Data Releases](/docs/releases): download and cite a release
+- [Data Products](/docs/data-products): what the files and tables contain
+- [Visual Inspection](/docs/inspection): redshift quality and flags
+- [Programmatic Access](/docs/api): Python, command line and REST

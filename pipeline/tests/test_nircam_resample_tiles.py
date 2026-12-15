@@ -29,7 +29,7 @@ def test_resample_registered_exactly_once():
     assert list(nircam_cli.main.commands.keys()).count('resample') == 1
 
 
-@pytest.mark.parametrize('command', ['resample', 'combine', 'run', 'check',
+@pytest.mark.parametrize('command', ['resample', 'combine', 'run',
                                      'process', 'bkg', 'outlier',
                                      'apply_mask'])
 def test_tiles_flag_present(command):

@@ -18,7 +18,6 @@ import overviewContent from '@/lib/docs/content/overview.md';
 import gettingStartedContent from '@/lib/docs/content/getting-started.md';
 import inspectionContent from '@/lib/docs/content/inspection/index.md';
 import redshiftQualityContent from '@/lib/docs/content/inspection/redshift-quality.md';
-import spectralFeaturesContent from '@/lib/docs/content/inspection/spectral-features.md';
 import flagsContent from '@/lib/docs/content/inspection/flags.md';
 import reductionContent from '@/lib/docs/content/reduction/index.md';
 import nirspecContent from '@/lib/docs/content/reduction/nirspec.md';
@@ -28,6 +27,7 @@ import dataProductsContent from '@/lib/docs/content/data-products/index.md';
 import fitsColumnsContent from '@/lib/docs/content/data-products/fits-columns.md';
 import usageContent from '@/lib/docs/content/usage/index.md';
 import apiContent from '@/lib/docs/content/api/index.md';
+import releasesContent from '@/lib/docs/content/releases.md';
 import apiGettingStartedContent from '@/lib/docs/content/api/getting-started.md';
 import apiRecipesContent from '@/lib/docs/content/api/recipes.md';
 import cliContent from '@/lib/docs/content/api/cli.md';
@@ -40,7 +40,6 @@ const contentMap: Record<string, string> = {
   'getting-started': gettingStartedContent,
   'inspection': inspectionContent,
   'inspection/redshift-quality': redshiftQualityContent,
-  'inspection/spectral-features': spectralFeaturesContent,
   'inspection/flags': flagsContent,
   'reduction': reductionContent,
   'reduction/nirspec': nirspecContent,
@@ -50,6 +49,7 @@ const contentMap: Record<string, string> = {
   'data-products/fits-columns': fitsColumnsContent,
   'usage': usageContent,
   'api': apiContent,
+  'releases': releasesContent,
   'api/getting-started': apiGettingStartedContent,
   'api/recipes': apiRecipesContent,
   'api/cli': cliContent,

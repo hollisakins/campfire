@@ -38,7 +38,7 @@ name), that match a `files` glob and no `skip` glob, are science imaging
 field's region when it has one. How a file was downloaded doesn't matter. A
 glob need not name a program; ``files = ["*"]`` takes everything that
 overlaps, and is accepted only on a field with a region. MAST is never
-queried here: ``cfpipe download --field`` brings the files up to date.
+queried here: ``cfpipe romanwfi download --field`` brings the files up to date.
 
 :class:`RomanField` is the shared :class:`~campfire_pipeline.imaging.field.Field`
 reading that table; file selection, flag files, epochs and tile geometry
@@ -139,7 +139,7 @@ class RomanField(Field):
                     else '')
                 log(f'WARNING: {len(bad)} Level 2 file(s) cannot be read and '
                     f'are left out:\n  {shown}\nRe-download them with '
-                    f'`cfpipe download --instrument romanwfi --field '
+                    f'`cfpipe romanwfi download --field '
                     f'{self.name}`, which replaces unreadable files.')
         return self._l2_rows
 
@@ -274,6 +274,40 @@ class RomanField(Field):
         return [f for f in super().get_exposure_files(
             filter_name, skip=skip, with_step=with_step, status=status,
             work=work, epoch=epoch) if f in inputs]
+
+    def inventory_rows(self):
+        """The inventory rows (``imaging/inventory.py``) of every Level 2
+        file on disk, from the disk index: selected when the field's
+        ``files``, ``skip`` and region take it (:meth:`_field_l2_files`)."""
+        from shapely.geometry import Polygon
+
+        from campfire_pipeline.imaging.inventory import Exposure
+        from campfire_pipeline.roman import download
+        from campfire_pipeline.roman.disk_index import SUFFIX
+        from campfire_pipeline.roman.exposure import parse_l2_name
+
+        selected = {p for filt in self.filters
+                    for p in self._field_l2_files(filt)}
+        rows = []
+        for name, row in sorted(self.l2_index().items()):
+            parts = parse_l2_name(name + SUFFIX)
+            if parts is None:
+                continue
+            corners = download.footprint(row['footprint'])
+            rows.append(Exposure(
+                name=name, filter=parts['filter'],
+                program=str(parts['program']).lstrip('0') or '0',
+                path=row['path'], selected=row['path'] in selected,
+                footprint=Polygon(corners) if corners else None))
+        return rows
+
+    def archive_search(self, area):
+        from campfire_pipeline.roman import download
+        return download.search_area(area)
+
+    def canonical_path(self, exposure):
+        from campfire_pipeline.roman.disk_index import SUFFIX
+        return self.exposure_path(exposure.name + SUFFIX)
 
     def get_l2_files(self, filter_name, skip=None, tiles=None):
         """The field's Level 2 files of one filter (:meth:`_field_l2_files`);

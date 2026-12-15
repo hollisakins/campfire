@@ -206,10 +206,10 @@ cfpipe download --instrument romanwfi --program 1049 --filters f158 \
 # files = ["*"], that it has on disk), within its region; new files are
 # downloaded and files MAST has reprocessed since are replaced, wherever they
 # sit under raw/romanwfi/
-cfpipe download --instrument romanwfi --field nep --dry-run
-# Which programs have imaging in the field's region (a slow search, minutes);
-# --download-discovered also fetches those the `files` globs admit
-cfpipe download --instrument romanwfi --field nep --discover --dry-run
+cfpipe romanwfi download --field nep --dry-run
+# Which programs have imaging within 60 arcmin of the field's tangent point,
+# and the `files` line that would add them (a slow search, minutes)
+cfpipe romanwfi discover --field nep --radius 60
 
 # A cell name read off an archive coadd made before romancal 1.2.0 is in the
 # version 1 sky map, a different cell: say so (mosaics are always version 2)
@@ -409,7 +409,7 @@ The package ships with calibration reference data in `campfire_pipeline/data/`:
 - `inoue14_igm.hdf5` — IGM absorption model (Inoue+14)
 - `jades_dr4_empirical_wavecorr.asdf` — empirical wavelength correction
 - `extended_jwst_nirspec_photom_0015.fits` — SPURS-derived calibration for the
-  opt-in extended-wavelength reduction (`[nirspec.stage2].extend_g140m_g235m`),
+  extended-wavelength reduction (`[nirspec.stage2].extend_g140m_g235m`, on by default),
   which extracts G140M/F100LP and G235M/F170LP out to 5.3 um. `Generate_Extended_Cals.py`
   is the maintainer-only tool for re-deriving this calibration if the CRDS flats change
   (see `docs/extended-wavelength-integration.md`).

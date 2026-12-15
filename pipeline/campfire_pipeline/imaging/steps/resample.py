@@ -255,8 +255,9 @@ def resample_step(filtname, exposure_files, field, step_config,
     elif isinstance(tiles, str):
         tiles = [tiles]
     _warn_off_grid(field, tiles, pixel_scale_str)
-    # Tile names must still mean the pixels their mosaics were built on.
-    tilingrecord.check(field, tiles)
+    # Tile names must still mean the pixels their mosaics were built on. A
+    # tile joins the record below, once it is known to have exposures.
+    tilingrecord.check(field, tiles, add=False)
 
     flags_dir = field.filter_dir(filtname, work=True)
 
@@ -305,6 +306,7 @@ def resample_step(filtname, exposure_files, field, step_config,
         if not selected:
             log(f"  no exposures overlap {tile}; skipping")
             return None
+        tilingrecord.check(field, [tile])
 
         # A sky cell keeps its separate files alone unless the config says
         # otherwise (keep_i2d, keep_pre_bkgsub): the i2d holds the same

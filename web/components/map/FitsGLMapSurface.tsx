@@ -20,6 +20,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import Link from 'next/link';
 import {
   FitsViewer,
+  TileLoadingBar,
   deriveViewerConfig,
   explorerBandsFromConfig,
   defaultViewFromConfig,
@@ -217,11 +218,13 @@ export function FitsGLMapSurface({
   // pinned to 'gray' to keep deriveViewerConfig off the colormap path).
   const [colormapName, setColormapName] = useState<ColormapName>('gray');
   const [colormapReversed, setColormapReversed] = useState(false);
-  // Simple-RGB color tuning, driven imperatively like the colormap: contrast
-  // narrows/widens the shared limits about their midpoint; saturation is the
-  // viewer's post-stretch composite uniform. Both reset on a source change.
+  // RGB color tuning, driven imperatively like the colormap: contrast
+  // narrows/widens the simple-RGB shared limits about their midpoint; saturation
+  // and temperature are the viewer's post-stretch composite uniforms. All reset
+  // on a dataset change.
   const [contrast, setContrast] = useState(1);
   const [saturation, setSaturation] = useState(1);
+  const [temperature, setTemperature] = useState(0);
   // The contrast=1 baseline the slider scales from (null ⇒ the hook's current
   // shared range, i.e. whatever the last preset/auto-stretch produced).
   const rgbBaseRef = useRef<{ min: number; max: number } | null>(null);
@@ -332,6 +335,7 @@ export function FitsGLMapSurface({
         setColormapReversed(false);
         setContrast(1);
         setSaturation(1);
+        setTemperature(0);
         rgbBaseRef.current = null;
       })
       .catch((e) => { if (!cancelled) setLoadError(String(e?.message ?? e)); });
@@ -620,11 +624,15 @@ export function FitsGLMapSurface({
     rgbBaseRef.current = null; // next contrast change scales the fresh envelope
     setContrast(1);
   }, [display]);
-  // Saturation is a live viewer uniform (identity for single-band); re-pushed
-  // after every viewer (re)ready since a rebuilt viewer starts at 1.
+  // Saturation and temperature are live viewer uniforms (identity for
+  // single-band); re-pushed after every viewer (re)ready since a rebuilt viewer
+  // starts neutral.
   useEffect(() => {
     handleRef.current?.getViewer()?.setSaturation(saturation);
   }, [saturation, readyTick]);
+  useEffect(() => {
+    handleRef.current?.getViewer()?.setTemperature(temperature);
+  }, [temperature, readyTick]);
   // A source-identity change invalidates the simple-RGB tuning baseline.
   useEffect(() => {
     rgbBaseRef.current = null;
@@ -737,6 +745,8 @@ export function FitsGLMapSurface({
           style={{ background: 'var(--header)' }}
         />
       )}
+      {/* Tile-load progress along the top edge; hidden once the view is loaded. */}
+      {viewerConfig && <TileLoadingBar color="var(--primary)" style={{ zIndex: 500 }} />}
       {viewerConfig && (
         <FitsglOverlays
           ref={overlaysRef}
@@ -816,6 +826,7 @@ export function FitsGLMapSurface({
             sharedRange={display.sharedRange}
             contrast={contrast}
             saturation={saturation}
+            temperature={temperature}
             onSetStretch={onSetStretch}
             onSetRgbSubMode={onSetRgbSubMode}
             onSetRgbRole={onSetRgbRole}
@@ -828,6 +839,7 @@ export function FitsGLMapSurface({
             onSetSharedRange={onSetSharedRange}
             onSetContrast={onSetContrast}
             onSetSaturation={setSaturation}
+            onSetTemperature={setTemperature}
             onApplyPreset={onApplyPreset}
           />
           <div className="mt-3 border-t border-border pt-3">

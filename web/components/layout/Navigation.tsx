@@ -172,7 +172,7 @@ export const Navigation: React.FC = () => {
         }
       : { href: '/imaging', label: 'Imaging' },
     {
-      href: '/nirspec', label: 'NIRSpec', children: [
+      href: '/nirspec', label: 'Spectroscopy', children: [
         { href: '/nirspec', label: 'Catalog' },
         { href: '/nirspec/tags', label: 'Tags' },
         { href: '/nirspec/metadata', label: 'Metadata' },
