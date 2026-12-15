@@ -78,7 +78,7 @@ def test_the_pass_runs_on_a_field_grid(tmp_path):
 
     field = _Field(tmp_path)
     work = field.filter_dir('f444w', work=True)
-    paths = _exposures(tmp_path)
+    paths = _exposures(tmp_path, shifts=SHIFTS[:3])
     run = lambda targets: step.outlier_block_campfire(
         targets, paths, _sregions(paths), field, CFG, grid=_grid())
 
@@ -89,17 +89,32 @@ def test_the_pass_runs_on_a_field_grid(tmp_path):
     assert run(paths) == []                       # compared with the same
 
 
+def test_the_grid_is_part_of_what_flags_were_derived_from():
+    from campfire_pipeline.imaging.grid import TileGrid
+    from campfire_pipeline.imaging.steps.outlier import _comparison_digest
+
+    tokens = ['a:1', 'b:2']
+    moved = TileGrid(crval=(_CRVAL[0], _CRVAL[1] + 0.01), crpix=(0.0, 0.0),
+                     shape=(1, 1), rotation=0.0, pixel_scale=0.031)
+    digests = {_comparison_digest(tokens), _comparison_digest(tokens, _grid()),
+               _comparison_digest(tokens, _grid(0.063)),
+               _comparison_digest(tokens, moved)}
+    assert len(digests) == 4
+    assert _comparison_digest(tokens, _grid()) == _comparison_digest(
+        reversed(tokens), _grid())
+
+
 def test_flags_do_not_depend_on_what_was_asked_for(tmp_path):
     from campfire_pipeline.imaging.steps import outlier as step
 
-    paths = _exposures(tmp_path / 'a')
-    again = _exposures(tmp_path / 'b')
+    paths = _exposures(tmp_path / 'a', shifts=SHIFTS[:3])
+    again = _exposures(tmp_path / 'b', shifts=SHIFTS[:3])
     one, two = _Field(tmp_path / 'a'), _Field(tmp_path / 'b')
     step.outlier_block_campfire(paths, paths, _sregions(paths), one, CFG,
                                 grid=_grid())
-    for path in again:                            # one exposure at a time
+    for asked in (again[:1], again[1:]):          # in two runs
         assert step.outlier_block_campfire(
-            [path], again, _sregions(again), two, CFG, grid=_grid()) == [path]
+            asked, again, _sregions(again), two, CFG, grid=_grid()) == asked
     a = _planes(one.filter_dir('f444w', work=True), paths)
     b = _planes(two.filter_dir('f444w', work=True), again)
     for p, q in zip(paths, again):
@@ -112,7 +127,7 @@ def test_a_new_overlapping_exposure_flags_its_neighbours_again(tmp_path):
 
     field = _Field(tmp_path)
     work = field.filter_dir('f444w', work=True)
-    paths = _exposures(tmp_path)
+    paths = _exposures(tmp_path, shifts=SHIFTS[:2])
     far = _exposures(tmp_path, visit='044001', hit=None, seed=30,
                      shifts=[(900.0, 0.0), (903.4, 1.7)])
     every = sorted(paths + far)

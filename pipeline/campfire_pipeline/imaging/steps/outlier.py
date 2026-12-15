@@ -575,9 +575,17 @@ def _flag_token(flags_dir, path):
     return ':'.join(parts)
 
 
-def _comparison_digest(tokens):
+def _comparison_digest(tokens, grid=None):
+    """Digest of what an exposure's flags were derived from: the exposures
+    it was compared with (:func:`_flag_token`) and, on a field's own *grid*,
+    the grid, which follows the field's tangent point. A projection region's
+    grid is fixed by the sky map."""
     import hashlib
-    text = '\n'.join([f'block-pass-{_BLOCK_PASS_VERSION}'] + sorted(tokens))
+    head = [f'block-pass-{_BLOCK_PASS_VERSION}']
+    if grid is not None:
+        head.append('grid:' + ':'.join(repr(float(v)) for v in (
+            *grid.crval, *grid.crpix, grid.rotation, grid.pixel_scale)))
+    text = '\n'.join(head + sorted(tokens))
     return hashlib.sha256(text.encode()).hexdigest()[:20]
 
 
@@ -699,7 +707,7 @@ def outlier_block_campfire(target_files, filter_files, sregions, field,
     compare = compare_of(step_config)
     sets, placed = block_comparison_sets(filter_files, sregions, compare, grid)
     tokens = {p: _flag_token(flags_dir, p) for p in filter_files}
-    digests = {p: _comparison_digest(tokens[q] for q in sets[p])
+    digests = {p: _comparison_digest((tokens[q] for q in sets[p]), grid)
                for p in target_files}
 
     pending = []
