@@ -4,7 +4,8 @@ refusal into a command-line error."""
 
 import click
 
-from campfire_pipeline.common.cli import VariadicOption
+from campfire_pipeline.common.cli import VariadicOption, resolve_tiles
+from campfire_pipeline.common.io import log
 
 
 def common_options(f):
@@ -84,3 +85,152 @@ def run_checked(fn, *args, **kwargs):
         return fn(*args, **kwargs)
     except ConfigMismatchError as e:
         raise click.ClickException(str(e))
+
+
+# ---------------------------------------------------------------------------
+# The commands every imaging instrument has
+# ---------------------------------------------------------------------------
+
+_HELP = {
+    'process': "Run the process phase.",
+    'align': "Run the align phase: after process, before combine.",
+    'combine': "Run the combine phase.",
+    'run': "Run process, align and/or combine in one invocation.",
+}
+
+
+def add_commands(group, ns, *, steps, commands=('process', 'align', 'combine',
+                                                'run'),
+                 all_aligns=None, help=None):
+    """Add the phase commands and one command per step to an instrument's
+    command *group*.
+
+    *ns* is the instrument's command-line module. The commands look up in it,
+    when they run, ``_setup(config, field)`` (the loaded config and field),
+    ``_filters(filters, field)`` and the instrument's ``run_process``,
+    ``run_align``, ``run_combine`` and ``run_step``.
+
+    *steps* are the names a single-step command is made for (``align`` is the
+    align command). *commands* are the phase commands to make: an instrument
+    whose phase takes an option of its own leaves it out and defines the
+    command itself. *all_aligns(field, config)* says whether ``run --all``
+    includes the align phase (default: always). *help* replaces the help text
+    of a command or step, by name.
+    """
+    help = {**_HELP, **(help or {})}
+
+    def resolved(config, field, filters, tiles=None):
+        cfg, field_obj = ns._setup(config, field)
+        return (cfg, field_obj, ns._filters(filters, field_obj),
+                resolve_tiles(field_obj, tiles))
+
+    def process(config, field, filters, processes, overwrite, tiles):
+        cfg, field_obj, filter_list, tile_list = resolved(
+            config, field, filters, tiles)
+        ns.run_process(field_obj, cfg, filters=filter_list,
+                       n_processes=processes, overwrite=overwrite,
+                       tiles=tile_list)
+
+    def align(config, field, filters, processes, overwrite):
+        cfg, field_obj, filter_list, _ = resolved(config, field, filters)
+        ns.run_align(field_obj, cfg, filters=filter_list,
+                     n_processes=processes, overwrite=overwrite)
+
+    def combine(config, field, filters, processes, overwrite, tiles, epoch,
+                include_unaligned, allow_unhashed, allow_config_mismatch):
+        cfg, field_obj, filter_list, tile_list = resolved(
+            config, field, filters, tiles)
+        run_checked(ns.run_combine, field_obj, cfg, filters=filter_list,
+                    n_processes=processes, overwrite=overwrite,
+                    tiles=tile_list, epoch=epoch,
+                    include_unaligned=include_unaligned,
+                    allow_unhashed=allow_unhashed,
+                    allow_config_mismatch=allow_config_mismatch)
+
+    def run(config, field, filters, processes, overwrite, tiles, epoch,
+            do_process, do_align, do_combine, do_all, include_unaligned,
+            allow_unhashed, allow_config_mismatch):
+        if do_all:
+            do_process = do_combine = True
+        if not (do_process or do_align or do_combine):
+            raise click.UsageError(
+                "Specify --process, --align, --combine, or --all.")
+        cfg, field_obj, filter_list, tile_list = resolved(
+            config, field, filters, tiles)
+        if do_process:
+            ns.run_process(field_obj, cfg, filters=filter_list,
+                           n_processes=processes, overwrite=overwrite,
+                           tiles=tile_list)
+        if do_align or (do_all and (all_aligns is None
+                                    or all_aligns(field_obj, cfg))):
+            if tile_list:
+                log('align: --tiles does not apply to the align phase; '
+                    'aligning the whole field')
+            ns.run_align(field_obj, cfg, filters=filter_list,
+                         n_processes=processes, overwrite=overwrite)
+        if do_combine:
+            run_checked(ns.run_combine, field_obj, cfg, filters=filter_list,
+                        n_processes=processes, overwrite=overwrite,
+                        tiles=tile_list, epoch=epoch,
+                        include_unaligned=include_unaligned,
+                        allow_unhashed=allow_unhashed,
+                        allow_config_mismatch=allow_config_mismatch)
+
+    include_unaligned = click.option(
+        '--include-unaligned', is_flag=True,
+        help='Include exposures the align phase left NOT_ALIGNED in the '
+             'combine (default: quarantine them).')
+    phases = [
+        click.option('--process', 'do_process', is_flag=True,
+                     help='Run the process phase.'),
+        click.option('--align', 'do_align', is_flag=True,
+                     help='Run the align phase (always over the whole field: '
+                          '--tiles does not apply).'),
+        click.option('--combine', 'do_combine', is_flag=True,
+                     help='Run the combine phase.'),
+        click.option('--all', 'do_all', is_flag=True,
+                     help='Run all phases: process, align (where the field '
+                          'has it), combine.'),
+    ]
+    # Decorators are applied innermost first, so each list is the reverse of
+    # the order the options are shown in.
+    made = {
+        'process': (process, [tile_option, processing_options,
+                              common_options]),
+        'align': (align, [processing_options, common_options]),
+        'combine': (combine, [config_check_options, include_unaligned,
+                              epoch_option, tile_option, processing_options,
+                              common_options]),
+        'run': (run, [config_check_options, include_unaligned,
+                      *reversed(phases), epoch_option, tile_option,
+                      processing_options, common_options]),
+    }
+    for name in commands:
+        fn, options = made[name]
+        for option in options:
+            fn = option(fn)
+        group.add_command(click.command(name=name, help=help[name])(fn))
+
+    for step in steps:
+        if step != 'align':
+            group.add_command(_step_command(ns, step, help.get(
+                step, f"Run the {step} step.")))
+
+
+def _step_command(ns, step, help):
+    def cmd(config, field, filters, processes, overwrite, tiles, epoch,
+            **checks):
+        cfg, field_obj = ns._setup(config, field)
+        run_checked(ns.run_step, step, field_obj, cfg,
+                    filters=ns._filters(filters, field_obj),
+                    n_processes=processes, overwrite=overwrite,
+                    tiles=resolve_tiles(field_obj, tiles), epoch=epoch,
+                    **checks)
+    if step == 'resample':
+        # a standalone resample writes mosaic manifests, so it takes the
+        # combine's config check and its overrides
+        cmd = config_check_options(cmd)
+    for option in (epoch_option, tile_option, processing_options,
+                   common_options):
+        cmd = option(cmd)
+    return click.command(name=step, help=help)(cmd)
