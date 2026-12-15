@@ -16,10 +16,18 @@ field. A field has a ``tiling`` table and one table per instrument::
     crpix = [-22990, 23090]
     naxis = [19200, 24910]
 
-    [cosmos.tiling.primer]          # another grid, here of one tile
+    [cosmos.tiling.primer]          # a grid of one tile, named as the grid
     tangent_point = [150.125, 2.333]
-    [cosmos.tiling.primer.tiles.primer.30mas]
-    ...
+    [cosmos.tiling.primer.30mas]
+    crpix = [9000.5, 7000.5]
+    naxis = [18000, 14000]
+
+    [cosmos.tiling.cos]             # a grid by rule (``imaging/gridrule.py``):
+    scheme = 1                      # tiles cosx50y50, ... exist when named
+    tangent_point = [150.116, 2.201]
+    pixel_scale = "30mas"
+    naxis = [20000, 20000]
+    overlap = 400
 
     [cosmos.tiling.cells]           # a grid by reference: the Roman sky map
     skymap = "roman"                # (its tiles are the region's sky cells;
@@ -40,11 +48,16 @@ Version 1 (no ``config_version``; NIRCam's keys and the tiles directly in the
 field table) is refused, with :data:`CONVERSION_NOTES`.
 """
 
+import re
+
 import toml
+
+from campfire_pipeline.imaging import gridrule
 
 CONFIG_VERSION = 2
 SKYMAPS = ('roman',)
 _GRID_KEYS = {'tangent_point', 'rotation', 'tiles', 'skymap', 'region'}
+_SCALE_RE = re.compile(r'^\d+mas$')
 
 CONVERSION_NOTES = """\
 To convert a version 1 fields.toml by hand:
@@ -96,11 +109,16 @@ def read(path):
 class Tiling:
     """A field's grids, read from its ``tiling`` table.
 
-    ``grids`` is ``{grid: {'tangent_point', 'rotation', 'tiles': [names],
-    'region'}}`` (``region`` is ``None`` for a grid by list), ``default`` the
-    default grid's name. ``tiles`` is every grid's tile tables in one
-    ``{tile: table}``, each carrying its grid's ``rotation`` and, off the
-    default grid, its ``tangent_point``: the form the tile geometry reads.
+    ``grids`` is ``{grid: {'kind', 'tangent_point', 'rotation',
+    'tiles': [names], 'region', 'rule'}}``. ``kind`` is ``'list'``,
+    ``'single'`` (one tile, named as the grid), ``'rule'`` or ``'skymap'``;
+    ``region`` is set for a grid on the sky map and ``rule`` (a
+    :class:`~campfire_pipeline.imaging.gridrule.GridRule`) for a grid by
+    rule, whose ``tiles`` is empty: its tiles exist when named. ``default``
+    is the default grid's name. ``tiles`` is every grid's declared tile
+    tables in one ``{tile: table}``, each carrying its grid's ``rotation``
+    and, off the default grid, its ``tangent_point``: the form the tile
+    geometry reads.
     """
 
     def __init__(self, grids, default, tiles):
@@ -120,11 +138,22 @@ class Tiling:
                 return grid['region']
         return None
 
+    def rule_of(self, tile):
+        """The rule of the grid *tile* (a name or a range) is made by, or
+        ``None``. A declared tile is never a rule's."""
+        if tile in self.tiles:
+            return None
+        for grid in self.grids.values():
+            if grid['rule'] is not None and grid['rule'].names(tile):
+                return grid['rule']
+        return None
+
     def grid_of(self, tile):
         for name, grid in self.grids.items():
             if tile in grid['tiles']:
                 return name
-        return None
+        rule = self.rule_of(tile)
+        return rule.name if rule is not None else None
 
 
 def tiling(name, fc):
@@ -166,10 +195,19 @@ def tiling(name, fc):
     grids, owner = {}, {}
     for grid, g in raw.items():
         at = f"[{name}.tiling.{grid}]"
-        unknown = sorted(set(g) - _GRID_KEYS)
+        if 'scheme' in g:
+            rule = gridrule.parse(name, grid, g)
+            grids[grid] = {'kind': 'rule', 'rule': rule, 'region': None,
+                           'tangent_point': tuple(rule.tangent_point),
+                           'rotation': rule.rotation, 'tiles': [],
+                           '_tables': {}}
+            continue
+        # One tile given directly: `[<field>.tiling.<grid>.30mas]`.
+        scales = {k: v for k, v in g.items() if _SCALE_RE.match(k)}
+        unknown = sorted(set(g) - _GRID_KEYS - set(scales))
         if unknown:
-            hint = (" (a grid made by rule is not read yet)"
-                    if {'scheme', 'pixel_scale', 'naxis', 'overlap'}
+            hint = (" (a grid by rule says `scheme = 1`)"
+                    if {'pixel_scale', 'naxis', 'overlap'}
                     & set(unknown) else "")
             raise ValueError(
                 f"Field '{name}': {at} has unknown key(s) {unknown}{hint}. "
@@ -180,6 +218,7 @@ def tiling(name, fc):
                     f"Field '{name}': {at}.skymap = {g['skymap']!r}; known "
                     f"sky maps: {', '.join(SKYMAPS)}.")
             extra = sorted(set(g) - {'skymap', 'region', 'tiles'})
+            scales = {}
             if extra:
                 raise ValueError(
                     f"Field '{name}': {at} is a grid of the "
@@ -210,6 +249,22 @@ def tiling(name, fc):
                 isinstance(t, dict) for t in tiles.values()):
             raise ValueError(
                 f"Field '{name}': {at}.tiles must be a table of tile tables.")
+        kind = 'skymap' if region else 'list'
+        if scales:
+            if 'tiles' in g:
+                raise ValueError(
+                    f"Field '{name}': {at} gives one tile's numbers "
+                    f"({sorted(scales)}) and also lists `tiles`; a grid of "
+                    f"one tile has only the first, and its tile is named "
+                    f"'{grid}'.")
+            bad = sorted(k for k, v in scales.items()
+                         if not (isinstance(v, dict) and 'crpix' in v
+                                 and 'naxis' in v))
+            if bad:
+                raise ValueError(
+                    f"Field '{name}': {at}.{bad[0]} needs `crpix` and "
+                    "`naxis`.")
+            tiles, kind = {grid: scales}, 'single'
         for tile, t in tiles.items():
             moved = sorted({'tangent_point', 'rotation'} & set(t))
             if moved:
@@ -224,9 +279,19 @@ def tiling(name, fc):
                     f"'{owner[tile]}' and grid '{grid}'; tile names are "
                     "unique in a field.")
             owner[tile] = grid
-        grids[grid] = {'tangent_point': tangent_point, 'rotation': rotation,
+        grids[grid] = {'kind': kind, 'rule': None,
+                       'tangent_point': tangent_point, 'rotation': rotation,
                        'tiles': list(tiles), 'region': region,
                        '_tables': tiles}
+    for grid, g in grids.items():
+        if g['rule'] is None:
+            continue
+        taken = sorted(t for t in owner if g['rule'].names(t))
+        if taken:
+            raise ValueError(
+                f"Field '{name}': tile '{taken[0]}' of grid "
+                f"'{owner[taken[0]]}' has a name the rule of grid '{grid}' "
+                "gives its own tiles; tile names are unique in a field.")
     if sum(1 for g in grids.values() if g['region']) > 1:
         raise ValueError(
             f"Field '{name}': more than one grid on the Roman sky map; a "

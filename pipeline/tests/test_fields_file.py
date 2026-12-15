@@ -191,14 +191,6 @@ region = "261p72"
 ''')
 
 
-def test_a_grid_by_rule_is_not_read_yet(tmp_path):
-    with pytest.raises(ValueError, match='by rule is not read yet'):
-        _load(tmp_path, _TWO_GRIDS.replace('rotation = 20',
-                                           'rotation = 20\nscheme = "square"'))
-
-
-# --- the field table -------------------------------------------------------------
-
 def test_a_field_needs_a_tiling_and_its_instruments_table(tmp_path):
     with pytest.raises(ValueError, match=r'needs a \[cosmos.tiling\] table'):
         _load(tmp_path, 'config_version = 2\n' + _NIRCAM)

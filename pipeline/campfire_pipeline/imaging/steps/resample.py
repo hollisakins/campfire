@@ -37,6 +37,39 @@ from campfire_pipeline.common.io import log
 from campfire_pipeline.imaging.geometry import select_overlapping_files
 
 
+_OFF_GRID_WARNED = set()
+
+
+def _warn_off_grid(field, tiles, pixel_scale_str):
+    """Say, once per grid and pixel scale, which tiles of a grid by list do
+    not share one pixel grid at this scale (``Field.off_grid_tiles``). Each
+    tile is still correct alone; a grid by rule cannot get here."""
+    grid_of = getattr(field, 'grid_of', None)
+    if grid_of is None:              # a field with no grids
+        return
+    for grid in dict.fromkeys(grid_of(t) for t in tiles):
+        key = (field.name, grid, pixel_scale_str)
+        if grid is None or key in _OFF_GRID_WARNED:
+            continue
+        _OFF_GRID_WARNED.add(key)
+        try:
+            off = field.off_grid_tiles(grid, pixel_scale_str)
+        except ValueError:
+            continue
+        if not off:
+            continue
+        log('!' * 72)
+        log(f"WARNING: grid '{grid}' of field '{field.name}' is not one "
+            f"pixel grid at {pixel_scale_str}.")
+        log(f"  {len(off)} tile(s) sit a fraction of a pixel from "
+            f"'{field.grids[grid]['tiles'][0]}': "
+            + ', '.join(f'{t} ({dx:+.2f}, {dy:+.2f})'
+                        for t, (dx, dy) in off.items()))
+        log("  Each mosaic is correct alone, but these tiles cannot be cut "
+            "from or added to the others without resampling.")
+        log('!' * 72)
+
+
 def _resolve_pixel_scale(value):
     """Return ``(scale_arcsec_float, scale_str)`` from a config value."""
     if isinstance(value, str):
@@ -216,6 +249,7 @@ def resample_step(filtname, exposure_files, field, step_config,
         tiles = list(field.tiles.keys())
     elif isinstance(tiles, str):
         tiles = [tiles]
+    _warn_off_grid(field, tiles, pixel_scale_str)
 
     flags_dir = field.filter_dir(filtname, work=True)
 

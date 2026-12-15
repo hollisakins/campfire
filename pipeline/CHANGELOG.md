@@ -41,6 +41,18 @@ published to PyPI when that PR merges.
   plane is another grid. A version 1 file is refused with notes on converting
   it by hand; unknown keys in a field table are errors. Mosaics and config
   hashes are unchanged.
+- **A grid can be made by rule.** `[<field>.tiling.<grid>]` with `scheme = 1`,
+  a `tangent_point`, `pixel_scale`, `naxis` and `overlap` places tiles
+  `<grid>x<ix>y<iy>` a fixed step apart, `x50y50` centered on the tangent
+  point (`imaging/gridrule.py`). A tile exists when it is named:
+  `--tiles cosx50y50`, or a block `cosx49-51y49-51`. Half a tile and the step
+  must be multiples of 4 pixels, so the tiles at 2 and 4 times the pixel scale
+  are exact binnings; a pixel scale at which the tiles would not sit on whole
+  pixels is refused. A grid of one tile can give the tile's numbers directly
+  (`[<field>.tiling.<grid>.30mas]`); the tile takes the grid's name. For a
+  grid by list, `resample` now warns when its tiles are not whole pixels
+  apart at the scale being drizzled (COSMOS `A6`–`B10` and EGS at 60 mas);
+  those mosaics are unchanged. New tiles only.
 
 ### Infrastructure
 - **The phase and per-step commands are built once, for every imaging
