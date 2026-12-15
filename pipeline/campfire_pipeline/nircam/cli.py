@@ -467,7 +467,7 @@ def expmap(config, field, filters, stage, pixel_scale, padding,
     """Build per-filter exposure maps (FITS + light PDF + dark PNG), the field
     layout plot + coverage JSON, and footprint regions."""
     _, field_obj = _setup(config, field)
-    from campfire_pipeline.nircam.expmap import run_expmap
+    from campfire_pipeline.imaging.expmap import run_expmap
     run_expmap(
         field_obj,
         filters=_resolve_filters(filters, field_obj),
@@ -624,7 +624,7 @@ def status(config, field, filters):
         # canonical; the combine ensemble stamps (CFP_BPIX/CFP_OUT) live in the
         # exposure's flag file, so take those from there — otherwise combine
         # steps would always render as "not done".
-        from campfire_pipeline.nircam import flags as flags_mod
+        from campfire_pipeline.imaging import flags as flags_mod
         flags_dir = field_obj.filter_dir(filt, work=True)
         per_exp = {}
         for f in sorted(exposures):
@@ -741,7 +741,7 @@ def reset(config, field, filters, from_step, uncal, yes):
         # Resetting a process step or apply_mask clears canonical keys, and the
         # combine re-run cascades automatically (a flag file is reset once its
         # canonical has been rewritten).
-        from campfire_pipeline.nircam import flags as flags_mod
+        from campfire_pipeline.imaging import flags as flags_mod
         on_work = from_step in _COMBINE_WORK_CFP_STEPS
         affected = []
         for filt in filter_list:

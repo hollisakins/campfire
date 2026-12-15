@@ -186,7 +186,7 @@ for _name in STEP_NAMES:
 def _steps_of(path, flags_dir):
     """CFP stamps of one exposure: the canonical's, with the combine stamps
     taken from its flag file."""
-    from campfire_pipeline.nircam import flags as flags_mod
+    from campfire_pipeline.imaging import flags as flags_mod
     steps = cfp_mod.get_steps(path, keyset=cfp_mod.MIRI)
     for k in flags_mod.FLAG_KEYS:
         steps.pop(k, None)
@@ -255,7 +255,7 @@ def reset(config, field, filters, from_step, uncal, yes):
             f"--from {from_step!r} would leave already-changed SCI on disk; "
             f"use --uncal to start over from the raw files.")
     cfg, field_obj = _setup(config, field)
-    from campfire_pipeline.nircam import flags as flags_mod
+    from campfire_pipeline.imaging import flags as flags_mod
     key = dict(CFP_STEPS).get(from_step)
     on_work = from_step in _FLAG_FILE_STEPS
     affected = []
@@ -351,7 +351,7 @@ def expmap(config, field, filters, stage, pixel_scale, padding,
     the science pixels of each calibrated exposure (``miri/footprint.py``).
     """
     _, field_obj = _setup(config, field)
-    from campfire_pipeline.nircam.expmap import run_expmap
+    from campfire_pipeline.imaging.expmap import run_expmap
     run_expmap(
         field_obj,
         filters=_filters(filters, field_obj),

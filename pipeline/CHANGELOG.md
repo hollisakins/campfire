@@ -28,6 +28,12 @@ published to PyPI when that PR merges.
 ## Unreleased
 
 ### Infrastructure
+- **The rest of the shared align and catalog code is in `imaging/`.** Fifth
+  step of the imaging restructure; no output changes. `nircam/align/apply.py`
+  and `borrow.py`, `nircam/refcat/reference.py`, `nircam/prefetch.py` and
+  `nircam/expmap.py` move to `imaging/` (the old paths are aliases). MIRI and
+  Roman now import NIRCam for two things only, the functions that run a step
+  chain and the command-line helpers, and a test holds that list.
 - **The orchestrators' shared helpers are in `imaging/orchestrate.py`.**
   Fourth step of the imaging restructure; no output changes. The config
   check (which exposures and flag files were made under the current

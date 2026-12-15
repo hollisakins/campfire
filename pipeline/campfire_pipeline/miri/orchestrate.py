@@ -120,7 +120,7 @@ def run_align(field, config, filters=None, n_processes=1, overwrite=False,
     align_cfg = get_step_config('align', config, field)
     if not align_cfg.get('enabled', False):
         return
-    from campfire_pipeline.nircam.align import borrow
+    from campfire_pipeline.imaging.align import borrow
     for filt in borrowers:
         donor = plan[filt.lower()]
         log(f"--- Align: {filt} (visit corrections of {donor}) ---")
@@ -472,7 +472,7 @@ _CRDS_STEPS = {'detector1', 'image2'}
 def run_process(field, config, filters=None, n_processes=1, overwrite=False,
                 tiles=None):
     """Run the process phase across each filter."""
-    from campfire_pipeline.nircam.prefetch import prefetch_process_references
+    from campfire_pipeline.imaging.prefetch import prefetch_process_references
     filters = list(filters) if filters else list(field.filters)
     status = _scan_status(field, filters, overwrite=overwrite)
     log(f"=== MIRI process phase: field={field.name}, filters={filters} ===")
@@ -521,7 +521,7 @@ def run_step(step_name, field, config, filters=None, n_processes=1,
     log(f"=== Step '{step_name}': field={field.name}, filters={filters} ===")
     _shared.activate_config_hashes(config, field)
     if step_name in _CRDS_STEPS:
-        from campfire_pipeline.nircam.prefetch import (
+        from campfire_pipeline.imaging.prefetch import (
             prefetch_process_references)
         prefetch_process_references(field, filters, status=status,
                                     overwrite=overwrite)

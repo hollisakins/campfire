@@ -758,7 +758,7 @@ def _borrowed_donor(exposures):
     'borrowed=<donor> m=<hash>'``, ``align/borrow.py``), or None when they were
     solved on their own sources. With more than one donor among them (not a
     configuration the borrow plan allows), the most common one."""
-    from campfire_pipeline.nircam.align.borrow import BORROWED_PREFIX
+    from campfire_pipeline.imaging.align.borrow import BORROWED_PREFIX
     donors = {}
     for path in exposures or ():
         try:
@@ -1013,7 +1013,7 @@ def run_process(field, config, filters=None, n_processes=1, overwrite=False,
     step inherits the resulting canonical subset — so a single tile can be
     reduced without processing the whole field. ``None`` processes everything.
     """
-    from campfire_pipeline.nircam.prefetch import prefetch_process_references
+    from campfire_pipeline.imaging.prefetch import prefetch_process_references
     filters = _resolve_filters(filters, field)
     if tiles:
         # Every step below re-derives the same tile-overlap set via
@@ -1089,7 +1089,7 @@ def _resolve_align_refcat(align_cfg, refcat_dir):
 
 def _align_group_worker(key, members, *, refcat, config, overwrite, status):
     """``dispatch`` worker: align one pool. Module-level for pickling."""
-    from campfire_pipeline.nircam.align.apply import align_exposure_group
+    from campfire_pipeline.imaging.align.apply import align_exposure_group
     return align_exposure_group(members, refcat, key=key, config=config,
                                 overwrite=overwrite, status=status)
 
@@ -1097,7 +1097,7 @@ def _align_group_worker(key, members, *, refcat, config, overwrite, status):
 def _align_visit_worker(key, pools, *, refcat, config, overwrite, status):
     """``dispatch`` worker: align the pools of one visit together. Module-level
     for pickling. Returns one solution per pool."""
-    from campfire_pipeline.nircam.align.apply import align_visit_pools
+    from campfire_pipeline.imaging.align.apply import align_visit_pools
     return align_visit_pools(pools, refcat, key=key, config=config,
                              overwrite=overwrite, status=status)
 
@@ -1226,7 +1226,7 @@ def _run_align(field, config, filtname, n_processes, overwrite, status,
     from campfire_pipeline.imaging.association import (
         build_exposure_groups, split_pools, unsupported_mode_reason,
     )
-    from campfire_pipeline.nircam.refcat.io import read_refcat
+    from campfire_pipeline.imaging.refcat.io import read_refcat
 
     groups = build_exposure_groups(field, [filtname], status=status, tiles=tiles)
     if not groups:
@@ -1319,7 +1319,7 @@ def _run_align(field, config, filtname, n_processes, overwrite, status,
 
 def _apply_tie_worker(path, wcs_map, refcat_hash):
     """``dispatch`` worker: apply a visit-tie map to one exposure."""
-    from campfire_pipeline.nircam.align.apply import apply_tie_map
+    from campfire_pipeline.imaging.align.apply import apply_tie_map
     apply_tie_map(path, wcs_map, refcat_hash)
     return path
 
@@ -1364,7 +1364,7 @@ def _tie_filter(field, align_cfg, filtname, refcat_path, n_processes,
 
     from campfire_pipeline.imaging.align import tie as _tie
     from campfire_pipeline.imaging.align import tiemap
-    from campfire_pipeline.nircam.refcat.io import read_refcat
+    from campfire_pipeline.imaging.refcat.io import read_refcat
 
     tie_cfg = {**_tie.DEFAULTS, **(align_cfg.get('tie') or {})}
     tolerance = float(tie_cfg.get('tolerance', 0.1))
@@ -1548,8 +1548,8 @@ def build_reference_catalog(field, config, n_processes=1, overwrite=False,
     from campfire_pipeline.imaging.align import tie as _tie
     from campfire_pipeline.imaging.align import tiemap
     from campfire_pipeline.nircam.refcat import reference as _ref
-    from campfire_pipeline.nircam.refcat.extract import extract_from_mosaic
-    from campfire_pipeline.nircam.refcat.io import (
+    from campfire_pipeline.imaging.refcat.extract import extract_from_mosaic
+    from campfire_pipeline.imaging.refcat.io import (
         make_meta, read_refcat, write_refcat,
     )
 
@@ -1833,7 +1833,7 @@ def run_step(step_name, field, config, filters=None, n_processes=1,
                               allow_mismatch=allow_config_mismatch,
                               exclude_not_aligned=align_enabled(config, field))
     if step_name in _CRDS_STEPS:
-        from campfire_pipeline.nircam.prefetch import prefetch_process_references
+        from campfire_pipeline.imaging.prefetch import prefetch_process_references
         prefetch_process_references(field, filters, status=status,
                                     overwrite=overwrite)
 

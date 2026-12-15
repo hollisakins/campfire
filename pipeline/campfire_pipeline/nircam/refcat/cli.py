@@ -53,7 +53,7 @@ def _stars_from_gaia(table, gaia_catalog, epoch_hint, *, size_column="rhalf",
     import numpy as np
     from astropy.coordinates import SkyCoord
 
-    from campfire_pipeline.nircam.refcat.motion import use_gaia_for_stars
+    from campfire_pipeline.imaging.refcat.motion import use_gaia_for_stars
 
     if gaia_catalog:
         gaia = read_refcat(gaia_catalog)
