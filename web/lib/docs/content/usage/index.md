@@ -1,18 +1,23 @@
 # Usage Guidelines
 
-Please use the data! Feel free to peruse the spectroscopic database, find interesting objects, and do analysis.
+CAMPFIRE data are meant to be used. These guidelines describe how to cite the data and what is expected when working with proprietary programs.
 
-## Visual Inspection
+## Public data
 
-CAMPFIRE only works if many users contribute to the visual inspection effort. If you're interested in using CAMPFIRE data in your work, please take the time to also contribute to visual inspections of the overall CAMPFIRE database, even if it doesn't directly aid your work. The goal is for most objects to have been visually inspected by someone, so we can confidently analyze large spectroscopic samples.
+The public data releases are distributed under the [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/) license. They can be used for any purpose, with attribution.
 
-If you're unsure about the visual inspection process, check out the [Visual Inspection Docs](/docs/inspection/).
+If you make use of a CAMPFIRE data release, cite the release by its DOI. The citation is available on the release's page and in the bundled metadata. Each release version is assigned its own DOI. 
 
-## Writing Papers with CAMPFIRE Data
+Please also acknowledge the PIs of the JWST programs whose observations you used. The program IDs are listed in the release's metadata, linked from its page.
 
-If you're interested in writing a paper using CAMPFIRE spectra, let Hollis know.
+## Proprietary data
 
-- **Public data**: There should be no problems, but coordination with other team members is still helpful to avoid duplicated effort.
-- **Proprietary data** (e.g., from EMBER or ZENITH): You'll need to make sure your plans don't conflict with core science for those programs. Reach out to the program PIs to confirm.
+If you make use of proprietary data made available to you in CAMPFIRE, consult the PIs of the program.
 
-In all cases, coordinating with other team members helps ensure no one is working on the same science unknowingly. It's also good to check in with Hollis so you're up to date on any known data reduction issues or unique considerations relevant to your science case.
+## Visual inspection
+
+Spectroscopic redshifts in CAMPFIRE are graded by visual inspection, and the catalog becomes more useful as more objects are inspected. If you would like permissions to submit inspections, please [make a request](TODO). For more information on how redshift quality flags are assigned, see the [Visual Inspection](/docs/inspection) page.
+
+## Questions
+
+Questions about the data, and problems with a release, can be reported as [GitHub issues](https://github.com/hollisakins/campfire/issues). Users are also welcome to join the [CAMPFIRE Slack](TODO) for quick questions and more frequent updates.

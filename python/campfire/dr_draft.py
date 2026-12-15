@@ -386,12 +386,55 @@ def draft_page(client, release: dict, *, what_changed: str | None = None, docs: 
             f"Edit freely: this is the release's public page. Delete this comment. -->\n\n" + body)
 
 
+#: What marks a page as not written yet. A release freezes its docs as its
+#: method documentation, so an unwritten page is left out and said, never copied.
+_UNWRITTEN = ('coming soon', 'work in progress', 'lorem ipsum')
+_MIN_WORDS = 60
+
+
+def unwritten_reason(text: str) -> str | None:
+    """Why a docs page is not fit to freeze with a release, or None: it is
+    empty, a stub of a few lines, or still carries a placeholder."""
+    body = (text or '').strip()
+    if not body:
+        return 'empty'
+    low = body.lower()
+    for mark in _UNWRITTEN:
+        if mark in low:
+            return f'contains "{mark}"'
+    if len(body.split()) < _MIN_WORDS:
+        return 'a stub'
+    return None
+
+
+def missing_site_docs(scope: str, *, source: Path | None = None, instruments: list[str] = ()) -> list[tuple[str, str]]:
+    """The docs pages a *scope* release should carry and cannot: ``[(path,
+    reason)]``, a page that does not exist or is not written
+    (:func:`unwritten_reason`). Empty without a checkout (nothing is copied
+    then, and the draft says so)."""
+    source = source if source is not None else site_docs_dir()
+    if source is None:
+        return []
+    out = []
+    for rel, _name in release_docs(scope, list(instruments)):
+        src = source / rel
+        if not src.is_file():
+            out.append((rel, 'no such page'))
+            continue
+        reason = unwritten_reason(src.read_text(encoding='utf-8'))
+        if reason:
+            out.append((rel, reason))
+    return out
+
+
 def copy_site_docs(scope: str, directory: Path, *, source: Path | None = None,
                    instruments: list[str] = ()) -> list[tuple[str, str]]:
     """Copy the site docs a *scope* release keeps into ``directory/docs``
     (an imaging release: the reduction page of each of its *instruments*).
     Returns ``[(slug, title)]`` of what was copied (empty without a checkout,
-    or when none of the pages exist)."""
+    or when none of the pages exist). A page that is not written yet
+    (:func:`unwritten_reason`) is not copied: :func:`missing_site_docs`
+    names it, and ``dr release`` says so."""
     from .dr_page import DOCS_DIR, doc_slug, doc_title
     source = source if source is not None else site_docs_dir()
     if source is None:
@@ -402,7 +445,7 @@ def copy_site_docs(scope: str, directory: Path, *, source: Path | None = None,
         if not src.is_file():
             continue
         text = src.read_text(encoding='utf-8')
-        if not text.strip():
+        if unwritten_reason(text):
             continue
         out = directory / DOCS_DIR
         out.mkdir(parents=True, exist_ok=True)
@@ -420,9 +463,11 @@ def write_draft(client, release: dict, directory: str | Path, *, what_changed: s
     d = Path(directory)
     readme = d / README
     if readme.exists():
-        return {'directory': d, 'created': False, 'docs': []}
+        return {'directory': d, 'created': False, 'docs': [], 'missing_docs': []}
     d.mkdir(parents=True, exist_ok=True)
     scope = release.get('scope') or ('imaging' if release.get('field') else 'nirspec')
-    docs = copy_site_docs(scope, d, source=docs_source, instruments=release_instruments(release))
+    instruments = release_instruments(release)
+    docs = copy_site_docs(scope, d, source=docs_source, instruments=instruments)
     readme.write_text(draft_page(client, release, what_changed=what_changed, docs=docs), encoding='utf-8')
-    return {'directory': d, 'created': True, 'docs': docs}
+    return {'directory': d, 'created': True, 'docs': docs,
+            'missing_docs': missing_site_docs(scope, source=docs_source, instruments=instruments)}

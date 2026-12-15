@@ -27,6 +27,14 @@ published to PyPI when that PR merges.
 
 ## Unreleased
 
+### Calibration
+- **Extended wavelength coverage for G140M and G235M is on by default**
+  (`[nirspec.stage2].extend_g140m_g235m = true`, was `false`). G140M/F070LP,
+  G140M/F100LP and G235M/F170LP spectra are extracted past their nominal red
+  limits unless a config sets it to `false`. The CRDS guard is unchanged: the
+  extension refuses to run when the flats or the photometric calibration
+  resolve to versions other than those it was derived against.
+
 ### Algorithm
 
 - **`fields.toml` is version 2 (breaking).** The file opens with

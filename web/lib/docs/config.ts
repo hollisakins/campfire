@@ -6,6 +6,7 @@ import {
   Database,
   Code,
   NotebookPen,
+  Package,
   type LucideIcon
 } from 'lucide-react';
 
@@ -45,18 +46,24 @@ export const docsNav: DocPage[] = [
     title: 'Getting Started',
     slug: 'getting-started',
     icon: Rocket,
-    description: 'Account setup, access codes, and first steps',
+    description: 'Accounts, access codes, and finding your way around',
+  },
+  {
+    title: 'Data Releases',
+    slug: 'releases',
+    icon: Package,
+    description: 'Getting and citing a data release',
   },
   {
     title: 'Visual Inspection',
     slug: 'inspection',
     icon: Search,
-    description: 'Guide to inspecting and classifying NIRSpec spectra',
+    description: 'How redshift quality, features and flags are assigned',
     children: [
       {
         title: 'Overview',
         slug: 'inspection',
-        description: 'Introduction to the inspection workflow',
+        description: 'What inspection records, and how to inspect',
       },
       {
         title: 'Redshift Quality',
@@ -64,14 +71,9 @@ export const docsNav: DocPage[] = [
         description: 'Understanding the five quality levels',
       },
       {
-        title: 'Spectral Features',
-        slug: 'inspection/spectral-features',
-        description: 'Identifying and tagging spectral features',
-      },
-      {
         title: 'Flags',
         slug: 'inspection/flags',
-        description: 'Object types and data quality flags',
+        description: 'Data quality flags and object classifications',
       },
     ],
   },
@@ -115,9 +117,9 @@ export const docsNav: DocPage[] = [
         description: 'Data product overview',
       },
       {
-        title: 'FITS Reference',
+        title: 'Spectroscopy Files',
         slug: 'data-products/fits-columns',
-        description: 'Column definitions and header keywords',
+        description: 'Spectrum and line-fit files: extensions, columns and keywords',
       },
     ],
   },
@@ -125,18 +127,18 @@ export const docsNav: DocPage[] = [
     title: 'Usage Guidelines',
     slug: 'usage',
     icon: NotebookPen,
-    description: 'Guidelines for using and publishing with CAMPFIRE data products',
+    description: 'Citing CAMPFIRE data, and proprietary programs',
   },
   {
     title: 'Programmatic Access',
     slug: 'api',
     icon: Code,
-    description: 'CLI, Python client, and REST API reference',
+    description: 'SQL, CLI, Python client and REST API',
     children: [
       {
         title: 'Overview',
         slug: 'api',
-        description: 'Decision guide, install, and where things live',
+        description: 'What needs an account, and which way in to choose',
       },
       {
         title: 'Getting Started',
@@ -156,7 +158,7 @@ export const docsNav: DocPage[] = [
       {
         title: 'CLI Reference',
         slug: 'api/cli',
-        description: 'Bulk download, sync, and observation management',
+        description: 'Sync, downloads, releases, citation and provenance',
       },
       {
         title: 'REST API',
