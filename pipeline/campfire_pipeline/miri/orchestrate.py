@@ -191,7 +191,7 @@ def _field_for_filter(field, config, filt):
 
 
 def run_combine(field, config, filters=None, **kwargs):
-    """NIRCam's combine phase, one filter at a time with that filter's
+    """The combine phase, one filter at a time with that filter's
     resample settings. A filter whose user masks changed after ``superbg``
     is refused (:class:`MaskChangedError`): the combine would mask the
     mosaic, but the templates and backgrounds would not know of it."""
@@ -202,7 +202,7 @@ def run_combine(field, config, filters=None, **kwargs):
         if stale:
             raise MaskChangedError(_mask_changed_message(filt, stale))
     for filt in filters:
-        _nircam.run_combine(_field_for_filter(field, config, filt), config,
+        _shared.run_combine(_field_for_filter(field, config, filt), config,
                             filters=[filt], **kwargs)
 
 PROCESS_STEPS = INSTRUMENT.process_cards
@@ -500,9 +500,9 @@ def run_step(step_name, field, config, filters=None, n_processes=1,
         return run_align(field, config, filters=filters,
                          n_processes=n_processes, overwrite=overwrite)
     if step_name not in _RUNNERS:
-        # align and the combine steps are NIRCam's
+        # the combine steps are every instrument's
         for filt in filters:
-            _nircam.run_step(step_name, _field_for_filter(field, config, filt),
+            _shared.run_step(step_name, _field_for_filter(field, config, filt),
                              config, filters=[filt], n_processes=n_processes,
                              overwrite=overwrite, tiles=tiles, epoch=epoch,
                              **checks)

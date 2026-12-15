@@ -61,3 +61,98 @@ def test_a_description_that_cannot_be_hashed_is_refused():
         Instrument('x', [Step('a', 'CFP_A')], [Step('b', 'CFP_A')])
     with pytest.raises(ValueError, match='not one of its steps'):
         Instrument('x', [Step('a', 'CFP_A', hashed=True, hash_with=['b'])], [])
+
+
+class _Recorder:
+    """A field and the runners of its instrument, recording what the shared
+    combine and single-step runs do and in which order."""
+
+    def __init__(self, monkeypatch, name):
+        from campfire_pipeline.imaging import orchestrate as shared
+        from campfire_pipeline.imaging.instrument import Instrument
+        self.shared = shared
+        self.calls = []
+        self.instrument = name
+        self.name = 'f'
+        self.filters = ['a']
+        self.step_overrides = {}
+        for attr in ('scan_status', 'activate_config_hashes',
+                     'check_combine_config', 'check_resample_inputs',
+                     'stale_flags'):
+            monkeypatch.setattr(shared, attr, lambda *a, **k: None)
+        monkeypatch.setattr(shared, 'resolve_reduction_version',
+                            lambda config: 'v0')
+        monkeypatch.setattr(shared, 'spike_fuse', lambda field, config: False)
+        monkeypatch.setattr(shared, 'align_enabled', lambda config, f: False)
+
+        def runner(inst, step):
+            def run(*args, **kwargs):
+                self.calls.append((step, sorted(kwargs)))
+            return run
+        monkeypatch.setattr(Instrument, 'runner', runner)
+
+    def prepare_flags(self, filt, **kwargs):
+        self.calls.append(('PREPARE', kwargs.get('overwrite', False)))
+
+    @property
+    def order(self):
+        return [name for name, _ in self.calls]
+
+
+@pytest.mark.parametrize('name,order', [
+    ('nircam', ['apply_mask', 'spike_mask', 'PREPARE', 'bad_pixel', 'outlier',
+                'resample']),
+    ('miri', ['PREPARE', 'outlier', 'resample']),
+    ('romanwfi', ['apply_mask', 'PREPARE', 'outlier', 'resample']),
+])
+def test_a_combine_brings_the_flags_up_to_date_before_its_first_flag_step(
+        monkeypatch, name, order):
+    field = _Recorder(monkeypatch, name)
+    field.shared.run_combine(field, {})
+    assert field.order == order
+    assert field.calls[-1] == ('resample', ['epoch', 'flags', 'tiles'])
+    assert all(kw == ['epoch', 'tiles'] for step, kw in field.calls[:-1]
+               if step != 'PREPARE')
+
+
+@pytest.mark.parametrize('name,step,calls', [
+    ('nircam', 'apply_mask', [('apply_mask', ['tiles'])]),
+    ('nircam', 'bad_pixel', [('PREPARE', True), ('bad_pixel', ['tiles'])]),
+    ('nircam', 'outlier', [('PREPARE', False), ('outlier', ['tiles'])]),
+    ('miri', 'outlier', [('PREPARE', False), ('outlier', ['tiles'])]),
+    ('romanwfi', 'outlier', [('PREPARE', False), ('outlier', ['tiles'])]),
+    ('romanwfi', 'resample', [('PREPARE', False),
+                              ('resample', ['epoch', 'flags', 'tiles'])]),
+])
+def test_a_forced_single_step_resets_the_flags_only_for_bad_pixel(
+        monkeypatch, name, step, calls):
+    field = _Recorder(monkeypatch, name)
+    field.shared.run_step(step, field, {}, overwrite=True)
+    assert field.calls == calls
+
+
+def test_a_single_step_run_knows_only_the_steps_of_the_instrument(monkeypatch):
+    field = _Recorder(monkeypatch, 'miri')
+    with pytest.raises(ValueError, match='Unknown step'):
+        field.shared.run_step('bad_pixel', field, {})
+
+
+def test_a_chain_that_writes_exposures_after_a_flag_step_is_refused():
+    from campfire_pipeline.imaging.instrument import APPLY_MASK, OUTLIER
+    with pytest.raises(ValueError, match='follows a step'):
+        Instrument('x', [], [OUTLIER, APPLY_MASK])
+    with pytest.raises(ValueError, match='only a combine'):
+        Instrument('x', [OUTLIER], [])
+
+
+def test_a_step_is_run_by_its_own_function_or_its_instruments_table():
+    from campfire_pipeline.imaging import orchestrate as shared
+    from campfire_pipeline.nircam import orchestrate as nircam
+    inst = instruments.get('nircam')
+    assert inst.runner('outlier') is shared.run_outlier
+    assert inst.runner('resample') is shared.run_resample
+    assert inst.runner('bad_pixel') is nircam._RUNNERS['bad_pixel']
+    for name in instruments.NAMES:
+        inst = instruments.get(name)
+        for step in inst.steps:
+            assert callable(inst.runner(step.name)), (name, step.name)

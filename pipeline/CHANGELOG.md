@@ -28,6 +28,18 @@ published to PyPI when that PR merges.
 ## Unreleased
 
 ### Infrastructure
+- **One combine phase for every imaging instrument.** Second part of the
+  second step of the imaging restructure. `run_combine`, the run of a single
+  step, and the `apply_mask`, `outlier` and `resample` runners (with the
+  manifest's alignment record) move from `nircam/orchestrate.py` to
+  `imaging/orchestrate.py` and read the chain from the field's instrument
+  description. MIRI and Roman ran NIRCam's combine chain with `spike_mask`
+  and `bad_pixel` switched off; they now run their own (`outlier`,
+  `resample`; Roman also `apply_mask`). Roman no longer imports NIRCam's
+  orchestrator. No output changes, with one edge: a MIRI combine no longer
+  re-runs `apply_mask`, which only did anything for an exposure that never
+  went through `superbg` and was combined with `--allow-unhashed` (a mask
+  changed after `superbg` is refused, as before).
 - **Each imaging instrument is one description.** First part of the second
   step of the imaging restructure; no output changes and no config hash
   changes. `nircam/instrument.py`, `miri/instrument.py` and

@@ -38,7 +38,6 @@ from campfire_pipeline.common import cfp
 from campfire_pipeline.common.io import log
 from campfire_pipeline.config import get_nircam_step_config as get_step_config
 from campfire_pipeline.imaging import orchestrate as _shared
-from campfire_pipeline.nircam import orchestrate as _nircam
 from campfire_pipeline.roman.instrument import INSTRUMENT
 from campfire_pipeline.imaging.status import StepStatus
 
@@ -385,7 +384,7 @@ def default_tiles(field, filtname, tiles):
 
 
 def run_combine(field, config, filters=None, tiles=None, **kwargs):
-    """NIRCam's combine phase (apply_mask -> outlier -> resample). A region
+    """The combine phase (apply_mask -> outlier -> resample). A region
     field's tiles default to its covered sky cells (:func:`default_tiles`)."""
     filters = list(filters) if filters else list(field.filters)
     field._processes = int(kwargs.get('n_processes', 1) or 1)
@@ -402,7 +401,7 @@ def run_combine(field, config, filters=None, tiles=None, **kwargs):
             align.warn_level2(field, filt, 'combine', names=names)
     try:
         for filt in filters:
-            _nircam.run_combine(field, config, filters=[filt],
+            _shared.run_combine(field, config, filters=[filt],
                                 tiles=default_tiles(field, filt, tiles),
                                 **kwargs)
     finally:
@@ -470,9 +469,9 @@ def run_step(step_name, field, config, filters=None, n_processes=1,
                          n_processes=n_processes, overwrite=overwrite)
     if step_name not in _RUNNERS:
         align_enabled(field, config)
-        # the combine steps are NIRCam's
+        # the combine steps are every instrument's
         for filt in filters:
-            _nircam.run_step(step_name, field, config, filters=[filt],
+            _shared.run_step(step_name, field, config, filters=[filt],
                              n_processes=n_processes, overwrite=overwrite,
                              tiles=default_tiles(field, filt, tiles),
                              epoch=epoch, **checks)

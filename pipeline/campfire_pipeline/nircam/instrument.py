@@ -1,9 +1,12 @@
 """NIRCam imaging, as the shared code sees it (``imaging/instrument.py``)."""
 
-from campfire_pipeline.imaging.instrument import Instrument, Step
+from campfire_pipeline.imaging.instrument import (
+    APPLY_MASK, OUTLIER, RESAMPLE, Instrument, Step,
+)
 
 INSTRUMENT = Instrument(
     name='nircam',
+    runners='campfire_pipeline.nircam.orchestrate:_RUNNERS',
     process=[
         Step('detector1', 'CFP_DET1', hashed=True, crds=True),
         # jackknife must sit between detector1 (creates the _jump.fits
@@ -24,12 +27,11 @@ INSTRUMENT = Instrument(
         Step('preview', 'CFP_PREV'),
     ],
     combine=[
-        Step('apply_mask', 'CFP_MASK'),
+        APPLY_MASK,
         Step('spike_mask', 'CFP_SPKE', hashed=True, enabled_default=False),
-        Step('bad_pixel', 'CFP_BPIX', hashed=True, enabled_default=False),
-        Step('outlier', 'CFP_OUT', hashed=True),
-        # resample stamps the mosaic (CMPFRVER and the manifest's config
-        # hash), not the exposures
-        Step('resample'),
+        Step('bad_pixel', 'CFP_BPIX', hashed=True, enabled_default=False,
+             flags=True),
+        OUTLIER,
+        RESAMPLE,
     ],
 )

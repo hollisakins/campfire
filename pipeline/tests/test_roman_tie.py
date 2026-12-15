@@ -292,10 +292,9 @@ def test_a_field_mask_goes_to_its_flag_files_not_the_exposure(env):
     os.remove(reg)
     env.field.prepare_flags('f087', exclude_not_aligned=True)
     assert flags.read_plane(work, path, flags.MASK_PLANE) is None
-    # the NIRCam step that writes masks to the exposure does not run
-    from campfire_pipeline.nircam import orchestrate as nircam_orch
-    nircam_orch._run_per_exposure('apply_mask', env.field, load_config(),
-                                  'f087', 1, True, None)
+    # the step that writes masks to the exposure does not run
+    from campfire_pipeline.imaging import orchestrate as shared
+    shared.run_apply_mask(env.field, load_config(), 'f087', 1, True, None)
     assert os.path.getmtime(path) == before
 
 

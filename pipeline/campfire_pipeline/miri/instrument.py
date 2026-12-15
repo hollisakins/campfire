@@ -1,9 +1,12 @@
 """MIRI imaging, as the shared code sees it (``imaging/instrument.py``)."""
 
-from campfire_pipeline.imaging.instrument import Instrument, Step
+from campfire_pipeline.imaging.instrument import (
+    OUTLIER, RESAMPLE, Instrument, Step,
+)
 
 INSTRUMENT = Instrument(
     name='miri',
+    runners='campfire_pipeline.miri.orchestrate:_RUNNERS',
     process=[
         Step('detector1', 'CFP_DET1', hashed=True, crds=True),
         Step('image2', 'CFP_IMG2', hashed=True, crds=True),
@@ -16,8 +19,5 @@ INSTRUMENT = Instrument(
         Step('bkg', 'CFP_BKG', hashed=True),
         Step('preview', 'CFP_PREV'),
     ],
-    combine=[
-        Step('outlier', 'CFP_OUT', hashed=True),
-        Step('resample'),
-    ],
+    combine=[OUTLIER, RESAMPLE],
 )

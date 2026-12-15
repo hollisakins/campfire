@@ -19,6 +19,17 @@ know about a step without running it:
   hash: ``'bkg'`` (the whole section) or ``'bkg.mask'`` (one key of it).
 - ``crds``: the step reads CRDS reference files, which are fetched before it
   is dispatched to worker processes.
+- ``flags``: a combine step that reads the exposures through the selection's
+  flag files and writes only those (or the mosaic), never an exposure. The
+  flag files are brought up to date before the first such step.
+- ``run``: the function that runs the step for one filter, as
+  ``'package.module:function'``. A step without one is run by its
+  instrument's own table (``Instrument.runners``). Either is looked up when
+  the step is run, so naming it imports nothing.
+
+The steps every instrument's combine has are here (:data:`APPLY_MASK`,
+:data:`OUTLIER`, :data:`RESAMPLE`); their functions are in
+``imaging/orchestrate.py``.
 
 The descriptions themselves are each instrument's (``<package>/instrument.py``)
 and are found by name through ``campfire_pipeline.instruments``. They import
@@ -26,6 +37,7 @@ nothing but this module, so reading one costs nothing.
 """
 
 import dataclasses
+from importlib import import_module
 
 
 @dataclasses.dataclass(frozen=True)
@@ -36,6 +48,8 @@ class Step:
     enabled_default: bool = None
     hash_with: tuple = ()
     crds: bool = False
+    flags: bool = False
+    run: str = None
 
     def __post_init__(self):
         object.__setattr__(self, 'hash_with', tuple(self.hash_with))
@@ -56,6 +70,20 @@ class Step:
                 for entry in self.hash_with]
 
 
+def _lookup(reference):
+    module, _, name = reference.partition(':')
+    return getattr(import_module(module), name)
+
+
+_SHARED = 'campfire_pipeline.imaging.orchestrate'
+APPLY_MASK = Step('apply_mask', 'CFP_MASK', run=f'{_SHARED}:run_apply_mask')
+OUTLIER = Step('outlier', 'CFP_OUT', hashed=True, flags=True,
+               run=f'{_SHARED}:run_outlier')
+# resample stamps the mosaic (CMPFRVER and the manifest's config hash), not
+# the exposures
+RESAMPLE = Step('resample', flags=True, run=f'{_SHARED}:run_resample')
+
+
 # The align phase sits between process and combine and is run by its own
 # function, not as a step of either chain; this is the card it stamps.
 ALIGN_CARD = ('align', 'CFP_ALGN')
@@ -66,10 +94,23 @@ class Instrument:
     name: str
     process: tuple
     combine: tuple
+    runners: str = None
 
     def __post_init__(self):
         object.__setattr__(self, 'process', tuple(self.process))
         object.__setattr__(self, 'combine', tuple(self.combine))
+        for step in self.process:
+            if step.flags:
+                raise ValueError(
+                    f"step {step.name!r} of {self.name!r} works on flag "
+                    f"files, which only a combine has")
+        seen_flags = False
+        for step in self.combine:
+            if seen_flags and not step.flags:
+                raise ValueError(
+                    f"step {step.name!r} of {self.name!r} writes exposures "
+                    f"but follows a step that works on their flag files")
+            seen_flags = seen_flags or step.flags
         names = [s.name for s in self.steps]
         repeated = sorted({n for n in names if names.count(n) > 1})
         if repeated:
@@ -98,6 +139,18 @@ class Instrument:
             if step.name == name:
                 return step
         raise KeyError(f"instrument {self.name!r} has no step {name!r}")
+
+    def runner(self, name):
+        """The function that runs step *name* for one filter:
+        ``run(field, config, filter, n_processes, overwrite, status, ...)``."""
+        step = self.step(name)
+        if step.run:
+            return _lookup(step.run)
+        if not self.runners:
+            raise ValueError(
+                f"step {name!r} of {self.name!r} names no function and the "
+                f"instrument has no table of them")
+        return _lookup(self.runners)[name]
 
     @property
     def process_cards(self):

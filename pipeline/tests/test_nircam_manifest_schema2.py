@@ -185,7 +185,7 @@ def test_record_outputs_lists_what_is_on_disk(tmp_path):
 def test_alignment_record_copies_the_catalog_into_the_products_tree(tmp_path, monkeypatch):
     import types
     from campfire_layout import LayoutError, parse_relpath
-    from campfire_pipeline.nircam import orchestrate as O
+    from campfire_pipeline.imaging import orchestrate as O
 
     refcat_dir = tmp_path / 'reference' / 'nircam' / 'cosmos' / 'astrom_cats'
     refcat_dir.mkdir(parents=True)
@@ -196,10 +196,10 @@ def test_alignment_record_copies_the_catalog_into_the_products_tree(tmp_path, mo
     steps = {'align': {'enabled': True, 'refcat': 'gaia_cosmos.fits'}, 'jhat': {}}
     monkeypatch.setattr(O, 'get_nircam_step_config', lambda step, config, f: steps[step])
 
-    rec = O._alignment_record(field, {}, 'f444w')
+    rec = O.alignment_record(field, {}, 'f444w')
     cat = rec['catalogs'][0]
     assert rec['method'] == 'align' and cat['name'] == 'gaia_cosmos.fits' and cat['role'] == 'absolute'
-    sha1 = O._file_sha256(str(refcat_dir / 'gaia_cosmos.fits'))
+    sha1 = O.file_sha256(str(refcat_dir / 'gaia_cosmos.fits'))
     assert cat['sha256'] == sha1 and cat['copy'] == f'astrom_cat_{sha1[:12]}_gaia_cosmos.fits'
     copy = products / cat['copy']
     assert copy.read_bytes() == b'catalog v1'
@@ -210,13 +210,13 @@ def test_alignment_record_copies_the_catalog_into_the_products_tree(tmp_path, mo
 
     # an unchanged catalog is not rewritten
     before = os.stat(copy).st_mtime_ns
-    O._alignment_record(field, {}, 'f444w')
+    O.alignment_record(field, {}, 'f444w')
     assert os.stat(copy).st_mtime_ns == before
     # a catalog edited in place gets its own copy: the one mosaics built
     # earlier name (by this filename, in their manifests) is left as it was
     (refcat_dir / 'gaia_cosmos.fits').write_bytes(b'catalog v2!')
-    cat2 = O._alignment_record(field, {}, 'f444w')['catalogs'][0]
-    assert cat2['copy'] != cat['copy'] and cat2['sha256'] == O._file_sha256(str(products / cat2['copy']))
+    cat2 = O.alignment_record(field, {}, 'f444w')['catalogs'][0]
+    assert cat2['copy'] != cat['copy'] and cat2['sha256'] == O.file_sha256(str(products / cat2['copy']))
     assert (products / cat2['copy']).read_bytes() == b'catalog v2!'
     assert copy.read_bytes() == b'catalog v1'
 
@@ -231,17 +231,17 @@ def test_alignment_record_copies_the_catalog_into_the_products_tree(tmp_path, mo
         return str(path)
 
     old = _aligned('a.fits', sha1[:8])
-    rec = O._alignment_record(field, {}, 'f444w', [old])
+    rec = O.alignment_record(field, {}, 'f444w', [old])
     assert rec['catalogs'] == [{'name': 'gaia_cosmos.fits', 'sha256': sha1, 'copy': cat['copy']}]
     # (an older catalog found by its hash has no role: the config no longer says)
     # some re-solved, some not: both catalogs
     new = _aligned('b.fits', cat2['sha256'][:8])
-    both = O._alignment_record(field, {}, 'f444w', [old, new])['catalogs']
+    both = O.alignment_record(field, {}, 'f444w', [old, new])['catalogs']
     assert sorted(c['copy'] for c in both) == sorted([cat['copy'], cat2['copy']])
     # all on the configured catalog: just that one
-    assert O._alignment_record(field, {}, 'f444w', [new])['catalogs'] == [cat2]
+    assert O.alignment_record(field, {}, 'f444w', [new])['catalogs'] == [cat2]
     # a catalog with no copy left is recorded by its short hash
-    gone = O._alignment_record(field, {}, 'f444w', [_aligned('c.fits', 'deadbeef')])
+    gone = O.alignment_record(field, {}, 'f444w', [_aligned('c.fits', 'deadbeef')])
     assert gone['catalogs'] == [{'name': None, 'sha256': None, 'copy': None, 'rc': 'deadbeef'}]
     # temporary names are not products
     for stray in ('products/nircam/cosmos/.' + cat['copy'] + '.tmp',
@@ -256,7 +256,7 @@ def test_alignment_record_copies_the_catalog_into_the_products_tree(tmp_path, mo
     field.excluded_exposures, field.skip = {}, []
     monkeypatch.setattr(C, 'resolve_imaging_config', lambda config, f: {})
     monkeypatch.setattr(O, 'step_config_hashes', lambda config, f: {})
-    per_tile = O._manifest_provenance(field, {}, 'f444w')['alignment']
+    per_tile = O.manifest_provenance(field, {}, 'f444w')['alignment']
     assert [c['copy'] for c in per_tile([old])['catalogs']] == [cat['copy']]
     assert [c['copy'] for c in per_tile([new])['catalogs']] == [cat2['copy']]
     # one temporary file per writer, so two combine jobs cannot share it
@@ -277,8 +277,8 @@ def test_alignment_record_copies_the_catalog_into_the_products_tree(tmp_path, mo
     (refcat_dir / 'cosmos_reference.ecsv').write_bytes(b'dense catalog')
     steps['align'] = {'enabled': True, 'absolute': 'gaia_cosmos.fits',
                       'reference': 'cosmos_reference.ecsv'}
-    ref_sha = O._file_sha256(str(refcat_dir / 'cosmos_reference.ecsv'))
-    two = O._alignment_record(field, {}, 'f444w', [_aligned('d.fits', ref_sha[:8])])['catalogs']
+    ref_sha = O.file_sha256(str(refcat_dir / 'cosmos_reference.ecsv'))
+    two = O.alignment_record(field, {}, 'f444w', [_aligned('d.fits', ref_sha[:8])])['catalogs']
     assert [(c['role'], c['name']) for c in two] == [
         ('reference', 'cosmos_reference.ecsv'), ('absolute', 'gaia_cosmos.fits')]
     assert two[0]['copy'] == f'astrom_cat_{ref_sha[:12]}_cosmos_reference.ecsv'
@@ -287,14 +287,14 @@ def test_alignment_record_copies_the_catalog_into_the_products_tree(tmp_path, mo
     # exposures still solved against the absolute catalog (the reference one
     # was added to the config and align has not run since): that one is named
     # as what they were aligned to, and the absolute catalog is listed once
-    stale = O._alignment_record(field, {}, 'f444w', [new])['catalogs']
+    stale = O.alignment_record(field, {}, 'f444w', [new])['catalogs']
     assert [c['copy'] for c in stale] == [cat2['copy']]
     steps['align'] = {'enabled': True}
-    assert O._alignment_record(field, {}, 'f444w') is None
+    assert O.alignment_record(field, {}, 'f444w') is None
 
     # a catalog that is not on disk records no copy
     steps['align'] = {'absolute': 'missing.fits'}
-    rec = O._alignment_record(field, {}, 'f444w')
+    rec = O.alignment_record(field, {}, 'f444w')
     assert rec['method'] == 'align'
     assert [(c['name'], c['sha256'], c['copy']) for c in rec['catalogs']] == [
         ('missing.fits', None, None)]
