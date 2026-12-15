@@ -235,7 +235,7 @@ def _parse_epochs(field_name, raw, pid_re=None, pid_hint="'jwNNNNN' (5-digit PID
         return {}
     if not isinstance(raw, dict):
         raise ValueError(
-            f"Field '{field_name}': [{field_name}.epochs] must be a table of "
+            f"Field '{field_name}': [{field_name}.<instrument>.epochs] must be a table of "
             f"named epochs, got {type(raw).__name__}"
         )
 
@@ -456,7 +456,7 @@ class Field:
         rgb_cfg = ic.get('rgb')
         if rgb_cfg is not None and not isinstance(rgb_cfg, dict):
             raise ValueError(
-                f"Field '{name}': [{name}.rgb] must be a table, got {type(rgb_cfg).__name__}"
+                f"Field '{name}': [{name}.nircam.rgb] must be a table, got {type(rgb_cfg).__name__}"
             )
 
         # Capture per-field step config overrides (flat layout)

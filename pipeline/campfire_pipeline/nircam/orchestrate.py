@@ -819,7 +819,7 @@ def build_reference_catalog(field, config, n_processes=1, overwrite=False,
     _ref.log_summary(field.name, info)
     log(f"refcat build: wrote {out}")
     log("refcat build: to align the field to it, add this line to "
-        f"[{field.name}.align] in fields.toml and run `cfpipe nircam align`:")
+        f"[{field.name}.nircam.align] in fields.toml and run `cfpipe nircam align`:")
     log(f'    reference = "{os.path.basename(out)}"')
     if not keep_scratch:
         shutil.rmtree(scratch_dir, ignore_errors=True)

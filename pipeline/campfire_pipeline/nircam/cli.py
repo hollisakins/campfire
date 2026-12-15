@@ -213,7 +213,7 @@ def rgb(config, field, tiles, pixel_scale, preview_max_dim, processes, overwrite
     cfg, field_obj = _setup(config, field)
     if not field_obj.rgb:
         raise click.UsageError(
-            f"No [{field}.rgb] block defined in fields.toml. "
+            f"No [{field}.nircam.rgb] block defined in fields.toml. "
             f"See pipeline/fields.example.toml for the schema."
         )
     from campfire_pipeline.nircam.rgb import run_rgb

@@ -86,18 +86,18 @@ def _validate_rgb_config(field):
     rgb_block = field.rgb
     if not rgb_block:
         raise ValueError(
-            f"No [{field.name}.rgb] block defined in fields.toml"
+            f"No [{field.name}.nircam.rgb] block defined in fields.toml"
         )
     channels = rgb_block.get('channels')
     if not channels:
         raise ValueError(
-            f"[{field.name}.rgb] is missing a `channels` table "
+            f"[{field.name}.nircam.rgb] is missing a `channels` table "
             f"(map of filter → [r,g,b] weights)"
         )
     missing = [f for f in channels if f not in field.filters]
     if missing:
         raise ValueError(
-            f"[{field.name}.rgb.channels] references filters not declared in "
+            f"[{field.name}.nircam.rgb.channels] references filters not declared in "
             f"`filters`: {missing}. Add them to the field's `filters` list "
             f"or remove from the rgb channels."
         )
@@ -106,7 +106,7 @@ def _validate_rgb_config(field):
         arr = np.asarray(weights, dtype=np.float64)
         if arr.shape != (3,):
             raise ValueError(
-                f"[{field.name}.rgb.channels.{filt}] must be a 3-element "
+                f"[{field.name}.nircam.rgb.channels.{filt}] must be a 3-element "
                 f"[r,g,b] list (got shape {arr.shape})"
             )
         filter_channels[filt] = {'color': arr}
