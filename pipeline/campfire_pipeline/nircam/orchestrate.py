@@ -60,7 +60,6 @@ from campfire_pipeline.imaging.orchestrate import (  # noqa: F401
     filter_pending as _filter_pending,
     filter_pending_masks as _filter_pending_masks,
     flag_config_state as _flag_config_state,
-    group_by_visit as _group_by_visit,
     held_exposures as _held_exposures,
     read_sregions as _read_sregions,
     read_tie_exposures as _read_tie_exposures,
@@ -86,7 +85,6 @@ from campfire_pipeline.imaging.orchestrate import (  # noqa: F401
     run_combine,
     run_step as _run_step,
     uncal_roots as _uncal_roots,
-    visit_membership_matches as _visit_membership_matches,
     warn_mixed_calibration as _warn_mixed_calibration,
 )
 from campfire_pipeline.imaging.status import StepStatus

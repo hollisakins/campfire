@@ -1,35 +1,17 @@
-"""Outlier detection on chips (``imaging/exposure.py``).
+"""Outlier detection on chips (``imaging/exposure.py``): the one pass, for
+every imaging instrument.
 
-Given the chips of a visit and of what overlaps it, one filter, aligned to
-one frame, find the pixels of the visit that disagree with the rest of the
-stack: cosmic rays the ramp fit did not reject, residual trails, persistence
-that moves with the dither.
-
-This is the outlier pass of an instrument that reads its exposures through an
-exposure adapter (Roman WFI). It is written against
+Given chips of one filter, aligned to one frame, find the pixels of each
+that disagree with the stack of the chips it is compared with: cosmic rays
+the ramp fit did not reject, residual trails, persistence that moves with
+the dither. It is written against
 :class:`~campfire_pipeline.imaging.exposure.Chip` and needs no instrument's
-file layout. NIRCam and MIRI keep their own pass (``nircam/outlier_detect.py``,
-on JWST datamodels), which hands over to :func:`flag_visit_chips` when its
-inputs are chips; both end in the same ``stcal`` test and write the same
-``OUT`` plane of the combine flag files. Where this one differs from
-NIRCam's: the grid is north-up; the error handed to the test is the chip's
-noise model at the blotted value, not the exposure's own ``ERR`` (which
-includes the Poisson noise of the cosmic ray being tested); and the median
-gives way to the minimum where two or three chips overlap (below).
+file layout; NIRCam and MIRI exposures are read through
+``imaging/jwstchip.py``. The driver is ``steps/outlier.py``.
 
-The background term of that model is the chip's stated background variance
-scaled to the scatter measured on the chip itself (:func:`noise_scale`), so
-``snr`` counts the same sigma for every instrument. A stated variance need
-not be the pixel-to-pixel scatter: NIRCam's read-noise variance, rescaled
-from block sums by the background step, ran 12% (F444W) and 22% (F200W)
-above it on RXCJ2211, where ``ERR`` matched it to 3%.
-
-A pass can also grow its large flagged regions over the wings the test left
-(``grow``; ``steps/outlier.py:grow_outlier_regions``), on each chip after
-its test.
-
-1. **Single drizzles.** Each chip is drizzled by itself onto one north-up grid
-   at about the native pixel scale (:func:`stack_grid`), in the surface
+1. **Single drizzles.** Each chip is drizzled by itself onto a window of a
+   north-up grid at the detector's scale, holding it whole (the drizzle is
+   never asked to clip it, see ``imaging/blocks.py``), in the surface
    brightness the adapter hands over (background already removed).
 2. **Median.** The per-pixel median over the chips that cover a grid pixel.
    Where only two or three chips overlap, the median is not robust (with two it
@@ -47,43 +29,46 @@ its test.
    sampling does to a steep source, and is what keeps stellar cores from being
    flagged. ``sigma`` is the noise *expected* for the blotted value, the chip's
    background variance plus a source term proportional to the model (not to
-   the pixel's own, possibly contaminated, value). The test runs twice: with
-   ``snr[0]`` / ``scale[0]`` everywhere, then with the lower ``snr[1]`` /
-   ``scale[1]`` on the pixels next to those the first pass found. It is
-   ``stcal``'s ``flag_resampled_crs``, the routine the JWST pipeline runs.
+   the pixel's own, possibly contaminated, value, and not the exposure's
+   ``ERR``, which includes the Poisson noise of the cosmic ray being
+   tested). The test runs twice: with ``snr[0]`` / ``scale[0]`` everywhere,
+   then with the lower ``snr[1]`` / ``scale[1]`` on the pixels next to those
+   the first pass found. It is ``stcal``'s ``flag_resampled_crs``, the
+   routine the JWST pipeline runs.
+
+The background term of that model is the chip's stated background variance
+scaled to the scatter measured on the chip itself (:func:`noise_scale`), so
+``snr`` counts the same sigma for every instrument. A stated variance need
+not be the pixel-to-pixel scatter: NIRCam's read-noise variance, rescaled
+from block sums by the background step, ran 12% (F444W) and 22% (F200W)
+above it on RXCJ2211.
 
 A pixel is tested only where at least ``min_contributors`` chips went into the
 median. Where a chip stands alone the median is the chip itself and nothing can
-be said.
+be said. Stars that moved between the chips compared are left alone
+(:func:`star_protection`), and the pass can grow its large flagged regions
+over the wings the test left (``grow``;
+``steps/outlier.py:grow_outlier_regions``), on each chip after its test.
 
-Two passes run these steps:
+:func:`flag_chips_block` runs these steps on a window of the grid covering
+only the chips to flag. A survey cannot be one grid (a Roman projection
+region is 105,000 pixels across at this scale), and what a block of it
+finds must not depend on how it was cut into blocks: every chip is drizzled
+onto its own window, a chip is read without its own earlier outlier flags,
+and its flags replace what the file held. A chip's flags then follow from
+the chip and the chips it is compared with, and from nothing else. They are
+whole-chip and go to the filter's flag files, shared by every tile. The
+single drizzles are kept on disk in a private directory (one array per
+chip, its footprint only) and read back block by block for the median; the
+blot works on a crop of the median around each chip.
 
-- :func:`flag_visit_chips` (``scope = "visit"``, NIRCam's shape): a visit in
-  groups of chips that lie on top of each other (one detector's dithers), each
-  group on a grid covering its chips, with every chip that can reach the group
-  drizzled onto it. The full-grid arrays are held in memory.
-- :func:`flag_chips_once` (``scope = "filter"``, Roman's default): every chip
-  drizzled once onto one grid covering all of them, one median, every target
-  chip blotted from it. A Roman detector is larger than a sky cell, so in the
-  per-visit pass every chip near a cell reaches every group and is drizzled
-  tens of times; here once. The full-grid arrays are memory-mapped files.
-
-- :func:`flag_chips_block` (``scope = "block"``, Roman's default): the one
-  pass, on a window of the projection region's own grid at the detector's
-  scale (``skycells.region_grid(prefix, binning=2)``; a pixel is 2 x 2 of a
-  sky cell's), covering only the chips to flag. A survey cannot be one grid
-  (a region is 105,000 pixels across at this scale), and what a block of it
-  finds must not depend on how it was cut into blocks. So every chip is
-  drizzled by itself onto a window of that grid holding it whole (the
-  drizzle is never asked to clip it, see ``imaging/blocks.py``), a chip is
-  read without its own earlier outlier flags, and its flags replace what the
-  file held. A chip's flags then follow from the chip and the chips that
-  overlap it, and from nothing else.
-
-Either way the flags are whole-chip and go to the filter's flag files, shared
-by every tile. The single drizzles are kept on disk in a private directory (one
-array per chip, its footprint only) and read back block by block for the
-median; the blot works on a crop of the median around each chip.
+Against the per-visit pass NIRCam and MIRI ran before (a grid per visit at
+the visit's angle, the exposure's ``ERR`` as the noise, flags only added),
+measured on RXCJ2211: off sources the two find the same pixels at 8 sigma
+and above; at 5 to 8 sigma this pass finds 76% (F444W) and 85% (F200W)
+where that one found 97% and 88%, the gradient term adding 0.6 sigma to the
+threshold on a stack six deep; that one flagged 0.25% of pixels, two thirds
+of them below the model, this one 0.06%, evenly on both sides.
 """
 
 import os
@@ -100,38 +85,6 @@ from campfire_pipeline.common.io import log
 # input pixels is not a fair sample of the sky (jwst.outlier_detection's
 # ``maskpt``).
 _MASKPT = 0.7
-
-
-def stack_grid(chips, pixel_scale=None, pad=8):
-    """North-up :class:`~campfire_pipeline.imaging.grid.TileGrid` covering all
-    of ``chips`` at ``pixel_scale`` arcsec (default: their native scale)."""
-    from campfire_pipeline.imaging.grid import TileGrid
-
-    scale = float(pixel_scale or np.sqrt(np.median(
-        [c.pixel_area_arcsec2 for c in chips])))
-    ras, decs = [], []
-    t = np.linspace(0.0, 1.0, 9)
-    for c in chips:
-        ny, nx = c.shape
-        xs = np.concatenate([t * (nx - 1), np.full(9, nx - 1.0),
-                             t * (nx - 1), np.zeros(9)])
-        ys = np.concatenate([np.zeros(9), t * (ny - 1),
-                             np.full(9, ny - 1.0), t * (ny - 1)])
-        ra, dec = c.pixel_to_world(xs, ys)
-        ras.append(np.asarray(ra, float))
-        decs.append(np.asarray(dec, float))
-    ras, decs = np.concatenate(ras), np.concatenate(decs)
-    ras = (ras - ras[0] + 180.0) % 360.0 - 180.0 + ras[0]     # no jump at RA 0
-    crval = (float(0.5 * (ras.min() + ras.max())) % 360.0,
-             float(0.5 * (decs.min() + decs.max())))
-    probe = TileGrid(crval=crval, crpix=(0.0, 0.0), shape=(1, 1), rotation=0.0,
-                     pixel_scale=scale)
-    x, y = probe.world_to_pixel(ras, decs)
-    x0, y0 = np.floor(x.min()) - pad, np.floor(y.min()) - pad
-    nx = int(np.ceil(x.max()) - x0) + pad + 1
-    ny = int(np.ceil(y.max()) - y0) + pad + 1
-    return TileGrid(crval=crval, crpix=(float(-x0), float(-y0)), shape=(nx, ny),
-                    rotation=0.0, pixel_scale=scale)
 
 
 # Cosmic rays and other transients cover a few percent of an exposure at most.
@@ -378,30 +331,6 @@ def protection_mask(shape, circles):
     return mask
 
 
-def _drizzle_single(chip, grid, out_shape, path, pixfrac, kernel, maskpt):
-    """Drizzle one chip onto the grid by itself and save its footprint at
-    ``path``. Returns ``(path, sly, slx, background variance, source
-    coefficient)``, or None when the chip misses the grid. A module-level
-    function, so a worker process can run it."""
-    from campfire_pipeline.imaging.drizzle import drizzle_tile_singles
-
-    drizzled = list(drizzle_tile_singles(
-        [chip], grid, out_shape, pixfrac=pixfrac, kernel=kernel,
-        weight_type='ivm'))
-    if not drizzled:
-        return None
-    sci, wht, prep = drizzled[0]
-    good, var_bg, coefficient, _ = _noise_terms(prep)
-    positive = wht[wht > 0]
-    if positive.size:
-        sci = np.where(
-            (wht > 0) & (wht >= float(maskpt) * np.median(positive)),
-            sci, np.nan)
-    np.save(path, sci.astype(np.float32))
-    level = float(np.median(var_bg[good])) if good.any() else np.inf
-    return (path, prep['sly'], prep['slx'], level, coefficient)
-
-
 def _work_root(default):
     """Where a pass makes its temporary directory: ``$CAMPFIRE_SCRATCH/tmp``
     when it is set, otherwise *default*."""
@@ -423,34 +352,6 @@ def _pool(processes, n):
     # spawn: a forked child would inherit the parent's threads and locks
     return ProcessPoolExecutor(min(int(processes), n),
                                mp_context=multiprocessing.get_context('spawn'))
-
-
-def _drizzle_singles(chips, grid, out_shape, tmp, *, required, pixfrac,
-                     kernel, maskpt, processes=1):
-    """Every chip's single drizzle, on disk: the list of what
-    :func:`_drizzle_single` returns, for the chips that land on the grid.
-    A chip in ``required`` (keys) that misses the grid is an error."""
-    jobs = [(chip, os.path.join(tmp, f'{i:05d}.npy'))
-            for i, chip in enumerate(chips)]
-    pool = _pool(processes, len(jobs))
-    if pool is None:
-        results = [_drizzle_single(chip, grid, out_shape, path, pixfrac,
-                                   kernel, maskpt) for chip, path in jobs]
-    else:
-        with pool:
-            futures = [pool.submit(_drizzle_single, chip, grid, out_shape,
-                                   path, pixfrac, kernel, maskpt)
-                       for chip, path in jobs]
-            results = [f.result() for f in futures]
-    singles = []
-    for (chip, _), result in zip(jobs, results):
-        if result is None:
-            if chip.key in required:
-                raise RuntimeError(
-                    f'outlier: {chip.key} did not land on the stack grid')
-            continue
-        singles.append(result)
-    return singles
 
 
 #: The most a median thread stacks at once (:func:`_median_block`).
@@ -694,288 +595,6 @@ def _grid_arrays(out_shape, directory=None):
                     a[y:y + 1024] = fill
             out[name] = a
     return out
-
-
-def detect_outliers(chips, *, snr=(3.5, 3.0), scale=(1.2, 0.7),
-                    pixfrac=1.0, kernel='square', pixel_scale=None,
-                    minmed_nsigma=(4.0, 3.0), minmed_max_n=3,
-                    min_contributors=2, maskpt=_MASKPT, block=1024,
-                    workdir=None, protect=None, flag_keys=None):
-    """Outlier masks for ``chips`` (one filter, one frame).
-
-    ``maskpt``: a single drizzle's pixel enters the median only if its weight
-    is at least this fraction of that chip's median weight (0 lets every
-    pixel with any weight in).
-
-    ``protect`` is an optional ``{chip.key: bool array}`` of pixels that are
-    never flagged; they still enter the median.
-
-    ``flag_keys`` names the chips to flag (default: all of them). The grid
-    then covers those chips only, and the others are comparison material
-    where they fall on it: this is the per-visit pass, a visit's chips flagged
-    against themselves and whatever overlaps them. A chip that is not to be
-    flagged and misses the grid is left out.
-
-    Returns ``{'flags': {chip.key: bool array, True at an outlier},
-    'stats': {chip.key: {...}}, 'grid': TileGrid, 'median': float32 array,
-    'n_contributors': int16 array}``, with ``flags`` and ``stats`` for the
-    flagged chips. The masks cover good pixels only: a pixel the adapter
-    already calls bad is never reported.
-    """
-    chips = list(chips)
-    keys = [c.key for c in chips]
-    if len(set(keys)) != len(keys):
-        raise ValueError('detect_outliers: chip keys must be unique')
-    if flag_keys is None:
-        targets = chips
-    else:
-        wanted = set(flag_keys)
-        targets = [c for c in chips if c.key in wanted]
-        if len(targets) != len(wanted):
-            raise ValueError('detect_outliers: flag_keys names chips that '
-                             'were not given')
-    target_keys = {c.key for c in targets}
-    grid = stack_grid(targets, pixel_scale=pixel_scale)
-    out_shape = grid.array_shape
-    ny, nx = out_shape
-    log(f'outlier: {len(targets)} chips to flag, {len(chips) - len(targets)} '
-        f'more to compare with, on a {nx}x{ny} grid at '
-        f'{grid.pixel_scale:.4f} arcsec')
-
-    tmp = tempfile.mkdtemp(prefix='.outlier_', dir=workdir)
-    try:
-        singles = _drizzle_singles(chips, grid, out_shape, tmp,
-                                   required=target_keys, pixfrac=pixfrac,
-                                   kernel=kernel, maskpt=maskpt)
-        out = _grid_arrays(out_shape)
-        _median_stack(singles, out, block)
-        n_min = _minmed(out, minmed_nsigma, minmed_max_n)
-        median, count = out['median'], out['count']
-        del out
-        log(f'outlier: median built; minimum taken at {n_min} grid pixels; '
-            f'{int((count >= min_contributors).sum())} of '
-            f'{int((count > 0).sum())} covered pixels have at least '
-            f'{min_contributors} contributors')
-        flags, stats = {}, {}
-        for chip in targets:
-            flags[chip.key], stats[chip.key] = _test_chip(
-                chip, grid, out_shape, median, count, snr=snr, scale=scale,
-                min_contributors=min_contributors,
-                protect=(protect or {}).get(chip.key))
-        return {'flags': flags, 'stats': stats, 'grid': grid, 'median': median,
-                'n_contributors': count}
-    finally:
-        shutil.rmtree(tmp, ignore_errors=True)
-
-
-# --- a visit, written to the combine flag files ------------------------------
-
-def _centers(chips):
-    """``(ra, dec)`` in degrees of each chip's central pixel."""
-    out = []
-    for c in chips:
-        ny, nx = c.shape
-        ra, dec = c.pixel_to_world(np.array([0.5 * (nx - 1)]),
-                                   np.array([0.5 * (ny - 1)]))
-        out.append((float(np.asarray(ra)[0]), float(np.asarray(dec)[0])))
-    return np.array(out).reshape(-1, 2)
-
-
-def _separation(a, b):
-    """Angular distance in arcsec between ``(ra, dec)`` points (small angles)."""
-    dra = (a[..., 0] - b[..., 0] + 180.0) % 360.0 - 180.0
-    cosd = np.cos(np.radians(0.5 * (a[..., 1] + b[..., 1])))
-    return np.hypot(dra * cosd, a[..., 1] - b[..., 1]) * 3600.0
-
-
-def _size(chip):
-    """Diagonal of a chip in arcsec."""
-    return float(np.hypot(*chip.shape) * np.sqrt(chip.pixel_area_arcsec2))
-
-
-def spatial_groups(chips, centers, fraction=0.35):
-    """Indices of ``chips`` grouped so that the members of a group lie within
-    ``fraction`` of a chip diagonal of the group's first member: the dithers
-    of one detector, when the dither is small against the detector."""
-    groups = []
-    seeds = []
-    for i, chip in enumerate(chips):
-        for g, seed in enumerate(seeds):
-            if _separation(centers[i], centers[seed]) <= fraction * _size(chip):
-                groups[g].append(i)
-                break
-        else:
-            seeds.append(i)
-            groups.append([i])
-    return groups
-
-
-def _record(chip, mask, stats, flags_dir, plot=False):
-    """Write ``mask`` to ``chip``'s combine flag file (the ``OUT`` plane and
-    ``CFP_OUT``), on top of the outlier flags it already carries. Returns the
-    number of newly flagged pixels."""
-    from campfire_pipeline.common import cfp
-    from campfire_pipeline.imaging import flags
-    from jwst.datamodels.dqflags import pixel as pixel_flags
-
-    bit = np.uint32(pixel_flags['OUTLIER'] | pixel_flags['DO_NOT_USE'])
-    name = os.path.basename(chip.path).removesuffix('.fits')
-    warn_if_suspect('outlier', name, stats['n_flagged'] / max(stats['n_good'], 1),
-                    log)
-    earlier = flags.read_plane(flags_dir, chip.path, 'OUT')
-    bits = np.where(mask, bit, np.uint32(0)).astype(np.uint32)
-    if earlier is not None:
-        bits |= np.asarray(earlier, dtype=np.uint32)
-    flags.write_plane(flags_dir, chip.path, 'OUT', bits, cfp.iso_now())
-    if plot:
-        from campfire_pipeline.imaging.plots import plot_outlier
-        plot_outlier(chip.load().sci, mask,
-                     save_file=os.path.join(flags_dir, f'{name}_outlier.pdf'),
-                     title=f'{name}: outlier')
-    return stats['n_flagged']
-
-
-def flag_visit_chips(chips, visit_files, flags_dir, *, snr, scale, pixfrac=1.0,
-                     kernel='square', maskpt=_MASKPT, plot=False, **detect):
-    """Flag the chips of ``visit_files`` against all of ``chips`` and write
-    the result to their combine flag files (the ``OUT`` plane and ``CFP_OUT``;
-    ``imaging/flags.py``).
-
-    ``chips`` were opened with ``flags_dir``, so they are read as the combine
-    sees them: masks, bad pixels and earlier outlier flags already out. What
-    is written is those earlier flags plus the new ones, as NIRCam's pass
-    does. Returns ``{path: number of newly flagged pixels}``.
-    """
-    chips = list(chips)
-    wanted = set(visit_files)
-    targets = [c for c in chips if c.path in wanted]
-    if not targets:
-        return {}
-    all_centers = _centers(chips)
-    target_centers = _centers(targets)
-    counts = {}
-    for members in spatial_groups(targets, target_centers):
-        group = [targets[i] for i in members]
-        # comparison material: whatever can reach the group's grid
-        reach = max(_separation(target_centers[members[0]],
-                                target_centers[i]) for i in members)
-        near = [c for c, ctr in zip(chips, all_centers)
-                if _separation(ctr, target_centers[members[0]])
-                <= reach + 0.5 * (_size(c) + _size(group[0]))]
-        result = detect_outliers(
-            near, flag_keys=[c.key for c in group], snr=snr, scale=scale,
-            pixfrac=pixfrac, kernel=kernel, maskpt=maskpt,
-            workdir=_work_root(flags_dir),
-            **detect)
-        for chip in group:
-            counts[chip.path] = _record(
-                chip, result['flags'][chip.key], result['stats'][chip.key],
-                flags_dir, plot)
-    log(f'  outlier: flagged {sum(counts.values())} new pixels across '
-        f'{len(counts)} visit exposures')
-    return counts
-
-
-def flag_chips_once(chips, target_files, flags_dir, *, snr, scale,
-                    pixfrac=1.0, kernel='square', maskpt=_MASKPT,
-                    minmed_nsigma=(4.0, 3.0), minmed_max_n=3,
-                    min_contributors=2, block=1024, processes=1,
-                    workdir=None, plot=False):
-    """Flag the chips of ``target_files`` against all of ``chips`` in one
-    pass, and write the result to their combine flag files as
-    :func:`flag_visit_chips` does. Returns ``{path: newly flagged pixels}``.
-
-    :func:`flag_visit_chips` builds a grid per group of a visit (one
-    detector's dithers) and drizzles onto it every chip that can reach it.
-    That suits NIRCam, whose detectors are small against the area a visit
-    covers. A Roman detector is larger than a sky cell, so every chip near a
-    cell reaches every group, and each chip is drizzled once per group: tens
-    of times over. Here each chip is drizzled once, onto one grid covering
-    all of ``chips``; one median is built; every target chip is blotted from
-    it and tested. A grid pixel's median comes from the chips that cover it
-    either way, so the flags are those of the per-visit pass, up to the
-    resampling onto a different grid.
-
-    The flags are whole-chip: the grid covers every chip, so a chip is tested
-    everywhere, whatever tile the combine was asked for, and the flag files
-    stay shared by the tiles of the filter. The grid can be the size of the
-    field: its arrays are memory-mapped files and the median is built block
-    by block, so memory holds one block's stack and one chip. The single
-    drizzles (each chip's footprint) and those arrays go to a private
-    directory under ``workdir`` (default: ``flags_dir``), removed at the end:
-    about 70 MB per 4k x 4k exposure at the native scale, plus 14 bytes per
-    grid pixel for the arrays. ``processes`` drizzles and tests chips in that
-    many worker processes, and builds the median on that many threads. Each
-    chip's flags are written as soon as its test is done, with at most
-    ``2 * processes`` results waiting, so memory does not grow with the
-    number of chips.
-    """
-    chips = list(chips)
-    keys = [c.key for c in chips]
-    if len(set(keys)) != len(keys):
-        raise ValueError('flag_chips_once: chip keys must be unique')
-    wanted = set(target_files)
-    targets = [c for c in chips if c.path in wanted]
-    if not targets:
-        return {}
-    grid = stack_grid(chips)
-    out_shape = grid.array_shape
-    ny, nx = out_shape
-    log(f'outlier: one pass, {len(targets)} chips to flag of {len(chips)}, on '
-        f'a {nx}x{ny} grid at {grid.pixel_scale:.4f} arcsec')
-    tmp = tempfile.mkdtemp(prefix='.outlier_', dir=workdir or flags_dir)
-    try:
-        singles = _drizzle_singles(
-            chips, grid, out_shape, tmp, required={c.key for c in targets},
-            pixfrac=pixfrac, kernel=kernel, maskpt=maskpt,
-            processes=processes)
-        log(f'outlier: {len(singles)} single drizzles done')
-        out = _grid_arrays(out_shape, directory=tmp)
-        _median_stack(singles, out, block, threads=processes)
-        n_min = _minmed(out, minmed_nsigma, minmed_max_n)
-        for a in out.values():
-            a.flush()
-        log(f'outlier: median built; minimum taken at {n_min} grid pixels')
-        kwargs = dict(snr=snr, scale=scale, min_contributors=min_contributors)
-        median_path = os.path.join(tmp, 'median.npy')
-        count_path = os.path.join(tmp, 'count.npy')
-        counts = {}
-        pool = _pool(processes, len(targets))
-        if pool is None:
-            for c in targets:
-                mask, stats = _test_chip(c, grid, out_shape, out['median'],
-                                         out['count'], **kwargs)
-                counts[c.path] = _record(c, mask, stats, flags_dir, plot)
-        else:
-            from concurrent.futures import FIRST_COMPLETED, wait
-
-            # a bounded window of tests in flight: each chip's mask is
-            # written and dropped as it arrives, not held to the end
-            todo = iter(targets)
-            running = {}
-            with pool:
-                while True:
-                    while len(running) < 2 * int(processes):
-                        c = next(todo, None)
-                        if c is None:
-                            break
-                        running[pool.submit(_test_chip_on_disk, c, grid,
-                                            out_shape, median_path,
-                                            count_path, kwargs)] = c
-                    if not running:
-                        break
-                    done, _ = wait(running, return_when=FIRST_COMPLETED)
-                    for f in done:
-                        c = running.pop(f)
-                        mask, stats = f.result()
-                        counts[c.path] = _record(c, mask, stats, flags_dir,
-                                                 plot)
-        del out
-    finally:
-        shutil.rmtree(tmp, ignore_errors=True)
-    log(f'  outlier: flagged {sum(counts.values())} new pixels across '
-        f'{len(counts)} exposures')
-    return counts
 
 
 # --- blocks of a region's grid ---------------------------------------------------

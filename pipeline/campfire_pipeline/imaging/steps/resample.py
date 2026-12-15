@@ -259,7 +259,8 @@ def resample_step(filtname, exposure_files, field, step_config,
     # tile joins the record below, once it is known to have exposures.
     tilingrecord.check(field, tiles, add=False)
 
-    flags_dir = field.filter_dir(filtname, work=True)
+    from campfire_pipeline.imaging import flags as _flags
+    flags_dir = _flags.for_epoch(field.filter_dir(filtname, work=True), epoch)
 
     default_scale = (pixel_scale, pixel_scale_str)
     # Sky cells of an instrument read through an exposure adapter (Roman WFI)
@@ -344,8 +345,10 @@ def resample_step(filtname, exposure_files, field, step_config,
             same_names = ({i['filename'] for i in full_inputs}
                           == {os.path.basename(f) for f in selected})
             if same_names:
+                # against the full field's own flags, which it was made with
                 stale, _ = check_inputs_changed(
-                    full_manifest, selected, flags_dir=flags_dir)
+                    full_manifest, selected,
+                    flags_dir=field.filter_dir(filtname, work=True))
                 stale = stale or check_config_changed(
                     full_manifest, {'resample': step_config}, pixel_scale_str)
                 if stale or not has_mosaic(full_name):

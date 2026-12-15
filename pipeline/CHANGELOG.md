@@ -28,6 +28,38 @@ published to PyPI when that PR merges.
 ## Unreleased
 
 ### Calibration
+
+- **One outlier pass for every instrument; NIRCam and MIRI outlier flags
+  change.** NIRCam and MIRI now run the block pass Roman runs
+  (`imaging/outlier.py`): each exposure drizzled once onto a north-up grid
+  at the detector's scale, a median, and a test against the noise expected
+  at the median's value, scaled to the scatter measured on the exposure. The
+  per-visit and per-filter passes, `scope`, `cross_program_overlap` and the
+  per-visit outlier manifests are gone (a config that still sets `scope` to
+  anything but `"block"`, or `cross_program_overlap`, is refused with what
+  to set instead). `compare` says what an exposure is compared with:
+  `"observation"` by default for NIRCam and MIRI, `"program"` for Roman.
+  The first `combine` after this flags every NIRCam and MIRI exposure again
+  and rebuilds the mosaics whose flags changed. Measured on RXCJ2211
+  against the per-visit pass: 0.06% of pixels flagged where it flagged
+  0.25% (F444W; two thirds of those were below the model); the same pixels
+  at 8 sigma and above off sources; 76% (F444W) and 85% (F200W) of the 5
+  to 8 sigma ones where it found 97% and 88%; none in the cores of bright
+  stars; and a region `grow_large_regions` grew in production (25 pixels,
+  grown by 498) is flagged in pieces too small to grow. Pixels within
+  about three pixels of the outer edge of a stack are not tested.
+- **Outlier flags belong to a selection: an epoch has its own.**
+  `combine --epoch <name>` (and `outlier --epoch`) flags the epoch's
+  exposures against each other only, so a source that varies between
+  epochs is not rejected, and writes those flags to
+  `<rootname>_flags_<epoch>.fits` beside the exposure's flag file; the
+  epoch's mosaics are drizzled with them. The full field's flags are no
+  longer overwritten by an epoch run, nor an epoch's by a full one.
+- **`--tiles` and `--grid` no longer change outlier flags.** They choose
+  which exposures are flagged and which mosaics are built; an exposure is
+  compared with every overlapping exposure of the selection whatever the
+  run builds, so an exposure at a tile's edge gets the same flags
+  whichever tiles are named.
 - **Extended wavelength coverage for G140M and G235M is on by default**
   (`[nirspec.stage2].extend_g140m_g235m = true`, was `false`). G140M/F070LP,
   G140M/F100LP and G235M/F170LP spectra are extracted past their nominal red

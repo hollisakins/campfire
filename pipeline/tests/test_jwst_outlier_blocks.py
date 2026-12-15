@@ -8,7 +8,10 @@ flags do not depend on what a run was asked for, and it is flagged again only
 when what it is compared with changes.
 """
 
+import os
+
 import numpy as np
+from astropy.io import fits
 import pytest
 
 from _align_gwcs import HAVE_PERSISTABLE_WCS
@@ -17,7 +20,7 @@ from test_jwst_chip import _CRVAL, _NAME, _write
 pytestmark = pytest.mark.skipif(
     not HAVE_PERSISTABLE_WCS, reason="needs jwst + gwcs for a persistable WCS")
 
-CFG = {'scope': 'block', 'snr': '5.0 4.0', 'scale': '1.2 0.7',
+CFG = {'snr': '5.0 4.0', 'scale': '1.2 0.7',
        'compare': 'all'}
 SHIFTS = [(0.0, 0.0), (3.4, 1.7), (-2.6, 4.3), (5.2, -3.1)]
 HIT = (20, 30)
@@ -399,3 +402,125 @@ def test_growth_does_not_reach_into_a_protected_star(tmp_path, monkeypatch):
     assert star.sum() >= 5 and (star & wings).sum() == star.sum()
     assert not out[star].any()                       # left alone
     assert out[wings & ~star].mean() > 0.9           # the rest is grown
+
+
+def test_an_epoch_has_outlier_flags_of_its_own(tmp_path, monkeypatch):
+    """An epoch is flagged against its own exposures, into a file beside
+    each exposure's main flag file; the full field's flags are not
+    touched, and each run reads its own."""
+    import pickle
+
+    from campfire_pipeline.common import cfp
+    from campfire_pipeline.imaging import flags
+    from campfire_pipeline.imaging.steps import outlier as step
+
+    field = _Field(tmp_path)
+    work = field.filter_dir('f444w', work=True)
+    paths = _exposures(tmp_path)
+    epoch_paths = paths[:3]
+    run = lambda files, **kw: step.outlier_block_campfire(
+        files, files, _sregions(files), field, CFG, grid=_grid(), **kw)
+
+    assert run(paths) == paths
+    full = {p: (flags.identity(work, p), flags.read_plane(work, p, 'OUT'))
+            for p in paths}
+    assert run(epoch_paths, epoch='e1') == epoch_paths
+    view = flags.for_epoch(work, 'e1')
+    assert pickle.loads(pickle.dumps(view)).epoch == 'e1'
+    for p in epoch_paths:
+        own = flags.out_path(view, p)
+        assert own.endswith('_flags_e1.fits') and os.path.exists(own)
+        with fits.open(own) as hdul:
+            assert [h.name for h in hdul[1:]] == ['OUT']
+        # the full field's file is as it was
+        assert flags.identity(work, p) == full[p][0]
+        assert np.array_equal(flags.read_plane(work, p, 'OUT'), full[p][1])
+        # the two were compared with different exposures
+        assert (flags.read_header(view, p)[flags.SET_CARD]
+                != flags.read_header(work, p)[flags.SET_CARD])
+        assert flags.identity(view, p) != flags.identity(work, p)
+    assert flags.read_plane(view, paths[0], 'OUT')[HIT] > 0
+    assert not os.path.exists(flags.out_path(view, paths[3]))
+    assert not flags.has_step(view, paths[3], 'CFP_OUT')
+    assert run(epoch_paths, epoch='e1') == [] and run(paths) == []
+
+    # each read takes its own plane: the drizzle of an epoch, the epoch's
+    marked = np.zeros_like(full[paths[1]][1])
+    marked[5, 5] = 1
+    flags.set_plane(view, paths[1], 'OUT', marked, 'now')
+    dq = np.zeros(marked.shape, np.uint32)
+    assert flags.fused_dq(paths[1], dq, view)[5, 5] == 1
+    assert flags.fused_dq(paths[1], dq, work)[5, 5] == full[paths[1]][1][5, 5]
+    # and dropping the epoch's flags leaves the full field's
+    assert flags.clear_step(view, paths[1], 'OUT')
+    assert not flags.has_step(view, paths[1], 'CFP_OUT')
+    assert flags.has_step(work, paths[1], 'CFP_OUT')
+
+    # flags made under another config are made again
+    monkeypatch.setattr(cfp, 'config_hashes', lambda: {'CFP_OUT': 'other'})
+    assert run(paths) == paths
+    assert run(paths) == []
+
+
+def test_the_settings_one_pass_replaced_are_refused():
+    from campfire_pipeline.imaging.steps.outlier import compare_of
+
+    assert compare_of({}) == 'program'
+    assert compare_of({'compare': 'observation'}) == 'observation'
+    assert compare_of({'scope': 'block'}) == 'program'
+    for cfg in ({'cross_program_overlap': False}, {'scope': 'visit'},
+                {'compare': 'tile'}):
+        with pytest.raises(ValueError):
+            compare_of(cfg)
+
+
+def test_each_instrument_s_default_comparison():
+    from campfire_pipeline.config import load_config
+
+    cfg = load_config()
+    assert cfg['nircam']['outlier']['compare'] == 'observation'
+    assert cfg['miri']['outlier']['compare'] == 'observation'
+    assert cfg['romanwfi']['outlier']['compare'] == 'program'
+
+
+def test_tiles_choose_what_is_flagged_and_never_what_it_is_compared_with(
+        monkeypatch):
+    """``run_outlier``: the exposures of the run's tiles are flagged, each
+    against the whole selection, the field's or the epoch's."""
+    from campfire_pipeline.imaging import orchestrate
+    from campfire_pipeline.imaging.steps import outlier as step
+
+    files = {(None, None): ['a', 'b', 'c', 'd'], (('t1',), None): ['a'],
+             (None, 'e1'): ['a', 'b'], (('t1',), 'e1'): ['a']}
+
+    class Field:
+        def get_exposure_files(self, filt, work=False, tiles=None, epoch=None):
+            return files[(tuple(tiles) if tiles else None, epoch)]
+
+        def outlier_grid(self, filt):
+            return 'grid'
+
+        def flags_dir(self, filt, epoch=None):
+            return ('work', epoch)
+
+    class Status:
+        def load_flags(self, paths, flags_dir):
+            self.loaded = (paths, flags_dir)
+
+    calls = []
+    monkeypatch.setattr(orchestrate, 'get_step_config', lambda *a: {})
+    monkeypatch.setattr(orchestrate, 'read_sregions', lambda paths: paths)
+    monkeypatch.setattr(orchestrate, '_protection_catalog',
+                        lambda *a: (None, None))
+    monkeypatch.setattr(
+        step, 'outlier_block_campfire',
+        lambda targets, selection, sregions, field, cfg, **kw: calls.append(
+            (targets, selection, kw['epoch'])))
+    status = Status()
+    for tiles, epoch in ((None, None), (['t1'], None), (['t1'], 'e1')):
+        orchestrate.run_outlier(Field(), {}, 'f444w', 1, False, status,
+                                tiles=tiles, epoch=epoch)
+    assert calls == [(['a', 'b', 'c', 'd'], ['a', 'b', 'c', 'd'], None),
+                     (['a'], ['a', 'b', 'c', 'd'], None),
+                     (['a'], ['a', 'b'], 'e1')]
+    assert status.loaded == (['a'], ('work', 'e1'))

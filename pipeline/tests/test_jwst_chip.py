@@ -186,8 +186,11 @@ def test_the_outlier_pass_takes_jwst_chips(tmp_path):
     chips = open_chips(paths, flags_dir=work, jwst=True)
     for chip in chips:
         chip.flag_planes = tuple(p for p in flags.PLANES if p != 'OUT')
-    outlier.flag_chips_once(chips, paths, work, snr=(5.0, 4.0),
-                            scale=(1.2, 0.7))
+    from campfire_pipeline.imaging.grid import TileGrid
+    grid = TileGrid(crval=_CRVAL, crpix=(0.0, 0.0), shape=(1, 1),
+                    rotation=0.0, pixel_scale=_SCALE)
+    outlier.flag_chips_block(chips, paths, work, grid, snr=(5.0, 4.0),
+                             scale=(1.2, 0.7))
 
     found = flags.read_plane(work, paths[0], 'OUT') > 0
     assert found[20, 30]

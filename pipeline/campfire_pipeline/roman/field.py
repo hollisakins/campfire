@@ -453,7 +453,8 @@ class RomanField(Field):
             wcs_maps=wcs_maps, **kwargs)
         self._apply_masks(filter_name, kept)
         if status is not None:
-            status.load_flags(kept, self.filter_dir(filter_name, work=True))
+            status.load_flags(kept, self.flags_dir(filter_name,
+                                                   kwargs.get('epoch')))
         return kept
 
     #: Worker processes of the running combine (``orchestrate.run_combine``).

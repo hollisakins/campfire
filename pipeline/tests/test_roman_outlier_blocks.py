@@ -131,7 +131,7 @@ def _sregions(paths):
     return out
 
 
-CFG = {'scope': 'block', 'snr': '5.0 4.0', 'scale': '1.2 0.7'}
+CFG = {'snr': '5.0 4.0', 'scale': '1.2 0.7'}
 
 
 def test_an_exposure_is_flagged_again_only_when_its_neighbours_change(tmp_path):

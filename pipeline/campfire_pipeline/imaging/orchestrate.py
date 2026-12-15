@@ -296,7 +296,7 @@ def flag_config_state(field, filtname, expected, tiles=None, epoch=None):
     # the combine steps that stamp the flag file (spike_mask stamps the canonical)
     keys = [k for k in hashed_steps(field).combine.values()
             if k in _flags.FLAG_KEYS]
-    flags_dir = field.filter_dir(filtname, work=True)
+    flags_dir = field.flags_dir(filtname, epoch)
     mismatched, unhashed = set(), set()
     for path in field.get_exposure_files(filtname, work=True, tiles=tiles,
                                          epoch=epoch):
@@ -357,33 +357,6 @@ def detector_sorted(paths):
         det = parts[3] if len(parts) > 3 else ''
         return (det, base)
     return sorted(paths, key=key)
-
-
-def group_by_visit(exposure_files):
-    """Return ``{visit: [paths...]}`` keyed on the leading ``jw...`` token."""
-    visits = {}
-    for f in exposure_files:
-        visit = os.path.basename(f).split('_')[0]
-        visits.setdefault(visit, []).append(f)
-    return visits
-
-
-def visit_membership_matches(manifest, visit, visit_files):
-    """True iff an outlier *manifest* recorded exactly the current *visit_files*
-    as this visit's own inputs.
-
-    Catches a member dropped from the visit (a NOT_ALIGNED quarantine, a new
-    skip/exclusion, a tile re-scope) that the per-file hash check alone would
-    miss — the survivors' hashes still match the larger manifest, so outlier
-    would be skipped and resample would reuse CR masks computed with the
-    now-absent exposure still pooled. A manifest input belongs to this visit iff
-    its filename's leading ``jw...`` token is the visit; cross-visit overlap
-    inputs (a different token) are excluded here and validated by
-    ``outlier_step``'s full input-set check on the slow path.
-    """
-    manifest_this_visit = {inp['filename'] for inp in manifest.get('inputs', [])
-                           if inp['filename'].split('_')[0] == visit}
-    return manifest_this_visit == {os.path.basename(f) for f in visit_files}
 
 
 def read_sregions(exposure_files):
@@ -584,7 +557,7 @@ def check_resample_inputs(field, config, filtname, expected, status,
     want = expected.get('CFP_SPKE')
     spike_keys = [k for k in hashed_steps(field).combine.values()
                   if k not in _flags.FLAG_KEYS]
-    flags_dir = field.filter_dir(filtname, work=True)
+    flags_dir = field.flags_dir(filtname, epoch)
     n_setting = n_spike_bad = n_spike_none = 0
     for path in field.get_exposure_files(filtname, work=True, tiles=tiles,
                                          epoch=epoch):
@@ -658,126 +631,27 @@ def _protection_catalog(field, config, outlier_cfg):
 
 def run_outlier(field, config, filtname, n_processes, overwrite, status,
                  tiles=None, epoch=None):
-    """Per-visit outlier detection (``steps/outlier.py``).
-
-    Parallelization
-    ---------------
-    Visits are dispatched in parallel across ``n_processes`` workers. Each
-    visit writes only the flag files of its own exposures (atomically) while
-    reading other visits' exposures and flag files as cross-visit overlap
-    padding. The canonical exposures are only read. Because outlier detection
-    only ADDS flags, parallel runs cannot crash; the only observable
-    difference vs. serial is that a worker may read an overlap exposure's
-    flags before the visit owning it has recorded its new outlier flags,
-    producing a small median bias in those overlap pixels. Intra-program
-    scoping (the default) keeps overlap small. Set ``--processes 1`` for a
-    strictly sequential, ordering-stable run.
-    """
+    """Outlier detection (``steps/outlier.py``): the exposures of the run's
+    *tiles* are flagged, each against the whole selection (the field's
+    exposures, or those of *epoch*), so an exposure's flags do not depend on
+    the tiles a run builds. An epoch's flags go to its own flag files."""
     cfg = get_step_config('outlier', config, field)
     require_campfire_engine(cfg, 'outlier')
-    from campfire_pipeline.imaging.steps.outlier import outlier_step_campfire
+    from campfire_pipeline.imaging.steps.outlier import outlier_block_campfire
 
     exposures = field.get_exposure_files(filtname, work=True, tiles=tiles,
                                          epoch=epoch)
     if not exposures:
         log(f"outlier: no exposures for {filtname}")
         return
-    if cfg.get('scope', 'visit') == 'block':
-        # A region's grid, in blocks (steps/outlier.py): an exposure is
-        # compared with every admitted exposure near it, not only those of
-        # this run's tiles, and its flag file says what it was compared with.
-        from campfire_pipeline.imaging.steps.outlier import (
-            outlier_block_campfire)
-        every = field.get_exposure_files(filtname, work=True)
-        stars, stars_hash = _protection_catalog(field, config, cfg)
-        outlier_block_campfire(
-            exposures, every, read_sregions(every), field, cfg,
-            processes=n_processes, overwrite=overwrite,
-            grid=field.outlier_grid(filtname),
-            stars=stars, stars_hash=stars_hash)
-        status.load_flags(exposures, field.filter_dir(filtname, work=True))
-        return
-    visits = group_by_visit(exposures)
-
-    # Pre-filter visits whose members all carry CFP_OUT *AND* whose manifest
-    # is unchanged (cheap check); the step itself runs for the rest. The
-    # CFP_OUT-only short-circuit avoids the polygon-overlap setup work done at
-    # the top of the step on no-op runs.
-    from campfire_pipeline.imaging.manifest import (
-        file_unchanged, load_manifest,
-    )
-
-    def _visit_up_to_date(visit, visit_files):
-        if not all(status.has(f, 'CFP_OUT') for f in visit_files):
-            return False
-        manifest_path = os.path.join(
-            field.filter_dir(filtname), f'outlier_{visit}_manifest.json',
-        )
-        manifest = load_manifest(manifest_path)
-        if manifest is None:
-            return False
-        # A member dropped from this visit (e.g. a NOT_ALIGNED quarantine) must
-        # force outlier to re-run, else resample reuses CR masks computed with
-        # the now-absent exposure still pooled (see visit_membership_matches).
-        if not visit_membership_matches(manifest, visit, visit_files):
-            return False
-        # Check that visit_files (a subset of all_inputs) still match their
-        # recorded entries. file_unchanged compares the science AND astrometric
-        # digests: a re-aligned exposure has identical SCI/DQ and a new WCS,
-        # so a pixels-only comparison would reuse CR masks derived under the old
-        # astrometry.
-        old_by_name = {inp['filename']: inp for inp in manifest['inputs']}
-        for f in visit_files:
-            bn = os.path.basename(f)
-            if bn not in old_by_name:
-                return False
-            if not file_unchanged(f, old_by_name[bn]):
-                return False
-        return True
-
-    pending_visits = {}
-    for visit, visit_files in visits.items():
-        if not overwrite and _visit_up_to_date(visit, visit_files):
-            continue
-        pending_visits[visit] = visit_files
-    skipped = len(visits) - len(pending_visits)
-    if skipped:
-        log(f"outlier: {skipped}/{len(visits)} visits already up-to-date "
-            f"for {filtname}; skipping those")
-    if not pending_visits:
-        return
-
-    sregions = read_sregions(exposures)
-    log(f"outlier: {len(pending_visits)} visits for {filtname}")
-
-    scope = cfg.get('scope', 'visit')
-    if scope == 'filter':
-        # One pass per program over every pending visit; it runs its own
-        # worker processes (steps/outlier.py:outlier_filter_campfire).
-        from campfire_pipeline.imaging.steps.outlier import (
-            outlier_filter_campfire)
-        outlier_filter_campfire(pending_visits, exposures, sregions, field,
-                                cfg, processes=n_processes,
-                                overwrite=overwrite, status=status)
-        for _, visit_files in pending_visits.items():
-            status.mark_all(visit_files, 'CFP_OUT')
-        return
-    if scope != 'visit':
-        raise ValueError(f"outlier: scope must be 'visit' or 'filter', not "
-                         f"{scope!r}")
-
-    tasks = [(visit, visit_files)
-             for visit, visit_files in sorted(pending_visits.items())]
-    dispatch(outlier_step_campfire, tasks, n_processes=n_processes,
-             use_starmap=True,
-             filter_files=exposures, sregions=sregions,
-             field=field, step_config=cfg,
-             overwrite=overwrite, status=status)
-    # Each worker records CFP_OUT in the flag files; sync the parent's
-    # in-memory cache so the resample step later in the combine phase sees
-    # freshly-stamped exposures.
-    for _, visit_files in pending_visits.items():
-        status.mark_all(visit_files, 'CFP_OUT')
+    selection = field.get_exposure_files(filtname, work=True, epoch=epoch)
+    stars, stars_hash = _protection_catalog(field, config, cfg)
+    outlier_block_campfire(
+        exposures, selection, read_sregions(selection), field, cfg,
+        processes=n_processes, overwrite=overwrite,
+        grid=field.outlier_grid(filtname),
+        stars=stars, stars_hash=stars_hash, epoch=epoch)
+    status.load_flags(exposures, field.flags_dir(filtname, epoch))
 
 
 def _publish_alignment_catalog(field, path):
@@ -1040,7 +914,8 @@ def _prepare_flags(field, config, filt, status, expected, *, overwrite,
                         exclude_not_aligned=exclude_not_aligned,
                         fuse_spike=spike_fuse(field, config),
                         reset=stale_flags(field, filt, expected,
-                                          tiles=tiles, epoch=epoch))
+                                          tiles=tiles, epoch=epoch),
+                        epoch=epoch)
 
 
 def run_combine(field, config, filters=None, n_processes=1, overwrite=False,
@@ -1127,8 +1002,10 @@ def run_step(step_name, field, config, filters=None, n_processes=1,
     is not a step of either chain: an instrument's own ``run_step`` hands it
     to its align phase before calling this. ``tiles`` restricts the step to
     exposures overlapping the named tile(s); for ``resample`` it additionally
-    scopes which mosaics are built. ``epoch`` is only meaningful for
-    ``resample``: it subsets the drizzle inputs and labels the mosaics.
+    scopes which mosaics are built. ``epoch`` scopes the step to the named
+    epoch's exposures: ``outlier`` flags them against each other, in the
+    epoch's own flag files, and ``resample`` drizzles them with those flags
+    and labels the mosaics.
     """
     instrument = instruments.of(field)
     try:
@@ -1180,7 +1057,7 @@ def run_step(step_name, field, config, filters=None, n_processes=1,
             field.prepare_flags(filt, status=status,
                                 exclude_not_aligned=exclude_not_aligned,
                                 fuse_spike=spike_fuse(field, config),
-                                keep_spike_setting=True)
+                                keep_spike_setting=True, epoch=epoch)
         elif step.flags:
             _prepare_flags(field, config, filt, status, expected,
                            overwrite=overwrite and step_name == 'bad_pixel',
@@ -1194,4 +1071,4 @@ def run_step(step_name, field, config, filters=None, n_processes=1,
                        'allow_config_mismatch': bool(allow_config_mismatch)})
         else:
             run(field, config, filt, n_processes, overwrite, status,
-                tiles=tiles)
+                tiles=tiles, epoch=epoch)
