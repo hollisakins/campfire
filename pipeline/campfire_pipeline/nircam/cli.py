@@ -27,6 +27,10 @@ from campfire_pipeline.nircam.field import Field
 from campfire_pipeline.common.io import log
 from campfire_pipeline.common import cfp as cfp_mod
 from campfire_pipeline.common.cli import VariadicOption, resolve_tiles
+from campfire_pipeline.imaging.cli import (  # noqa: F401
+    common_options, config_check_options, epoch_option, processing_options,
+    run_checked as _run_checked, tile_option,
+)
 from campfire_pipeline.nircam.orchestrate import (
     STEP_NAMES, ALL_STEPS, CFP_STEPS, PROCESS_STEPS, COMBINE_STEPS,
     run_align, run_process, run_combine, run_step,
@@ -71,85 +75,6 @@ _STEP_LABELS = {
 # ---------------------------------------------------------------------------
 # Shared options
 # ---------------------------------------------------------------------------
-
-def common_options(f):
-    """``--config`` and ``--field``."""
-    f = click.option('--config', default=None,
-                     help='Path to configuration file.')(f)
-    f = click.option('--field', required=True,
-                     help='Field name from fields.toml.')(f)
-    return f
-
-
-def processing_options(f):
-    """``--filters``, ``-p`` / ``--processes``, ``--overwrite``."""
-    f = click.option('--filters', multiple=True, default=None,
-                     cls=VariadicOption,
-                     help='Filters to process (default: all from field).')(f)
-    f = click.option('--processes', '-p', default=1, type=int,
-                     help='Number of parallel processes.')(f)
-    f = click.option('--overwrite', is_flag=True,
-                     help='Overwrite existing products.')(f)
-    return f
-
-
-def tile_option(f):
-    """``--tiles``: runtime tile selection.
-
-    A runtime parameter, not a config key. On ``process``/``align``/``combine``
-    it pre-filters the exposure set to dithers overlapping the named tile(s)
-    (gated on the ``S_REGION`` footprint), so a single tile can be reduced
-    without processing the whole field; on ``resample`` it additionally scopes
-    which mosaics are drizzled. Default: all tiles / all exposures.
-    """
-    return click.option('--tiles', multiple=True, default=None,
-                        cls=VariadicOption,
-                        help='Tile name(s) to scope the run to '
-                             '(default: all tiles / all exposures).')(f)
-
-
-def epoch_option(f):
-    """``--epoch``: runtime epoch selection.
-
-    A runtime parameter, not a config key. Selects one named epoch from
-    fields.toml (``[<field>.epochs.<name>]``) — a subset of the field's
-    exposures, defined by file globs and/or a date range. It scopes the whole
-    combine phase (apply_mask → resample) to that subset, mirroring ``--tiles``,
-    and adds the epoch name as a trailing segment on the mosaic filename
-    (``mosaic_nircam_<filter>_<field>_<scale>_<tile>_<epoch>``). Default: the
-    full field (no epoch segment).
-    """
-    return click.option('--epoch', default=None,
-                        help='Epoch name from fields.toml (subset of exposures; '
-                             'adds a filename segment). Default: full field.')(f)
-
-
-def config_check_options(f):
-    """``--allow-unhashed`` / ``--allow-config-mismatch``: the overrides for
-    the combine config check.
-
-    Combine refuses input exposures whose step config hashes (the ``CFH_*``
-    header cards) differ from the current config, and exposures that carry
-    none because they were processed before the hashes existed.
-    """
-    f = click.option('--allow-unhashed', is_flag=True,
-                     help='Combine exposures that carry no config hashes '
-                          '(processed before they existed).')(f)
-    f = click.option('--allow-config-mismatch', is_flag=True,
-                     help='Combine exposures processed under a different '
-                          'config (default: refuse; `process` reprocesses '
-                          'them).')(f)
-    return f
-
-
-def _run_checked(fn, *args, **kwargs):
-    """Run a combine entry point, turning its config refusal into a CLI error."""
-    from campfire_pipeline.nircam.orchestrate import ConfigMismatchError
-    try:
-        return fn(*args, **kwargs)
-    except ConfigMismatchError as e:
-        raise click.ClickException(str(e))
-
 
 def _setup(config_path, field_name):
     """Load config + environment + field; set up the workspace."""
@@ -519,7 +444,7 @@ def check(config, field, filters, tiles, epoch):
     ``combine``/``resample --epoch`` would build) instead of the full field.
     """
     from campfire_pipeline.nircam.manifest import get_stale_tiles
-    from campfire_pipeline.config import get_nircam_step_config
+    from campfire_pipeline.config import get_step_config
 
     cfg, field_obj = _setup(config, field)
     filter_list = _resolve_filters(filters, field_obj)
@@ -532,7 +457,7 @@ def check(config, field, filters, tiles, epoch):
         # ``get_stale_tiles`` expects a stage_config-shaped dict with a
         # 'resample' sub-block, matching the legacy [nircam.stage3] layout.
         # Wrap the new flat config in that shape so the helper still works.
-        resample_cfg = get_nircam_step_config('resample', cfg, field_obj)
+        resample_cfg = get_step_config('resample', cfg, field_obj)
         files_to_skip = resample_cfg.get('files_to_skip', [])
         wrapped = {
             'resample': resample_cfg,

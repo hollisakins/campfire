@@ -23,7 +23,7 @@ import numpy as np
 from astropy.io import fits
 
 from campfire_pipeline.common.io import log
-from campfire_pipeline.config import get_nircam_step_config
+from campfire_pipeline.config import get_step_config
 from campfire_pipeline.nircam.field import Field
 from campfire_pipeline.nircam.trilogy import (
     RGBConfig,
@@ -228,7 +228,7 @@ def run_rgb(
     rgb_config = _validate_rgb_config(field)
 
     if pixel_scale is None:
-        resample_cfg = get_nircam_step_config('resample', config, field)
+        resample_cfg = get_step_config('resample', config, field)
         pixel_scale = resample_cfg.get('pixel_scale', '60mas')
     pixel_scale_str = _resolve_pixel_scale_str(pixel_scale)
 

@@ -12,6 +12,7 @@ from pathlib import Path
 
 import toml
 
+from campfire_pipeline import instruments
 from campfire_layout import cache_path, campfire_root as _layout_campfire_root, roots
 
 
@@ -369,26 +370,31 @@ def _widen_stage1_ranges_for_extension(stage1_config):
     return merged
 
 
-def get_nircam_step_config(step_name, config, field):
-    """Build effective config for a single NIRCam pipeline step.
+def get_step_config(step_name, config, field):
+    """The effective config of one step of *field*'s instrument.
 
-    Reads from the flat ``[nircam.<step>]`` layout in
-    ``config_default.toml`` and the matching flat ``[<field>.<step>]``
-    layout in ``fields.toml``. A field of another imaging instrument
-    (``field.instrument``, e.g. ``miri``) reads ``[<instrument>.<step>]``
-    and its own overrides the same way.
+    Reads ``[<instrument>.<step>]`` of ``config_default.toml`` (the instrument
+    is ``field.instrument``) and the field's own overrides for the step in
+    ``fields.toml``.
 
     Merges (highest priority wins):
         1. Field-specific step overrides  (fields.toml [<field>.<step>])
         2. Config defaults + user overrides (already merged in load_config)
+        3. For a section the instrument takes from another
+           (``Instrument.config_from``, e.g. MIRI's ``align`` from NIRCam's),
+           that instrument's section: the instrument's own table then only
+           names what differs.
     """
-    instrument = getattr(field, 'instrument', 'nircam')
-    base = config.get(instrument, {}).get(step_name, {})
-    if instrument != 'nircam' and step_name == 'align':
-        # The align phase is NIRCam's; another instrument's table only names
-        # what differs.
-        base = deep_merge(config.get('nircam', {}).get('align', {}), base)
+    instrument = instruments.of(field)
+    base = config.get(instrument.name, {}).get(step_name, {})
+    other = instrument.config_from.get(step_name)
+    if other:
+        base = deep_merge(config.get(other, {}).get(step_name, {}), base)
     return deep_merge(base, field.step_overrides.get(step_name, {}))
+
+
+# The earlier name (NIRCam was the only imaging instrument).
+get_nircam_step_config = get_step_config
 
 
 # ---------------------------------------------------------------------------
@@ -400,7 +406,8 @@ def get_nircam_step_config(step_name, config, field):
 # the one resolved config a mosaic manifest records is true for every input;
 # process reprocesses an exposure whose stamps no longer match.
 #
-# Which steps are hashed is a table per instrument (:data:`HASHED_STEPS`, by
+# Which steps are hashed is said by each instrument's description
+# (``<package>/instrument.py``; :data:`HASHED_STEPS` is read off them, by
 # ``field.instrument``); everything below reads the table, the config section
 # and the key chain of the field it is given and names no instrument.
 #
@@ -427,68 +434,27 @@ class HashedSteps:
         return frozenset(self.steps[name] for name in self.enabled_default)
 
 
-HASHED_STEPS = {
-    'nircam': HashedSteps(
-        process={
-            'detector1': 'CFP_DET1',
-            'jackknife': 'CFP_JACK',
-            'persistence': 'CFP_PERS',
-            'wisp': 'CFP_WISP',
-            'image2': 'CFP_IMG2',
-            'edge': 'CFP_EDGE',
-            'bkg': 'CFP_BKG',
-            'diag_striping': 'CFP_DIAG',
-        },
-        combine={
-            'spike_mask': 'CFP_SPKE',
-            'bad_pixel': 'CFP_BPIX',
-            'outlier': 'CFP_OUT',
-        },
-        enabled_default={
-            'jackknife': True,
-            'diag_striping': False,
-            'spike_mask': False,
-            'bad_pixel': False,
-        },
-    ),
-    # MIRI's process chain (miri/orchestrate.py). Its combine is NIRCam's with
-    # spike_mask and bad_pixel off, so only outlier stamps there. The superbg
-    # step also reads the source mask of ``[miri.bkg]``; see
-    # :func:`step_hash_config`.
-    'miri': HashedSteps(
-        process={
-            'detector1': 'CFP_DET1',
-            'image2': 'CFP_IMG2',
-            'edge': 'CFP_EDGE',
-            'superbg': 'CFP_SBKG',
-            'bkg': 'CFP_BKG',
-        },
-        combine={
-            'outlier': 'CFP_OUT',
-        },
-    ),
-    # Roman WFI's process chain (roman/orchestrate.py). ``ingest`` has no
-    # parameters today (a fixed conversion of the Level 2 file); it is listed
-    # so its card is paired like the others and a parameter added later is
-    # covered. Its combine is NIRCam's with spike_mask and bad_pixel off.
-    'romanwfi': HashedSteps(
-        process={
-            'ingest': 'CFP_ING',
-            'bkg': 'CFP_BKG',
-        },
-        combine={
-            'outlier': 'CFP_OUT',
-        },
-    ),
-}
+def _hashed_steps(instrument):
+    def table(steps):
+        return {s.name: s.card for s in steps if s.hashed}
+    return HashedSteps(
+        process=table(instrument.process),
+        combine=table(instrument.combine),
+        enabled_default={s.name: s.enabled_default for s in instrument.steps
+                         if s.enabled_default is not None})
+
+
+# Read off each instrument's description (``<package>/instrument.py``).
+HASHED_STEPS = {name: _hashed_steps(instruments.get(name))
+                for name in instruments.NAMES}
 
 # Config of another step that a hashed step also runs with:
 # ``{instrument: {step: [(other step, key of its section or None for the
-# whole section), ...]}}``. MIRI superbg builds its masks with [miri.bkg.mask]
-# and, with ``pool = "auto"``, scores candidate pools through the whole bkg
-# step (miri/steps/superbg.py::_auto_pools).
+# whole section), ...]}}``, from each step's ``hash_with``.
 _HASH_EXTRA = {
-    'miri': {'superbg': [('bkg', None)]},
+    name: {s.name: s.hash_sections
+           for s in instruments.get(name).steps if s.hash_with}
+    for name in instruments.NAMES
 }
 
 # NIRCam's table under its earlier names.
@@ -517,8 +483,8 @@ def hashed_steps(field):
         return HASHED_STEPS[instrument]
     except KeyError:
         raise ValueError(
-            f"no table of hashed steps for instrument {instrument!r}; add one "
-            f"to config.HASHED_STEPS") from None
+            f"no table of hashed steps for instrument {instrument!r}; it "
+            f"needs a description (campfire_pipeline/instruments.py)") from None
 
 
 def _pixel_config(value):
@@ -551,7 +517,7 @@ def align_enabled(config, field):
     """
     if getattr(field, 'instrument', 'nircam') == 'nircam':
         return True
-    return bool(get_nircam_step_config('align', config, field).get(
+    return bool(get_step_config('align', config, field).get(
         'enabled', False))
 
 
@@ -560,7 +526,7 @@ def step_enabled(step_name, config, field):
     defaults = hashed_steps(field).enabled_default
     if step_name not in defaults:
         return True
-    cfg = get_nircam_step_config(step_name, config, field)
+    cfg = get_step_config(step_name, config, field)
     return bool(cfg.get('enabled', defaults[step_name]))
 
 
@@ -568,13 +534,13 @@ def step_hash_config(step_name, config, field):
     """What a hashed step's hash is taken over: its own section, and the parts
     of other sections it runs with (``_HASH_EXTRA``), pixel-affecting keys
     only."""
-    own = _pixel_config(get_nircam_step_config(step_name, config, field))
+    own = _pixel_config(get_step_config(step_name, config, field))
     extra = _HASH_EXTRA.get(getattr(field, 'instrument', 'nircam'), {}).get(
         step_name)
     if not extra:
         return own
     def section(other, key):
-        cfg = get_nircam_step_config(other, config, field)
+        cfg = get_step_config(other, config, field)
         return cfg if key is None else cfg.get(key, {})
     return {'step': own, 'with': {
         (other if key is None else f'{other}.{key}'):
@@ -606,7 +572,7 @@ def resolve_imaging_config(config, field):
     section = config.get(getattr(field, 'instrument', 'nircam'), {})
     steps = set(section) | set(field.step_overrides)
     resolved = {
-        step: get_nircam_step_config(step, config, field)
+        step: get_step_config(step, config, field)
         for step in sorted(steps)
         if isinstance(section.get(step, {}), dict)
     }

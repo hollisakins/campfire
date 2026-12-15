@@ -119,7 +119,7 @@ def test_superbg_and_combine_refuse_a_filter_with_a_changed_mask(setup, monkeypa
         mo._run_superbg(field, {}, 'f2100w', 1, False, status)
     monkeypatch.setattr(mo, '_scan_status', lambda field, filters, overwrite=False:
                         StepStatus.scan(paths, keys=cfp.MIRI.keys))
-    monkeypatch.setattr(mo._nircam, 'run_combine', lambda *a, **k: pytest.fail(
+    monkeypatch.setattr(mo._shared, 'run_combine', lambda *a, **k: pytest.fail(
         'combine ran on a filter with a changed mask'))
     monkeypatch.setattr(mo, 'get_step_config', lambda *a, **k: {})
     field.filters = ['f2100w']

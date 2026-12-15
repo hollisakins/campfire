@@ -12,11 +12,11 @@ Three phases, as for NIRCam:
   ``bkg`` cannot be undone, so the process phase reprocesses the whole filter
   from its uncal files (:func:`_reprocess_stale_masks`), and ``superbg`` and
   the combine refuse a filter in that state (:class:`MaskChangedError`).
-* **align** and **combine**: NIRCam's own (``nircam.orchestrate.run_align`` /
-  ``run_combine``), which only need a field and its config. They read
-  ``[miri.<step>]`` because the config getter follows ``field.instrument``,
-  and run one filter at a time so that each takes settings scaled to its PSF.
-  ``spike_mask`` and ``bad_pixel`` are NIRCam's and stay off.
+* **align** and **combine**: the shared ones (``imaging/align/run.py``,
+  ``imaging/orchestrate.py::run_combine``), which only need a field and its
+  config. They read ``[miri.<step>]`` because the config getter follows
+  ``field.instrument``, and run one filter at a time so that each takes
+  settings scaled to its PSF.
 """
 
 import functools
@@ -25,9 +25,10 @@ import os
 
 from campfire_pipeline.common import cfp
 from campfire_pipeline.common.io import log
-from campfire_pipeline.config import get_nircam_step_config as get_step_config
+from campfire_pipeline.config import get_step_config
 from campfire_pipeline.imaging import orchestrate as _shared
-from campfire_pipeline.nircam import orchestrate as _nircam
+from campfire_pipeline.imaging.align import run as _align
+from campfire_pipeline.miri.instrument import INSTRUMENT
 from campfire_pipeline.imaging.status import StepStatus
 
 # carries the run's config hashes into the worker processes (common/cfp.py)
@@ -111,7 +112,7 @@ def run_align(field, config, filters=None, n_processes=1, overwrite=False,
     filters = list(filters) if filters else list(field.filters)
     plan = borrow_plan(field, config)
     for filt in [f for f in filters if f.lower() not in plan]:
-        _nircam.run_align(_field_for_filter(field, config, filt), config,
+        _align.run_align(_field_for_filter(field, config, filt), config,
                           filters=[filt], n_processes=n_processes,
                           overwrite=overwrite, **kwargs)
     borrowers = [f for f in filters if f.lower() in plan]
@@ -190,7 +191,7 @@ def _field_for_filter(field, config, filt):
 
 
 def run_combine(field, config, filters=None, **kwargs):
-    """NIRCam's combine phase, one filter at a time with that filter's
+    """The combine phase, one filter at a time with that filter's
     resample settings. A filter whose user masks changed after ``superbg``
     is refused (:class:`MaskChangedError`): the combine would mask the
     mosaic, but the templates and backgrounds would not know of it."""
@@ -201,22 +202,11 @@ def run_combine(field, config, filters=None, **kwargs):
         if stale:
             raise MaskChangedError(_mask_changed_message(filt, stale))
     for filt in filters:
-        _nircam.run_combine(_field_for_filter(field, config, filt), config,
+        _shared.run_combine(_field_for_filter(field, config, filt), config,
                             filters=[filt], **kwargs)
 
-PROCESS_STEPS = [
-    ('detector1', 'CFP_DET1'),
-    ('image2',    'CFP_IMG2'),
-    ('edge',      'CFP_EDGE'),
-    ('apply_mask', 'CFP_MASK'),
-    ('superbg',   'CFP_SBKG'),
-    ('bkg',       'CFP_BKG'),
-    ('preview',   'CFP_PREV'),
-]
-COMBINE_STEPS = [
-    ('outlier',    'CFP_OUT'),
-    ('resample',   None),
-]
+PROCESS_STEPS = INSTRUMENT.process_cards
+COMBINE_STEPS = INSTRUMENT.combine_cards
 CFP_STEPS = PROCESS_STEPS + [('align', 'CFP_ALGN')] + COMBINE_STEPS
 STEP_NAMES = [name for name, _ in PROCESS_STEPS + COMBINE_STEPS] + ['align']
 
@@ -466,7 +456,7 @@ _RUNNERS = {
     'bkg':       functools.partial(_run_per_exposure, 'bkg'),
     'preview':   functools.partial(_run_per_exposure, 'preview'),
 }
-_CRDS_STEPS = {'detector1', 'image2'}
+_CRDS_STEPS = INSTRUMENT.crds_steps
 
 
 def run_process(field, config, filters=None, n_processes=1, overwrite=False,
@@ -477,7 +467,7 @@ def run_process(field, config, filters=None, n_processes=1, overwrite=False,
     status = _scan_status(field, filters, overwrite=overwrite)
     log(f"=== MIRI process phase: field={field.name}, filters={filters} ===")
     # Stamp each hashed step's config hash beside its card (the table is
-    # config.HASHED_STEPS['miri']), and reprocess what was made under another.
+    # miri/instrument.py), and reprocess what was made under another.
     expected = _shared.activate_config_hashes(config, field)
     if not overwrite:
         _shared.reprocess_mismatched(field, filters, status, expected,
@@ -510,9 +500,9 @@ def run_step(step_name, field, config, filters=None, n_processes=1,
         return run_align(field, config, filters=filters,
                          n_processes=n_processes, overwrite=overwrite)
     if step_name not in _RUNNERS:
-        # align and the combine steps are NIRCam's
+        # the combine steps are every instrument's
         for filt in filters:
-            _nircam.run_step(step_name, _field_for_filter(field, config, filt),
+            _shared.run_step(step_name, _field_for_filter(field, config, filt),
                              config, filters=[filt], n_processes=n_processes,
                              overwrite=overwrite, tiles=tiles, epoch=epoch,
                              **checks)

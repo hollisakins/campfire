@@ -16,7 +16,7 @@ Three phases, as for NIRCam and MIRI:
   the exposure adapter (``imaging/exposure.py``). ``spike_mask`` and
   ``bad_pixel`` are NIRCam's and stay off.
 
-Each hashed step (``config.HASHED_STEPS['romanwfi']``: ingest, bkg, outlier)
+Each hashed step (``roman/instrument.py``: ingest, bkg, outlier)
 stamps a hash of its config beside its card. The cards are written with
 ``cfp.format`` under Roman's key set, so the hash rides along; the process
 phase makes an exposure again when a step's config changed, and the combine
@@ -36,22 +36,13 @@ import os
 
 from campfire_pipeline.common import cfp
 from campfire_pipeline.common.io import log
-from campfire_pipeline.config import get_nircam_step_config as get_step_config
+from campfire_pipeline.config import get_step_config
 from campfire_pipeline.imaging import orchestrate as _shared
-from campfire_pipeline.nircam import orchestrate as _nircam
+from campfire_pipeline.roman.instrument import INSTRUMENT
 from campfire_pipeline.imaging.status import StepStatus
 
-PROCESS_STEPS = [
-    ('ingest',  'CFP_ING'),
-    ('bkg',     'CFP_BKG'),
-    ('detect',  'CFP_SRC'),
-    ('preview', 'CFP_PREV'),
-]
-COMBINE_STEPS = [
-    ('apply_mask', 'CFP_MASK'),
-    ('outlier',    'CFP_OUT'),
-    ('resample',   None),
-]
+PROCESS_STEPS = INSTRUMENT.process_cards
+COMBINE_STEPS = INSTRUMENT.combine_cards
 CFP_STEPS = PROCESS_STEPS + [('align', 'CFP_ALGN')] + COMBINE_STEPS
 STEP_NAMES = [name for name, _ in PROCESS_STEPS + COMBINE_STEPS] + ['align']
 
@@ -85,7 +76,7 @@ _STATUS_CARDS = L2_IDENTITY + ('SRCFP',)
 
 def _activate(field, config, filters, status, overwrite=False, tiles=None):
     """Stamp each hashed step's config hash beside its card (the table is
-    ``config.HASHED_STEPS['romanwfi']``), and queue the exposures made under
+    ``roman/instrument.py``), and queue the exposures made under
     another config, or from another version of their Level 2 file: ``ingest``
     makes them again from their Level 2 files, so ``bkg`` never runs twice on
     the same pixels."""
@@ -393,7 +384,7 @@ def default_tiles(field, filtname, tiles):
 
 
 def run_combine(field, config, filters=None, tiles=None, **kwargs):
-    """NIRCam's combine phase (apply_mask -> outlier -> resample). A region
+    """The combine phase (apply_mask -> outlier -> resample). A region
     field's tiles default to its covered sky cells (:func:`default_tiles`)."""
     filters = list(filters) if filters else list(field.filters)
     field._processes = int(kwargs.get('n_processes', 1) or 1)
@@ -410,7 +401,7 @@ def run_combine(field, config, filters=None, tiles=None, **kwargs):
             align.warn_level2(field, filt, 'combine', names=names)
     try:
         for filt in filters:
-            _nircam.run_combine(field, config, filters=[filt],
+            _shared.run_combine(field, config, filters=[filt],
                                 tiles=default_tiles(field, filt, tiles),
                                 **kwargs)
     finally:
@@ -478,9 +469,9 @@ def run_step(step_name, field, config, filters=None, n_processes=1,
                          n_processes=n_processes, overwrite=overwrite)
     if step_name not in _RUNNERS:
         align_enabled(field, config)
-        # the combine steps are NIRCam's
+        # the combine steps are every instrument's
         for filt in filters:
-            _nircam.run_step(step_name, field, config, filters=[filt],
+            _shared.run_step(step_name, field, config, filters=[filt],
                              n_processes=n_processes, overwrite=overwrite,
                              tiles=default_tiles(field, filt, tiles),
                              epoch=epoch, **checks)

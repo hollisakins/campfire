@@ -21,9 +21,9 @@ from campfire_pipeline.common import cfp as cfp_mod
 from campfire_pipeline.common.cli import VariadicOption, resolve_tiles
 from campfire_pipeline.common.io import log
 from campfire_pipeline.config import load_config, setup_environment
-from campfire_pipeline.nircam.cli import (
-    _run_checked, common_options, config_check_options, epoch_option,
-    processing_options, tile_option,
+from campfire_pipeline.imaging.cli import (
+    common_options, config_check_options, epoch_option, processing_options,
+    run_checked as _run_checked, tile_option,
 )
 from campfire_pipeline.roman.field import RomanField
 from campfire_pipeline.roman.orchestrate import (
@@ -97,12 +97,12 @@ def process(config, field, filters, processes, overwrite, tiles, part):
 def refcat(config, field, filters, mag_max, overwrite):
     """Make the field's catalog of Gaia stars, which align fits to. Needs
     the network; run it before align."""
-    from campfire_pipeline.config import get_nircam_step_config
+    from campfire_pipeline.config import get_step_config
     from campfire_pipeline.roman import refcat as _refcat
     cfg, field_obj = _setup(config, field)
     try:
         _refcat.build(field_obj,
-                      get_nircam_step_config('align', cfg, field_obj),
+                      get_step_config('align', cfg, field_obj),
                       filters=_filters(filters, field_obj),
                       mag_max=(_refcat.DEFAULT_MAG_MAX if mag_max is None
                                else mag_max), overwrite=overwrite)

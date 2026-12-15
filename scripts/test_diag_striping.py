@@ -38,7 +38,7 @@ import sys
 from astropy.io import fits
 
 from campfire_pipeline.config import (
-    get_nircam_step_config,
+    get_step_config,
     load_config,
     setup_environment,
 )
@@ -145,7 +145,7 @@ def main():
         restore_snapshot(canonical, snapshot)
         print(f">>> restored from snapshot")
 
-    cfg = dict(get_nircam_step_config('diag_striping', config, field))
+    cfg = dict(get_step_config('diag_striping', config, field))
     cfg['enabled'] = True
     overrides = {
         'bin_width': args.bin_width,

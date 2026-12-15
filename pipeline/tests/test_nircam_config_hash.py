@@ -20,6 +20,7 @@ from campfire_pipeline.config import (
     NIRCAM_COMBINE_HASHED, NIRCAM_HASHED_STEPS, NIRCAM_PROCESS_HASHED,
     _load_package_defaults, nircam_config_hashes, resolve_nircam_config,
 )
+from campfire_pipeline.imaging import orchestrate as shared
 from campfire_pipeline.nircam import flags, orchestrate
 from campfire_pipeline.nircam.field import Field
 from campfire_pipeline.nircam.status import StepStatus
@@ -431,7 +432,7 @@ def test_a_standalone_resample_refuses_stale_flags(config, tmp_path, monkeypatch
     # kept the stamp. So it refuses instead of resetting.
     field, path, path2 = _stale_combine_field(config, tmp_path)
     ran = []
-    monkeypatch.setattr(orchestrate, '_run_resample',
+    monkeypatch.setattr(shared, 'run_resample',
                         lambda *a, **kw: ran.append(kw.get('flags')))
 
     with pytest.raises(orchestrate.ConfigMismatchError, match='cfpipe nircam combine'):
@@ -458,9 +459,11 @@ def test_stale_flags_follow_the_runs_subset(config, tmp_path, monkeypatch):
     assert orchestrate._stale_flags(field, 'f444w', expected) == {os.path.basename(path2)}
 
     seen = {}
-    for name in ('apply_mask', 'spike_mask', 'bad_pixel', 'outlier'):
+    for name in ('spike_mask', 'bad_pixel'):
         monkeypatch.setitem(orchestrate._RUNNERS, name, lambda *a, **kw: None)
-    monkeypatch.setattr(orchestrate, '_run_resample', lambda *a, **kw: seen.update(kw))
+    for name in ('run_apply_mask', 'run_outlier'):
+        monkeypatch.setattr(shared, name, lambda *a, **kw: None)
+    monkeypatch.setattr(shared, 'run_resample', lambda *a, **kw: seen.update(kw))
     orchestrate.run_combine(field, config, filters=['f444w'], epoch='first')
     assert seen['epoch'] == 'first'
     assert _flag_header(field, path2)[cfp.hash_key('CFP_OUT')] == 'f' * 12   # untouched
@@ -576,7 +579,7 @@ def test_flags_with_no_config_hash_are_derived_again(config, tmp_path):
 def test_a_standalone_resample_refuses_unhashed_flags(config, tmp_path, monkeypatch):
     field, path, _ = _unhashed_flags_field(config, tmp_path)
     ran = []
-    monkeypatch.setattr(orchestrate, '_run_resample',
+    monkeypatch.setattr(shared, 'run_resample',
                         lambda *a, **kw: ran.append(kw.get('flags')))
     with pytest.raises(orchestrate.ConfigMismatchError, match='no config hash'):
         orchestrate.run_step('resample', field, config, filters=['f444w'])
@@ -625,7 +628,7 @@ def test_a_standalone_resample_checks_the_spike_mask(config, tmp_path, monkeypat
                                                      spike, fused, option, match):
     field, path = _spike_field(config, tmp_path, spike=spike, fused=fused)
     ran = []
-    monkeypatch.setattr(orchestrate, '_run_resample', lambda *a, **kw: ran.append(1))
+    monkeypatch.setattr(shared, 'run_resample', lambda *a, **kw: ran.append(1))
     with pytest.raises(orchestrate.ConfigMismatchError, match=match):
         orchestrate.run_step('resample', field, config, filters=['f444w'])
     hdr = _flag_header(field, path)
@@ -639,7 +642,7 @@ def test_a_standalone_resample_checks_the_spike_mask(config, tmp_path, monkeypat
 def test_a_standalone_resample_accepts_a_current_spike_mask(config, tmp_path, monkeypatch):
     field, path = _spike_field(config, tmp_path, spike='current', fused=True)
     ran = []
-    monkeypatch.setattr(orchestrate, '_run_resample', lambda *a, **kw: ran.append(1))
+    monkeypatch.setattr(shared, 'run_resample', lambda *a, **kw: ran.append(1))
     orchestrate.run_step('resample', field, config, filters=['f444w'])
     assert ran == [1] and 'CFP_OUT' in _flag_header(field, path)
 

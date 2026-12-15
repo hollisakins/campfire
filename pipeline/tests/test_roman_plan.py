@@ -379,11 +379,7 @@ def test_a_block_job_holds_what_it_compares_to_the_config(tmp_path, sky,
         return real(view, filters, *args, tiles=tiles, **kwargs)
     import pytest as _pytest
     mp = _pytest.MonkeyPatch()
-    # Roman's block check looks the function up in the shared module, the
-    # combine it then runs (NIRCam's run_combine) under its own name for it.
-    from campfire_pipeline.nircam import orchestrate as nircam
     mp.setattr(shared, 'check_combine_config', check)
-    mp.setattr(nircam, '_check_combine_config', check)
     try:
         # these bare files cannot be combined; the checks come first
         with pytest.raises(Exception):

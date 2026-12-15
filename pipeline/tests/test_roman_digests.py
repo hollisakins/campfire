@@ -114,7 +114,7 @@ def test_a_disabled_bad_pixel_step_lists_no_exposures(monkeypatch):
     class Field:
         def get_exposure_files(self, *args, **kwargs):
             raise AssertionError('the exposures were listed')
-    monkeypatch.setattr(orchestrate, 'get_nircam_step_config',
+    monkeypatch.setattr(orchestrate, 'get_step_config',
                         lambda name, config, field: {'enabled': False})
     orchestrate._run_bad_pixel(Field(), {}, 'f184', 8, False, None,
                                tiles=['a'])

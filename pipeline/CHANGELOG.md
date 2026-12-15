@@ -28,6 +28,45 @@ published to PyPI when that PR merges.
 ## Unreleased
 
 ### Infrastructure
+- **`get_step_config` replaces `get_nircam_step_config`.** Last part of the
+  second step of the imaging restructure; no output changes. The getter was
+  already instrument-neutral; it is renamed (the old name stays as an
+  alias). The rule that MIRI and Roman take their `align` defaults from
+  `[nircam.align]` was written into the getter; each instrument's
+  description now declares it (`config_from`).
+- **MIRI and Roman import nothing from NIRCam.** Part of the second step of
+  the imaging restructure; no output or command changes. The command-line
+  options every imaging command takes (`--field`, `--filters`, `--tiles`,
+  `--epoch`, the config-check overrides) move from `nircam/cli.py` to
+  `imaging/cli.py`. A test now holds that neither `miri/` nor `roman/`
+  imports `nircam/`.
+- **The JWST align phase is in `imaging/align/run.py`.** Part of the second
+  step of the imaging restructure; no output changes. `run_align`, the
+  per-visit fit and the tie between visits move out of
+  `nircam/orchestrate.py` (which keeps the names). MIRI no longer imports
+  NIRCam's orchestrator; MIRI and Roman now import NIRCam only for the
+  command-line helpers.
+- **One combine phase for every imaging instrument.** Second part of the
+  second step of the imaging restructure. `run_combine`, the run of a single
+  step, and the `apply_mask`, `outlier` and `resample` runners (with the
+  manifest's alignment record) move from `nircam/orchestrate.py` to
+  `imaging/orchestrate.py` and read the chain from the field's instrument
+  description. MIRI and Roman ran NIRCam's combine chain with `spike_mask`
+  and `bad_pixel` switched off; they now run their own (`outlier`,
+  `resample`; Roman also `apply_mask`). Roman no longer imports NIRCam's
+  orchestrator. No output changes, with one edge: a MIRI combine no longer
+  re-runs `apply_mask`, which only did anything for an exposure that never
+  went through `superbg` and was combined with `--allow-unhashed` (a mask
+  changed after `superbg` is refused, as before).
+- **Each imaging instrument is one description.** First part of the second
+  step of the imaging restructure; no output changes and no config hash
+  changes. `nircam/instrument.py`, `miri/instrument.py` and
+  `roman/instrument.py` each list the instrument's steps in order, and for
+  each step its header card, whether it is hashed, whether a config can
+  switch it off, the other sections its hash covers and whether it reads
+  CRDS. The step lists of the three orchestrators and the hashed-step tables
+  in `config.py` are now read off those descriptions, not written out a
+  second time.
 - **The rest of the shared align and catalog code is in `imaging/`.** Fifth
   step of the imaging restructure; no output changes. `nircam/align/apply.py`
   and `borrow.py`, `nircam/refcat/reference.py`, `nircam/prefetch.py` and

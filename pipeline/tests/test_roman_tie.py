@@ -11,7 +11,7 @@ from astropy.io import fits
 from astropy.table import Table
 
 from campfire_pipeline.common import cfp
-from campfire_pipeline.config import get_nircam_step_config, load_config
+from campfire_pipeline.config import get_step_config, load_config
 from campfire_pipeline.imaging import flags
 from campfire_pipeline.nircam.align import tie as tie_mod
 from campfire_pipeline.roman import tie
@@ -125,7 +125,7 @@ def env(tmp_path, monkeypatch):
 
 
 def _tie(env, **kw):
-    cfg = get_nircam_step_config('align', load_config(), env.field)
+    cfg = get_step_config('align', load_config(), env.field)
     return tie.tie_filter(env.field, cfg, 'f087', env.refcat, 1, **kw)
 
 
@@ -157,7 +157,7 @@ def test_the_tie_is_redone_only_when_what_it_depends_on_changed(env):
     _tie(env)
     assert env.ties == 3
     # a setting of the tie
-    cfg = get_nircam_step_config('align', load_config(), env.field)
+    cfg = get_step_config('align', load_config(), env.field)
     cfg['tie'] = dict(cfg['tie'], sig_catalog=5.0)
     tie.tie_filter(env.field, cfg, 'f087', env.refcat, 1)
     assert env.ties == 4
@@ -292,10 +292,9 @@ def test_a_field_mask_goes_to_its_flag_files_not_the_exposure(env):
     os.remove(reg)
     env.field.prepare_flags('f087', exclude_not_aligned=True)
     assert flags.read_plane(work, path, flags.MASK_PLANE) is None
-    # the NIRCam step that writes masks to the exposure does not run
-    from campfire_pipeline.nircam import orchestrate as nircam_orch
-    nircam_orch._run_per_exposure('apply_mask', env.field, load_config(),
-                                  'f087', 1, True, None)
+    # the step that writes masks to the exposure does not run
+    from campfire_pipeline.imaging import orchestrate as shared
+    shared.run_apply_mask(env.field, load_config(), 'f087', 1, True, None)
     assert os.path.getmtime(path) == before
 
 

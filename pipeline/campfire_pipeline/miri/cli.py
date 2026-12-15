@@ -21,13 +21,13 @@ from campfire_pipeline.common import cfp as cfp_mod
 from campfire_pipeline.common.cli import VariadicOption, resolve_tiles
 from campfire_pipeline.common.io import log
 from campfire_pipeline.config import load_config, setup_environment
+from campfire_pipeline.imaging.cli import (
+    common_options, config_check_options, epoch_option, processing_options,
+    run_checked as _run_checked, tile_option,
+)
 from campfire_pipeline.miri.field import MiriField
 from campfire_pipeline.miri.orchestrate import (
     CFP_STEPS, STEP_NAMES, run_align, run_combine, run_process, run_step,
-)
-from campfire_pipeline.nircam.cli import (
-    _run_checked, common_options, config_check_options, epoch_option,
-    processing_options, tile_option,
 )
 
 # Steps that cannot be re-run on their own output: image2 would calibrate
@@ -139,8 +139,8 @@ def run(config, field, filters, processes, overwrite, tiles, epoch,
     cfg, field_obj = _setup(config, field)
     filter_list = _filters(filters, field_obj)
     tile_list = resolve_tiles(field_obj, tiles)
-    from campfire_pipeline.config import get_nircam_step_config
-    align_on = get_nircam_step_config('align', cfg, field_obj).get(
+    from campfire_pipeline.config import get_step_config
+    align_on = get_step_config('align', cfg, field_obj).get(
         'enabled', False)
     if do_process:
         run_process(field_obj, cfg, filters=filter_list,
@@ -302,14 +302,14 @@ def auxiliary(config, field, filters, max_days):
     data must be downloaded. Write the chosen globs into
     ``[<field>.miri].auxiliary`` and download them with ``cfpipe download``.
     """
-    from campfire_pipeline.config import get_nircam_step_config
+    from campfire_pipeline.config import get_step_config
     from campfire_pipeline.miri.auxiliary import report
 
     cfg, field_obj = _setup(config, field)
     from campfire_pipeline.miri.steps.superbg import filter_config, max_days_of
     import math
 
-    step = get_nircam_step_config('superbg', cfg, field_obj)
+    step = get_step_config('superbg', cfg, field_obj)
     for filt in _filters(filters, field_obj):
         sb = filter_config(step, filt)
         days = max_days if max_days is not None else max_days_of(sb)
