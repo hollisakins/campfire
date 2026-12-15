@@ -103,9 +103,9 @@ or its tiles with `--tiles`.
 
 A grid can also be made by rule (`scheme = 1` with `pixel_scale`, `naxis` and
 `overlap`; see `pipeline/fields.example.toml`): its tiles are named
-`<grid>x50y50` and so on, and exist when named with `--tiles`. Once built, they
-are the grid's tile set. `$CAMPFIRE_ROOT/reference/fields/<field>/tiling.toml`
-records every tile built; a run stops if a rule or sky-map tile no longer
+`<grid>x50y50` and so on. `combine` builds the ones the field's exposures on
+disk touch; `--tiles` names others (`cosx50y50`, or a block `cosx49-51y49-51`).
+`$CAMPFIRE_ROOT/reference/fields/<field>/tiling.toml` records every tile built; a run stops if a rule or sky-map tile no longer
 resolves to what is recorded there.
 
 **Memory**: resampling holds the whole tile in memory, and the drizzle context

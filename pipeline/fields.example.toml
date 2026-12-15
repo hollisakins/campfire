@@ -43,9 +43,9 @@
 #           naxis = [nx, ny]
 #
 #   [field.tiling.<grid>]     a grid by rule: tiles <grid>x50y50, ... exist
-#       scheme = 1            when named (`--tiles cosx50y50`, or a block
-#       tangent_point = [RA, Dec]             cosx49-51y49-51); x50y50 is
-#       pixel_scale = "30mas"                 centered on the tangent point
+#       scheme = 1            where the data are (or `--tiles cosx50y50`, a
+#       tangent_point = [RA, Dec]       block cosx49-51y49-51); x50y50 is
+#       pixel_scale = "30mas"           centered on the tangent point
 #       naxis = [20000, 20000]   # tile size, in pixels of pixel_scale
 #       overlap = 400            # shared by neighbors; step = naxis - overlap
 #

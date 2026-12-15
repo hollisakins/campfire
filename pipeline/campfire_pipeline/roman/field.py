@@ -275,6 +275,32 @@ class RomanField(Field):
             filter_name, skip=skip, with_step=with_step, status=status,
             work=work, epoch=epoch) if f in inputs]
 
+    def inventory_rows(self):
+        """The inventory rows (``imaging/inventory.py``) of every Level 2
+        file on disk, from the disk index: selected when the field's
+        ``files``, ``skip`` and region take it (:meth:`_field_l2_files`)."""
+        from shapely.geometry import Polygon
+
+        from campfire_pipeline.imaging.inventory import Exposure
+        from campfire_pipeline.roman import download
+        from campfire_pipeline.roman.disk_index import SUFFIX
+        from campfire_pipeline.roman.exposure import parse_l2_name
+
+        selected = {p for filt in self.filters
+                    for p in self._field_l2_files(filt)}
+        rows = []
+        for name, row in sorted(self.l2_index().items()):
+            parts = parse_l2_name(name + SUFFIX)
+            if parts is None:
+                continue
+            corners = download.footprint(row['footprint'])
+            rows.append(Exposure(
+                name=name, filter=parts['filter'],
+                program=str(parts['program']).lstrip('0') or '0',
+                path=row['path'], selected=row['path'] in selected,
+                footprint=Polygon(corners) if corners else None))
+        return rows
+
     def get_l2_files(self, filter_name, skip=None, tiles=None):
         """The field's Level 2 files of one filter (:meth:`_field_l2_files`);
         a block view's are the block's: what its inputs are compared with,

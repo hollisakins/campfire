@@ -27,8 +27,9 @@ been built::
     crpix = [10000.5, 10000.5]
     naxis = [20000, 20000]
 
-:func:`check` runs when mosaics are about to be made (``resample``). It
-compares what the code gives now with the record, and then adds what is new.
+:func:`check` runs when mosaics are about to be made (``resample``): once
+for every tile of the run, to compare what the code gives now with the
+record, and then for each tile that has exposures, to add it.
 
 - **A grid by rule or on the sky map** is resolved by code, so a difference
   stops the run. The message says what differs; if the change is meant, the
@@ -97,10 +98,12 @@ def recorded_tiles(field, grid):
 
 def grid_tiles(field, grid=None):
     """The tiles of *grid* (the default grid when ``None``) that a run
-    builds when none are named: the ones ``fields.toml`` declares, and for a
-    grid by rule the ones the record holds, which are those built before.
-    Every declared tile for a field with no grids. ``ValueError`` for a grid
-    the field does not have."""
+    builds when none are named. For a grid by list, the ones ``fields.toml``
+    declares. For a grid by rule, the ones built before (the record) and
+    then the ones the field's selected exposures on disk touch
+    (``imaging/inventory.py``), which needs the field's workspace: without
+    one, the built ones alone. Every declared tile for a field with no
+    grids. ``ValueError`` for a grid the field does not have."""
     grids = getattr(field, 'grids', None)
     if not grids:
         return list(field.tiles.keys())
@@ -111,7 +114,12 @@ def grid_tiles(field, grid=None):
             f"{', '.join(grids)}.")
     if grids[name].get('kind') != 'rule':
         return list(grids[name]['tiles'])
-    return recorded_tiles(field, name)
+    tiles = recorded_tiles(field, name)
+    if getattr(field, 'raw_root', None) is not None:
+        touched = field.inventory().coverage(name, filters=field.filters,
+                                             on_disk=True)
+        tiles += [t for t in touched if t not in tiles]
+    return tiles
 
 
 def no_tiles_message(field, grid=None):
@@ -119,10 +127,11 @@ def no_tiles_message(field, grid=None):
     name = grid or field.default_grid
     g = field.grids[name]
     if g.get('kind') == 'rule':
-        return (f"Grid '{name}' of field '{field.name}' is made by rule and "
-                f"none of its tiles has been built: name the ones to build "
-                f"with --tiles (e.g. {g['rule'].central_tile}, or a block "
-                f"{name}x49-51y49-51).")
+        return (f"Grid '{name}' of field '{field.name}' is made by rule, "
+                f"and none of its tiles has been built or is touched by the "
+                f"field's exposures on disk: download the data, or name the "
+                f"tiles to build with --tiles (e.g. "
+                f"{g['rule'].central_tile}, or a block {name}x49-51y49-51).")
     if g.get('kind') == 'skymap':
         return (f"Grid '{name}' of field '{field.name}' is on the Roman sky "
                 f"map: name the cells to build with --tiles (e.g. x68y60, "
@@ -257,10 +266,11 @@ def _merge(field, record, tiles, p):
     return changed, notes
 
 
-def check(field, tiles):
+def check(field, tiles, add=True):
     """Hold *tiles* (names in full) against *field*'s record, and add the
-    ones it does not have. :class:`TilingChanged` if a tile made by rule or
-    by the sky map, or such a grid, no longer resolves as recorded.
+    ones it does not have (with ``add=False``, only hold them against it).
+    :class:`TilingChanged` if a tile made by rule or by the sky map, or such
+    a grid, no longer resolves as recorded.
 
     A field with no grids, or whose workspace is not set up, keeps no
     record: one is written in a workspace's root and nowhere else. (Reading
@@ -271,7 +281,7 @@ def check(field, tiles):
     p = path(field)
     # The usual case, a record that already agrees, needs no lock.
     changed, _ = _merge(field, load(field), tiles, p)
-    if not changed:
+    if not changed or not add:
         return
     os.makedirs(os.path.dirname(p), exist_ok=True)
     with file_lock(p + '.lock'):

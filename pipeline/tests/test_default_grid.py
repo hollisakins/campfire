@@ -113,11 +113,14 @@ def test_resample_builds_the_default_grid_when_no_tile_is_named(
 
 def test_resample_on_a_rule_grid_needs_tiles_named_once(tmp_path, monkeypatch):
     f = _load(tmp_path, default='cos')
-    with pytest.raises(ValueError, match='name the ones to build with '
-                                         r'--tiles \(e.g. cosx50y50'):
+    with pytest.raises(ValueError, match='name the\n?\\s*tiles to build '
+                                         r'with --tiles \(e.g. cosx50y50'):
         _visited(f, None, monkeypatch, tmp_path)
     assert _visited(f, ['cosx50y50'], monkeypatch, tmp_path) == ['cosx50y50']
+    # a tile with no exposures is not recorded as built
+    assert tilingrecord.recorded_tiles(f, 'cos') == []
     # built once, it is the default grid's tile set
+    tilingrecord.check(f, ['cosx50y50'])
     assert _visited(f, None, monkeypatch, tmp_path) == ['cosx50y50']
 
 
@@ -160,7 +163,7 @@ def test_grid_and_tiles_are_not_given_together(tmp_path, monkeypatch):
 
 
 @pytest.mark.parametrize('grid, message', [
-    ('cos', 'none of its tiles has been built'),
+    ('cos', 'none of its tiles has been built or is touched'),
     ('cells', 'name the cells to build with --tiles'),
     ('nope', "has no grid 'nope'"),
 ])

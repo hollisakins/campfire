@@ -693,6 +693,21 @@ class Field:
 
         return result
 
+    def inventory_rows(self):
+        """This instrument's inventory rows (``imaging/inventory.py``): from
+        the download manifests, for an instrument whose raw files are kept
+        by program and filter. Another layout overrides this."""
+        from campfire_pipeline.imaging import inventory
+        return inventory.jwst_rows(self)
+
+    def inventory(self, refresh=False):
+        """The field's :class:`~campfire_pipeline.imaging.inventory.Inventory`,
+        built once per field object (*refresh* rebuilds it)."""
+        from campfire_pipeline.imaging.inventory import Inventory
+        if refresh or self.__dict__.get('_inventory') is None:
+            self.__dict__['_inventory'] = Inventory(self, self.inventory_rows())
+        return self.__dict__['_inventory']
+
     def get_uncal_files(self, filter_name, skip=None, tiles=None, epoch=None):
         """Get uncal files from PID-organized raw directories.
 

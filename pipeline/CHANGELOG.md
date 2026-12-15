@@ -70,6 +70,14 @@ published to PyPI when that PR merges.
   named with `--tiles`. **Command change** for a field with more than one
   grid (COSMOS `primer`): its other grids are built with `--grid` or
   `--tiles`. No mosaic changes.
+- **A grid by rule takes its tiles from the data.** With no tile named,
+  `combine` on a grid by rule builds the tiles its selected exposures on disk
+  touch, after the ones built before; step 4 needed them named. Which tiles
+  an exposure touches comes from the new inventory (`imaging/inventory.py`):
+  one row per exposure of a field's instrument, from the download manifests'
+  `s_region` (NIRCam, MIRI) or the Level 2 index (Roman), saying whether the
+  field selects it and whether it is on disk. `tiling.toml` now lists a tile
+  once it has exposures, not when it is named. New tiles only.
 
 ### Infrastructure
 - **The phase and per-step commands are built once, for every imaging
