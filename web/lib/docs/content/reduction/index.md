@@ -6,12 +6,12 @@ The CAMPFIRE pipeline wraps the standard STScI [JWST calibration pipeline](https
 
 The pipeline is organized into sequential stages for each instrument:
 
-| Stage | NIRSpec | NIRCam |
-|-------|---------|--------|
-| **Stage 1** | Detector processing + background subtraction | Detector processing + artifact removal |
-| **Stage 2** | WCS assignment (2a), stuck shutter masking, nodded background subtraction (2b) | Flat fielding + sky subtraction |
-| **Stage 3** | Spectral extraction + 1D combination | Alignment + mosaicking |
-| **Redshift Fitting** | Template-based chi-squared fitting | — |
+| Stage | NIRSpec | NIRCam | MIRI |
+|-------|---------|--------|------|
+| **Stage 1** | Detector processing + background subtraction | Detector processing + artifact removal | Detector processing |
+| **Stage 2** | WCS assignment (2a), stuck shutter masking, nodded background subtraction (2b) | Flat fielding + sky subtraction | Flat fielding + super-background and sky subtraction |
+| **Stage 3** | Spectral extraction + 1D combination | Alignment + mosaicking | Alignment + mosaicking |
+| **Redshift Fitting** | Template-based chi-squared fitting | — | — |
 
 ## Heritage
 
@@ -19,8 +19,10 @@ The CAMPFIRE pipeline builds on the work of several teams:
 
 - **NIRSpec** — Largely based on the CAPERS pipeline developed by A. Taylor and P. Arrabal-Haro
 - **NIRCam** — Largely based on the CEERS and COSMOS-Web pipelines developed by M. Bagley and M. Franco, respectively
+- **MIRI** — The super-background follows the SMILES reduction (Alberts et al. 2024)
 
 ## Instrument Pipelines
 
 - [NIRSpec Pipeline](/docs/reduction/nirspec) — Multi-object spectroscopy: detector processing through 1D extraction and redshift fitting
 - [NIRCam Pipeline](/docs/reduction/nircam) — Imaging: reduction phases and astrometric alignment
+- [MIRI Pipeline](/docs/reduction/miri) — Mid-infrared imaging: super-background, striping and mosaics
