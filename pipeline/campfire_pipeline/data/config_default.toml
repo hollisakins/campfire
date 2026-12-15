@@ -224,7 +224,8 @@
             min_row_pixels = 0
 
     [nircam.bkg.variance]
-        block_size = 7
+        model = "linear" # VAR_RNOISE = a * read variance + b, fitted on sky pixels; "scale": one factor from block sums
+        block_size = 7 # block side of the "scale" model
 
     [nircam.bkg.detrend]
         # conditioning detrend: zero-median 2-D structure model subtracted from 

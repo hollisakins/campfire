@@ -676,3 +676,57 @@ def test_extra_dilate_no_sources_does_not_mask_the_border():
     grown = distance_transform_edt(~src_only_1f) <= radius
     assert grown[128, 128] and grown[128, 128 + int(radius)]
     assert not grown[0, 0]
+
+
+# -- the variance model --------------------------------------------------------
+
+def _sky_with_read_pattern(seed, a, b, shape=(600, 600)):
+    """Sky whose variance is ``a * read + b``, with a tail of pixels of high
+    read variance, as short ramps give."""
+    rng = np.random.default_rng(seed)
+    read = np.full(shape, 0.01)
+    tail = rng.random(shape) < 0.15
+    read[tail] *= np.exp(rng.uniform(0.2, 3.0, int(tail.sum())))
+    sci = rng.normal(0.0, np.sqrt(a * read + b))
+    return sci, read
+
+
+def test_variance_model_recovers_the_line():
+    from campfire_pipeline.imaging.bkg_chain import variance_model
+
+    sci, read = _sky_with_read_pattern(5, a=4.0, b=0.05)
+    mask = np.zeros(sci.shape, bool)
+    sci[100:140, 100:140] += 30.0                    # a source, masked
+    mask[100:140, 100:140] = True
+    a, b, groups = variance_model(sci, read, mask)
+    assert groups >= 6
+    assert a == pytest.approx(4.0, rel=0.15)
+    assert b == pytest.approx(0.05, rel=0.05)
+    # the model's sigma is the measured one where the read noise is high,
+    # which one factor on the read variance overstates
+    high = ~mask & (read > 0.08)
+    measured = sci[high].std()
+    assert np.sqrt(np.median(a * read[high] + b)) == pytest.approx(
+        measured, rel=0.05)
+    factor = sci[~mask].var() / np.median(read)
+    assert np.sqrt(np.median(factor * read[high])) > 1.5 * measured
+
+
+def test_variance_model_falls_back():
+    from campfire_pipeline.imaging.bkg_chain import variance_model
+
+    rng = np.random.default_rng(6)
+    mask = np.zeros((300, 300), bool)
+    # one read variance everywhere: nothing to fit a slope on, so it is added
+    sci = rng.normal(0.0, 2.0, (300, 300))
+    a, b, groups = variance_model(sci, np.full(sci.shape, 1.0), mask)
+    assert (a, groups) == (1.0, 1)
+    assert b == pytest.approx(3.0, rel=0.05)
+    # read noise alone, understated by a factor: no sky term, one factor
+    sci, read = _sky_with_read_pattern(7, a=2.0, b=0.0)
+    a, b, _ = variance_model(sci, read, np.zeros(sci.shape, bool))
+    assert a == pytest.approx(2.0, rel=0.1)
+    assert abs(b) < 0.1 * 2.0 * 0.01
+    # too few pixels to say anything
+    assert variance_model(sci[:10, :10], read[:10, :10],
+                          np.zeros((10, 10), bool)) == (1.0, 0.0, 0)
