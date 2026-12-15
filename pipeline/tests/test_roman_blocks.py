@@ -121,7 +121,11 @@ def test_a_block_on_worker_processes_is_the_same_block(tmp_path, pixfrac):
         assert one.window == other.window
         _same(one, other)
     if before is not None:
-        assert set(os.listdir('/dev/shm')) == before
+        # Only what this call added: other tests' pools drop their semaphores
+        # (``sem.mp-*``) whenever they are collected.
+        left = {name for name in set(os.listdir('/dev/shm')) - before
+                if not name.startswith('sem.')}
+        assert not left
 
 
 def test_a_failed_input_leaves_no_shared_memory(tmp_path):
@@ -134,7 +138,11 @@ def test_a_failed_input_leaves_no_shared_memory(tmp_path):
         blocks.drizzle_block(chips, skycells.region_grid(REGION), [C, B, A],
                              processes=2)
     if before is not None:
-        assert set(os.listdir('/dev/shm')) == before
+        # Only what this call added: other tests' pools drop their semaphores
+        # (``sem.mp-*``) whenever they are collected.
+        left = {name for name in set(os.listdir('/dev/shm')) - before
+                if not name.startswith('sem.')}
+        assert not left
 
 
 def _bowed_gwcs(ra, dec, crpix, bow=3.0, n=96):
