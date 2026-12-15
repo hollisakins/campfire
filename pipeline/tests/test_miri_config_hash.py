@@ -93,9 +93,11 @@ def test_the_miri_table_is_miris_own_steps_on_its_own_chain(config, field):
         'detector1': 'CFP_DET1', 'image2': 'CFP_IMG2', 'edge': 'CFP_EDGE',
         'superbg': 'CFP_SBKG', 'bkg': 'CFP_BKG'}
     assert table.combine == {'outlier': 'CFP_OUT'}
-    # the process table is the process chain without the preview
+    # the process table is the process chain without the preview and
+    # apply_mask (whose input, the .reg, carries its own hash in CFP_MASK)
     assert list(table.process) == [
-        name for name, _ in miri_orchestrate.PROCESS_STEPS if name != 'preview']
+        name for name, _ in miri_orchestrate.PROCESS_STEPS
+        if name not in ('preview', 'apply_mask')]
     # every hashed key is a key of MIRI's chain, and has a [miri.<step>] table
     assert set(table.steps.values()) <= set(cfp.MIRI.keys)
     assert set(table.steps) <= set(config['miri'])

@@ -6,7 +6,10 @@ sharing a subarray:
 
 1. read every exposure; one that already carries ``CFP_SBKG`` has its stored
    template (the ``SUPERBG`` extension) added back first, so a re-run always
-   starts from the same frames whether or not it ran before;
+   starts from the same frames whether or not it ran before. A user mask
+   (``CFMASK``, from the exposure's ``.reg``) counts as ``DO_NOT_USE`` for
+   everything below, so a masked artifact enters no donor's template; the
+   DQ written back does not carry it (``masks.with_user_mask``);
 2. build templates with no source mask (the median over dithers rejects most
    source flux), subtract, and detect sources on the result with the ``bkg``
    step's mask (``[miri.bkg.mask]`` with ``[miri.superbg.mask]``), both in each exposure and, with
@@ -83,9 +86,12 @@ def _read(path):
             dnu = np.uint32(dqflags.pixel['DO_NOT_USE'])
             dq = np.where(h['SBKGDQ'].data > 0, dq & ~dnu, dq)
         mjd = h['SCI'].header.get('MJD-AVG', hdr.get('EXPMID'))
-        return dict(sci=sci, err=err, dq=dq, mjd=float(mjd),
-                    level=hdr.get('SBKGLEV'), bkg_done='CFP_BKG' in hdr,
-                    subarray=str(hdr.get('SUBARRAY', 'FULL')).upper())
+    # fit_dq: what the templates, masks and pool choice use, with the user
+    # mask (CFMASK) as DO_NOT_USE; dq: what is written back, without it
+    return dict(sci=sci, err=err, dq=dq,
+                fit_dq=masks.with_user_mask(path, dq), mjd=float(mjd),
+                level=hdr.get('SBKGLEV'), bkg_done='CFP_BKG' in hdr,
+                subarray=str(hdr.get('SUBARRAY', 'FULL')).upper())
 
 
 def _source_mask(args):
@@ -523,9 +529,15 @@ def run_superbg(exposure_files, field, filt, step_config, mask_config,
         sci = np.array([data[p]['sci'] for p in paths])
         err = np.array([data[p]['err'] for p in paths])
         dqs = [data[p]['dq'] for p in paths]
+        fit_dqs = np.array([data[p]['fit_dq'] for p in paths])
         region = constants.region_mask(sci.shape[1:], subarray)
         good = np.array([masks.good_pixels(s, d, region)
-                         for s, d in zip(sci, dqs)])
+                         for s, d in zip(sci, fit_dqs)])
+        n_user = sum(int(((f != d) & region).any()) for f, d in
+                     zip(fit_dqs, dqs))
+        if n_user:
+            log(f"superbg {filt} {subarray}: user masks (CFMASK) on {n_user} "
+                f"exposure(s)")
         mjd = np.array([data[p]['mjd'] for p in paths])
         visit = np.array([_visit_of(n) for n in names])
         is_aux = np.array([p in auxiliary for p in paths])
@@ -565,7 +577,7 @@ def run_superbg(exposure_files, field, filt, step_config, mask_config,
         out = reduce_group(sci, err, good, mjd, visit, filt, cfg, mask_config,
                            n_processes=n_processes, levels=levels,
                            auxiliary=is_aux, region=region, geometry=geometry,
-                           user_mask=user_mask, dq=np.array(dqs), paths=paths,
+                           user_mask=user_mask, dq=fit_dqs, paths=paths,
                            bkg_config=bkg_config, subarray=subarray)
 
         max_days = max_days_of(cfg)

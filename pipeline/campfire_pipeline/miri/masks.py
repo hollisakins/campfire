@@ -52,6 +52,21 @@ def good_pixels(sci, dq, region):
     return np.isfinite(sci) & region & ((dq & bad) == 0)
 
 
+def with_user_mask(path, dq):
+    """*dq* with ``DO_NOT_USE`` added where the exposure's user mask
+    (``CFMASK``, written by ``apply_mask`` from its ``.reg``) is set.
+
+    ``superbg`` and ``bkg`` fit on this, in memory, as the combine does
+    (``imaging.flags.mask_bits``): a masked area (scattered light, a
+    satellite trail) enters no template, no visit-mosaic detection and no
+    background fit. The DQ on disk is left without the mask, so an edited
+    ``.reg`` is honored by rebuilding the frame, not by undoing flags.
+    """
+    from campfire_pipeline.imaging.flags import mask_bits
+    bits = mask_bits(path, fuse_spike=False)
+    return dq if bits is None else (dq | bits.astype(dq.dtype))
+
+
 def reproject_sky_mask(mask_path, exposure_paths):
     """A sky mask resampled onto each exposure: True where it is masked.
 
