@@ -53,6 +53,14 @@ published to PyPI when that PR merges.
   grid by list, `resample` now warns when its tiles are not whole pixels
   apart at the scale being drizzled (COSMOS `A6`–`B10` and EGS at 60 mas);
   those mosaics are unchanged. New tiles only.
+- **A field keeps a record of its resolved tiling.** `resample` writes each
+  grid's definition and the numbers of every tile it builds to
+  `$CAMPFIRE_ROOT/reference/fields/<field>/tiling.toml`
+  (`imaging/tilingrecord.py`) and holds later runs against it. If a grid by
+  rule or on the Roman sky map, or one of their tiles, no longer resolves to
+  what was recorded, the run stops before anything is built: the tile's name
+  would otherwise come to mean other pixels. An edit to a grid by list in
+  `fields.toml` is followed and reported. No mosaic changes.
 
 ### Infrastructure
 - **The phase and per-step commands are built once, for every imaging

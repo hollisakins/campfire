@@ -250,6 +250,9 @@ def resample_step(filtname, exposure_files, field, step_config,
     elif isinstance(tiles, str):
         tiles = [tiles]
     _warn_off_grid(field, tiles, pixel_scale_str)
+    # Tile names must still mean the pixels their mosaics were built on.
+    from campfire_pipeline.imaging import tilingrecord
+    tilingrecord.check(field, tiles)
 
     flags_dir = field.filter_dir(filtname, work=True)
 
