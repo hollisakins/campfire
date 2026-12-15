@@ -444,6 +444,13 @@ def test_an_epoch_has_outlier_flags_of_its_own(tmp_path, monkeypatch):
     assert not flags.has_step(view, paths[3], 'CFP_OUT')
     assert run(epoch_paths, epoch='e1') == [] and run(paths) == []
 
+    # an epoch tile may stand in for the full mosaic only where its flags
+    # were derived from the same exposures (steps/resample.py)
+    from campfire_pipeline.imaging.steps.resample import _same_outlier_flags
+    assert not _same_outlier_flags(epoch_paths, view, work)
+    assert run(paths, epoch='e2') == paths
+    assert _same_outlier_flags(paths, flags.for_epoch(work, 'e2'), work)
+
     # each read takes its own plane: the drizzle of an epoch, the epoch's
     marked = np.zeros_like(full[paths[1]][1])
     marked[5, 5] = 1
