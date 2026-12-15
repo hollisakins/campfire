@@ -106,7 +106,7 @@ function SliderRow({
         value={value}
         onChange={(e) => onChange(Number(e.target.value))}
         onDoubleClick={() => onChange(neutral)}
-        className="h-1 min-w-0 flex-1 accent-[var(--primary)]"
+        className="min-w-0 flex-1"
         title={`${label} (double-click to reset)`}
       />
       <span className="w-8 shrink-0 text-right font-mono text-[10px] tabular-nums text-text-secondary">
