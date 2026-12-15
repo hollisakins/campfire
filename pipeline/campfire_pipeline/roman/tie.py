@@ -118,7 +118,7 @@ def tie_filter(field, align_cfg, filtname, refcat_path, n_processes=1,
                force=False):
     """Tie *filtname*'s exposures of the field and write its map table.
     Returns the table, or ``None`` when nothing was done."""
-    from campfire_pipeline.nircam import orchestrate as _nircam
+    from campfire_pipeline.imaging import orchestrate as _shared
     from campfire_pipeline.imaging.align import tie as _tie
     from campfire_pipeline.imaging.align import tiemap
     from campfire_pipeline.nircam.refcat.io import read_refcat
@@ -128,7 +128,7 @@ def tie_filter(field, align_cfg, filtname, refcat_path, n_processes=1,
     if not paths:
         log(f"tie[{filtname}]: no exposures")
         return None
-    pairs = _nircam._read_tie_exposures(paths, tie_cfg['snr_min'], n_processes)
+    pairs = _shared.read_tie_exposures(paths, tie_cfg['snr_min'], n_processes)
     # an exposure with no source above snr_min has nothing to tie with
     # (tie_field drops it too, so it would have no map)
     pairs = [(p, e) for p, e in pairs if e is not None and len(e['ra'])]
@@ -145,7 +145,7 @@ def tie_filter(field, align_cfg, filtname, refcat_path, n_processes=1,
             os.remove(out)
             log(f"tie[{filtname}]: the previous tie's maps are removed")
         return None
-    refcat_hash = _nircam._refcat_hash(refcat_path)
+    refcat_hash = _shared.refcat_hash(refcat_path)
     fingerprint = _fingerprint([p for p, _ in pairs], refcat_hash, tie_cfg)
     out = maps_path(field, filtname)
     if not force and os.path.exists(out):

@@ -79,7 +79,7 @@ def setup(tmp_path, monkeypatch):
         mask_dir=str(tmp_path / 'masks'),
         get_exposure_files=lambda filt, tiles=None, work=False: list(paths),
         auxiliary_field=lambda: None)
-    monkeypatch.setattr(mo._nircam, '_uncal_roots', lambda fld, filt, tiles=None: {
+    monkeypatch.setattr(mo._shared, 'uncal_roots', lambda fld, filt, tiles=None: {
         os.path.basename(p).removesuffix('.fits') for p in paths})
     return field, paths
 
@@ -114,7 +114,7 @@ def test_superbg_and_combine_refuse_a_filter_with_a_changed_mask(setup, monkeypa
     field, paths = setup
     _draw(field, paths[1])
     status = StepStatus.scan(paths, keys=cfp.MIRI.keys)
-    monkeypatch.setattr(mo._nircam, '_held_exposures', lambda *a, **k: [])
+    monkeypatch.setattr(mo._shared, 'held_exposures', lambda *a, **k: [])
     with pytest.raises(mo.MaskChangedError, match='changed after superbg'):
         mo._run_superbg(field, {}, 'f2100w', 1, False, status)
     monkeypatch.setattr(mo, '_scan_status', lambda field, filters, overwrite=False:

@@ -28,6 +28,16 @@ published to PyPI when that PR merges.
 ## Unreleased
 
 ### Infrastructure
+- **The orchestrators' shared helpers are in `imaging/orchestrate.py`.**
+  Fourth step of the imaging restructure; no output changes. The config
+  check (which exposures and flag files were made under the current
+  settings, which are reprocessed or held, whether a combine may use them),
+  the pending-work filters, the status scan and the worker dispatch move
+  out of `nircam/orchestrate.py` under public names. MIRI and Roman call
+  them there, not as private functions of NIRCam's orchestrator. The step
+  chains and `run_process` / `run_combine` / `run_step` / `run_align` stay
+  with each instrument; MIRI and Roman still call NIRCam's `run_combine`
+  and `run_step`.
 - **`cfpipe download --msa-only` fetches just the NIRSpec MSA metadata
   files, leaving the uncal files on MAST.** Useful when a reduction already
   has its rate products and the raw tree is missing a metafile: the MAST

@@ -26,11 +26,12 @@ import os
 from campfire_pipeline.common import cfp
 from campfire_pipeline.common.io import log
 from campfire_pipeline.config import get_nircam_step_config as get_step_config
+from campfire_pipeline.imaging import orchestrate as _shared
 from campfire_pipeline.nircam import orchestrate as _nircam
 from campfire_pipeline.imaging.status import StepStatus
 
 # carries the run's config hashes into the worker processes (common/cfp.py)
-dispatch = _nircam.dispatch
+dispatch = _shared.dispatch
 
 # [miri.align] settings that are angles on the sky, and the same in its tie.
 _ALIGN_ANGLES = ('match_radius', 'd2d_max', 'max_residual_arcsec', 'tolerance')
@@ -265,7 +266,7 @@ def _run_detector1(field, config, filtname, n_processes, overwrite, status,
     log(f"detector1: dispatching {len(pending)} files for {filtname}")
     dispatch(detector1_step, sorted(pending), n_processes=n_processes,
              field=field, step_config=cfg, overwrite=overwrite, status=status,
-             reduction_version=_nircam._resolve_reduction_version(config))
+             reduction_version=_shared.resolve_reduction_version(config))
     done = [canon[u] for u in pending]
     status.add_paths(done)
     status.mark_all([c for c in done if os.path.exists(c)], 'CFP_DET1')
@@ -278,7 +279,7 @@ def _run_per_exposure(step_name, field, config, filtname, n_processes,
         log(f"{step_name}: no exposures for {filtname}")
         return
     key = _CFP_KEY[step_name]
-    pending, _ = _nircam._filter_pending(step_name, exposures, key, status,
+    pending, _ = _shared.filter_pending(step_name, exposures, key, status,
                                          overwrite)
     if not pending:
         return
@@ -374,7 +375,7 @@ def _reprocess_stale_masks(field, filters, status):
             log(f"  {os.path.basename(f).removesuffix('.fits')}: {reason}")
         n_missing = 0
         for fld, exposures in _mask_groups(field, filt):
-            roots = _nircam._uncal_roots(fld, filt)
+            roots = _shared.uncal_roots(fld, filt)
             for f in exposures:
                 if os.path.basename(f).removesuffix('.fits') in roots:
                     status.forget(f)
@@ -393,7 +394,7 @@ def _run_apply_mask(field, config, filtname, n_processes, overwrite, status,
     exposures = field.get_exposure_files(filtname, tiles=tiles)
     if not exposures:
         return
-    pending = _nircam._filter_pending_masks(exposures, field, overwrite)
+    pending = _shared.filter_pending_masks(exposures, field, overwrite)
     if not pending:
         return
     from campfire_pipeline.imaging.steps.apply_masks import apply_masks_step
@@ -426,9 +427,9 @@ def _run_superbg(field, config, filtname, n_processes, overwrite, status,
     # no uncal on disk to remake them from) are donors and are not rewritten:
     # bkg already ran on the frame this step made for them, and a new stamp
     # would hide the mismatch combine refuses them for.
-    hold = _nircam._held_exposures(field, own, status, overwrite=overwrite)
+    hold = _shared.held_exposures(field, own, status, overwrite=overwrite)
     if aux is not None:
-        hold += _nircam._held_exposures(aux, auxiliary, status,
+        hold += _shared.held_exposures(aux, auxiliary, status,
                                         overwrite=overwrite)
     held = set(hold)
     stale = _stale_masks(field, filtname, status)
@@ -477,12 +478,12 @@ def run_process(field, config, filters=None, n_processes=1, overwrite=False,
     log(f"=== MIRI process phase: field={field.name}, filters={filters} ===")
     # Stamp each hashed step's config hash beside its card (the table is
     # config.HASHED_STEPS['miri']), and reprocess what was made under another.
-    expected = _nircam._activate_config_hashes(config, field)
+    expected = _shared.activate_config_hashes(config, field)
     if not overwrite:
-        _nircam._reprocess_mismatched(field, filters, status, expected,
+        _shared.reprocess_mismatched(field, filters, status, expected,
                                       tiles=tiles)
         if field.auxiliary_field() is not None:
-            _nircam._reprocess_mismatched(field.auxiliary_field(), filters,
+            _shared.reprocess_mismatched(field.auxiliary_field(), filters,
                                           status, expected)
     _reprocess_stale_masks(field, filters, status)
     prefetch_process_references(field, filters, status=status,
@@ -518,7 +519,7 @@ def run_step(step_name, field, config, filters=None, n_processes=1,
         return
     status = _scan_status(field, filters, overwrite=overwrite)
     log(f"=== Step '{step_name}': field={field.name}, filters={filters} ===")
-    _nircam._activate_config_hashes(config, field)
+    _shared.activate_config_hashes(config, field)
     if step_name in _CRDS_STEPS:
         from campfire_pipeline.nircam.prefetch import (
             prefetch_process_references)
