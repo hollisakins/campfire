@@ -94,6 +94,12 @@ published to PyPI when that PR merges.
   changes nothing; the last search is kept in
   `reference/fields/<field>/discover.json`. `cfpipe download --field
   --discover` (Roman) is unchanged.
+- **A mosaic manifest records what the field's globs resolved to.** New key
+  `selection`: the run's selection (`full` or the epoch), the `files` and
+  `skip` globs, and the count and hash of the exposures they resolved to
+  when `combine` ran. The names are written once per filter to
+  `selection_<name>_<hash>.json` in the filter's work directory. Not part of
+  a mosaic's identity; no mosaic changes.
 
 ### Infrastructure
 - **The phase and per-step commands are built once, for every imaging

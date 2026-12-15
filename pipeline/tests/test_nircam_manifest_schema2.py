@@ -256,6 +256,8 @@ def test_alignment_record_copies_the_catalog_into_the_products_tree(tmp_path, mo
     field.excluded_exposures, field.skip = {}, []
     monkeypatch.setattr(C, 'resolve_imaging_config', lambda config, f: {})
     monkeypatch.setattr(O, 'step_config_hashes', lambda config, f: {})
+    from campfire_pipeline.imaging import selection   # the field is a stand-in
+    monkeypatch.setattr(selection, 'record', lambda field, filt, epoch: None)
     per_tile = O.manifest_provenance(field, {}, 'f444w')['alignment']
     assert [c['copy'] for c in per_tile([old])['catalogs']] == [cat['copy']]
     assert [c['copy'] for c in per_tile([new])['catalogs']] == [cat2['copy']]

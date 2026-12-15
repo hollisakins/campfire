@@ -112,7 +112,8 @@ def _clear_alias(outdir, name):
         os.remove(manifest_path)
 
 
-def _write_alias(outdir, name, full_name, epoch, epoch_def=None):
+def _write_alias(outdir, name, full_name, epoch, epoch_def=None,
+                 selection=None):
     """Point epoch mosaic ``name`` at the full-field mosaic ``full_name``.
 
     Replaces whatever the epoch slot held (a previous alias, or an epoch
@@ -121,8 +122,9 @@ def _write_alias(outdir, name, full_name, epoch, epoch_def=None):
     The alias manifest is the full mosaic's with its own name, ``epoch`` and
     ``alias_of``. Under schema 2 it also names its own files (``outputs``: the
     links, with the sizes of what they point at) and carries the epoch's
-    definition (``epoch_def``) in ``tile_def``; ``identity`` stays the full
-    mosaic's, since the two are one mosaic.
+    definition (``epoch_def``) in ``tile_def`` and the epoch run's own
+    *selection*; ``identity`` stays the full mosaic's, since the two are one
+    mosaic.
     """
     from campfire_pipeline.imaging.manifest import load_manifest, write_manifest
 
@@ -136,6 +138,8 @@ def _write_alias(outdir, name, full_name, epoch, epoch_def=None):
             os.symlink(target, path)
     manifest = load_manifest(os.path.join(outdir, f'{full_name}_manifest.json'))
     manifest.update({'mosaic_name': name, 'epoch': epoch, 'alias_of': full_name})
+    if selection is not None:
+        manifest['selection'] = selection
     if manifest.get('schema', 1) >= 2:
         manifest['outputs'] = [
             {**out, 'filename': name + out['filename'][len(full_name):]}
@@ -354,7 +358,8 @@ def resample_step(filtname, exposure_files, field, step_config,
                         f"without --epoch first. Skipping")
                     return None
                 _write_alias(mosaic_outdir, mosaic_name, full_name, epoch,
-                             epoch_def=getattr(field, 'epochs', {}).get(epoch))
+                             epoch_def=getattr(field, 'epochs', {}).get(epoch),
+                             selection=(provenance or {}).get('selection'))
                 log(f"  epoch {epoch} has every {tile} exposure; linked to "
                     f"{full_name}")
                 return None

@@ -249,6 +249,41 @@ def test_a_miri_manifest_is_schema_2_and_names_its_instrument(config, field):
     assert inp['canonical_hash'].startswith('sha256:')
 
 
+def test_a_manifest_records_what_the_globs_resolved_to(config, field):
+    from campfire_pipeline.imaging import selection
+    names = [_ROOT, _ROOT.replace('00001', '00002')]
+    paths = [_write_exposure(field.get_exposure_path(n, 'f770w'))
+             for n in names]
+    provenance = orchestrate._manifest_provenance(field, config, 'f770w')
+    provenance['alignment'] = None
+    # the mosaic holds one exposure; the selection is the filter's two
+    m = M.create_manifest('m', field, 'f770w', 't1', '60mas', paths[:1],
+                          {'resample': {}}, provenance=provenance)
+    entry = m['selection']
+    assert (entry['name'], entry['n']) == ('full', 2)
+    assert entry['files'] == list(field.files)
+    assert entry['hash'] == selection.digest(sorted(names))
+    assert entry['record'] == f"selection_full_{entry['hash'][7:19]}.json"
+    assert selection.load(field, 'f770w', entry) == sorted(names)
+    # the same exposures give the same record; one more gives another
+    again = selection.record(field, 'f770w')
+    assert again == entry
+    _write_exposure(field.get_exposure_path(
+        _ROOT.replace('00001', '00003'), 'f770w'))
+    more = selection.record(field, 'f770w')
+    assert more['n'] == 3 and more['record'] != entry['record']
+    assert selection.load(field, 'f770w', entry) == sorted(names)
+    # it is not what makes the mosaic itself: the identity is unchanged
+    provenance['selection'] = more
+    m2 = M.create_manifest('m', field, 'f770w', 't1', '60mas', paths[:1],
+                           {'resample': {}}, provenance=provenance)
+    assert m2['identity'] == m['identity']
+    # a skipped exposure is not in it
+    field.skip = [names[1]]
+    assert selection.resolve(field, 'f770w') == [
+        names[0], _ROOT.replace('00001', '00003')]
+
+
 def test_an_input_without_a_reference_context_has_none(config, field):
     path = _write_exposure(field.get_exposure_path(_ROOT, 'f770w'),
                            cards={'PROGRAM': '01207'})

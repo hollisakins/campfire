@@ -931,8 +931,10 @@ def alignment_record(field, config, filtname, exposures=None):
     return record(catalogs)
 
 
-def manifest_provenance(field, config, filtname, flags=None):
+def manifest_provenance(field, config, filtname, flags=None, epoch=None):
     """Run-level facts recorded on every mosaic manifest of *filtname*.
+    ``selection`` is the exposures the field's globs resolved to for this
+    run (``imaging/selection.py``), written here.
 
     ``alignment`` is a function of a mosaic's own inputs, not a value: tiles of
     one filter can hold exposures solved against different catalogs, and each
@@ -941,7 +943,9 @@ def manifest_provenance(field, config, filtname, flags=None):
     # a field that plans its tiles (a Roman region field) records, per tile,
     # the token its planner tells a current tile by
     plan_tokens = getattr(field, 'plan_tokens', None)
+    from campfire_pipeline.imaging import selection
     return {
+        'selection': selection.record(field, filtname, epoch),
         'plan_token': plan_tokens(config, filtname) if plan_tokens else None,
         'config': resolve_imaging_config(config, field),
         'config_hashes': step_config_hashes(config, field),
@@ -977,7 +981,7 @@ def run_resample(field, config, filtname, n_processes, overwrite, status,
                   overwrite=overwrite, tiles=tiles, epoch=epoch,
                   n_threads=n_processes,
                   provenance=manifest_provenance(field, config, filtname,
-                                                  flags=flags))
+                                                  flags=flags, epoch=epoch))
 
 
 def run_apply_mask(field, config, filtname, n_processes, overwrite, status,

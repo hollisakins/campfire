@@ -676,6 +676,8 @@ def create_manifest(mosaic_name, field, filtname, tile, pixel_scale,
             'kernel': resample_cfg.get('kernel', 'square'),
         },
         'excluded': _json_safe(provenance.get('excluded')),
+        # what the field's globs resolved to for the run (imaging/selection.py)
+        'selection': _json_safe(provenance.get('selection')),
         'flags': _json_safe(provenance.get('flags')),
         'config_hashes': _json_safe(provenance.get('config_hashes')),
         'config': _json_safe(provenance.get('config')),
