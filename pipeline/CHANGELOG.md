@@ -28,6 +28,15 @@ published to PyPI when that PR merges.
 ## Unreleased
 
 ### Infrastructure
+- **Each imaging instrument is one description.** First part of the second
+  step of the imaging restructure; no output changes and no config hash
+  changes. `nircam/instrument.py`, `miri/instrument.py` and
+  `roman/instrument.py` each list the instrument's steps in order, and for
+  each step its header card, whether it is hashed, whether a config can
+  switch it off, the other sections its hash covers and whether it reads
+  CRDS. The step lists of the three orchestrators and the hashed-step tables
+  in `config.py` are now read off those descriptions, not written out a
+  second time.
 - **The rest of the shared align and catalog code is in `imaging/`.** Fifth
   step of the imaging restructure; no output changes. `nircam/align/apply.py`
   and `borrow.py`, `nircam/refcat/reference.py`, `nircam/prefetch.py` and

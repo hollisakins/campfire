@@ -61,6 +61,7 @@ from campfire_pipeline.imaging.orchestrate import (  # noqa: F401
     warn_mixed_calibration as _warn_mixed_calibration,
 )
 from campfire_pipeline.imaging.status import StepStatus
+from campfire_pipeline.nircam.instrument import INSTRUMENT
 
 # Step worker functions are imported lazily (see ``_load_step`` and the
 # per-runner local imports below), NOT at module top. Each step module pulls
@@ -74,34 +75,10 @@ from campfire_pipeline.imaging.status import StepStatus
 # keeps startup proportional to the work being done.
 
 
-# Step ordering — also used by the CLI to validate ``cfpipe nircam <step>``
-# names. Each entry is (step_name, cfp_key_or_None). ``cfp_key`` is None for
-# resample (mosaic outputs are stamped with CMPFRVER, not CFP_*).
-PROCESS_STEPS = [
-    ('detector1',   'CFP_DET1'),
-    # jackknife must sit between detector1 (creates the _jump.fits sidecar)
-    # and persistence (deletes it) — the GROUPDQ patterns it needs exist
-    # only in that window.
-    ('jackknife',   'CFP_JACK'),
-    ('persistence', 'CFP_PERS'),
-    ('wisp',        'CFP_WISP'),
-    ('image2',      'CFP_IMG2'),
-    ('edge',        'CFP_EDGE'),
-    # bkg replaces the former striping (CFP_1F) + sky (CFP_SKY) + variance
-    # (CFP_VAR) steps; edge now runs before it so edge DQ feeds the mask.
-    ('bkg',         'CFP_BKG'),
-    ('diag_striping', 'CFP_DIAG'),
-    ('wcs_shift',   'CFP_SHFT'),
-    ('preview',     'CFP_PREV'),
-]
-
-COMBINE_STEPS = [
-    ('apply_mask', 'CFP_MASK'),
-    ('spike_mask', 'CFP_SPKE'),
-    ('bad_pixel',  'CFP_BPIX'),
-    ('outlier',    'CFP_OUT'),
-    ('resample',   None),
-]
+# The step chain is NIRCam's description (nircam/instrument.py); these are the
+# lists read off it. Each entry is (step_name, cfp_key_or_None).
+PROCESS_STEPS = INSTRUMENT.process_cards
+COMBINE_STEPS = INSTRUMENT.combine_cards
 
 ALL_STEPS = PROCESS_STEPS + COMBINE_STEPS
 # 'align' is not a PROCESS_STEP: it is a phase of its own after process
@@ -134,7 +111,7 @@ def _require_campfire_engine(cfg, step):
 # reference files before parallel dispatch. striping now runs *after* image2
 # (on flat-fielded, flux-calibrated cal-stage data) so it no longer resolves a
 # flat itself; wisp still runs in the rate frame and resolves its own flat.
-_CRDS_STEPS = {'detector1', 'jackknife', 'wisp', 'image2'}
+_CRDS_STEPS = INSTRUMENT.crds_steps
 
 
 def _check_resample_inputs(field, config, filtname, expected, status,

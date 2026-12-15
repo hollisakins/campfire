@@ -27,6 +27,7 @@ from campfire_pipeline.common import cfp
 from campfire_pipeline.common.io import log
 from campfire_pipeline.config import get_nircam_step_config as get_step_config
 from campfire_pipeline.imaging import orchestrate as _shared
+from campfire_pipeline.miri.instrument import INSTRUMENT
 from campfire_pipeline.nircam import orchestrate as _nircam
 from campfire_pipeline.imaging.status import StepStatus
 
@@ -204,19 +205,8 @@ def run_combine(field, config, filters=None, **kwargs):
         _nircam.run_combine(_field_for_filter(field, config, filt), config,
                             filters=[filt], **kwargs)
 
-PROCESS_STEPS = [
-    ('detector1', 'CFP_DET1'),
-    ('image2',    'CFP_IMG2'),
-    ('edge',      'CFP_EDGE'),
-    ('apply_mask', 'CFP_MASK'),
-    ('superbg',   'CFP_SBKG'),
-    ('bkg',       'CFP_BKG'),
-    ('preview',   'CFP_PREV'),
-]
-COMBINE_STEPS = [
-    ('outlier',    'CFP_OUT'),
-    ('resample',   None),
-]
+PROCESS_STEPS = INSTRUMENT.process_cards
+COMBINE_STEPS = INSTRUMENT.combine_cards
 CFP_STEPS = PROCESS_STEPS + [('align', 'CFP_ALGN')] + COMBINE_STEPS
 STEP_NAMES = [name for name, _ in PROCESS_STEPS + COMBINE_STEPS] + ['align']
 
@@ -466,7 +456,7 @@ _RUNNERS = {
     'bkg':       functools.partial(_run_per_exposure, 'bkg'),
     'preview':   functools.partial(_run_per_exposure, 'preview'),
 }
-_CRDS_STEPS = {'detector1', 'image2'}
+_CRDS_STEPS = INSTRUMENT.crds_steps
 
 
 def run_process(field, config, filters=None, n_processes=1, overwrite=False,
@@ -477,7 +467,7 @@ def run_process(field, config, filters=None, n_processes=1, overwrite=False,
     status = _scan_status(field, filters, overwrite=overwrite)
     log(f"=== MIRI process phase: field={field.name}, filters={filters} ===")
     # Stamp each hashed step's config hash beside its card (the table is
-    # config.HASHED_STEPS['miri']), and reprocess what was made under another.
+    # miri/instrument.py), and reprocess what was made under another.
     expected = _shared.activate_config_hashes(config, field)
     if not overwrite:
         _shared.reprocess_mismatched(field, filters, status, expected,
