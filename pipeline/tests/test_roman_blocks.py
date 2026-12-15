@@ -228,11 +228,15 @@ def _resample(tmp_path, monkeypatch, fields_file, out, block_cells, chips,
         return list(zip(*grid.pixel_to_world(xs - 0.5, ys - 0.5)))
 
     monkeypatch.setattr(blocks, 'cell_sky_polygon', outline)
+    # the cells here are far smaller than the floor's boxes
+    epoch = extra.pop('epoch', None)
     cfg = {'background_subtract': False, 'plot': False,
-           'block_cells': block_cells, 'pixel_scale': '60mas', **extra}
+           'block_cells': block_cells, 'pixel_scale': '60mas',
+           'min_sky_boxes': 0, **extra}
     resample.resample_step('f087', [c.path for c in chips], f, cfg, 'v',
-                           tiles=list(CELLS))
-    return {name: str(out / f'mosaic_nircam_f087_deep_55mas_{name}')
+                           tiles=list(CELLS), epoch=epoch)
+    tag = f'_{epoch}' if epoch else ''
+    return {name: str(out / f'mosaic_nircam_f087_deep_55mas_{name}{tag}')
             for name in CELLS}
 
 
@@ -301,3 +305,123 @@ def test_resample_builds_cells_in_blocks(tmp_path, monkeypatch, fields_file,
                           equal_nan=True)
     with open(kept[first] + '_manifest.json') as fp:
         assert json.load(fp)['outputs']
+
+
+def test_sky_boxes_tell_stray_pixels_from_an_edge_cell():
+    from campfire_pipeline.imaging.bkgsub import sky_boxes
+    rng = np.random.default_rng(3)
+    # NEP F129 x64y66: a handful of stray pixels on an empty cell
+    sci = np.full((1000, 1000), np.nan, np.float32)
+    wht = np.zeros_like(sci)
+    ys, xs = rng.integers(0, 1000, 21), rng.integers(0, 1000, 21)
+    sci[ys, xs], wht[ys, xs] = 1.0, 1.0
+    assert sky_boxes(sci, wht, box=100) == (0, 21)
+    # an edge cell, 40% of it empty: every covered box counts
+    sci[:, :600], wht[:, :600] = 1.0, 1.0
+    assert sky_boxes(sci, wht, box=100)[0] == 60
+    # zero SCI and zero weight are not sky; a box at 10% is
+    sci[:, :600] = 0.0
+    sci[:10, :600] = 1.0
+    assert sky_boxes(sci, wht, box=100)[0] == 6
+    sci[:10, :600], wht[:10, :600] = 1.0, 0.0
+    assert sky_boxes(sci, wht, box=100)[0] == 0
+    # a grid that does not divide the image
+    assert sky_boxes(np.ones((150, 250)), box=100)[0] == 6
+
+
+def test_a_cell_with_too_little_sky_is_left_without_files(
+        tmp_path, monkeypatch, fields_file, capsys):
+    from campfire_pipeline.imaging.bkgsub import sky_boxes
+    chips = _chips(tmp_path)
+    full = _resample(tmp_path, monkeypatch, fields_file, tmp_path / 'full', 4,
+                     chips)
+    counts = {name: sky_boxes(fits.getdata(full[name] + '_sci.fits'),
+                              fits.getdata(full[name] + '_wht.fits'),
+                              box=10)[0] for name in CELLS}
+    kept, empty = sorted(CELLS, key=counts.get, reverse=True)
+    assert counts[kept] > counts[empty] > 0
+    floor = counts[kept]
+    out = _resample(tmp_path, monkeypatch, fields_file, tmp_path / 'floor', 4,
+                    chips, min_sky_boxes=floor, ring_clip_box_size=10)
+    assert 'fewer than min_sky_boxes' in capsys.readouterr().out
+    assert os.path.exists(out[kept] + '_sci.fits')
+    with open(out[empty] + '_manifest.json') as fp:
+        manifest = json.load(fp)
+    assert manifest['outputs'] == []
+    assert manifest['empty']['sky_boxes'] == counts[empty]
+    assert manifest['empty']['min_sky_boxes'] == floor
+    assert not [n for n in os.listdir(tmp_path / 'floor')
+                if n.startswith(os.path.basename(out[empty]))
+                and not n.endswith('_manifest.json')]
+    # the next run finds it done: nothing is drizzled or finished again
+    _resample(tmp_path, monkeypatch, fields_file, tmp_path / 'floor', 4,
+              chips, min_sky_boxes=floor, ring_clip_box_size=10)
+    text = capsys.readouterr().out
+    assert 'up-to-date' in text and 'block' not in text
+    assert 'fewer than' not in text
+
+
+def test_a_cell_that_cannot_be_finished_leaves_the_others_finished(
+        tmp_path, monkeypatch, fields_file, capsys):
+    import shutil
+    from campfire_pipeline.nircam import bkgsub
+    chips = _chips(tmp_path)
+    bad = sorted(CELLS)[0]
+
+    class Background:
+        def __init__(self, **kwargs):
+            pass
+
+        def call(self, path):
+            if bad in path:
+                raise ValueError('All boxes contain fewer than 1000 unmasked '
+                                 'or finite pixels')
+            self.outfile = path.replace('.fits', '_bkgsub.fits')
+            shutil.copy(path, self.outfile)
+            return self.outfile
+
+    monkeypatch.setattr(bkgsub, 'SubtractBackground', Background)
+    with pytest.raises(RuntimeError, match=f'1 cell.*{bad}'):
+        _resample(tmp_path, monkeypatch, fields_file, tmp_path / 'one', 4,
+                  chips, background_subtract=True)
+    assert 'finishing the block' in capsys.readouterr().out
+    out = {name: str(tmp_path / 'one' / f'mosaic_nircam_f087_deep_55mas_{name}')
+           for name in CELLS}
+    for name in CELLS:
+        with open(out[name] + '_manifest.json') as fp:
+            outputs = json.load(fp)['outputs']
+        assert bool(outputs) == (name != bad)
+        assert os.path.exists(out[name] + '_sci.fits') == (name != bad)
+
+
+
+def test_a_cell_missing_a_kept_plane_is_drizzled_again(
+        tmp_path, monkeypatch, fields_file, capsys):
+    chips = _chips(tmp_path)
+    out = _resample(tmp_path, monkeypatch, fields_file, tmp_path / 'one', 4,
+                    chips)
+    first = sorted(CELLS)[0]
+    good = fits.getdata(out[first] + '_wht.fits')
+    os.remove(out[first] + '_wht.fits')
+    capsys.readouterr()
+    _resample(tmp_path, monkeypatch, fields_file, tmp_path / 'one', 4, chips)
+    assert 'block 1/1' in capsys.readouterr().out
+    assert np.array_equal(fits.getdata(out[first] + '_wht.fits'), good,
+                          equal_nan=True)
+
+
+def test_an_epoch_of_every_input_links_to_a_cell_without_its_i2d(
+        tmp_path, monkeypatch, fields_file, capsys):
+    chips = _chips(tmp_path)
+    full = _resample(tmp_path, monkeypatch, fields_file, tmp_path / 'one', 4,
+                     chips)
+    assert not os.path.exists(full[sorted(CELLS)[0]] + '_i2d.fits')
+    capsys.readouterr()
+    linked = _resample(tmp_path, monkeypatch, fields_file, tmp_path / 'one',
+                       4, chips, epoch='all')
+    text = capsys.readouterr().out
+    assert 'linked to' in text and 'block' not in text
+    for name in CELLS:
+        assert os.path.islink(linked[name] + '_sci.fits')
+        assert os.path.realpath(linked[name] + '_sci.fits') == \
+            os.path.realpath(full[name] + '_sci.fits')

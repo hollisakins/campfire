@@ -14,7 +14,7 @@ describe('photometry band filter', () => {
       band_snr_min: 5,
     };
     // the URL carries the tree (phase 3b): the pill is its exists node
-    const params = filtersToURLParams(filters, 1, 50, 'object_id', 'asc', 'objects');
+    const params = filtersToURLParams(filters, 1, 50, 'object_name', 'asc', 'objects');
     const node = { exists: 'photometry', where: [{ col: 'band', op: 'eq', v: 'f444w' }, { col: 'mag', op: 'lte', v: 27.5 }, { col: 'snr', op: 'gte', v: 5 }] };
     expect(JSON.parse(params.get('q')!)).toEqual(node);
     expect(params.has('band')).toBe(false);
@@ -37,7 +37,7 @@ describe('photometry band filter', () => {
     // windows without a band are nothing
     const orphan = filtersToURLParams(
       { ...DEFAULT_FILTERS, band_mag_max: 27.5, band_snr_min: 5 },
-      1, 50, 'object_id', 'asc', 'objects',
+      1, 50, 'object_name', 'asc', 'objects',
     );
     expect(orphan.has('q')).toBe(false);
   });

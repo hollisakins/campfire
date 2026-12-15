@@ -167,6 +167,10 @@ def find_files(raw_root):
     return paths
 
 
+# Files read between two saves of the index during a scan.
+SAVE_EVERY = 500
+
+
 def scan(raw_root, read=None, log=None, processes=1):
     """``{name: row}`` of every Level 2 file under *raw_root*
     (``raw/romanwfi``), from the index where its row still matches the file,
@@ -186,20 +190,34 @@ def scan(raw_root, read=None, log=None, processes=1):
             rows[name] = row
         else:
             todo.append(name)
-    if todo:
-        if log is not None:
-            log(f'Level 2 index: reading {len(todo)} of {len(paths)} file(s) '
-                f'under {raw_root}')
-        if processes > 1 and len(todo) > 1:
-            from concurrent.futures import ProcessPoolExecutor
-            with ProcessPoolExecutor(processes) as pool:
-                got = list(pool.map(read, [paths[n] for n in todo],
-                                    chunksize=8))
-        else:
-            got = [read(paths[n]) for n in todo]
-        rows.update(zip(todo, got))
-    n_read = len(todo)
-    if n_read or set(rows) != set(cached):
+    if todo and log is not None:
+        log(f'Level 2 index: reading {len(todo)} of {len(paths)} file(s) '
+            f'under {raw_root}'
+            + (f' in {processes} processes' if processes > 1 else ''))
+    pool = None
+    if processes > 1 and len(todo) > 1:
+        from concurrent.futures import ProcessPoolExecutor
+        pool = ProcessPoolExecutor(processes)
+    try:
+        # In batches, the index saved after each: a scan that is stopped
+        # keeps what it read, and says how far it is.
+        for start in range(0, len(todo), SAVE_EVERY):
+            batch = todo[start:start + SAVE_EVERY]
+            files = [paths[n] for n in batch]
+            got = (list(pool.map(read, files, chunksize=8)) if pool
+                   else [read(f) for f in files])
+            rows.update(zip(batch, got))
+            done = start + len(batch)
+            if done < len(todo):
+                # rows of files not read yet stay out; cached rows of files
+                # still on disk were all taken above
+                _write_index(index_path(raw_root), rows)
+                if log is not None:
+                    log(f'Level 2 index: {done} of {len(todo)} read')
+    finally:
+        if pool is not None:
+            pool.shutdown()
+    if todo or set(rows) != set(cached):
         _write_index(index_path(raw_root), rows)
     return rows
 
@@ -248,6 +266,13 @@ def _write_index(path, rows):
                   dtype=[int if c in _INT else str for c in COLUMNS])
     table.meta['comment'] = ['Cache of the Level 2 files on disk '
                              '(roman/disk_index.py); safe to delete.']
-    tmp = path.with_name('.' + path.name + '.tmp')
-    table.write(tmp, format='ascii.ecsv', overwrite=True)
-    os.replace(tmp, path)
+    # A name of this process's own: several jobs can save the index at once
+    # (block jobs starting together while a download adds files), and with
+    # one shared name they would write into each other's file.
+    tmp = path.with_name(f'.{path.name}.{os.getpid()}.tmp')
+    try:
+        table.write(tmp, format='ascii.ecsv', overwrite=True)
+        os.replace(tmp, path)
+    finally:
+        if tmp.exists():
+            tmp.unlink()

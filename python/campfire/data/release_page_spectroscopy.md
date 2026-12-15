@@ -26,8 +26,6 @@ Placeholders, written {{name}}. Every number counts the public programs only.
   {{n_impossible}}    ... graded impossible to determine
   {{program_ids}}     the JWST program IDs, e.g. "1345, 2565" (not used
                       below: the release's citation text lists them)
-  {{photometry}}      the photometric catalogs objects are matched to, e.g.
-                      "COSMOS v1.2 (cosmos)" (not used below)
   {{what_changed}}    the release's notes; a TODO line when there are none
   {{pipeline_versions}}  campfire-pipeline version(s) of the spectra; a
                       count when there are more than three

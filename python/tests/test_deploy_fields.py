@@ -56,7 +56,7 @@ def test_field_config_row_lifts_and_is_lossless():
     import tomllib
     cfg = tomllib.loads(textwrap.dedent(_FIELDS_TOML))["cosmos"]
     row = F.field_config_row("cosmos", cfg)
-    assert row["name"] == "cosmos"
+    assert row["field"] == "cosmos"
     assert row["filters"] == ["f115w", "f444w"]
     assert row["tiles"] == ["A1", "A2"]               # dict sub-tables, minus epochs
     assert row["fiducial_tiles"] == ["A1", "A2"]
@@ -166,7 +166,7 @@ def test_upsert_field_on_deploy_writes_config_area_and_deployment(tmp_path, monk
     client = FakePostgrest()
     assert F.upsert_field_on_deploy(client, products, "cosmos", 42) is True
     (name, on_conflict, row), = client.upserts
-    assert name == "fields" and on_conflict == "name"
+    assert name == "fields" and on_conflict == "field"
     assert row["latest_deployment_id"] == 42
     assert row["coverage_area_arcmin2"] == 1944.0
     assert row["coverage_area_deg2"] == 0.54
@@ -219,7 +219,7 @@ def test_sync_fields_scopes_to_deployed_fields(tmp_path, monkeypatch):
         {"field": "cosmos"}, {"field": None}, {"field": "cosmos"}]})
     n = F.sync_fields(client)  # field_names=None -> deployed only
     assert n == 1
-    names = [row["name"] for (_t, _c, row) in client.upserts]
+    names = [row["field"] for (_t, _c, row) in client.upserts]
     assert names == ["cosmos"]
     # config-only sync never sends the deploy-owned columns.
     (_t, _c, row), = client.upserts
@@ -232,7 +232,7 @@ def test_sync_fields_single_field(tmp_path, monkeypatch):
     client = FakePostgrest()
     n = F.sync_fields(client, ["uds"])
     assert n == 1
-    assert client.upserts[0][2]["name"] == "uds"
+    assert client.upserts[0][2]["field"] == "uds"
 
 
 def test_sync_fields_dry_run_writes_nothing(tmp_path, monkeypatch):

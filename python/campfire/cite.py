@@ -2,16 +2,16 @@
 
 One DOI per data release; proprietary programs are described, not cited. The
 sentence a reader puts in a paper is built from the release record (the files
-route's answer, kept as ``release.json`` in a pulled release), the programs the
-reader holds in it, and the roster the release routes answer per caller in
+route's answer with the bundle's own record, authors included, kept as
+``release.json`` in a pulled release, so a pulled release cites offline), the
+programs the reader holds in it, and the roster the release routes answer per caller in
 ``programs`` (``dr_program_roster``: ``{slug: {is_public, spectra,
 cfpipe_versions, crds_contexts}}`` for the programs public at the freeze, the
 set the DOI record holds, plus the reader's own proprietary ones; never stored
 on the release row, which every account reads whole)::
 
-    CAMPFIRE DR2026.1 (doi:10.5281/zenodo.123456), plus programs ember and
-    zenith reduced with cfpipe 0.7.0 and CRDS context jwst_1535.pmap as in
-    that release.
+    A. Author, B. Author (December 2026). CAMPFIRE NIRSpec release v1.0. doi:10.5281/zenodo.123456
+    Additional proprietary data included: EMBER v1.0 (cfpipe 0.7.0, CRDS context jwst_1535.pmap).
 
 Work from live has no citation: generate a provenance file instead
 (``campfire provenance``).
@@ -40,9 +40,12 @@ _MONTHS = ('January', 'February', 'March', 'April', 'May', 'June', 'July', 'Augu
 
 
 def reader_programs(release: dict) -> list[str]:
-    """The programs whose files the reader holds: the ``spectra`` stream's
-    scopes of the files route's answer (``release.json`` in a pulled tree).
-    The ``public`` file stands for every program the roster marks public."""
+    """The programs the reader holds: in a pulled release, the programs of its
+    tables (``held_programs`` of its ``release.json``); else the ``spectra``
+    stream's scopes of the files route's answer, where the ``public`` file
+    stands for every program the roster marks public."""
+    if release.get('held_programs') is not None:
+        return sorted(release['held_programs'])
     files = release.get('files') or []
     scopes = {f.get('scope') for f in files if f.get('stream') == 'spectra' and f.get('scope')}
     if PUBLIC_SCOPE in scopes:
@@ -135,9 +138,29 @@ def versions_from_store(store, programs: Iterable[str]) -> dict:
             'crds_contexts': sorted({r[1] for r in rows if r[1]})}
 
 
+def with_part(release: dict, store) -> dict:
+    """*release* as read with a member's proprietary part (``dr_member``): its
+    programs held beside the release's, and in the roster as not public, each
+    named by the store's ``programs`` table, so :func:`cite_sentence` names
+    them on their own line and never cites them through the DOI."""
+    progs = list(store.part_programs())
+    names: dict[str, str] = {}
+    if progs:
+        marks = ','.join('?' * len(progs))
+        try:
+            names = {r[0]: r[1] for r in store._conn.execute(
+                f"SELECT program_slug, program_name FROM programs WHERE program_slug IN ({marks})", progs)}
+        except Exception:  # noqa: BLE001 - a store without the table: the slugs stand
+            names = {}
+    r = roster(release)
+    for p in progs:
+        r[p] = {**(r.get(p) or {}), 'is_public': False, 'name': names.get(p) or p}
+    return {**release, 'programs': r, 'held_programs': sorted(set(reader_programs(release)) | set(progs))}
+
+
 def cite_name(release: dict) -> str:
     """What a release is called in a citation, after "CAMPFIRE": a release has
-    one scope and is named by it and its version (``NIRSpec data release
+    one scope and is named by it and its version (``NIRSpec release
     v1.0``, ``COSMOS imaging release v1.3``), never by a bare version. A release
     without a version label is named by its tag."""
     version, scope = release.get('version_label'), release.get('scope')

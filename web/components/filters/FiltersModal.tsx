@@ -17,7 +17,7 @@ import { defaultSortColumn } from '@/lib/actions/spectra-types';
 import type { Program } from '@/lib/types';
 import { useAvailableListsQuery } from '@/lib/hooks/useAvailableListsQuery';
 import { useCatalogSource } from '@/lib/sources/client';
-import { sourceUrl } from '@/lib/sources/source';
+import { hiddenFilterKeys, sourceUrl } from '@/lib/sources/source';
 import { filtersToURLParams } from '@/lib/utils/url-params';
 import type { CatalogQueryCountResponse } from '@/app/api/catalog-query/count/route';
 import { rootOf } from '@/lib/catalog-query/legacy';
@@ -85,6 +85,7 @@ export function FiltersModal({
   }, [availablePrograms, availableFields, availableObservations, availableBands, listOptions]);
   const label = useMemo(() => valueLabelFor(choices), [choices]);
 
+  const source = useCatalogSource();
   const reading = useMemo(() => readConditions(draft.conditions, root), [draft.conditions, root]);
   const ctx: CardsContext = {
     root,
@@ -92,11 +93,13 @@ export function FiltersModal({
     onChange: (next: TreeNode[]) => setDraft((d) => applyConditions(d, next, root)),
     choices,
     label,
-    hideKeys: [...(hidePosition ? ['position'] : []), ...(listOptions.length === 0 ? ['tag'] : [])],
+    hideKeys: [
+      ...(hidePosition ? ['position'] : []), ...(listOptions.length === 0 ? ['tag'] : []),
+      ...hiddenFilterKeys(source.capabilities),
+    ],
   };
 
   // the count of the draft, debounced and aborted by the next edit
-  const source = useCatalogSource();
   const [count, setCount] = useState<{ n: number; stale: boolean } | null>(null);
   useEffect(() => {
     if (!isOpen) return;

@@ -133,7 +133,7 @@ JSON_KEY = 'data/products/nirspec/abc_p1/abc_p1_123_prism_spec.json'
 def _row(key, body, *, product_type='nirspec_spec', source_root='live', source_key=None, **kw):
     row = {
         'storage_key': key, 'product_type': product_type, 'component': 'nirspec',
-        'program_slug': 'abc', 'field': None, 'spectrum_id': 'abc_p1_123_prism',
+        'program_slug': 'abc', 'field': None, 'spectrum_name': 'abc_p1_123_prism',
         'backend': 'osn', 'bucket': 'data', 'content_hash': B.sha256_hex(body),
         'science_hash': None, 'size_bytes': len(body), 'byte_state': 'pending',
         'source_key': key if source_key is None else source_key, 'source_root': source_root,

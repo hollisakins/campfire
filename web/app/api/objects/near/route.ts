@@ -2,8 +2,9 @@ import { NextRequest } from 'next/server';
 import { getRequestPrincipal } from '@/lib/auth/identity';
 
 export interface NearbyObject {
-  id: number;
-  object_id: string;
+  /** objects.object_id, the integer key. */
+  object_id: number;
+  object_name: string;
   field: string;
   ra: number;
   dec: number;
@@ -23,7 +24,7 @@ const MAX_RADIUS_ARCSEC = 600;
 const MAX_LIMIT = 50;
 
 /**
- * GET /api/objects/near?ra=<deg>&dec=<deg>&radius=<arcsec>[&limit=<n>][&exclude=<object_id>]
+ * GET /api/objects/near?ra=<deg>&dec=<deg>&radius=<arcsec>[&limit=<n>][&exclude=<object_name>]
  *
  * The nearest visible objects to a point, closest first, for the object
  * page's "Nearby objects" card and the inspection overlay's nearby list.
@@ -66,7 +67,7 @@ export async function GET(request: NextRequest) {
       p_radius_degrees: radiusArcsec / 3600,
       p_program_slugs: slugs,
       p_limit: limit,
-      p_exclude_object_id: (exclude || null) as string,
+      p_exclude_object_name: (exclude || null) as string,
     });
     if (error) {
       console.error('objects near error:', error);

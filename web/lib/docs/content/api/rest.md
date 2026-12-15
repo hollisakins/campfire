@@ -44,7 +44,7 @@ Query objects (cross-program grouped sky positions) with filters.
 | `lists` | string | Comma-separated tag slugs (e.g., `lrd,blagn`) |
 | `inspected_only` | boolean | Filter to inspected objects |
 | `has_photometry` | boolean | Filter to objects with photometry |
-| `search` | string | Text search on object_id / member target_ids |
+| `search` | string | Text search on the object name and its member target names |
 | `ra` | float | RA for cone search (degrees) |
 | `dec` | float | Dec for cone search (degrees) |
 | `radius` | float | Search radius (arcsec) |
@@ -52,7 +52,7 @@ Query objects (cross-program grouped sky positions) with filters.
 | `cursor` | string | Opaque cursor from the previous page's `pagination.next_cursor` (see [Pagination](#pagination)) |
 | `count` | boolean | Force the total count on (`true`) or off (`false`). Default: counted on the first page, skipped on cursor pages |
 | `offset` | int | **Deprecated** positional offset; answered with a `Deprecation` header |
-| `sort` | string | Sort column (object_id, ra, dec, redshift, redshift_quality, field, n_targets, n_spectra, max_snr, max_exposure_time, photo_z, distance) |
+| `sort` | string | Sort column (object_name, ra, dec, redshift, redshift_quality, field, n_targets, n_spectra, max_snr, max_exposure_time, photo_z, distance) |
 | `sort_dir` | string | 'asc' or 'desc' |
 
 **Response:**
@@ -61,14 +61,15 @@ Query objects (cross-program grouped sky positions) with filters.
 {
   "data": [
     {
-      "object_id": "CAMPFIRE-J095850.12+021234.5",
+      "object_id": 48213,
+      "object_name": "CAMPFIRE-J095850.12+021234.5",
       "ra": 34.1234,
       "dec": -5.4567,
       "redshift": 2.345,
       "redshift_quality": 3,
       "field": "COSMOS",
       "member_targets": [
-        {"target_id": "ember_cosmos_p1_12345", "program_slug": "ember-cosmos", "observation": "ember_cosmos_p1", "redshift_auto": 2.345}
+        {"target_name": "ember_cosmos_p1_12345", "program_slug": "ember-cosmos", "observation": "ember_cosmos_p1"}
       ]
     }
   ],
@@ -76,15 +77,17 @@ Query objects (cross-program grouped sky positions) with filters.
 }
 ```
 
+Throughout the API, `*_id` is an integer key and `*_name` a text name (`object_id` / `object_name`, `target_name`, `spectrum_id` / `spectrum_name`).
+
 ### GET /spectra/list
 
 Flat list of spectra (one row per spectrum) with filters.
 
 Same vocabulary as `/objects` plus per-spectrum filters (`dq_flags_include_any`,
 `dq_flags_include_all`, `dq_flags_exclude`). Each row carries
-`spectrum_id`, `target_id`, `object_id`, `grating`, `fits_path`,
-`signal_to_noise`, `exposure_time`, `redshift_auto`, `dq_flags`. Sort columns:
-target_id, spectrum_id, field, observation, program_slug, ra, dec, redshift,
+`spectrum_id`, `spectrum_name`, `target_name`, `parent_object_name`, `grating`,
+`fits_path`, `signal_to_noise`, `exposure_time`, `redshift_auto`, `dq_flags`. Sort columns:
+target_name, spectrum_name, field, observation, program_slug, ra, dec, redshift,
 redshift_quality, redshift_auto, signal_to_noise, exposure_time, grating,
 distance. Pagination is identical to `/objects`.
 
@@ -156,7 +159,7 @@ Get spectrum JSON data for plotting.
 
 | Parameter | Type | Description |
 |-----------|------|-------------|
-| `spectrum_id` | string | Stable per-spectrum identifier |
+| `spectrum_name` | string | The spectrum's name |
 
 **Response:**
 
@@ -180,7 +183,7 @@ Get redshift fitting results.
 
 | Parameter | Type | Description |
 |-----------|------|-------------|
-| `target_id` | string | Target ID |
+| `target_name` | string | The target's name |
 | `grating` | string | Grating type |
 
 **Response:**
@@ -206,7 +209,7 @@ Get available filter options.
 ```json
 {
   "programs": [
-    {"slug": "ember-uds", "program_name": "EMBER-UDS", "pi_name": "...", "is_public": false}
+    {"program_slug": "ember-uds", "program_name": "EMBER-UDS", "pi_name": "...", "is_public": false}
   ],
   "fields": ["COSMOS", "UDS"],
   "gratings": ["PRISM", "G395M"],
@@ -245,7 +248,7 @@ Add objects to, or remove them from, one of your own tags. Only tags you created
 {
   "list": "yourname/lrd-candidates",
   "action": "add",
-  "object_ids": ["CAMPFIRE-J095850.12+021234.5", "CAMPFIRE-J100012.34+022345.6"]
+  "object_names": ["CAMPFIRE-J095850.12+021234.5", "CAMPFIRE-J100012.34+022345.6"]
 }
 ```
 
@@ -253,7 +256,7 @@ Add objects to, or remove them from, one of your own tags. Only tags you created
 |-------|------|-------------|
 | `list` | string | Tag slug |
 | `action` | string | `add` or `remove` |
-| `object_ids` | string[] | Object IDs, at most 1000 per request |
+| `object_names` | string[] | Object names, at most 1000 per request |
 
 **Response:**
 
@@ -268,7 +271,7 @@ Add objects to, or remove them from, one of your own tags. Only tags you created
 }
 ```
 
-Every ID sent appears in exactly one list: `changed` (tagged or untagged by this request), `unchanged` (already tagged, or did not carry the tag), `conflict` (not tagged: another object at exactly the same position already carries the tag), or `not_found` (unknown, or outside your access). Repeating a request is harmless.
+Every name sent appears in exactly one list: `changed` (tagged or untagged by this request), `unchanged` (already tagged, or did not carry the tag), `conflict` (not tagged: another object at exactly the same position already carries the tag), or `not_found` (unknown, or outside your access). Repeating a request is harmless.
 
 Errors carry a `code`: `not_owner` (403, the tag is not yours), `cannot_comment` (403, the account cannot edit tags), `list_not_found` (404), `bad_request` (400).
 

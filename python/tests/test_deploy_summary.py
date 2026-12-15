@@ -15,8 +15,8 @@ from campfire.deploy.summary import (
     format_stale_summary,
     stale_summary_rows,
     get_spectra_records,
-    get_zfit_scalar_updates,
     get_unique_objects,
+    summary_from_pipeline,
 )
 
 
@@ -46,7 +46,8 @@ def _spectra_table() -> Table:
     t['file_size'] = [100, 200]
     t['redshift_auto'] = [math.nan, 3.1]
     t.meta['cfpipe_version'] = '0.5.0'
-    return t
+    # the pipeline's column names, mapped the way load_summary maps them
+    return summary_from_pipeline(t)
 
 
 SCI_HASH = 'sha256:' + 'ab' * 32
@@ -109,18 +110,22 @@ def test_get_spectra_records_reads_legacy_reduction_version():
     assert 'reduction_version' not in r1
 
 
-def test_get_unique_objects_sanitizes_redshift():
+def test_get_unique_objects_names_the_target():
+    """The pipeline's ``object_id`` column is the target's name; the records
+    carry it as ``target_name``. ``redshift_best`` (it went to the dropped
+    targets.redshift_auto) is no longer carried."""
     t = Table()
-    t['object_id'] = ['t1']
-    t['source_id'] = [1]
-    t['ra'] = [150.0]
-    t['dec'] = [2.0]
-    t['redshift_best'] = [math.inf]
+    t['object_id'] = ['t1', 't1']
+    t['source_id'] = [1, 1]
+    t['ra'] = [150.0, 150.0]
+    t['dec'] = [2.0, 2.0]
+    t['redshift_best'] = [math.inf, math.inf]
     t.meta['program_slug'] = 'prog'
     t.meta['obs_name'] = 'obs1'
 
-    objects = get_unique_objects(t)
-    assert objects[0]['redshift_best'] is None
+    objects = get_unique_objects(summary_from_pipeline(t))
+    assert objects == [{'target_name': 't1', 'source_id': '1', 'program_slug': 'prog',
+                        'observation': 'obs1', 'ra': 150.0, 'dec': 2.0}]
 
 
 def test_get_spectra_records_carries_rls_scope_columns():
@@ -153,35 +158,6 @@ def test_get_spectra_records_carries_zfit_scalars_when_present():
 def test_get_spectra_records_omits_zfit_scalars_for_old_ecsv():
     r1, _ = get_spectra_records(_spectra_table(), 'obs1')
     assert 'chi2_min' not in r1 and 'confidence' not in r1
-
-
-def test_get_zfit_scalar_updates_uses_uploaded_json_not_stale_summary():
-    t = _spectra_table()
-    t['zfit_file'] = ['a_zfit.fits', 'b_zfit.fits']
-    t['chi2_min'] = [999.0, 888.0]
-    t['redshift_confidence'] = [1.0, 2.0]
-    updates = get_zfit_scalar_updates(t, {
-        'a_zfit.fits': {'redshift': 2.75, 'chi2_min': 41.25, 'confidence': 87.5},
-    })
-    assert updates == [{
-        'target_id': 't1',
-        'grating': 'prism',
-        'filter': 'CLEAR',
-        'redshift_auto': 2.75,
-        'chi2_min': 41.25,
-        'confidence': 87.5,
-    }]
-
-
-def test_get_zfit_scalar_updates_clears_degenerate_fit_values():
-    t = _spectra_table()[:1]
-    t['zfit_file'] = ['a_zfit.fits']
-    updates = get_zfit_scalar_updates(t, {
-        'a_zfit.fits': {'redshift': None, 'chi2_min': None, 'confidence': None},
-    })
-    assert updates[0]['redshift_auto'] is None
-    assert updates[0]['chi2_min'] is None
-    assert updates[0]['confidence'] is None
 
 
 def _summary_on_disk(tmp_path, files: dict[str, bytes]) -> Table:
@@ -277,8 +253,8 @@ def test_spectrum_key_and_filter_parser():
     assert spectrum_filter_from_path('obs/G395H_F290LP_SRC_spec.fits') == 'F290LP'
     assert spectrum_filter_from_path('obs/not_a_spectrum.fits') is None
     assert spectrum_filter_from_path(None) is None
-    assert spectrum_key({'target_id': 't', 'grating': 'G140M', 'filter': 'f070lp'}) == ('t', 'G140M', 'F070LP')
-    assert spectrum_key({'target_id': 't', 'grating': 'G140M',
+    assert spectrum_key({'target_name': 't', 'grating': 'G140M', 'filter': 'f070lp'}) == ('t', 'G140M', 'F070LP')
+    assert spectrum_key({'target_name': 't', 'grating': 'G140M',
                          'fits_path': 'x/o_g140m_f100lp_1_spec.fits'}) == ('t', 'G140M', 'F100LP')
-    assert spectrum_key({'target_id': 't', 'grating': 'g395m'}) == ('t', 'g395m', 'F290LP')
-    assert spectrum_key({'target_id': 't', 'grating': 'G140H'}) == ('t', 'G140H', None)
+    assert spectrum_key({'target_name': 't', 'grating': 'g395m'}) == ('t', 'g395m', 'F290LP')
+    assert spectrum_key({'target_name': 't', 'grating': 'G140H'}) == ('t', 'G140H', None)

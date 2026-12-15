@@ -41,13 +41,54 @@ from campfire_pipeline.common.io import log
 MAP_KEYS = ('ra0', 'dec0', 'rac', 'decc', 'dx', 'dy', 'xx', 'xy', 'yx', 'yy')
 
 
-def tie_dir(field):
-    return os.path.join(field.refcat_dir, 'tie')
+def align_dir(field):
+    """Where the field keeps its align's tables (``reference/romanwfi/<field>/
+    align``)."""
+    return field.align_dir
+
+
+def _stem(field, filtname):
+    return os.path.join(align_dir(field), f"{field.name}_{filtname}")
+
+
+#: What an earlier version wrote to the field's NIRCam catalog directory, under
+#: ``tie/``, by the name it now has in :func:`align_dir`. Roman filter names
+#: (f062 ... f213) are not NIRCam's, so these never name a NIRCam tie's files.
+_MOVED = {'_tie_maps.ecsv': '_maps.ecsv',
+          '_tie_units.ecsv': '_tie_units.ecsv',
+          '_tie_detectors.ecsv': '_tie_detectors.ecsv'}
+
+
+def _move_old_tables(field, filtname):
+    """Move *filtname*'s tables from the old place when the new one has none:
+    an aligned field stays aligned, and its maps, so the cells that use them,
+    unchanged."""
+    new = _stem(field, filtname)
+    if os.path.exists(new + '_maps.ecsv') or not field.refcat_dir:
+        return
+    old = os.path.join(field.refcat_dir, 'tie', f"{field.name}_{filtname}")
+    if not os.path.exists(old + '_tie_maps.ecsv'):
+        return
+    os.makedirs(align_dir(field), exist_ok=True)
+    # the map table last: it is the record that the rest is there. Jobs
+    # reading the table at once may each try; a file another one moved first
+    # is no longer there, and that is fine.
+    for was, now in sorted(_MOVED.items(), key=lambda kv: kv[0] == '_tie_maps.ecsv'):
+        try:
+            os.replace(old + was, new + now)
+        except FileNotFoundError:
+            continue
+        if now == '_maps.ecsv':
+            log(f"align[{filtname}]: the field's map table moved to "
+                f"{new + now}")
 
 
 def maps_path(field, filtname):
-    """The field's map table for *filtname*: one row per exposure it aligned."""
-    return os.path.join(tie_dir(field), f"{field.name}_{filtname}_tie_maps.ecsv")
+    """The field's map table for *filtname*: one row per exposure it aligned.
+    A table an earlier version kept with the field's catalog is moved here
+    first."""
+    _move_old_tables(field, filtname)
+    return _stem(field, filtname) + '_maps.ecsv'
 
 
 def read_maps(field, filtname):
@@ -153,8 +194,8 @@ def tie_filter(field, align_cfg, filtname, refcat_path, n_processes=1,
         n_moved=len(moved),
         tie={k: (list(v) if isinstance(v, tuple) else v)
              for k, v in result.stats.items()})
-    os.makedirs(tie_dir(field), exist_ok=True)
-    stem = out[:-len('_tie_maps.ecsv')]
+    os.makedirs(align_dir(field), exist_ok=True)
+    stem = _stem(field, filtname)
     result.units.write(f"{stem}_tie_units.ecsv", format='ascii.ecsv',
                        overwrite=True)
     if getattr(result, 'detectors', None) is not None:
@@ -163,5 +204,5 @@ def tie_filter(field, align_cfg, filtname, refcat_path, n_processes=1,
     # written last: the table is the record that the tie finished
     table.write(out, format='ascii.ecsv', overwrite=True)
     log(f"tie[{filtname}]: maps for {len(table)} exposure(s) written to "
-        f"{os.path.relpath(out, os.path.dirname(field.refcat_dir))}")
+        f"{out}")
     return table

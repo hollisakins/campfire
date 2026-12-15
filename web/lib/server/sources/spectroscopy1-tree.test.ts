@@ -22,10 +22,25 @@ describe('the portal filters over a spectroscopy/1 release', () => {
   });
 
   it('renames identifiers: a number is <thing>_id, a name is <thing>_name', () => {
-    expect(releaseTree({ col: 'object_id', op: 'eq', v: 'J1' }, 'objects')).toEqual({ col: 'object_name', op: 'eq', v: 'J1' });
-    expect(releaseTree({ col: 'id', op: 'eq', v: 4 }, 'objects')).toEqual({ col: 'object_id', op: 'eq', v: 4 });
-    expect(releaseTree({ col: 'spectrum_id', op: 'eq', v: 'a_prism' }, 'spectra')).toEqual({ col: 'spectrum_name', op: 'eq', v: 'a_prism' });
-    expect(releaseTree({ col: 'target_id', op: 'ilike', v: 'glass%' }, 'spectra')).toEqual({ col: 'target_name', op: 'ilike', v: 'glass%' });
+    expect(releaseTree({ col: 'object_name', op: 'eq', v: 'J1' }, 'objects')).toEqual({ col: 'object_name', op: 'eq', v: 'J1' });
+    expect(releaseTree({ col: 'object_id', op: 'eq', v: 4 }, 'objects')).toEqual({ col: 'object_id', op: 'eq', v: 4 });
+    expect(releaseTree({ col: 'spectrum_name', op: 'eq', v: 'a_prism' }, 'spectra')).toEqual({ col: 'spectrum_name', op: 'eq', v: 'a_prism' });
+    expect(releaseTree({ col: 'target_name', op: 'ilike', v: 'glass%' }, 'spectra')).toEqual({ col: 'target_name', op: 'ilike', v: 'glass%' });
+    // a fit names the object its redshift came from as the release does
+    expect(releaseTree({ exists: 'lines', where: [{ exists: 'line_fits', where: [{ col: 'fit_object_name', op: 'eq', v: 'J1' }] }] }, 'objects'))
+      .toEqual({ exists: 'lines', where: [{ exists: 'line_fits', where: [{ col: 'fit_object_name', op: 'eq', v: 'J1' }] }] });
+  });
+
+  it('refuses photometry: a release carries none', () => {
+    for (const tree of [
+      { exists: 'catalog_matches', where: [{ col: 'photo_z', op: 'gt', v: 6 }] },
+      { exists: 'photometry', where: [{ col: 'band', op: 'eq', v: 'f444w' }] },
+      { col: 'photo_z', op: 'gte', v: 2 },
+      { col: 'has_photometry', op: 'eq', v: true },
+      pillsNode({ band: 'f444w', band_mag_max: 26 }),
+    ] as TreeNode[]) {
+      expect(() => releaseTree(tree, 'objects')).toThrow('A release cannot be filtered by photometry.');
+    }
   });
 
   it('keeps redshift, quality, gratings and lines as they are', () => {
@@ -53,17 +68,7 @@ describe('the portal filters over a spectroscopy/1 release', () => {
     expect(releaseTree({ exists: 'targets', where: [cone] }, 'spectra')).toEqual({ and: [{ exists: 'objects', where: [cone] }] });
   });
 
-  it('turns a band magnitude window into a flux window on the wide table', () => {
-    const tree = (pills({ band: 'f444w', band_mag_max: 26 }, 'objects') as { and: unknown[] }).and[0] as { exists: string; where: { col: string; op: string; v?: unknown }[] };
-    expect(tree.exists).toBe('photometry');
-    expect(tree.where[0]).toEqual({ col: 'f444w_flux', op: 'not_null' });
-    expect(tree.where).toContainEqual({ col: 'flux_unit', op: 'eq', v: 'uJy' });
-    // fainter than 26 is excluded: flux at least that of mag 26
-    const flux = tree.where.find((n) => n.col === 'f444w_flux' && n.op === 'gte');
-    expect(flux?.v as number).toBeCloseTo(10 ** ((23.9 - 26) / 2.5), 9);
-  });
-
-  it('bounds a line or band pill by the row\'s best value, as the live catalog selects', () => {
+  it('bounds a line pill by the row\'s best value, as the live catalog selects', () => {
     const selected = (filters: Partial<typeof DEFAULT_FILTERS>) =>
       (releaseTree(treeOf(selectionNodes({ ...DEFAULT_FILTERS, ...filters }, 'objects')) as TreeNode | null, 'objects') as { and: TreeNode[] }).and;
     // S/N at most 10: a line inside the window, and none above it
@@ -74,13 +79,6 @@ describe('the portal filters over a spectroscopy/1 release', () => {
     ]);
     // a lower S/N bound alone needs no second condition
     expect(selected({ line: 'Halpha', line_snr_min: 5 })).toHaveLength(1);
-    // fainter than 24: a match inside the window, and no match brighter than 24
-    const [inside, none] = selected({ band: 'f444w', band_mag_min: 24, band_mag_max: 26 }) as { exists: string; not?: boolean; where: { col: string; op: string; v?: unknown }[] }[];
-    expect(inside.not).toBeUndefined();
-    expect(none.exists).toBe('photometry');
-    expect(none.not).toBe(true);
-    const brighter = none.where.find((n) => n.col === 'f444w_flux' && n.op === 'gt');
-    expect(brighter?.v as number).toBeCloseTo(10 ** ((23.9 - 24) / 2.5), 9);
   });
 
   it('drops conditions that every row of a release meets, and empties the opposite', () => {
@@ -94,8 +92,6 @@ describe('the portal filters over a spectroscopy/1 release', () => {
     for (const tree of [
       pillsNode({ list_ids: [3] }),
       { col: 'needs_review', op: 'eq', v: true },
-      { exists: 'photometry', where: [{ col: 'band', op: 'eq', v: 'f444w' }, { col: 'snr', op: 'gte', v: 5 }] },
-      { exists: 'photometry', where: [{ col: 'mag', op: 'lt', v: 25 }] },
       { col: 'no_such_column', op: 'eq', v: 1 },
     ] as TreeNode[]) {
       expect(() => releaseTree(tree, 'objects')).toThrow(UnsupportedFilter);

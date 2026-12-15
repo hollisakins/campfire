@@ -48,7 +48,8 @@ export interface CardsContext {
   onChange: (nodes: TreeNode[]) => void;
   choices: FilterChoices;
   label: ValueLabel;
-  /** Property keys the cards do not offer here (the map has its own position tools). */
+  /** Property keys the cards do not offer here (the map has its own position tools);
+   *  'band' leaves out the Photometry table. */
   hideKeys?: string[];
 }
 
@@ -668,7 +669,7 @@ export function NounBody({ noun, items, level, ctx, demote = [] }: NounBodyProps
         </div>
       )}
 
-      {noun === 'object' && <MeasurementTable kind="band" items={rows('band')} level={level} ctx={ctx} title="Photometry" />}
+      {noun === 'object' && !hide.has('band') && <MeasurementTable kind="band" items={rows('band')} level={level} ctx={ctx} title="Photometry" />}
       <MeasurementTable kind="line" items={rows('line')} level={level} ctx={ctx} title="Lines" />
 
       {noun === 'object' && (

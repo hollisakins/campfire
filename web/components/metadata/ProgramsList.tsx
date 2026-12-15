@@ -31,7 +31,7 @@ export const ProgramsList: React.FC<ProgramsListProps> = ({ programs }) => {
       </div>
       <div>
         {programs.map((p) => (
-          <ProgramRow key={p.slug} program={p} />
+          <ProgramRow key={p.program_slug} program={p} />
         ))}
       </div>
     </div>

@@ -318,6 +318,19 @@ def test_current_cells_need_the_token_and_the_science_file(tmp_path, sky,
         fh.write('pixels')
     write('other', files)
     assert plan.current_cells(field, config, 'f087') == set()
+    # left without files for too little sky: current, and named as empty,
+    # while its token holds
+    for f in files:
+        os.remove(f)
+    for token in (tokens[cell], 'other'):
+        with open(manifest, 'w') as fh:
+            json.dump({'schema': 2, 'inputs': [], 'plan_token': token,
+                       'outputs': [], 'empty': {'sky_boxes': 0}}, fh)
+        held = token == tokens[cell]
+        assert plan.current_cells(field, config, 'f087') == (
+            {cell} if held else set())
+        assert plan.empty_cells(field, config, 'f087') == (
+            {cell} if held else set())
 
 
 def test_a_region_fields_tiles_default_to_its_covered_cells(tmp_path, sky,
@@ -379,3 +392,39 @@ def test_a_block_job_holds_what_it_compares_to_the_config(tmp_path, sky,
     assert len(seen) == 2 and len(seen[1]) == 2
     assert seen[0] == sorted(os.path.basename(field.exposure_path(p))
                              for p in (here, beside, far))
+
+
+def test_a_cell_gets_its_token_only_with_its_blocks_exposures(tmp_path, sky,
+                                                              centre):
+    """A plain combine after a scratch purge and a partial process builds a
+    cell from what it finds: with no token, the planner keeps listing it."""
+    from astropy.io import fits
+    from campfire_pipeline.config import load_config
+    ix, iy = centre
+    field = _field(tmp_path)
+    here = _level2(field, sky, 1, *_at(ix, iy))
+    beside = _level2(field, sky, 2, *_at(ix, iy, dx=4000.0))
+    config = load_config()
+    config['romanwfi']['align']['enabled'] = False
+    field._align_enabled = False
+    tokens = plan.cell_tokens(field, config, 'f087')
+    cell = f'{REGION}x{ix:02d}y{iy:02d}'
+    assert cell in tokens
+
+    def token():
+        return field.plan_tokens(config, 'f087')(cell)
+
+    path = field.exposure_path(here)            # one of two processed
+    os.makedirs(os.path.dirname(path), exist_ok=True)
+    fits.PrimaryHDU().writeto(path)
+    assert token() is None
+    fits.PrimaryHDU().writeto(field.exposure_path(beside))
+    assert token() == tokens[cell]
+    # aligning, an exposure the map table does not list holds it back too
+    field._align_enabled = True
+    assert token() is None
+    # a block job has checked its exposures itself
+    block = next(b for b in plan.config_blocks(field, config, 'f087')
+                 if cell in b.cells)
+    assert field.block_view(block).plan_tokens(config, 'f087')(cell) == \
+        tokens[cell]

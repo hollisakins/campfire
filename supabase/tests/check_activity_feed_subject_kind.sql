@@ -16,41 +16,41 @@
 --   psql "$DB_URL" -v ON_ERROR_STOP=1 -f supabase/tests/check_activity_feed_subject_kind.sql
 BEGIN;
 
-INSERT INTO programs (slug, program_name, is_public) VALUES ('zzz_af_pub', 'AF pub', true)
-ON CONFLICT (slug) DO NOTHING;
+INSERT INTO programs (program_slug, program_name, is_public) VALUES ('zzz_af_pub', 'AF pub', true)
+ON CONFLICT (program_slug) DO NOTHING;
 
-INSERT INTO observations (name, program_slug, jwst_program_id, field) VALUES
+INSERT INTO observations (observation, program_slug, jwst_program_id, field) VALUES
   ('zzz_af_obs', 'zzz_af_pub', 9402, 'zzz_af_field');
 
-INSERT INTO objects (object_id, field, ra, dec, programs, observations, has_published_spectrum) VALUES
+INSERT INTO objects (object_name, field, ra, dec, programs, observations, has_published_spectrum) VALUES
   ('ZZZ-AF-O', 'zzz_af_field', 151.00, 2.0, '{zzz_af_pub}', '{zzz_af_obs}', true);
 
-INSERT INTO targets (target_id, field, ra, dec, program_slug, observation, has_published_spectrum, object_id) VALUES
+INSERT INTO targets (target_name, field, ra, dec, program_slug, observation, has_published_spectrum, object_id) VALUES
   ('zzz-af-t', 'zzz_af_field', 151.00, 2.0, 'zzz_af_pub', 'zzz_af_obs', true,
-   (SELECT id FROM objects WHERE object_id = 'ZZZ-AF-O'));
+   (SELECT object_id FROM objects WHERE object_name = 'ZZZ-AF-O'));
 
-INSERT INTO spectra (target_id, grating, fits_path, deploy_status) VALUES
+INSERT INTO spectra (target_name, grating, fits_path, deploy_status) VALUES
   ('zzz-af-t', 'PRISM', 'zzz/af/t_prism.fits', 'published');
 
 -- Comments: one per parent kind, one deleted, one orphaned (no parent at all).
 INSERT INTO comments (target_id, object_id, user_id, content, created_at) VALUES
-  ((SELECT id FROM targets WHERE target_id = 'zzz-af-t'), NULL,
+  ((SELECT target_id FROM targets WHERE target_name = 'zzz-af-t'), NULL,
    '11111111-1111-1111-1111-111111111111', 'zzz-af target comment', now() AT TIME ZONE 'utc'),
-  (NULL, (SELECT id FROM objects WHERE object_id = 'ZZZ-AF-O'),
+  (NULL, (SELECT object_id FROM objects WHERE object_name = 'ZZZ-AF-O'),
    '11111111-1111-1111-1111-111111111111', 'zzz-af object comment', now() AT TIME ZONE 'utc'),
   (NULL, NULL,
    '11111111-1111-1111-1111-111111111111', 'zzz-af orphan comment', now() AT TIME ZONE 'utc');
 INSERT INTO comments (target_id, object_id, user_id, content, created_at, is_deleted) VALUES
-  (NULL, (SELECT id FROM objects WHERE object_id = 'ZZZ-AF-O'),
+  (NULL, (SELECT object_id FROM objects WHERE object_name = 'ZZZ-AF-O'),
    '11111111-1111-1111-1111-111111111111', 'zzz-af deleted comment', now() AT TIME ZONE 'utc', true);
 
 -- Inspection rows: one per subject kind.
 INSERT INTO flag_audit_log (target_id, object_id, spectrum_id, user_id, field_name, old_value, new_value, changed_at) VALUES
-  ((SELECT id FROM targets WHERE target_id = 'zzz-af-t'), NULL, NULL,
+  ((SELECT target_id FROM targets WHERE target_name = 'zzz-af-t'), NULL, NULL,
    '11111111-1111-1111-1111-111111111111', 'zzz_af_flag', 0, 1, now() AT TIME ZONE 'utc'),
-  (NULL, (SELECT id FROM objects WHERE object_id = 'ZZZ-AF-O'), NULL,
+  (NULL, (SELECT object_id FROM objects WHERE object_name = 'ZZZ-AF-O'), NULL,
    '11111111-1111-1111-1111-111111111111', 'zzz_af_flag', 0, 2, now() AT TIME ZONE 'utc'),
-  (NULL, NULL, (SELECT id FROM spectra WHERE target_id = 'zzz-af-t' AND grating = 'PRISM'),
+  (NULL, NULL, (SELECT spectrum_id FROM spectra WHERE target_name = 'zzz-af-t' AND grating = 'PRISM'),
    '11111111-1111-1111-1111-111111111111', 'zzz_af_flag', 0, 3, now() AT TIME ZONE 'utc');
 
 -- Read as the seed admin.

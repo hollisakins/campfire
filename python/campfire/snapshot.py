@@ -20,7 +20,10 @@ from typing import Dict, Iterator, List
 import requests
 
 #: The file format this client reads; the server's ``format_version`` must match.
-SNAPSHOT_FORMAT_VERSION = 1
+#: 2: the rows carry the renamed keys (``object_id`` integer, ``object_name``,
+#: ``spectrum_name``, ``match_id``, ...); a snapshot built before the rename is
+#: refused, and the sync walks live instead.
+SNAPSHOT_FORMAT_VERSION = 2
 
 #: Server stream name -> the result key ``sync_metadata`` uses for it.
 SNAPSHOT_STREAMS = {

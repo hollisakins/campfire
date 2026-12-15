@@ -90,14 +90,14 @@ def test_row_for_nirspec_spec():
     assert row["instrument"] == "nirspec"
     assert row["observation"] == OBS
     assert row["field"] is None
-    assert row["spectrum_id"] == f"{OBS}_prism_clear_12345"
+    assert row["spectrum_name"] == f"{OBS}_prism_clear_12345"
     assert row["status"] == "active"
     assert row["exposure_ref"] is None  # reserved for intermediates
 
 
-def test_row_spectrum_id_for_json_but_not_zfit():
-    assert _row(JSON_KEY)["spectrum_id"] == f"{OBS}_prism_clear_12345"
-    assert _row(ZFIT_KEY)["spectrum_id"] is None
+def test_row_spectrum_name_for_json_but_not_zfit():
+    assert _row(JSON_KEY)["spectrum_name"] == f"{OBS}_prism_clear_12345"
+    assert _row(ZFIT_KEY)["spectrum_name"] is None
     # rgb/sed are dead products and no longer registered at all (see
     # test_row_for_key_skips_dead_products).
     assert _row(RGB_KEY) is None

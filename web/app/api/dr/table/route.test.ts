@@ -9,6 +9,20 @@ vi.mock('@/lib/dr-pages', () => ({
   drPagesAccess: (m: string, v: { signedIn: boolean }) => (m === 'public' || v.signedIn ? 'show' : 'not-found'),
 }));
 
+// the database's switch (release_data_signed_out), read by lib/server/release-data
+let signedOutOpen = false;
+vi.mock('@/lib/supabase/service', () => ({
+  createServiceClient: () => ({ rpc: async () => ({ data: signedOutOpen, error: null }) }),
+}));
+
+// a bearer credential (a script): valid for `sk_ok`, read as that account
+vi.mock('@/lib/api-auth', () => ({
+  authenticateApiRequest: async (req: NextRequest) => (req.headers.get('authorization') === 'Bearer sk_ok'
+    ? { userId: 'u2', access: { isAdmin: false, isLinkAccount: false } }
+    : null),
+}));
+vi.mock('@/lib/server/caller-client', () => ({ callerClient: async () => ({ caller: true }) }));
+
 let signedIn = true;
 vi.mock('@/lib/auth/identity', () => ({
   getRequestPrincipal: async () => (signedIn
@@ -36,14 +50,18 @@ vi.mock('@/lib/storage', () => ({
 vi.mock('@aws-sdk/client-s3', () => ({ GetObjectCommand: class { input: unknown; constructor(input: unknown) { this.input = input; } } }));
 
 import { GET } from './route';
+import { resetReleaseDataMemo } from '@/lib/server/release-data';
 
 const SHA = 'ab'.repeat(8);
 const table = (name: string) => ({ storage_key: `dr/nirspec-v1.0/bundle/${SHA}/nirspec-v1.0_${name}.ecsv.gz`, size_bytes: 10, rows: 2 });
-const get = (query: string) => GET(new NextRequest(`http://x/api/dr/table?${query}`));
+const get = (query: string, token?: string) =>
+  GET(new NextRequest(`http://x/api/dr/table?${query}`, { headers: token ? { authorization: `Bearer ${token}` } : {} }));
 
 beforeEach(() => {
   signedIn = true;
   mode = 'all';
+  signedOutOpen = false;
+  resetReleaseDataMemo();
   read.length = 0;
   release = { tag: 'nirspec-v1.0', state: 'published', components: ['nirspec'], bundle: { tables: { objects: table('objects'), files: table('files') } } };
 });
@@ -101,7 +119,23 @@ describe('GET /api/dr/table', () => {
     expect((await get('tag=nirspec-v1.0&stream=objects')).status).toBe(404);
   });
 
-  it('once the pages are public, a signed-out visitor gets a published release\'s table and nothing unpublished', async () => {
+  it('the pages public, a signed-out visitor is asked to sign in while a release\'s data needs an account', async () => {
+    signedIn = false;
+    mode = 'public';
+    const res = await get('tag=nirspec-v1.0&stream=objects');
+    expect(res.status).toBe(401);
+    expect(res.headers.get('cache-control')).toBe('private, no-store');
+    expect((await res.json()).error).toBe('Sign in to access the data of this release.');
+    signedIn = true;
+    expect((await get('tag=nirspec-v1.0&stream=objects')).status).toBe(302);
+    // a script's bearer key is an account; a bad one is a 401
+    signedIn = false;
+    expect((await get('tag=nirspec-v1.0&stream=objects', 'sk_ok')).status).toBe(302);
+    expect((await get('tag=nirspec-v1.0&stream=objects', 'sk_bad')).status).toBe(401);
+  });
+
+  it('the switch open and the pages public, a signed-out visitor gets a published release\'s table and nothing unpublished', async () => {
+    signedOutOpen = true;
     signedIn = false;
     expect((await get('tag=nirspec-v1.0&stream=objects')).status).toBe(404);      // pages still need an account
     mode = 'public';

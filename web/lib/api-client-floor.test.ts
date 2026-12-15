@@ -13,6 +13,11 @@ import { SYNC_CLIENT_FLOOR } from './api-sync-pagination';
 const ua = (userAgent?: string) =>
   new Request('http://localhost/api/v1/objects', { headers: userAgent ? { 'user-agent': userAgent } : {} });
 
+/** A release just below and one above the floor, whatever the floor is. */
+const [M, m, p] = parseRelease(ENFORCED_CLIENT_FLOOR)!;
+const BELOW_FLOOR = (p > 0 ? [M, m, p - 1] : m > 0 ? [M, m - 1, 99] : [M - 1, 99, 99]).join('.');
+const ABOVE_FLOOR = [M, m + 1, 0].join('.');
+
 describe('parseRelease / compareRelease', () => {
   it('reads three numeric parts and ignores pre-release, dev and local suffixes', () => {
     expect(parseRelease('1.2.3')).toEqual([1, 2, 3]);
@@ -66,8 +71,12 @@ describe('rejectOldClient', () => {
 
   it('serves a client at or above the floor', () => {
     expect(rejectOldClient(ua(`campfire-python/${ENFORCED_CLIENT_FLOOR}`))).toBeNull();
-    expect(rejectOldClient(ua('campfire-python/0.5.0.dev1+gabc'))).toBeNull();
-    expect(rejectOldClient(ua('campfire-python/1.0.0'))).toBeNull();
+    expect(rejectOldClient(ua(`campfire-python/${ENFORCED_CLIENT_FLOOR}.dev1+gabc`))).toBeNull();
+    expect(rejectOldClient(ua(`campfire-python/${ABOVE_FLOOR}`))).toBeNull();
+  });
+
+  it('refuses the release just below the floor', () => {
+    expect(rejectOldClient(ua(`campfire-python/${BELOW_FLOOR}`))?.status).toBe(426);
   });
 
   it('never refuses another agent, no header or a malformed version', () => {

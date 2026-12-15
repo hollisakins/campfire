@@ -11,7 +11,7 @@ export interface OpenCatalog {
   tag: string;
   reader: SchemaReader;
   adapter: CatalogAdapter;
-  /** Whether signed-in members can also browse this release's snapshot. */
+  /** Whether the release has a sealed snapshot (for a snapshot: one this viewer may read). */
   hasSnapshot: boolean;
 }
 
@@ -42,7 +42,12 @@ export async function openCatalog(kind: string, tag: string): Promise<OpenCatalo
   if (!data) return { ok: false, status: 404 };
   const hasSnapshot = data.has_snapshot === true;
   if (opened.reader.kind === 'snapshot') {
+    // a snapshot is only for the accounts that can read proprietary data in it
+    // (dr_snapshot_readable): for anyone else it does not exist
     if (!hasSnapshot) return { ok: false, status: 404 };
+    const { data: readable, error: rpcError } = await opened.supabase.rpc('dr_snapshot_readable', { p_tag: tag });
+    if (rpcError) throw new Error(`dr_snapshot_readable failed: ${rpcError.message}`);
+    if (readable !== true) return { ok: false, status: 404 };
     return { ok: true, catalog: { kind: 'snapshot', tag, reader: opened.reader, adapter: workspace1(opened.reader), hasSnapshot } };
   }
   const make = RELEASE_ADAPTERS[String(data.data_model ?? '')];

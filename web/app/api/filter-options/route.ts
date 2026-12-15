@@ -22,7 +22,8 @@ const EMPTY: FilterOptionsResult = { programs: [], fields: [], observations: [],
  * map). Programs are the viewer's accessible set — public + granted for an
  * ordinary user, every program for an admin, only the scoped program for a
  * share link (lib/auth/access-context.ts) — each carrying its JWST PIDs for
- * sorting; fields and observations come from the mv_filter_options matview.
+ * sorting; fields and observations come from get_filter_options (the
+ * mv_filter_options matview, its observations cut to those programs).
  *
  * A GET route rather than a server action (perf T2-C, #506): the list page
  * fires this on mount next to its table fetch, and actions serialize.
@@ -49,7 +50,7 @@ export async function GET() {
     // Filter to the accessible set. The old form (is_public OR explicit
     // grant) was wrong for link accounts, whose scoped program is neither.
     const accessible = new Set(access.accessibleSlugs);
-    const accessiblePrograms = (allPrograms || []).filter((p) => accessible.has(p.slug));
+    const accessiblePrograms = (allPrograms || []).filter((p) => accessible.has(p.program_slug));
     if (accessiblePrograms.length === 0) {
       return Response.json(EMPTY, { headers: NO_STORE });
     }
@@ -57,18 +58,12 @@ export async function GET() {
     // JWST PIDs (for program sorting) and the field/observation lists in
     // parallel — independent reads, one wall-clock hop.
     //
-    // `select('*')`, not a column list, and deliberately: the migration and the
-    // Vercel deploy land independently on merge, so this build can run for a
-    // few minutes against a database whose mv_filter_options has no
-    // photometry_bands column yet. PostgREST rejects the WHOLE query for one
-    // unknown column, which would drop the fields and observations pickers —
-    // neither of which has anything to do with this feature — into the
-    // error fallback below. With '*' the column is simply absent from the row
-    // and `|| []` hides the band picker until the matview catches up. Adding a
-    // new column here is the same trade, so leave the star alone.
+    // get_filter_options cuts the matview's observations to the programs this
+    // viewer reads (the matview itself is every program's, and not readable
+    // by a session).
     const [{ data: obsData }, { data: filterData, error: filterError }] = await Promise.all([
       supabase.from('observations').select('program_slug, jwst_program_id'),
-      supabase.from('mv_filter_options').select('*').single(),
+      supabase.rpc('get_filter_options', { p_program_slugs: access.accessibleSlugs }).single(),
     ]);
 
     const pidsBySlug: Record<string, number[]> = {};
@@ -81,7 +76,7 @@ export async function GET() {
     }
     const programs: Program[] = accessiblePrograms.map((p) => ({
       ...p,
-      jwst_pids: pidsBySlug[p.slug]?.sort((a, b) => a - b) || [],
+      jwst_pids: pidsBySlug[p.program_slug]?.sort((a, b) => a - b) || [],
     })) as Program[];
 
     if (filterError) {

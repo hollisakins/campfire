@@ -38,7 +38,7 @@ export async function GET(request: NextRequest) {
   try {
     const { data: spectrum, error } = await supabase
       .from('spectra')
-      .select('id')
+      .select('spectrum_id')
       .eq('fits_path', fitsPath)
       .single();
     if (error || !spectrum) {

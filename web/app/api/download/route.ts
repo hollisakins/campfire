@@ -56,7 +56,7 @@ export async function GET(request: NextRequest) {
     // and belongs to a program the user has access to
     const { data: spectrum, error: spectrumError } = await supabase
       .from('spectra')
-      .select('id, target_id')
+      .select('spectrum_id, target_name')
       .eq('fits_path', fitsPath)
       .single();
 

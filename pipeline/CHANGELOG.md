@@ -123,6 +123,18 @@ published to PyPI when that PR merges.
   UNCOVER v0.1 mosaics (`lyot_rows = 16` for that field), before the windowed
   terms: 1.08-1.14 from F560W to F1800W, 1.47-1.53 at F2100W and F2550W; the
   256 px windows were measured at F1000W only.
+- **A sky cell with too little usable sky is left without files instead of
+  stopping its block.** After the drizzle, a cell is counted in boxes of the
+  background's ring-median fit (`ring_clip_box_size`, 100 pixels): a box
+  counts when at least 10% of it is usable (finite, nonzero, WHT > 0), the
+  share that fit asks of a box. A cell with fewer than `min_sky_boxes`
+  (`[romanwfi.resample]`, default 25, 1% of a cell; 0 keeps every cell)
+  gets no files, and its manifest records `empty` with the counts. It is
+  current for `plan`, which names the empty cells, and is revisited only when
+  its inputs change. NEP x64y66 (8 and 21 usable pixels in F129 and F087)
+  had none; a cell half empty has about 1,250. Separately, a cell that
+  cannot be finished no longer leaves the rest of its block unfinished: the
+  others are finished, then the block fails naming it.
 - **Roman mosaics on a field's own tiles default to 60 mas** (was 55), so
   each pixel is 2 x 2 NIRCam 30 mas pixels; set
   `[<field>.romanwfi.resample].pixel_scale` to change it. Sky cells stay at
@@ -199,6 +211,32 @@ published to PyPI when that PR merges.
   two spectrograph detectors' files of each exposure under the imaging filter
   (programs 4530 and 7078 on Abell 2744: 105 files, 36 GB). The default
   backend was not affected.
+- **Three gaps in how a Roman sky cell is counted done.**
+  - A cell gets its plan token only when its block's exposures are all
+    processed (and in the map table when the field aligns). A plain
+    `combine` after a scratch purge and a partial `process` builds a cell
+    from what it finds; with no token, `plan` keeps listing it until it is
+    built from all of them. Block jobs already stopped on a missing exposure.
+  - With `keep_i2d = false`, a cell counts as built when its `_sci`, `_err`
+    and `_wht` are all there, not `_sci` alone: one missing, with no i2d to
+    cut it from, is drizzled again (it used to log `up-to-date` and stay
+    stale for `plan`).
+  - An epoch holding every input of a sky cell links to the cell's files
+    even though the cell keeps no `_i2d.fits` (it used to skip, asking for a
+    full-field combine that could not help).
+- **A Roman field's map tables are kept in `reference/romanwfi/<field>/align/`**
+  (`<field>_<filter>_maps.ecsv`; new layout kind `romanwfi_align`), not in
+  the field's NIRCam catalog directory under `tie/` with a `_tie_maps` name.
+  The catalog itself stays shared. A table in the old place is moved on first
+  use, unchanged, so an aligned field is not fitted again and its cells stay
+  current.
+- **The Roman Level 2 index is built in parallel from `status` and
+  `plan`** (`-p`), reports how far it is, and is saved every 500 files, so
+  a scan that is stopped keeps what it read. Each writer saves through a
+  temporary file of its own, so jobs that start together do not write into
+  each other's. It was one process, silent,
+  and saved only at the end (5,598 new files on a network file system took
+  more than six minutes).
 - **A Roman region field can be run as many jobs.** `cfpipe romanwfi plan`
   lists the field's sky cells with coverage and their blocks from the Level
   2 index alone (`roman/plan.py`), and with `--out` writes two job lists:
@@ -289,6 +327,17 @@ published to PyPI when that PR merges.
   exposures of different visits went from 6.5 mas (Level 2 WCS) to 1.3 mas,
   90th percentile 12.9 to 4.2 mas. Canonical exposures in a field's own
   directory, from before, are no longer read; process names them.
+
+## v1.0.7 — 2026-12-14
+
+### Algorithm
+- **Fixed-slit nodding with sub-pixel dithers is reduced** (e.g. GO 2426:
+  `2-POINT-NOD` with a 4-point sub-pixel pattern, 8 exposures). Stage 2a's file
+  grouping raised `NotImplementedError` for any `*-NOD` pattern with sub-pixel
+  points. APT numbers the positions nod-major, so position *p* is sub-pixel
+  point ((*p* − 1) mod *n*) + 1, and each point's exposures (one per nod) are
+  each other's background in stage 2b, as in the plain nod case. No change to
+  any pattern that reduced before.
 
 ## v1.0.6 — 2026-12-10
 

@@ -72,7 +72,7 @@ export async function GET(
     }
 
     // Derive observation metadata from manifest results (avoids expensive all-obs aggregation)
-    const targetIds = [...new Set(spectraList.map((s: { target_id: string }) => s.target_id))];
+    const targetNames = [...new Set(spectraList.map((s: { target_name: string }) => s.target_name))];
     const totalSizeBytes = spectraList.reduce((sum: number, s: { file_size: number | null }) => sum + (s.file_size || 0), 0);
 
     // Lightweight query for program/field info (single row, indexed).
@@ -88,7 +88,7 @@ export async function GET(
       const { data: prog } = await supabase
         .from('programs')
         .select('program_name')
-        .eq('slug', obsTarget.program_slug)
+        .eq('program_slug', obsTarget.program_slug)
         .maybeSingle();
       programName = prog?.program_name ?? null;
     }
@@ -102,9 +102,9 @@ export async function GET(
     // Build response with download URLs
     const spectraWithUrls = spectraList.map(
       (s: {
-        spectra_id: number;
-        spectrum_id: string;
-        target_id: string;
+        spectrum_id: number;
+        spectrum_name: string;
+        target_name: string;
         grating: string;
         fits_path: string;
         file_hash: string | null;
@@ -112,9 +112,9 @@ export async function GET(
         signal_to_noise: number | null;
         cfpipe_version: string | null;
       }, i: number) => ({
-        spectra_id: s.spectra_id,
         spectrum_id: s.spectrum_id,
-        target_id: s.target_id,
+        spectrum_name: s.spectrum_name,
+        target_name: s.target_name,
         grating: s.grating,
         fits_path: s.fits_path,
         file_hash: s.file_hash,
@@ -131,8 +131,8 @@ export async function GET(
       .insert({
         user_id: userId,
         download_type: 'fits_sync',
-        target_ids: targetIds,
-        target_count: targetIds.length,
+        target_ids: targetNames,
+        target_count: targetNames.length,
         file_count: spectraList.length,
         filter_snapshot: { observation: obs_name },
         ip_address: request.headers.get('x-forwarded-for')?.split(',')[0]?.trim()
@@ -150,7 +150,7 @@ export async function GET(
       program_slug: obsTarget?.program_slug || null,
       program_name: programName,
       field: obsTarget?.field || null,
-      target_count: targetIds.length,
+      target_count: targetNames.length,
       spectrum_count: spectraList.length,
       total_size_bytes: totalSizeBytes,
       url_expires_at: urlExpiresAt,

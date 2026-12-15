@@ -35,7 +35,7 @@ class TestSpectrumDataAutoFlam:
             fnu_err=np.ones(100) * 0.1,
             header={},
             grating="PRISM",
-            spectrum_id="t_prism_1",
+            spectrum_name="t_prism_1",
         )
         assert spec.flam is not None
         # flam = fnu * 2.998e-19 / wave^2
@@ -51,7 +51,7 @@ class TestSpectrumDataAutoFlam:
             fnu_err=np.ones(50) * 0.1,
             header={},
             grating="PRISM",
-            spectrum_id="t_prism_1",
+            spectrum_name="t_prism_1",
             flam=supplied_flam,
             flam_err=np.ones(50) * 0.5,
         )
@@ -63,7 +63,7 @@ class TestSpectrumDataAutoFlam:
 # ---------------------------------------------------------------------------
 
 class TestStackSpectra:
-    def _make_spec(self, spectrum_id, fnu_value=1.0):
+    def _make_spec(self, spectrum_name, fnu_value=1.0):
         wave = np.linspace(1.0, 5.0, 20)
         return SpectrumData(
             wavelength=wave,
@@ -71,22 +71,22 @@ class TestStackSpectra:
             fnu_err=np.full(20, 0.1),
             header={},
             grating="PRISM",
-            spectrum_id=spectrum_id,
+            spectrum_name=spectrum_name,
         )
 
-    def test_stacked_id_with_object_id(self):
+    def test_stacked_name_with_object_name(self):
         a = self._make_spec("a_prism_1", 2.0)
         b = self._make_spec("a_prism_2", 3.0)
-        stacked = stack_spectra([a, b], object_id="obj_xyz")
-        assert stacked.spectrum_id == "stack:obj_xyz:PRISM"
+        stacked = stack_spectra([a, b], object_name="obj_xyz")
+        assert stacked.spectrum_name == "stack:obj_xyz:PRISM"
         # weighted-mean of two equal-err inputs is the arithmetic mean
         assert np.isclose(stacked.fnu[5], 2.5)
 
-    def test_stacked_id_fallback(self):
+    def test_stacked_name_fallback(self):
         a = self._make_spec("a_prism_1", 2.0)
         b = self._make_spec("a_prism_2", 2.0)
         stacked = stack_spectra([a, b])
-        assert stacked.spectrum_id == "stack:PRISM:2spectra"
+        assert stacked.spectrum_name == "stack:PRISM:2spectra"
 
     def test_stack_requires_two(self):
         a = self._make_spec("a_prism_1")
@@ -107,14 +107,11 @@ class TestPhotometry:
             "photo_z": 2.1,
             "photo_z_err_lo": 1.9,
             "photo_z_err_hi": 2.3,
-            "photometry": {
-                "flux_unit": "uJy",
-                "bands": {
-                    "f444w": {"flux": 0.42, "flux_err": 0.03, "wav": 4.44},
-                    "f150w": {"flux": 0.10, "flux_err": 0.01, "wav": 1.50},
-                    "f277w": {"flux": 0.25, "flux_err": 0.02, "wav": 2.77},
-                },
-            },
+            "bands": [
+                {"band": "f444w", "flux": 0.42, "flux_err": 0.03, "wav": 4.44},
+                {"band": "f150w", "flux": 0.10, "flux_err": 0.01, "wav": 1.50},
+                {"band": "f277w", "flux": 0.25, "flux_err": 0.02, "wav": 2.77},
+            ],
         }
         phot = Photometry.from_record(rec)
         # Bands are sorted by wavelength
@@ -122,6 +119,7 @@ class TestPhotometry:
         np.testing.assert_allclose(phot.wavelength, [1.50, 2.77, 4.44])
         np.testing.assert_allclose(phot.flux, [0.10, 0.25, 0.42])
         assert phot.photo_z == 2.1
+        assert not hasattr(phot, "flux_unit")  # fluxes are uJy
 
         # Band access by name
         b = phot["f444w"]
@@ -140,9 +138,9 @@ class TestPhotometry:
 class TestSpectrumCollection:
     def test_boolean_index_by_grating(self):
         spectra = [
-            Spectrum(spectrum_id="s1", object_id="o", grating="PRISM", signal_to_noise=5),
-            Spectrum(spectrum_id="s2", object_id="o", grating="G395M", signal_to_noise=8),
-            Spectrum(spectrum_id="s3", object_id="o", grating="PRISM", signal_to_noise=12),
+            Spectrum(spectrum_id=1, spectrum_name="s1", object_id=7, object_name="o", grating="PRISM", signal_to_noise=5),
+            Spectrum(spectrum_id=2, spectrum_name="s2", object_id=7, object_name="o", grating="G395M", signal_to_noise=8),
+            Spectrum(spectrum_id=3, spectrum_name="s3", object_id=7, object_name="o", grating="PRISM", signal_to_noise=12),
         ]
         col = SpectrumCollection(spectra)
         prism = col[col.grating == "PRISM"]
@@ -156,15 +154,15 @@ class TestSpectrumCollection:
     def test_boolean_index_by_program_and_observation(self):
         spectra = [
             Spectrum(
-                spectrum_id="s1", object_id="o", grating="PRISM",
+                spectrum_id=1, spectrum_name="s1", object_id=7, object_name="o", grating="PRISM",
                 program="ember", observation="ember_cosmos_p1", field="cosmos",
             ),
             Spectrum(
-                spectrum_id="s2", object_id="o", grating="G395M",
+                spectrum_id=2, spectrum_name="s2", object_id=7, object_name="o", grating="G395M",
                 program="rubies", observation="rubies_uds_p2", field="uds",
             ),
             Spectrum(
-                spectrum_id="s3", object_id="o", grating="G395M",
+                spectrum_id=3, spectrum_name="s3", object_id=7, object_name="o", grating="G395M",
                 program="ember", observation="ember_cosmos_p1", field="cosmos",
             ),
         ]
@@ -172,11 +170,12 @@ class TestSpectrumCollection:
 
         ember = col[col.program == "ember"]
         assert len(ember) == 2
-        assert set(ember.spectrum_id) == {"s1", "s3"}
+        assert set(ember.spectrum_name) == {"s1", "s3"}
+        assert set(ember.spectrum_id) == {1, 3}
 
         uds = col[col.field == "uds"]
         assert len(uds) == 1
-        assert uds[0].spectrum_id == "s2"
+        assert uds[0].spectrum_name == "s2"
 
         assert col.programs == ["ember", "rubies"]
         assert col.observations == ["ember_cosmos_p1", "rubies_uds_p2"]
@@ -190,7 +189,8 @@ class TestSpectrumCollection:
 class TestObjectFromDict:
     def test_builds_with_spectra_and_tags(self):
         d = {
-            "object_id": "CAMPFIRE-J0001+0001",
+            "object_id": 1,
+            "object_name": "CAMPFIRE-J0001+0001",
             "ra": 1.23,
             "dec": 4.56,
             "field": "cosmos",
@@ -202,31 +202,33 @@ class TestObjectFromDict:
             "n_spectra": 2,
             "spectra": [
                 {
-                    "spectrum_id": "ember_cosmos_p1_prism_clear_100",
-                    "object_id": "CAMPFIRE-J0001+0001",
+                    "spectrum_id": 100,
+                    "spectrum_name": "ember_cosmos_p1_prism_clear_100",
+                    "object_id": 1,
+                    "object_name": "CAMPFIRE-J0001+0001",
                     "grating": "PRISM",
                     "program_slug": "ember",
                     "observation": "ember_cosmos_p1",
                     "field": "cosmos",
-                    "target_id": "t1",
+                    "target_name": "t1",
                     "signal_to_noise": 7.0,
                     "exposure_time": 1500.0,
                 },
                 {
-                    "spectrum_id": "ember_cosmos_p1_g395m_f290lp_100",
-                    "object_id": "CAMPFIRE-J0001+0001",
+                    "spectrum_id": 101,
+                    "spectrum_name": "ember_cosmos_p1_g395m_f290lp_100",
                     "grating": "G395M",
                     "program_slug": "ember",
                     "observation": "ember_cosmos_p1",
                     "field": "cosmos",
-                    "target_id": "t1",
+                    "target_name": "t1",
                     "signal_to_noise": 4.0,
                     "exposure_time": 3000.0,
                 },
             ],
         }
         obj = Object.from_dict(d)
-        assert obj.object_id == "CAMPFIRE-J0001+0001"
+        assert obj.object_id == 1 and obj.object_name == "CAMPFIRE-J0001+0001"
         assert obj.tags == ["lrd", "blagn"]
         assert obj.has_photometry is True
         assert len(obj.spectra) == 2
@@ -235,28 +237,32 @@ class TestObjectFromDict:
         # program_slug from store rows should be exposed as `.program`
         assert all(s.program == "ember" for s in obj.spectra)
         assert obj.spectra[0].observation == "ember_cosmos_p1"
-        assert obj.spectra[0].target_id == "t1"
+        assert obj.spectra[0].target_name == "t1"
+        assert obj.spectra[0].spectrum_id == 100
+        # a spectrum row without its object takes the object's
+        assert obj.spectra[1].object_id == 1 and obj.spectra[1].object_name == "CAMPFIRE-J0001+0001"
         assert len(obj.spectra[obj.spectra.program == "ember"]) == 2
 
     def test_opener_wired(self):
         called = {}
 
-        def fake_opener(spectrum_id):
-            called["id"] = spectrum_id
+        def fake_opener(spectrum_name):
+            called["name"] = spectrum_name
             return "opened"
 
         d = {
-            "object_id": "o",
+            "object_id": 3,
+            "object_name": "o",
             "ra": 0.0,
             "dec": 0.0,
             "spectra": [
-                {"spectrum_id": "sid_1", "object_id": "o", "grating": "PRISM"}
+                {"spectrum_id": 9, "spectrum_name": "sname_1", "object_id": 3, "object_name": "o", "grating": "PRISM"}
             ],
         }
         obj = Object.from_dict(d, opener=fake_opener)
         result = obj.spectra[0].open()
         assert result == "opened"
-        assert called["id"] == "sid_1"
+        assert called["name"] == "sname_1"
 
 
 # ---------------------------------------------------------------------------
@@ -272,7 +278,7 @@ class TestSpectrumDataValid:
             fnu_err=np.asarray(fnu_err, dtype=float),
             header={},
             grating="PRISM",
-            spectrum_id="t_prism_1",
+            spectrum_name="t_prism_1",
         )
 
     def test_valid_excludes_nonfinite_flux_and_nonpositive_error(self):
@@ -358,7 +364,7 @@ class TestToSpecutils:
             fnu_err=fnu_err,
             header={},
             grating="PRISM",
-            spectrum_id="t_prism_1",
+            spectrum_name="t_prism_1",
         )
         s1d = spec.to_specutils()
 
@@ -384,7 +390,7 @@ class TestGratingGuard:
             fnu_err=np.full(n, 0.1),
             header={},
             grating=grating,
-            spectrum_id=f"a_{grating.lower()}_1",
+            spectrum_name=f"a_{grating.lower()}_1",
         )
 
     def test_stack_mixed_gratings_raises_without_grid(self):

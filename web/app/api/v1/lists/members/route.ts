@@ -14,18 +14,20 @@ import { createServiceClient } from '@/lib/supabase/service';
  * in the body because a slug may hold a slash (`username/name`). Live-only:
  * a `dr` parameter is a 400.
  *
- * Body:     { list: "<slug>", action: "add" | "remove", object_ids: ["..."] }  (≤ 1000)
+ * Body:     { list: "<slug>", action: "add" | "remove", object_names: ["..."] }  (≤ 1000)
+ *           `object_ids` is the old name of `object_names` and is accepted
+ *           (it always held object names).
  * Response: { list: { slug, name }, action, changed: [...], unchanged: [...],
  *             conflict: [...], not_found: [...] }
- *           The four arrays partition the distinct ids sent. `not_found`
- *           covers unknown ids and ids outside the caller's access alike.
- *           `conflict` (add only) are ids NOT tagged because another object
+ *           The four arrays partition the distinct names sent. `not_found`
+ *           covers unknown names and names outside the caller's access alike.
+ *           `conflict` (add only) are names NOT tagged because another object
  *           at the same position already holds the tag.
  * Errors:   { error, code } with code one of bad_request (400),
  *           cannot_comment | not_owner (403), list_not_found (404).
  */
-const MAX_OBJECT_IDS = 1000;
-const MAX_ID_LENGTH = 200;
+const MAX_OBJECT_NAMES = 1000;
+const MAX_NAME_LENGTH = 200;
 
 const REFUSALS: Record<string, { status: number; error: string }> = {
   bad_action: { status: 400, error: 'action must be "add" or "remove"' },
@@ -55,7 +57,7 @@ export async function POST(request: NextRequest) {
   const bad = (error: string) =>
     NextResponse.json({ error, code: 'bad_request' }, { status: 400, headers: noStore });
 
-  let body: { list?: unknown; action?: unknown; object_ids?: unknown } | null = null;
+  let body: { list?: unknown; action?: unknown; object_names?: unknown; object_ids?: unknown } | null = null;
   try {
     body = await request.json();
   } catch {
@@ -65,11 +67,11 @@ export async function POST(request: NextRequest) {
   if (!list) return bad('Body must include "list", a tag slug');
   const action = body?.action;
   if (action !== 'add' && action !== 'remove') return bad(REFUSALS.bad_action.error);
-  const raw = body?.object_ids;
-  if (!Array.isArray(raw) || raw.length === 0) return bad('Body must include a non-empty "object_ids" array');
-  if (raw.length > MAX_OBJECT_IDS) return bad(`Too many object_ids (max ${MAX_OBJECT_IDS} per request)`);
-  if (!raw.every((id) => typeof id === 'string' && id.length > 0 && id.length <= MAX_ID_LENGTH)) {
-    return bad('object_ids must be non-empty strings');
+  const raw = body?.object_names ?? body?.object_ids;
+  if (!Array.isArray(raw) || raw.length === 0) return bad('Body must include a non-empty "object_names" array');
+  if (raw.length > MAX_OBJECT_NAMES) return bad(`Too many object_names (max ${MAX_OBJECT_NAMES} per request)`);
+  if (!raw.every((name) => typeof name === 'string' && name.length > 0 && name.length <= MAX_NAME_LENGTH)) {
+    return bad('object_names must be non-empty strings');
   }
 
   try {
@@ -78,7 +80,7 @@ export async function POST(request: NextRequest) {
       p_user_id: principal.userId,
       p_list_slug: list,
       p_action: action,
-      p_object_ids: raw,
+      p_object_names: raw,
       p_program_slugs: principal.access.accessibleSlugs,
       p_include_unpublished: principal.access.isAdmin,
     });
