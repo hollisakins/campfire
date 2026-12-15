@@ -654,6 +654,79 @@ def run_outlier(field, config, filtname, n_processes, overwrite, status,
     status.load_flags(exposures, field.flags_dir(filtname, epoch))
 
 
+def outlier_pending(field, config, filtname, tiles=None, epoch=None):
+    """The exposures of the run's *tiles*, among those with a flag file,
+    that a combine would flag again (``steps/outlier.py:
+    pending_exposures``). Reads flag-file headers only."""
+    from campfire_pipeline.imaging.steps.outlier import (
+        _protection_token, pending_exposures)
+    cfg = get_step_config('outlier', config, field)
+    exposures = field.get_exposure_files(filtname, work=True, tiles=tiles,
+                                         epoch=epoch)
+    if not exposures:
+        return []
+    selection = field.get_exposure_files(filtname, work=True, epoch=epoch)
+    _, stars_hash = _protection_catalog(field, config, cfg)
+    pending, *_ = pending_exposures(
+        exposures, selection, read_sregions(selection),
+        field.flags_dir(filtname, epoch), cfg,
+        grid=field.outlier_grid(filtname),
+        protection=_protection_token(cfg, stars_hash))
+    return sorted(pending)
+
+
+def combine_units(field, tiles=None, grid=None):
+    """The work units of a field of tiles, in a fixed order: its tiles
+    (those named, else the default grid's), one each."""
+    from campfire_pipeline.imaging import tilingrecord
+    names = list(tiles) if tiles else tilingrecord.grid_tiles(field, grid)
+    return sorted(names)
+
+
+def run_combine_shard(field, config, shard, filters=None, n_processes=1,
+                      overwrite=False, tiles=None, epoch=None,
+                      step_runner=None, **checks):
+    """One shard of a combine of a field of tiles (``imaging/shard.py``):
+    the mosaics of every n-th tile.
+
+    The shards of a field share its flag files, so a shard writes none: it
+    drizzles (a standalone ``resample``, with its config check) and stops
+    when an exposure of its tiles has no current outlier flags. The flag
+    steps are run first, once, for the field. *step_runner* is the
+    instrument's ``run_step`` (default: the shared one).
+    """
+    from campfire_pipeline.imaging.shard import take
+    filters = resolve_filters(filters, field)
+    mine = take(combine_units(field, tiles), shard)
+    log(f"=== Combine, shard {shard[0]} of {shard[1]}: field={field.name}, "
+        f"{len(mine)} tile(s) ===")
+    if not mine:
+        return
+    activate_config_hashes(config, field)
+    name = instruments.of(field).name
+    for filt in filters:
+        # as a standalone resample prepares them: an exposure new to the
+        # combine gets a flag file with no outlier stamp, and is pending
+        field.prepare_flags(filt, exclude_not_aligned=align_enabled(config,
+                                                                    field),
+                            fuse_spike=spike_fuse(field, config),
+                            keep_spike_setting=True, epoch=epoch)
+        pending = outlier_pending(field, config, filt, tiles=mine,
+                                  epoch=epoch)
+        if pending:
+            shown = ', '.join(os.path.basename(p) for p in pending[:5])
+            raise RuntimeError(
+                f"combine --shard: {len(pending)} exposure(s) of {filt} on "
+                f"this shard's tiles have no current outlier flags ({shown}"
+                f"{', ...' if len(pending) > 5 else ''}). The shards share "
+                f"the flag files and do not write them: run `cfpipe {name} "
+                f"outlier --field {field.name} --filters {filt}"
+                f"{f' --epoch {epoch}' if epoch else ''}` first, once.")
+    (step_runner or run_step)(
+        'resample', field, config, filters=filters, n_processes=n_processes,
+        overwrite=overwrite, tiles=mine, epoch=epoch, **checks)
+
+
 def _publish_alignment_catalog(field, path):
     """Keep a copy of the reference catalog at *path* in the field's products
     tree, as ``astrom_cat_<sha12>_<filename>`` (layout kind

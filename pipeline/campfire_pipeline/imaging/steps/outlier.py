@@ -504,6 +504,31 @@ def block_comparison_sets(filter_files, sregions, compare='program',
     return sets, placed
 
 
+def pending_exposures(target_files, filter_files, sregions, flags_dir,
+                      step_config, grid=None, protection=None,
+                      overwrite=False):
+    """The exposures of *target_files* whose outlier flags are not current:
+    never flagged, flagged against other exposures than *filter_files* now
+    gives them, or under another config of the step. Reads flag-file
+    headers only. Returns ``(pending, digests, comparison sets, where each
+    exposure lies)``."""
+    sets, placed = block_comparison_sets(filter_files, sregions,
+                                         compare_of(step_config), grid)
+    tokens = {p: _flag_token(flags_dir, p) for p in filter_files}
+    digests = {p: _comparison_digest((tokens[q] for q in sets[p]), grid,
+                                     protection)
+               for p in target_files}
+    step_hash = cfp.config_hashes().get('CFP_OUT')
+    pending = []
+    for path in target_files:
+        hdr = flags.read_header(flags_dir, path)
+        if overwrite or hdr is None or 'CFP_OUT' not in hdr \
+                or hdr.get(SET_CARD) != digests[path] \
+                or (step_hash and hdr.get(cfp.hash_key('CFP_OUT')) != step_hash):
+            pending.append(path)
+    return pending, digests, sets, placed
+
+
 def outlier_block_campfire(target_files, filter_files, sregions, field,
                            step_config, processes=1, overwrite=False,
                            grid=None, stars=None, stars_hash=None,
@@ -539,22 +564,10 @@ def outlier_block_campfire(target_files, filter_files, sregions, field,
     filtname = target_files[0].split('/')[-2]
     flags_dir = flags.for_epoch(field.filter_dir(filtname, work=True), epoch)
     compare = compare_of(step_config)
-    sets, placed = block_comparison_sets(filter_files, sregions, compare, grid)
-    tokens = {p: _flag_token(flags_dir, p) for p in filter_files}
     protection = _protection_token(step_config, stars_hash)
-    digests = {p: _comparison_digest((tokens[q] for q in sets[p]), grid,
-                                     protection)
-               for p in target_files}
-
-    # also when the step's config is not the one the flags were made under
-    step_hash = cfp.config_hashes().get('CFP_OUT')
-    pending = []
-    for path in target_files:
-        hdr = flags.read_header(flags_dir, path)
-        if overwrite or hdr is None or 'CFP_OUT' not in hdr \
-                or hdr.get(SET_CARD) != digests[path] \
-                or (step_hash and hdr.get(cfp.hash_key('CFP_OUT')) != step_hash):
-            pending.append(path)
+    pending, digests, sets, placed = pending_exposures(
+        target_files, filter_files, sregions, flags_dir, step_config,
+        grid=grid, protection=protection, overwrite=overwrite)
     log(f"outlier: {len(pending)} of {len(target_files)} exposure(s) of "
         f"{filtname} to flag (the others were flagged against the same "
         f"exposures)")

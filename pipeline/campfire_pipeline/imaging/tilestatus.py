@@ -16,8 +16,9 @@ how far they have come::
 - ``stale`` (with ``--check`` only): the mosaic is not what the current
   exposures and config would give (``manifest.get_stale_tiles``, which opens
   each exposure and so takes a while); the reasons are listed under the
-  table. Not checked for Roman sky cells, whose check is
-  ``cfpipe romanwfi plan``.
+  table. Not checked for Roman sky cells: for a region field the
+  command lists its blocks under the table, with the cells that are current
+  (``roman/plan.py:block_report``).
 
 With ``--epoch`` the table is the epoch's: its exposures and its mosaics.
 

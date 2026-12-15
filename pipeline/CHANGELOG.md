@@ -111,6 +111,20 @@ published to PyPI when that PR merges.
 
 ### Algorithm
 
+- **`--shard K/N` cuts a run into jobs; Roman's `plan`, `--block`,
+  `--part`, `--process-jobs` and `--all-blocks` are removed.** Job K of N
+  does every N-th unit of the work (`imaging/shard.py`), so N jobs with the
+  same N can run at once. `cfpipe romanwfi process --shard` replaces
+  `--part`. `combine --shard` is new for every instrument: its units are a
+  Roman region field's blocks of sky cells (it replaces `--block`; a block
+  whose cells are all current is skipped), and otherwise the field's tiles.
+  The shards of a field of tiles share its flag files and do not write
+  them: such a shard drizzles only, and stops when an exposure of its tiles
+  has no current outlier flags (run `outlier` once for the field first).
+  What `plan` listed is under `cfpipe romanwfi status --by tile`: the
+  blocks, in the order the shards count them, with the cells that are
+  current. To redo one block, `combine --tiles <block>`. No output changes.
+
 - **`--tiles` is an option of the combine only.** `process` and the
   per-step commands of the process phase (`detector1`, `bkg`, ...) no
   longer take `--tiles`, for NIRCam, MIRI and Roman, and `run --process

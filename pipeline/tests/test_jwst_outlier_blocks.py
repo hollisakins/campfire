@@ -531,3 +531,40 @@ def test_tiles_choose_what_is_flagged_and_never_what_it_is_compared_with(
                      (['a'], ['a', 'b', 'c', 'd'], None),
                      (['a'], ['a', 'b'], 'e1')]
     assert status.loaded == (['a'], ('work', 'e1'))
+
+
+def test_what_a_combine_would_flag_again_is_told_without_flagging(
+        tmp_path, monkeypatch):
+    """``orchestrate.outlier_pending``, which a combine shard stops on."""
+    from campfire_pipeline.imaging import flags, orchestrate
+    from campfire_pipeline.imaging.steps import outlier as step
+
+    paths = _exposures(tmp_path)
+
+    class Field(_Field):
+        def get_exposure_files(self, filt, work=False, tiles=None,
+                               epoch=None):
+            return paths[:2] if tiles else paths
+
+        def flags_dir(self, filt, epoch=None):
+            return flags.for_epoch(self.filter_dir(filt, work=True), epoch)
+
+        def outlier_grid(self, filt):
+            return _grid()
+
+    field = Field(tmp_path)
+    monkeypatch.setattr(orchestrate, 'get_step_config', lambda *a: CFG)
+    monkeypatch.setattr(orchestrate, 'read_sregions', _sregions)
+    monkeypatch.setattr(orchestrate, '_protection_catalog',
+                        lambda *a: (None, None))
+    pending = lambda **kw: orchestrate.outlier_pending(field, {}, 'f444w',
+                                                       **kw)
+    assert pending() == paths and pending(tiles=['t']) == paths[:2]
+    ids = [flags.identity(field.filter_dir('f444w', work=True), p)
+           for p in paths]
+    assert ids == [flags.identity(field.filter_dir('f444w', work=True), p)
+                   for p in paths]                      # nothing written
+    step.outlier_block_campfire(paths, paths, _sregions(paths), field, CFG,
+                                grid=_grid())
+    assert pending() == [] and pending(tiles=['t']) == []
+    assert pending(epoch='e1') == paths                 # the epoch's are not

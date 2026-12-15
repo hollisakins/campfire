@@ -6,6 +6,7 @@ import click
 
 from campfire_pipeline.common.cli import VariadicOption, resolve_tiles
 from campfire_pipeline.common.io import log
+from campfire_pipeline.imaging.shard import parse_shard, shard_option
 
 
 def common_options(f):
@@ -260,10 +261,27 @@ def add_commands(group, ns, *, steps, commands=('process', 'align', 'combine',
                      n_processes=processes, overwrite=overwrite)
 
     def combine(config, field, filters, processes, overwrite, tiles, grid,
-                epoch, include_unaligned, allow_unhashed,
+                epoch, shard, include_unaligned, allow_unhashed,
                 allow_config_mismatch):
         cfg, field_obj, filter_list, tile_list = resolved(
             config, field, filters, tiles, grid)
+        if shard:
+            from campfire_pipeline.imaging.orchestrate import (
+                run_combine_shard)
+            if include_unaligned:
+                raise click.UsageError(
+                    '--shard takes no --include-unaligned.')
+            try:
+                run_checked(run_combine_shard, field_obj, cfg,
+                            parse_shard(shard), filters=filter_list,
+                            n_processes=processes, overwrite=overwrite,
+                            tiles=tile_list, epoch=epoch,
+                            step_runner=ns.run_step,
+                            allow_unhashed=allow_unhashed,
+                            allow_config_mismatch=allow_config_mismatch)
+            except (RuntimeError, ValueError) as e:
+                raise click.ClickException(str(e))
+            return
         run_checked(ns.run_combine, field_obj, cfg, filters=filter_list,
                     n_processes=processes, overwrite=overwrite,
                     tiles=tile_list, epoch=epoch,
@@ -325,7 +343,8 @@ def add_commands(group, ns, *, steps, commands=('process', 'align', 'combine',
         'process': (process, [processing_options, common_options]),
         'align': (align, [processing_options, common_options]),
         'combine': (combine, [config_check_options, include_unaligned,
-                              epoch_option, grid_option, tile_option,
+                              shard_option, epoch_option, grid_option,
+                              tile_option,
                               processing_options, common_options]),
         'run': (run, [config_check_options, include_unaligned,
                       *reversed(phases), epoch_option, grid_option,
