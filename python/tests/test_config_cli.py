@@ -493,3 +493,20 @@ def test_the_version_is_not_pushed_as_a_field(tmp_path, monkeypatch):
     monkeypatch.setenv("CAMPFIRE_ROOT", str(tmp_path))
     assert cs.load_sections("fields") == {"cosmos": _CLOUD_FIELD}
     assert cs.config_hash(cs.load_sections("fields")["cosmos"]) == cs.config_hash(_CLOUD_FIELD)
+
+
+def test_diff_names_a_version_1_cloud_field_and_a_local_only_one(tmp_path, monkeypatch):
+    _write_toml(tmp_path, "fields", """
+        config_version = 2
+        [cosmos.tiling.main]
+        tangent_point = [150.1, 2.2]
+        [uds.tiling.main]
+        tangent_point = [34.4, -5.2]
+    """)
+    old = {"filters": ["f444w"], "files": ["jw01727*"], "tangent_point": [150.1, 2.2]}
+    client = FakePostgrest(tables={"fields": [_field_row("cosmos", old)]})
+    runner = _wire(monkeypatch, tmp_path, client)
+    result = runner.invoke(config_group, ["diff", "--fields"])
+    assert result.exception is None or isinstance(result.exception, SystemExit), result.output
+    assert "cosmos: the cloud config is version 1" in result.output
+    assert "uds: local-only" in result.output

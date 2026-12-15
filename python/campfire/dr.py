@@ -748,10 +748,12 @@ def tiling_of(config) -> dict:
             out[key] = _tile_on_plane(value, value.get('tangent_point', field_tp),
                                       value.get('rotation'))
         elif isinstance(value, dict) and key in IMAGING.instruments:
-            # an instrument's own tiles, on the field's tangent point
+            # a tile kept in an instrument's table, on the field's tangent
+            # point: named as it is in a grid, where tile names are the
+            # field's (a tile of the field table itself takes precedence)
             for name, tile in value.items():
-                if _is_tile_table(tile):
-                    out[f'{key}.{name}'] = _tile_on_plane(
+                if _is_tile_table(tile) and not _is_tile_table(config.get(name)):
+                    out[name] = _tile_on_plane(
                         tile, tile.get('tangent_point', field_tp),
                         tile.get('rotation'))
     return out

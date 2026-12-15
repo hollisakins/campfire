@@ -614,6 +614,10 @@ def test_the_same_tiles_declared_in_grids_are_the_same_tiling():
     moved = {'tiling': {**new['tiling'],
                         'cw': {**new['tiling']['cw'], 'rotation': 21}}}
     assert D.tiling_of(moved) != D.tiling_of(new)
+    # a tile an older config kept in an instrument's table is the same tile
+    inner = {'tangent_point': [150.1, 2.2], 'miri': {'B2': tile}}
+    assert D.tiling_of(inner) == D.tiling_of(
+        {'tiling': {'main': {'tangent_point': [150.1, 2.2], 'tiles': {'B2': tile}}}})
     cells = {'tiling': {'cells': {'skymap': 'roman', 'region': '149p03'}}}
     assert D.tiling_of(cells) == D.tiling_of({'region': '149p03'})
     assert D.tiling_of(cells) != D.tiling_of(

@@ -37,6 +37,7 @@ import click
 
 from .config import load_config
 from . import config_sync as cs
+from .fields import CONFIG_VERSION, is_version_2
 from .supabase import (
     get_supabase_client,
     get_user_id_from_token,
@@ -347,7 +348,6 @@ def pull_cmd(config_path, kind_programs, kind_observations, kind_fields,
     masks = _resolve_masks(*sel)
     config, sb = _client(config_path, local, service_role)
     from .toml_surgery import set_section
-    from .fields import CONFIG_VERSION, is_version_2
 
     state = cs.load_state()
     interactive = sys.stdin.isatty() and not theirs
@@ -499,11 +499,12 @@ def diff_cmd(config_path, kind_programs, kind_observations, kind_fields,
             if row and row.get('retired_at'):
                 lines.append(f"  - {name}: retired in cloud")
                 continue
-            if kind == 'fields' and not is_version_2(row['config']):
-                print(f"  ! {name}: the cloud config is version 1 (pushed "
-                      f"before fields.toml version 2) — skipping; convert "
-                      f"the field and `campfire config push --field {name}`")
-                counts['skipped'] += 1
+            if (kind == 'fields' and row and row.get('config') is not None
+                    and not is_version_2(row['config'])):
+                lines.append(f"  ! {name}: the cloud config is version 1 "
+                             f"(pushed before fields.toml version 2) — "
+                             f"convert the field and `campfire config push "
+                             f"--field {name}`")
                 continue
             chash = cs.cloud_hash(row)
             lsec = local_sections.get(name)
