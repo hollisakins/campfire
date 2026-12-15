@@ -22,10 +22,14 @@ would spread along the row is claimed by the model that can follow it.
 Pixels outside the two regions are left as they are. The three variance
 arrays and ``ERR`` are rescaled by one factor so that their total matches the
 measured sky scatter (the pipeline's error model runs 16% low at F2100W and
-37% low at F2550W on SMILES). NIRCam's step puts the whole correction on
-``VAR_RNOISE``; a MIRI exposure is background-limited, its read noise a small
-part of the total, so here the factor is measured against the total and
-applied to every term. Writes ``SRCMASK`` and stamps ``CFP_BKG``.
+37% low at F2550W on SMILES). A MIRI exposure is background-limited, its read
+noise a small part of the total, so the factor is measured against the total.
+``VAR_RNOISE`` is then set to that measured total, as NIRCam's step does: the
+drizzle's ``ivm`` weights read ``VAR_RNOISE`` alone, and the read noise's share
+of the total varies about 3x between MIRI readouts (A2744 F770W: sky rms 12-35x
+sqrt(VAR_RNOISE) by visit), which mis-weighted visits against each other and
+let the mosaic background over-mask the visits it underweighted the noise of.
+Writes ``SRCMASK`` and stamps ``CFP_BKG``.
 """
 
 import os
@@ -95,7 +99,10 @@ def reduce_frame(sci, err, dq, var_total, filt, subarray, step_config,
             meas, fitmask, row_cols=row_cols,
             row_smooth=int(strp_cfg.get('row_smooth', 1)),
             columns=bool(strp_cfg.get('columns', True)),
-            rows=bool(strp_cfg.get('rows', True)))
+            rows=bool(strp_cfg.get('rows', True)), regions=regs,
+            row_window=int(strp_cfg.get('row_window', 0)),
+            column_window=int(strp_cfg.get('column_window', 0)),
+            window_shrink=float(strp_cfg.get('window_shrink', 64)))
 
     chain = bkg_chain.run_chain(
         frame, err, seed_dq, dq_fit, sb=sb, sb_det=None,
@@ -153,8 +160,12 @@ def bkg_step(exposure_file, field, step_config, overwrite=False, status=None,
         model.meta.background.subtracted = True
         model.meta.background.method = 'local'
 
+        # VAR_RNOISE carries the measured total, as NIRCam's does: the drizzle's
+        # ivm weights read VAR_RNOISE alone, and MIRI's read noise is a small
+        # part of the total whose share varies ~3x between readouts.
+        rnoise_total = factor * var_total
         for name in ('var_rnoise', 'var_poisson', 'var_flat'):
-            arr = factor * getattr(model, name)
+            arr = rnoise_total if name == 'var_rnoise' else factor * getattr(model, name)
             arr[arr == 0] = np.inf
             setattr(model, name, arr)
         model.err = np.sqrt(factor) * model.err
@@ -169,7 +180,10 @@ def bkg_step(exposure_file, field, step_config, overwrite=False, status=None,
                  f"subtract_2d={bool(step_config.get('subtract_2d', True))}, "
                  f"bkg2d_box={int(b2d.get('box_size', 32))}, "
                  f"bkg2d_order={b2d.get('fit_order', 'first')}, "
-                 f"row_smooth={int(strp.get('row_smooth', 1))}")
+                 f"row_smooth={int(strp.get('row_smooth', 1))}, "
+                 f"row_window={int(strp.get('row_window', 0))}, "
+                 f"column_window={int(strp.get('column_window', 0))}, "
+                 f"window_shrink={float(strp.get('window_shrink', 64)):g}")
         atomic_save(
             model, exposure_file,
             header_updates=cfp.format(keyset=cfp.MIRI, CFP_BKG=stamp),

@@ -50,3 +50,35 @@ def good_pixels(sci, dq, region):
     from jwst.datamodels import dqflags
     bad = dqflags.pixel['DO_NOT_USE'] | dqflags.pixel['NON_SCIENCE']
     return np.isfinite(sci) & region & ((dq & bad) == 0)
+
+
+def reproject_sky_mask(mask_path, exposure_paths):
+    """A sky mask resampled onto each exposure: True where it is masked.
+
+    ``mask_path`` is a FITS image with a celestial WCS (the first HDU with
+    data), nonzero where masked, e.g. a segmentation map or the ``SRCMASK`` of
+    a deeper mosaic. Each pixel of an exposure takes the value of the mask
+    pixel at its sky position (nearest); outside the mask nothing is masked.
+    Returns a bool array ``(n, ny, nx)``.
+    """
+    from astropy.io import fits
+    from astropy.wcs import WCS
+    from stdatamodels.jwst.datamodels import ImageModel
+    with fits.open(mask_path, memmap=True) as h:
+        hdu = next(x for x in h if x.data is not None and x.data.ndim == 2)
+        sky = np.asarray(hdu.data) != 0
+        w = WCS(hdu.header).celestial
+    out = []
+    for p in exposure_paths:
+        with ImageModel(p) as m:
+            ny, nx = m.data.shape
+            iy, ix = np.indices((ny, nx), dtype=np.float64)
+            ra, dec = m.meta.wcs(ix, iy)
+        x, y = w.all_world2pix(ra, dec, 0)
+        x = np.rint(np.nan_to_num(x, nan=-1)).astype(int)
+        y = np.rint(np.nan_to_num(y, nan=-1)).astype(int)
+        inside = (x >= 0) & (x < sky.shape[1]) & (y >= 0) & (y < sky.shape[0])
+        m_ = np.zeros((ny, nx), bool)
+        m_[inside] = sky[y[inside], x[inside]]
+        out.append(m_)
+    return np.array(out)
