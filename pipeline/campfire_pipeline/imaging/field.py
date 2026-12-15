@@ -700,6 +700,11 @@ class Field:
         from campfire_pipeline.imaging import inventory
         return inventory.jwst_rows(self)
 
+    def canonical_path(self, exposure):
+        """Where the processed (canonical) exposure of an inventory row
+        is, or would be."""
+        return self.get_exposure_path(exposure.name, exposure.filter)
+
     def inventory(self, refresh=False):
         """The field's :class:`~campfire_pipeline.imaging.inventory.Inventory`,
         built once per field object (*refresh* rebuilds it)."""

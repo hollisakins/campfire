@@ -301,6 +301,10 @@ class RomanField(Field):
                 footprint=Polygon(corners) if corners else None))
         return rows
 
+    def canonical_path(self, exposure):
+        from campfire_pipeline.roman.disk_index import SUFFIX
+        return self.exposure_path(exposure.name + SUFFIX)
+
     def get_l2_files(self, filter_name, skip=None, tiles=None):
         """The field's Level 2 files of one filter (:meth:`_field_l2_files`);
         a block view's are the block's: what its inputs are compared with,
