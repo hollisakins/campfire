@@ -4,7 +4,7 @@ import { Archive } from 'lucide-react';
 import { getRequestPrincipal } from '@/lib/auth/identity';
 import { ReleaseStateBadge } from '@/components/releases/ReleaseStateBadge';
 import { drPagesMode } from '@/lib/dr-pages';
-import { releaseCount, releaseNextStep } from '@/lib/dr-releases';
+import { releaseCount, releaseLabel, releaseNextStep } from '@/lib/dr-releases';
 import { listReleases } from '@/lib/server/dr-releases';
 import { formatUpdateDate } from '@/lib/updates/format';
 
@@ -31,13 +31,15 @@ export default async function AdminReleasesPage() {
       {releases.length === 0 ? (
         <div className="rounded-card border border-border bg-card p-5 text-sm text-text-secondary">
           No releases. Freeze one with{' '}
-          <code className="font-mono">campfire dr freeze --tag &lt;TAG&gt; --nirspec --field &lt;FIELD&gt;</code>.
+          <code className="font-mono">campfire dr release --field &lt;FIELD&gt; --tag v1.0 --notes &quot;…&quot;</code>{' '}
+          (or <code className="font-mono">--nirspec</code>).
         </div>
       ) : (
         <div className="overflow-x-auto rounded-card border border-border bg-card">
           <table className="w-full text-sm">
             <thead className="text-left text-xs uppercase tracking-wide text-text-tertiary">
               <tr>
+                <th className="px-4 py-3 font-medium">Release</th>
                 <th className="px-4 py-3 font-medium">Tag</th>
                 <th className="px-4 py-3 font-medium">State</th>
                 <th className="px-4 py-3 font-medium">Frozen</th>
@@ -53,6 +55,7 @@ export default async function AdminReleasesPage() {
                 const next = releaseNextStep(r.state, r.tag);
                 return (
                   <tr key={r.tag}>
+                    <td className="px-4 py-3 text-text-primary">{releaseLabel(r, 'list')}</td>
                     <td className="px-4 py-3 font-mono text-text-primary">
                       {pagesOn ? (
                         <Link href={`/releases/${encodeURIComponent(r.tag)}`} className="hover:underline">{r.tag}</Link>

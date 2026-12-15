@@ -3,6 +3,7 @@
 import React, { useMemo, useRef, useState, useEffect } from 'react';
 import { Search, Telescope, MapPin, Users, X } from 'lucide-react';
 import { useRouter } from 'next/navigation';
+import { useCatalogLinks } from '@/lib/sources/client';
 import type { ProgramOverview, ObservationOverview } from '@/lib/server/programs';
 
 type ResultKind = 'program' | 'observation' | 'pi';
@@ -47,6 +48,7 @@ export const MetadataSearchBar: React.FC<MetadataSearchBarProps> = ({
   onSelectPi,
 }) => {
   const router = useRouter();
+  const links = useCatalogLinks();
   const [open, setOpen] = useState(false);
   const [highlight, setHighlight] = useState(0);
   const containerRef = useRef<HTMLDivElement>(null);
@@ -76,14 +78,14 @@ export const MetadataSearchBar: React.FC<MetadataSearchBarProps> = ({
       if (out.length >= MAX_RESULTS * 3) break;
       if (
         matches(p.program_name, q) ||
-        matches(p.slug, q) ||
+        matches(p.program_slug, q) ||
         p.jwst_pids.some((pid) => matches(pid, q))
       ) {
         out.push({
           kind: 'program',
-          label: p.program_name || p.slug,
-          sublabel: `${p.slug}${p.pi_name ? ` · PI ${p.pi_name}` : ''}`,
-          programSlug: p.slug,
+          label: p.program_name || p.program_slug,
+          sublabel: `${p.program_slug}${p.pi_name ? ` · PI ${p.pi_name}` : ''}`,
+          programSlug: p.program_slug,
         });
       }
     }
@@ -123,7 +125,7 @@ export const MetadataSearchBar: React.FC<MetadataSearchBarProps> = ({
     onChange('');
     setOpen(false);
     if (r.kind === 'program' && r.programSlug) {
-      router.push(`/nirspec/metadata/programs/${r.programSlug}`);
+      router.push(links.program(r.programSlug));
     } else if (r.kind === 'observation' && r.observationName) {
       onSelectObservation(r.observationName);
     } else if (r.kind === 'pi' && r.piName) {

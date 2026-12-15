@@ -20,9 +20,13 @@
  * than on the very first call.
  */
 import { NextResponse } from 'next/server';
+import { ENFORCED_CLIENT_FLOOR } from '@/lib/api-client-floor';
 
-/** Minimum Python client release whose sync walk is keyset-only. */
-export const SYNC_CLIENT_FLOOR = '0.5.0';
+/**
+ * Minimum Python client release whose sync walk is keyset-only. It is the
+ * enforced floor itself (lib/api-client-floor.ts), so the two cannot drift.
+ */
+export const SYNC_CLIENT_FLOOR = ENFORCED_CLIENT_FLOOR;
 
 export function rejectLegacyOffset(searchParams: URLSearchParams): NextResponse | null {
   const raw = searchParams.get('offset');
@@ -36,7 +40,7 @@ export function rejectLegacyOffset(searchParams: URLSearchParams): NextResponse 
       details:
         `Page with after=<last row's cursor> instead. The campfire Python client does this ` +
         `automatically from v${SYNC_CLIENT_FLOOR}: upgrade with "git pull && python3 install.py" ` +
-        `(repo checkout) or "pip install -U campfire-layout@git+https://github.com/hollisakins/campfire.git#subdirectory=layout campfire@git+https://github.com/hollisakins/campfire.git#subdirectory=python".`,
+        `(repo checkout) or "pip install -U campfire-jwst".`,
       minimum_client_version: SYNC_CLIENT_FLOOR,
     },
     { status: 400, headers: { 'X-Campfire-Minimum-Client': SYNC_CLIENT_FLOOR } },

@@ -4,37 +4,37 @@ Python package for querying, downloading, and analyzing NIRSpec spectroscopic da
 
 ## Installation
 
-The easiest path is the repo-root installer, which handles ordering, extras,
-and the conda environment for you: `python3 install.py` (see the top-level
-README). Manually:
-
-`campfire` depends on `campfire-layout` — a zero-dependency sibling package in
-the same repository that isn't on PyPI. From the repo root, install it first,
-then the client (editable):
-
 ```bash
-pip install -e ./layout      # campfire-layout — not on PyPI, must come first
-cd python
-pip install -e .             # base: client, CLI, cutouts, calibration, stacking
-
-# With interactive Plotly figures
-pip install -e ".[plotting]"
-
-# Everything (Plotly + specutils)
-pip install -e ".[all]"
+pip install campfire-jwst               # client, CLI, cutouts, calibration, stacking
+pip install "campfire-jwst[plotting]"   # with interactive Plotly figures
+pip install "campfire-jwst[all]"        # Plotly + specutils
 ```
 
-To install straight from GitHub without cloning the repo, see
+The package is `campfire-jwst` on PyPI; it installs the `campfire` command and
+the `campfire` Python package. It depends on `campfire-layout`, a
+zero-dependency package from the same repository, released with it. See
 [Getting Started](https://campfire-jwst.org/docs/api/getting-started).
 
-### Deploy machines (`campfire[deploy]`)
+### From a checkout
+
+The repo-root installer handles ordering, extras and the conda environment:
+`python3 install.py` (see the top-level README). Manually, install
+`campfire-layout` first so the editable copy satisfies the client's pin:
+
+```bash
+pip install -e ./layout
+pip install -e ./python            # or "./python[all]"
+```
+
+### Deploy machines (`[deploy]`)
 
 The `deploy` extra covers publication workflows (`campfire deploy`, the
-annotation round-trips in `campfire pull`). It depends on `campfire-pipeline` —
-deploy machines always carry the pipeline, since several deploy paths reuse
-pipeline code directly (the stuck-shutter TOML writer, the `Field` skip-glob
-loader, jwst-based WCS for mask imports). Like `campfire-layout`, the pipeline
-isn't on PyPI, so install it editable first:
+annotation round-trips in `campfire pull`). Deploy machines also need
+`campfire-pipeline`, since several deploy paths reuse pipeline code directly
+(the stuck-shutter TOML reader and writer that `campfire config push / pull`
+sync the lists with, the `Field` skip-glob loader, jwst-based WCS for mask
+imports). The pipeline isn't on PyPI, so the extra doesn't list it; install it
+editable from a checkout:
 
 ```bash
 pip install -e ./layout -e ./pipeline -e "./python[deploy]"
@@ -42,22 +42,20 @@ pip install -e ./layout -e ./pipeline -e "./python[deploy]"
 
 (`install.py --profiles deploy` does exactly this, in this order.)
 
-### FitsGL producer (`campfire[fitsgl]`)
+### FitsGL producer (`[fitsgl]`)
 
 The `fitsgl` extra pulls in [FitsGL](https://github.com/hollisakins/fitsgl)'s
-`fitsgl-py` producer, used by the map/cutout tile-pyramid deploy path (epic #337).
-FitsGL isn't on PyPI and lives in the repo's `fitsgl-py/` subdirectory, so the
-extra pins a git dependency as the reproducible fallback:
+`fitsgl-py` producer (`fitsgl` on PyPI), used by the map/cutout tile-pyramid
+deploy path (epic #337):
 
 ```bash
-# Reproducible / standalone (pulls fitsgl-py from git):
-pip install -e ".[fitsgl]"
+pip install -e "./python[fitsgl]"
 ```
 
 **Local co-development (recommended when editing FitsGL too):** check both repos
 out side by side and install `fitsgl-py` editable *first*, then the base client —
 pip then treats the `fitsgl` requirement as already satisfied and never fetches
-from git, so your local edits stay live:
+it from PyPI, so your local edits stay live:
 
 ```
 parent/
@@ -94,22 +92,30 @@ campfire login --api-key    # Paste an API key (for headless systems)
 campfire sync               # Pulls full object/spectra metadata (~seconds)
 ```
 
-This downloads the complete catalog into a local SQLite database and exports `objects.csv` + `spectra.csv`. No FITS files are downloaded. Safe to run often — refreshes inspection results, redshifts, and flags. After the first run a sync is incremental: only rows changed since the last sync are fetched, and rows removed on the server (regrouped objects, revoked spectra) are deleted locally. The file index covers the final products the client can download; `campfire pull --intermediate` indexes the intermediates of its selection on demand. `campfire sync --full` re-walks everything. The tail of a sync names the newest published data release (`DR2026.1 published 2026-11-01; you are on live`) and, when your program access changed since your last full sync, asks for `campfire sync --full` (an incremental sync keys on what changed on the server, and a grant changes nothing there).
+This downloads the complete catalog into a local SQLite database and exports `objects.csv` + `spectra.csv`. No FITS files are downloaded. Safe to run often — refreshes inspection results, redshifts, and flags. After the first run a sync is incremental: only rows changed since the last sync are fetched, and rows removed on the server (regrouped objects, revoked spectra) are deleted locally. The file index covers the final products the client can download; a pull that asks for `--products exposures` (or `expmaps`) indexes them for its selection on demand. `campfire sync --full` re-walks everything. The tail of a sync names the newest published data release (`DR2026.1 published 2026-11-01; you are on live`) and, when your program access changed since your last full sync, asks for `campfire sync --full` (an incremental sync keys on what changed on the server, and a grant changes nothing there).
 
-### 2. Download spectra
+### 2. Download data
+
+`campfire pull` takes a modality first: `spectroscopy` (`spec`) or `imaging` (`im`).
 
 ```bash
-campfire download --obs ember_uds_p4              # By observation
-campfire download --program EMBER-UDS             # By program
-campfire download --field COSMOS --grating PRISM   # By field + grating
-campfire download --stale                          # Re-download reprocessed files
-campfire download --all                            # Everything accessible
+campfire pull spec --obs ember_uds_p4                     # spectra of an observation
+campfire pull spec --program EMBER-UDS                    # ... of a program
+campfire pull spec --field cosmos --grating PRISM         # ... of a field, one grating
+campfire pull spec --obs ember_uds_p4 --products spectra,exposures
+campfire pull im --field cosmos --filters f444w --tile A1 # mosaics
+campfire pull im --field nep --products exposures,expmaps # inputs for your own mosaics
+campfire pull --stale                                     # re-download reprocessed files, any modality
 ```
+
+`--products` defaults to the finals (`spectra` / `mosaics`); `--instrument` defaults to every
+instrument of the modality. A narrower (`--grating`, `--filters`, `--tile`) that matches nothing
+is an error listing what is available. `campfire push spec|im` takes the same options.
 
 ### 2b. Publish emission-line fits (deploy machines)
 
 ```bash
-campfire pull --obs ember_uds_p4            # also writes reference/nirspec/<obs>/redshifts.toml
+campfire pull spec --obs ember_uds_p4            # also writes reference/nirspec/<obs>/redshifts.toml
 cfpipe nirspec linefit --obs ember_uds_p4   # pipeline: fits at the inspected redshifts
 campfire deploy lines --obs ember_uds_p4    # line_fits rows (+ _lines.fits on OSN)
 ```
@@ -118,17 +124,28 @@ campfire deploy lines --obs ember_uds_p4    # line_fits rows (+ _lines.fits on O
 
 ```bash
 campfire dr list                                  # the releases you may read
-campfire pull --dr DR2026.1                       # the release's catalog into dr/DR2026.1/, then a listing
-campfire pull --dr DR2026.1 --obs ember_uds_p4    # its frozen bytes for a selection (--program / --field / --all)
+campfire pull spec --dr DR2026.1                  # the release's catalog into dr/DR2026.1/, then a listing
+campfire pull spec --dr DR2026.1 --obs ember_uds_p4  # its frozen spectra for a selection (--program / --field / --all)
+campfire pull im --dr DR2026.1 --field cosmos     # its frozen mosaics
+campfire pull spec --dr DR2026.1 --public-only    # the public release only, without proprietary data
 campfire identify spectra/*.fits                  # what each file is: "in DR2026.1, still current", ...
 campfire cite DR2026.1 [--obs X | --program P]    # the citation sentence for the release as you read it
 ```
 
 A release pull never touches the live tree or the live mirror: the catalog
-goes to `dr/<tag>/meta/campfire.db` (built from the release's export files,
-verified against the server's hashes) and the bytes, the archived copies the
-release names, to `dr/<tag>/products/`, verified against the release manifest
-and resumable at file granularity. `campfire identify` hashes a file (whole-file
+goes to `dr/<tag>/meta/campfire.db` (built from the release's bundle, verified
+against its checksums) and the bytes to `dr/<tag>/products/`, verified against
+the release's file list and resumable at file granularity. The data of a
+release needs a CAMPFIRE account: run `campfire login`
+first (any account reads a published release; `campfire dr list` and
+`campfire pull --dr` say so when you are not logged in). A release already
+pulled is read with no login and no network. The pull also
+fetches the release's proprietary data: the programs you have access to that
+were proprietary when the release was frozen, as the portal shows them to you.
+In that release they remain visible only to users with access, even after the
+programs become public. They are named on their own line and kept beside the
+release in `dr/<tag>/proprietary/`; they are not part of the public release.
+`campfire identify` hashes a file (whole-file
 sha256, plus the science hash when the pipeline is installed), looks the hashes
 up in every store on this machine and then on the server under your program
 scope, and answers in one line per file; `--offline` skips the server.
@@ -140,6 +157,69 @@ reduced with, as the release records them; public programs are covered by
 the DOI. It reads the pulled release when there is one (no network) and the
 server otherwise; every pulled release carries the same sentence in
 `dr/<tag>/README.md`.
+
+### 2c-bis. Publish a data release (admins)
+
+`campfire dr release` cuts a release end to end; its last step, also run on its
+own as `campfire dr publish TAG`, gives the release its DOI and makes it visible:
+
+```bash
+campfire dr publish nirspec-v1.0             # a DOI record on Zenodo, then published
+campfire dr publish nirspec-v1.0 --sandbox   # a rehearsal on sandbox.zenodo.org (test DOI, 10.5072/...)
+campfire dr publish nirspec-v1.0 --no-doi    # without a DOI (--doi DOI: one minted elsewhere)
+campfire dr deposit status nirspec-v1.0      # how far the publication is
+campfire dr deposit preview nirspec-v1.0     # the Zenodo record as it would be proposed, to read (preview.html)
+campfire dr deposit update nirspec-v1.0      # edit the metadata of a published record
+campfire dr deposit umbrella [--sandbox]     # once: the record every release is part of
+campfire dr authors nirspec-v1.0 --suggest   # a draft author list (deployers, inspectors); sets nothing
+campfire dr doi nirspec-v1.0 [DOI]           # show, or set / correct on a release that is out
+```
+
+Publishing is a sequence (reserve the DOI, build the bundle with it, check,
+review, deposit, activate), recorded step by step: stopped anywhere, the same
+command goes on from the first step that is not done, and a release never gets
+a second DOI. It starts only once the release's page is written: some text,
+and no TODO line of the draft left (`campfire dr page push TAG DIR`).
+
+At the review the command stops and writes the proposed Zenodo record to
+`./<tag>-zenodo/` (`--review-dir DIR`): `description.md`, the description in
+Markdown, and `record.json`, whose `editable` keys (title, creators, keywords)
+may be changed and whose `fixed` keys may not; `preview.html` shows the result.
+Edit them, then run the same command again: what the folder holds is checked,
+saved with the release and deposited, from whichever machine goes on.
+`--no-review` deposits the proposal without stopping. The description is written
+from a template per kind of release, `campfire/data/zenodo_description_spectroscopy.md`
+and `zenodo_description_imaging.md` (what the release holds, with its numbers
+as placeholders, how to get the data, how to cite it); edit a template to
+change what every record says. The default release page `dr release` drafts
+is a template too (`campfire/data/release_page_*.md`). A published record's
+description, title, creators and keywords are changed with `dr deposit update`
+(run once to get the folder, edit, run again to send); its files and DOI stay. The Zenodo token is read from `CAMPFIRE_ZENODO_TOKEN` in the environment of
+that one command (for example `op run --env-file zenodo.env -- campfire dr
+publish ...`); it is never read from a file or printed. The real site and the
+sandbox are separate, with separate accounts and tokens.
+
+After publication:
+
+```bash
+campfire dr erratum add nirspec-v1.0 "Text" [--date YYYY-MM-DD]   # a dated erratum on the release's page
+campfire dr erratum list nirspec-v1.0                             # with their ids
+campfire dr erratum remove ID [--yes]
+campfire dr withdraw nirspec-v1.0 --reason "..." [--affects "..."] [--replaced-by TAG]
+campfire dr retire cosmos-v1.2                                    # a field release gives up its mosaics
+```
+
+Errata are shown on the release's page, newest first; they are not part of its
+data and do not change its bundle. A withdrawn release's page says why, what is
+affected and what replaces it (`--replaced-by`, else the next release of its
+collection), and nothing of its data; its Zenodo record is marked withdrawn
+(title and a notice above the description), never deleted. The marking needs
+`CAMPFIRE_ZENODO_TOKEN`: without it the release is withdrawn and the command
+says the record is not marked yet; running it again finishes, and also
+replaces the reason when you give another one. `dr publish` of a withdrawn
+release takes the marking off the same way. `dr retire` says when a release
+does not meet the retirement guideline (a year old, or two newer versions of
+its field published) and asks before going on.
 
 ### 2d. Record what you used from live
 
@@ -168,7 +248,7 @@ reported (exit 1).
 
 ```bash
 campfire status             # Credentials, catalog stats, downloads, disk usage
-campfire download           # List available observations and download status
+campfire pull spec           # List available observations and download status (pull im: fields)
 ```
 
 ### CSV-only workflow
@@ -206,16 +286,20 @@ spectra = cf.query_spectra(gratings=['PRISM'])
 # Filter by tags (object-level)
 lrds = cf.query_objects(tags=['lrd', 'blagn'])
 
+# Tag objects with one of your own tags (created in the portal)
+cf.tag_objects('yourname/high-z', objects)      # a table, a list of names, or one name
+cf.untag_objects('yourname/high-z', ['CAMPFIRE-J095850.12+021234.5'])
+
 # Download FITS files
 cf.download(observations=['ember_uds_p4'], gratings=['PRISM'])
 
-# Open a spectrum by spectrum_id (local FITS if downloaded, API fallback otherwise)
+# Open a spectrum by its name (local FITS if downloaded, API fallback otherwise)
 spec = cf.open_spectrum('ember_uds_p4_prism_clear_123456')
 print(spec.wavelength.shape, spec.fnu.shape)
 
 # Iterate over all matching objects (cursor pagination — flat cost per page)
 for obj in cf.iter_objects(tags=['lrd']):
-    print(obj['object_id'], obj['redshift'])
+    print(obj['object_name'], obj['redshift'])
 
 # Or page by hand: the table's meta carries the next cursor
 page = cf.query_objects(fields=['cosmos'], limit=500, remote=True)
@@ -248,7 +332,7 @@ obj.photometry.to_table()       # astropy Table
 ### Spectra view
 
 `query_spectra` is the flat per-spectrum query. Each row has
-`spectrum_id`, `target_id`, `object_id`, `grating`, `fits_path`,
+`spectrum_id`, `spectrum_name`, `target_name`, `object_id`, `object_name`, `grating`, `fits_path`,
 `dq_flags`, and `redshift_auto`. Inspection filters
 (`redshift_range`, `redshift_quality`, `inspected_only`) join through
 the parent object.
@@ -264,7 +348,7 @@ good = cf.query_spectra(
 )
 
 # Open one
-spec = cf.open_spectrum(good[0]['spectrum_id'])
+spec = cf.open_spectrum(good[0]['spectrum_name'])
 ```
 
 ### Flag Filtering
@@ -302,7 +386,7 @@ spec = SpectrumData.from_fits('/path/to/file.fits')
 spectrum with `f_<line>` / `e_<line>` / `ew_<line>` / `ewe_<line>` / `flag_<line>`
 columns per line; fluxes in erg/s/cm², rest-frame EW in Å, flags per
 `campfire.flags.LineFlags`). They are measured by the pipeline **at the inspected
-redshift only** (see `docs/design-emission-line-fitting.md`):
+redshift only**:
 
 ```python
 t = cf.query_lines(observations=["ember_uds_p4"], min_quality=4, exclude_stale=True)
@@ -326,8 +410,8 @@ if result['stale_count'] > 0:
 
 ### Data releases
 
-A data release is a frozen, citable snapshot of the published catalog
-(`docs/design-data-releases.md`). Once pulled (`campfire pull --dr DR2026.1`,
+A data release is a frozen, citable copy of the published catalog
+(format: `python/dr-format-v1.md`). Once pulled (`campfire pull spec --dr DR2026.1`,
 which lands the release under `$CAMPFIRE_ROOT/dr/DR2026.1/`), a client opened on
 it reads that store and nothing else: no login, no network, no silent fallback to
 the live catalog. Anything only the live service answers (`remote=True`, a
@@ -337,20 +421,28 @@ predicate tree `q=`, `sync()`, `download()`, cutouts) raises `DRModeError`.
 from campfire import Campfire
 dr = Campfire(dr="DR2026.1")
 dr.release["doi"], dr.release["frozen_at"]
-dr.cite()                                    # "CAMPFIRE DR2026.1 (doi:...), plus program ember reduced with ..."
+dr.cite()                                    # the release's citation: authors, date, name, DOI
 t = dr.query_objects(redshift_range=(5, 7))
 t.meta["channel"], t.meta["release"]        # "dr", "DR2026.1" (a live table says "live")
 dr.query_lines()                             # stale fits dropped by default on a release
 dr.open_spectrum("rubies_uds3_prism_12345")  # from dr/DR2026.1/products/, never the API
 ```
 
-Objects in several of your programs are merged into one row with the aggregates
-(`n_spectra`, `gratings`, …) recomputed over the spectra the release holds for
-you; `file_hash` is the hash of the file the release hands out (the stamped
-archive copy when there is one). `campfire.dr_store.load_release(session, tag)`
-is the loader `pull --dr` runs: it keeps the export files, verifies them against
-the server's hashes, and rebuilds the store from them when the file set or the
-client's schema changed.
+A release holds its public tables, with the columns of its own data model. It
+carries no photometry: the photometric catalogs and photometric redshifts stay
+in the live catalog, so on a release `get_object()` gives an object no
+photometry and a `has_photometry` filter raises `DRModeError`.
+`files.sha256` is the hash of the file the release hands out (the stamped copy
+when there is one), and `spectra.file_hash` the hash of the file as reduced.
+`campfire.dr_store.load_release(session, tag)` is the
+loader `pull --dr` runs: it keeps the bundle, verifies it against the server's
+hash and its `SHA256SUMS`, and builds the store from it. A store built by
+another client version is rebuilt from the kept bundle when it is opened, with
+no network. When the release's proprietary data has been pulled to this machine
+(`campfire.dr_member`), the client reads it beside the public release, each row
+saying which it is from (`release_part`: `public` or `proprietary`), and
+`cite()` names those programs on a line of their own;
+`Campfire(dr="DR2026.1", public_only=True)` opens the public release only.
 
 ### Plotting
 
@@ -377,14 +469,14 @@ fig.savefig('cutout.pdf')  # vector shutter overlay in PDF
 Control which shutters are shown:
 
 ```python
-cf.plot_cutout('obj_id', fov=3.2, shutters='target', ax=ax)  # target only
-cf.plot_cutout('obj_id', fov=3.2, shutters=False, ax=ax)     # no shutters
+cf.plot_cutout('obj_name', fov=3.2, shutters='target', ax=ax)  # target only
+cf.plot_cutout('obj_name', fov=3.2, shutters=False, ax=ax)     # no shutters
 ```
 
 Customize shutter style — use `"box"` (default) or `"corners"` (JADES-style L-shaped marks):
 
 ```python
-cf.plot_cutout('obj_id', fov=3.2, ax=ax, shutter_style={
+cf.plot_cutout('obj_name', fov=3.2, ax=ax, shutter_style={
     "target": {"marker": "corners", "edgecolor": "cyan"},
     "other": {"marker": "corners", "edgecolor": "white", "linewidth": 0.5},
 })
@@ -395,9 +487,9 @@ For full control, fetch data separately and use `plot_cutout` directly:
 ```python
 from campfire.imaging import plot_cutout
 
-path = cf.get_cutout('obj_id', fov=3.2)       # cached PNG
-data = cf.get_shutters('obj_id', fov=3.2)     # cached JSON
-plot_cutout(path, shutters=data, object_id='obj_id', fov=3.2, ax=ax)
+path = cf.get_cutout('obj_name', fov=3.2)       # cached PNG
+data = cf.get_shutters('obj_name', fov=3.2)     # cached JSON
+plot_cutout(path, shutters=data, target_names=cf.get_object('obj_name').spectra.target_name, fov=3.2, ax=ax)
 ```
 
 ### Calibration & stacking
@@ -417,12 +509,12 @@ result.plot()                  # diagnostic plot
 
 # Stack already-loaded SpectrumData
 stacked = stack_spectra([s.open() for s in prism], method='weighted_mean',
-                        object_id=obj.object_id)
+                        object_name=obj.object_name)
 
 # Combined: per-spectrum calibrate → resample → stack
 combined = calibrate_and_stack(prism, photometry=obj.photometry,
                                method='chebyshev', stacking_method='weighted_mean',
-                               object_id=obj.object_id)
+                               object_name=obj.object_name)
 combined.plot()
 ```
 
@@ -432,16 +524,16 @@ See the [docs site](https://campfire-jwst.org/docs/api/python-client#calibration
 
 ```
 campfire sync       → pulls full catalog into SQLite + CSVs (no FITS)
-campfire download   → downloads FITS files by obs/program/field/grating
+campfire pull spec|im → downloads data products by modality (obs/program/field, filter/tile)
 
 Campfire.sync()          → same as campfire sync
-Campfire.download()      → same as campfire download
+Campfire.download()      → same as campfire pull spec
 Campfire.query_objects() → one row per sky position (inspection state, tags)
 Campfire.query_spectra() → one row per spectrum (fits_path, dq_flags)
 Campfire.iter_objects()  → cursor-paginated stream of matching objects
 Campfire.iter_spectra()  → cursor-paginated stream of matching spectra
 Campfire.get_object()    → Object dataclass with .spectra + .photometry
-Campfire.open_spectrum() → opens local FITS by spectrum_id (or downloads on demand)
+Campfire.open_spectrum() → opens local FITS by spectrum_name (or downloads on demand)
 Campfire.plot_cutout()   → NIRCam RGB cutout with vector shutter overlay
 Campfire.get_cutout()    → cached PNG cutout
 Campfire.get_shutters()  → cached shutter geometry JSON

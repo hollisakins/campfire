@@ -21,6 +21,7 @@ import {
 import { EmptyState } from '@/components/ui/EmptyState';
 import { ProvenanceCell } from './ProvenanceCell';
 import type { ObservationOverview } from '@/lib/server/programs';
+import { useCatalogLinks } from '@/lib/sources/client';
 
 const COLUMN_DEFS: ColumnDefinition[] = [
   { id: 'observation', label: 'Observation', alwaysVisible: true },
@@ -67,6 +68,7 @@ export const ObservationsTable: React.FC<ObservationsTableProps> = ({
     'campfire-metadata-obs-columns'
   );
 
+  const links = useCatalogLinks();
   const columns = useMemo<ColumnDef<ObservationOverview>[]>(
     () => [
       {
@@ -76,7 +78,7 @@ export const ObservationsTable: React.FC<ObservationsTableProps> = ({
         enableSorting: true,
         cell: ({ row }) => (
           <Link
-            href={`/nirspec/metadata/programs/${row.original.program_slug}#${row.original.observation}`}
+            href={links.program(row.original.program_slug, row.original.observation)}
             className="font-mono text-sm text-text-primary hover:text-primary"
           >
             {row.original.observation}
@@ -90,7 +92,7 @@ export const ObservationsTable: React.FC<ObservationsTableProps> = ({
         enableSorting: true,
         cell: ({ row }) => (
           <Link
-            href={`/nirspec/metadata/programs/${row.original.program_slug}`}
+            href={links.program(row.original.program_slug)}
             className="text-sm text-text-secondary hover:text-primary"
           >
             {row.original.program_name || row.original.program_slug}
@@ -229,7 +231,7 @@ export const ObservationsTable: React.FC<ObservationsTableProps> = ({
         },
       },
     ],
-    []
+    [links]
   );
 
   const table = useReactTable({

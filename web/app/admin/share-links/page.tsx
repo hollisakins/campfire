@@ -11,7 +11,6 @@ import {
 
 // ---------------------------------------------------------------------------
 // /admin/share-links — mint and revoke share links.
-// See docs/design-public-mirror.md §7.
 //
 // Deliberately NOT a per-row action on /admin/deployments: a link is scoped to
 // a field or observation and tracks its CURRENT state, so hanging it off one
@@ -149,7 +148,7 @@ function MintForm({ onDone }: { onDone: () => void }) {
             className="px-3 py-2 text-sm rounded border border-border bg-surface-1 text-text-primary"
           >
             <option value="observation">NIRSpec observation</option>
-            <option value="field">NIRCam field</option>
+            <option value="field">Imaging field</option>
           </select>
         </div>
         <div className="flex-1">
@@ -250,7 +249,7 @@ export default function ShareLinksPage() {
             <Link2 className="w-5 h-5" /> Share Links
           </h1>
           <p className="mt-1 text-sm text-text-secondary max-w-2xl">
-            URLs that expose one NIRCam field or one NIRSpec observation to
+            URLs that expose one imaging field or one NIRSpec observation to
             someone without a CAMPFIRE account. A link tracks the scope&apos;s
             current state, so redeploying updates what the holder sees.
           </p>

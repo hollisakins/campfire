@@ -1,5 +1,4 @@
 import { NextRequest, NextResponse } from 'next/server';
-import { readOnlyResponse } from '@/lib/dr/server';
 import { getRequestIdentity } from '@/lib/auth/identity';
 import { USERNAME_REGEX } from '@/lib/utils/username';
 
@@ -63,12 +62,12 @@ export async function GET() {
           created_at,
           edited_at,
           targets (
-            id,
-            target_id
+            target_id,
+            target_name
           ),
           objects (
-            id,
-            object_id
+            object_id,
+            object_name
           )
         `, { count: 'exact' })
         .eq('user_id', user.id)
@@ -87,10 +86,10 @@ export async function GET() {
     // Annotate programs with access info
     const programsWithAccess = (allPrograms || []).map(program => ({
       ...program,
-      has_access: program.is_public || explicitAccessSlugs.includes(program.slug),
+      has_access: program.is_public || explicitAccessSlugs.includes(program.program_slug),
       access_type: program.is_public
         ? 'public'
-        : explicitAccessSlugs.includes(program.slug)
+        : explicitAccessSlugs.includes(program.program_slug)
           ? 'granted'
           : 'none',
     }));
@@ -108,10 +107,10 @@ export async function GET() {
         content: comment.content,
         created_at: comment.created_at,
         edited_at: comment.edited_at,
-        target_db_id: target?.id ?? null,
-        target_display_id: target?.target_id ?? null,
-        object_db_id: obj?.id ?? null,
-        object_display_id: obj?.object_id ?? null,
+        target_db_id: target?.target_id ?? null,
+        target_display_id: target?.target_name ?? null,
+        object_db_id: obj?.object_id ?? null,
+        object_display_id: obj?.object_name ?? null,
       };
     });
 
@@ -142,8 +141,6 @@ export async function GET() {
  * Update the current user's profile.
  */
 export async function PATCH(request: NextRequest) {
-  const readOnly = await readOnlyResponse();
-  if (readOnly) return readOnly;
   const { user, supabase } = await getRequestIdentity();
 
   if (!user) {
@@ -204,7 +201,7 @@ export async function PATCH(request: NextRequest) {
         .eq('user_id', user.id)
         .single();
 
-      const currentPrefs = currentProfile?.preferences || {};
+      const currentPrefs = (currentProfile?.preferences || {}) as { spectrum?: Record<string, unknown>; [key: string]: unknown };
 
       // Deep merge preferences
       updates.preferences = {

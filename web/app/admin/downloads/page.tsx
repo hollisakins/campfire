@@ -110,7 +110,7 @@ export default function AdminDownloadsPage() {
         throw rpcError;
       }
 
-      setStats(data as DownloadStats);
+      setStats(data as unknown as DownloadStats);
     } catch (err) {
       console.error('Error fetching download stats:', err);
       setError(err instanceof Error ? err.message : 'Failed to fetch download statistics');

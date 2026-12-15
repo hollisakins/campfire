@@ -218,6 +218,36 @@ class TestDownloadEndpoint:
         assert seen == {"url": url, "params": {key: uri}}
 
 
+def test_download_one_refuses_a_truncated_stream(monkeypatch, tmp_path):
+    """A stream that ends short of the listed size, with no error, is a
+    failure, and leaves no file behind."""
+    from campfire_pipeline.common import query
+
+    class Streamed:
+        def raise_for_status(self):
+            pass
+
+        def iter_content(self, chunk_size=None):
+            yield b"data"
+
+    monkeypatch.setattr(query.requests, "get", lambda *a, **k: Streamed())
+
+    class Bar:
+        def update(self, n):
+            pass
+
+    out = tmp_path / "f_cal.asdf"
+    info = {"filename": out.name, "uri": "a/f_cal.asdf", "size": 10,
+            "_path": out}
+    status, _, err = query._download_one(info, None, Bar(),
+                                         query.threading.Lock())
+    assert status == "error" and "truncated: got 4 of 10 bytes" in err
+    assert not out.exists() and not out.with_suffix(".tmp").exists()
+    info["size"] = 4
+    assert query._download_one(info, None, Bar(),
+                               query.threading.Lock())[0] == "downloaded"
+
+
 class TestDownloadBackendRouting:
     def test_target_falls_back_to_search(self, monkeypatch, tmp_path):
         seen = []
@@ -244,6 +274,28 @@ class TestDownloadBackendRouting:
         out = capsys.readouterr().out
         assert "nircam/9263/f356w/jw09263001001_02101_00001_nrcalong_uncal.fits" in out
         assert "nrca1" not in out.split("Files to download")[1]
+
+    def test_miri_dry_run_layout_and_filters(self, monkeypatch, tmp_path,
+                                             capsys):
+        calls = []
+        _serve(monkeypatch, [
+            _row("jw01207001001_02101_00001_mirimage", exp_type="MIR_IMAGE",
+                 filt="F770W"),
+            _row("jw01207001001_04101_00001_mirimage", exp_type="MIR_IMAGE",
+                 filt="F2100W"),
+            # the imager's other modes are not downloaded by default
+            _row("jw01207001001_06101_00001_mirimage", exp_type="MIR_LRS-FIXEDSLIT",
+                 filt="P750L"),
+        ], calls)
+        download_jwst_data(1207, "MIRI", download_dir=tmp_path / "raw",
+                           dry_run=True, filters=["f770w"], backend="tap")
+        out = capsys.readouterr().out
+        listed = out.split("Files to download")[1]
+        assert "miri/1207/f770w/jw01207001001_02101_00001_mirimage_uncal.fits" in listed
+        assert "f2100w" not in listed and "P750L" not in listed
+        assert "miri/1207/manifest.ecsv" in out
+        assert "o.insname LIKE 'MIRI%'" in calls[0]
+        assert "EXP_TYPE=MIR_IMAGE" in calls[0]
 
     def test_search_backend_resolves_detector_filters(self, monkeypatch,
                                                       tmp_path, capsys):

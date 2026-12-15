@@ -230,8 +230,7 @@ def read_fits_metadata(fits_path: Path, obs_name: str) -> dict:
                     break
 
         # cfpipe_version is the single campfire-pipeline version string, read
-        # verbatim from the CMPFRVER card the reduction stamped (config-aware,
-        # so a [pipeline].version override flows through). reduced_at is the
+        # verbatim from the CMPFRVER card the reduction stamped. reduced_at is the
         # actual reduction time (CMPFRTIM), carried verbatim — new reductions
         # stamp it as UTC ISO 8601; older products may carry a naive-local
         # string, tolerated downstream as best-effort provenance.

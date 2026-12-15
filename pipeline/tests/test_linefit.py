@@ -466,14 +466,15 @@ def workspace(tmp_path, monkeypatch):
     return _Obs('obs1', ws, ref), ref, z
 
 
-def test_stage_writes_reads_and_skips(workspace):
+@pytest.mark.slow
+def test_stage_writes_reads_and_skips(workspace, monkeypatch):
+    monkeypatch.setattr('campfire_pipeline.common.version._resolved_version', lambda: '9.9.9')
     from campfire_pipeline.nirspec.linefit_stage import (
         discover_lines_files, lines_payload, read_lines_file, run_linefit,
     )
     obs, ref, z = workspace
     cfg = {'nirspec': {'line_fitting': {'min_quality': 3, 'plot': True},
-                       'redshift_fitting': {'f_LSF': 1.3, 'f_LSF_g395m': 1.5}},
-           'pipeline': {'version': '9.9.9'}}
+                       'redshift_fitting': {'f_LSF': 1.3, 'f_LSF_g395m': 1.5}}}
     # no redshift file: nothing fits
     counts = run_linefit(obs, cfg)
     assert counts == dict(fit=0, skipped_uptodate=0, skipped_no_z=2, failed=0)
@@ -549,6 +550,12 @@ def test_stage_writes_reads_and_skips(workspace):
     assert counts['fit'] == 1
     counts = run_linefit(obs, cfg, gratings=['prism'], overwrite=True, allow_auto=True)
     assert counts['fit'] == 0
+    # filter selection (issue #446): case-insensitive, AND'd with the grating
+    counts = run_linefit(obs, cfg, filters=['F290LP'], overwrite=True, allow_auto=True)
+    assert counts['fit'] == 2
+    counts = run_linefit(obs, cfg, gratings=['g395m'], filters=['f100lp'],
+                         overwrite=True, allow_auto=True)
+    assert counts['fit'] == 0
 
 
 def test_observation_carries_line_fitting_overrides(tmp_path):
@@ -578,7 +585,7 @@ def test_stage_honours_per_observation_overrides(workspace):
     write_redshifts([RedshiftEntry('obs1_10', z, 4), RedshiftEntry('obs1_20', z, 2)],
                     str(ref / 'redshifts.toml'), 'obs1')
     cfg = {'nirspec': {'line_fitting': {'min_quality': 3, 'plot': False},
-                       'redshift_fitting': {'f_LSF': 1.3}}, 'pipeline': {'version': '9.9.9'}}
+                       'redshift_fitting': {'f_LSF': 1.3}}}
     obs.stage_overrides = {'line_fitting': {'min_quality': 2}}
     counts = run_linefit(obs, cfg)
     assert counts['fit'] == 2 and counts['skipped_no_z'] == 0

@@ -1,5 +1,5 @@
 -- =============================================================================
--- dr_readiness() harness (data releases P1, docs/design-data-releases-impl-plan.md §3).
+-- dr_readiness() harness.
 -- =============================================================================
 -- Proves the readiness report:
 --   1. runs for service_role and for an authenticated admin, with every key
@@ -20,23 +20,23 @@ BEGIN;
 -- ---------------------------------------------------------------------------
 -- Fixture (as postgres: FKs need a program + observation)
 -- ---------------------------------------------------------------------------
-INSERT INTO programs (slug, program_name, is_public) VALUES ('zzz_dr_prog', 'DR Readiness Program', true);
-INSERT INTO observations (name, program_slug, jwst_program_id, field)
+INSERT INTO programs (program_slug, program_name, is_public) VALUES ('zzz_dr_prog', 'DR Readiness Program', true);
+INSERT INTO observations (observation, program_slug, jwst_program_id, field)
   VALUES ('zzz_dr_obs', 'zzz_dr_prog', 9301, 'zzz_dr_field');
 
 -- a field that was published and now has one mosaic back in draft
 INSERT INTO deployments (field, status, published_at) VALUES ('zzz_dr_field', 'published', now());
-INSERT INTO nircam_images (field, tile, filter, pixel_scale, extension, epoch, file_path, deploy_status) VALUES
+INSERT INTO mosaics (field, tile, filter, pixel_scale, extension, epoch, file_path, deploy_status) VALUES
   ('zzz_dr_field', 'main', 'f444w', '30mas', 'sci', '', '/tmp/zzz_dr_f444w.fits', 'published'),
   ('zzz_dr_field', 'main', 'f277w', '30mas', 'sci', '', '/tmp/zzz_dr_f277w.fits', 'draft');
 -- a field that has only ever been draft (must NOT be listed)
 INSERT INTO deployments (field, status) VALUES ('zzz_dr_draftonly', 'draft');
-INSERT INTO nircam_images (field, tile, filter, pixel_scale, extension, epoch, file_path, deploy_status) VALUES
+INSERT INTO mosaics (field, tile, filter, pixel_scale, extension, epoch, file_path, deploy_status) VALUES
   ('zzz_dr_draftonly', 'main', 'f444w', '30mas', 'sci', '', '/tmp/zzz_dr_draftonly.fits', 'draft');
 
 -- a registry row for a spectrum that no longer exists + a legacy etag: preview
 INSERT INTO storage_objects (backend, bucket, storage_key, content_hash, size_bytes, content_type,
-                             product_type, instrument, status, observation, spectrum_id) VALUES
+                             product_type, instrument, status, observation, spectrum_name) VALUES
   ('osn', 'data', 'nirspec/zzz_dr_obs/zzz_dr_obs_prism_clear_999999_spec.fits', 'sha256:' || repeat('a', 64),
    1000, 'application/fits', 'nirspec_spec', 'nirspec', 'active', 'zzz_dr_obs', 'zzz_dr_obs_prism_clear_999999'),
   ('r2', 'data', 'nircam/zzz_dr_field/previews/zzz_dr_preview.png', 'etag:' || repeat('b', 32),
@@ -60,8 +60,8 @@ DECLARE
   lease jsonb;
 BEGIN
   -- a live lease, and a stale one, to show up in the report
-  PERFORM public.begin_deploy_scope('observation', 'zzz_dr_obs', NULL, 'host-live');
-  PERFORM public.begin_deploy_scope('field', 'zzz_dr_field', NULL, 'host-stale');
+  PERFORM public.begin_deploy_scope('observation', 'zzz_dr_obs', NULL, 'host-live', p_model_major => 1);
+  PERFORM public.begin_deploy_scope('field', 'zzz_dr_field', NULL, 'host-stale', p_model_major => 1);
   UPDATE deploy_scope_state SET heartbeat_at = now() - interval '2 hours', in_progress_since = now() - interval '3 hours'
    WHERE scope_type = 'field' AND scope_key = 'zzz_dr_field';
 
@@ -99,8 +99,12 @@ BEGIN
   END IF;
 
   -- drafts: the fixture's draft mosaic rows and draft deployment are counted
-  IF (r->'drafts'->>'nircam_images')::int < 2 OR (r->'drafts'->>'deployments')::int < 1 THEN
+  IF (r->'drafts'->>'mosaics')::int < 2 OR (r->'drafts'->>'deployments')::int < 1 THEN
     RAISE EXCEPTION 'DRAFTS: expected >= 2 draft mosaics and >= 1 draft deployment, got %', r->'drafts';
+  END IF;
+  -- the key until 2026-11, answered for one release beside the new one
+  IF (r->'drafts'->>'nircam_images') IS DISTINCT FROM (r->'drafts'->>'mosaics') THEN
+    RAISE EXCEPTION 'DRAFTS: the nircam_images alias should repeat mosaics, got %', r->'drafts';
   END IF;
 
   -- re-drafted field detected, draft-only field not listed

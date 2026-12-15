@@ -9,15 +9,16 @@ export default function ObjectDetailLoading() {
   return (
     <div className="container mx-auto px-4 py-8 animate-pulse">
       {/* Breadcrumbs skeleton */}
-      <div className="flex items-center gap-4 mb-6">
-        <Breadcrumbs
-          items={[
-            { label: 'CAMPFIRE', href: '/' },
-            { label: 'Objects', href: '/nirspec?view=objects' },
-            { label: '...' },
-          ]}
-        />
-      </div>
+      <Breadcrumbs
+        items={[
+          { label: 'CAMPFIRE', href: '/' },
+          { label: 'Objects', href: '/nirspec?view=objects' },
+          { label: '...' },
+        ]}
+        className="mb-3"
+      />
+      {/* Back / previous-next row */}
+      <div className="mb-6 h-8" />
 
       {/* Header skeleton */}
       <div className="mb-4">

@@ -211,7 +211,9 @@ def test_cli_run_tiles_allowed_with_process(monkeypatch):
     import campfire_pipeline.nircam.cli as cli
 
     calls = {}
-    monkeypatch.setattr(cli, '_setup', lambda c, f: ({}, object()))
+    from types import SimpleNamespace
+    field = SimpleNamespace(resolve_tiles=lambda names: names)
+    monkeypatch.setattr(cli, '_setup', lambda c, f: ({}, field))
     monkeypatch.setattr(cli, '_resolve_filters', lambda flt, fo: ['f200w'])
     monkeypatch.setattr(cli, 'run_process',
                         lambda *a, **k: calls.setdefault('tiles', k.get('tiles')))

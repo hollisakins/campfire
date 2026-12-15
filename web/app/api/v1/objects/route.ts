@@ -1,9 +1,11 @@
 import { NextRequest, NextResponse } from 'next/server';
-import { bandFilterRpcParams, getAccessiblePrograms, invalidLineParam, isAdminUser, isMeasurementSort, lineFilterRpcParams, measurementColumnsRpcParams, parseCSV, parseIntCSV, parseTreeParam, resolveListIds, treeRejection } from '@/lib/api-helpers';
+import { bandFilterRpcParams, distanceReference, getAccessiblePrograms, invalidLineParam, isAdminUser, isMeasurementSort, lineFilterRpcParams, measurementColumnsRpcParams, parseCSV, parseTreeParam, resolveListIds, treeRejection } from '@/lib/api-helpers';
+import { apiFilterTree } from '@/lib/catalog-query/api-params';
 import { createServiceClient } from '@/lib/supabase/server';
+import type { Database, Json } from '@/lib/supabase/database.types';
 import { authenticateApiRequest } from '@/lib/api-auth';
-import { assertBearerReleaseAccess } from '@/lib/server/bearer-release';
-import { convertRadiusToDegrees } from '@/lib/utils/coordinate-parser';
+import { upgradeSortColumn, upgradeTree } from '@/lib/column-aliases';
+import { rejectReleaseParam } from '@/lib/server/bearer-release';
 import {
   cursorFingerprint,
   cursorRpcParams,
@@ -34,6 +36,9 @@ import {
  * honoured for one client release and answered with a `Deprecation` header.
  */
 export async function GET(request: NextRequest) {
+  // Live-only by contract: a `dr` parameter is refused, not ignored.
+  const dr400 = rejectReleaseParam(request.nextUrl.searchParams);
+  if (dr400) return dr400;
   const principal = await authenticateApiRequest(request);
   const userId = principal?.userId ?? null;
 
@@ -52,11 +57,7 @@ export async function GET(request: NextRequest) {
     }
 
     const searchParams = request.nextUrl.searchParams;
-    // `dr=<tag>`: browse a data release (P6c-2), gated against the caller's
-    // own visibility before the header is forwarded.
-    const release = await assertBearerReleaseAccess(request, principal!);
-    if (release.response) return release.response;
-    const supabase = createServiceClient({ dr: release.tag });
+    const supabase = createServiceClient();
 
     // Objects with no published spectrum are admin-only, gated behind an
     // explicit opt-in (include_unpublished=true). Fail-closed otherwise
@@ -68,36 +69,6 @@ export async function GET(request: NextRequest) {
     const programsParam = parseCSV(searchParams.get('programs'));
     const filterPrograms = programsParam
       ? programsParam.filter(p => accessibleProgramSlugs.includes(p))
-      : null;
-
-    // Coordinate search
-    const ra = searchParams.get('ra');
-    const dec = searchParams.get('dec');
-    const radius = searchParams.get('radius');
-    let coordRa: number | null = null;
-    let coordDec: number | null = null;
-    let radiusDegrees: number | null = null;
-    if (ra && dec && radius) {
-      coordRa = parseFloat(ra);
-      coordDec = parseFloat(dec);
-      radiusDegrees = convertRadiusToDegrees(parseFloat(radius), 'arcsec');
-    }
-
-    const listIds = await resolveListIds(supabase, parseCSV(searchParams.get('lists')), userId);
-
-    const inspectedOnlyParam = searchParams.get('inspected_only');
-    const inspectedOnly = inspectedOnlyParam
-      ? inspectedOnlyParam.toLowerCase() === 'true'
-      : null;
-
-    const needsReviewParam = searchParams.get('needs_review');
-    const needsReview = needsReviewParam
-      ? needsReviewParam.toLowerCase() === 'true'
-      : null;
-
-    const hasPhotometryParam = searchParams.get('has_photometry');
-    const hasPhotometry = hasPhotometryParam
-      ? hasPhotometryParam.toLowerCase() === 'true'
       : null;
 
     // Pagination (limit 1..10000 so limit=0 can't produce NaN pages and a
@@ -131,107 +102,66 @@ export async function GET(request: NextRequest) {
     const includeCount = parseIncludeCount(searchParams, cursor !== null);
     const page = Math.floor(offset / limit) + 1;
 
-    // Sort
+    // Sort. An old sort name (`object_id`, the name sort before the rename)
+    // reads as the new one.
     const validSortColumns = [
-      'object_id', 'ra', 'dec', 'redshift', 'redshift_quality', 'field',
+      'object_name', 'ra', 'dec', 'redshift', 'redshift_quality', 'field',
       'n_targets', 'n_spectra', 'max_snr', 'max_exposure_time', 'photo_z', 'distance',
       'line_snr', 'band_mag', 'band_snr',
     ];
-    const sortColumn = searchParams.get('sort') || 'object_id';
+    const sortColumn = upgradeSortColumn(searchParams.get('sort') || 'object_name');
     const sortDirection = searchParams.get('sort_dir') || 'asc';
-    const finalSortColumn = validSortColumns.includes(sortColumn) || isMeasurementSort(sortColumn) ? sortColumn : 'object_id';
+    const finalSortColumn = validSortColumns.includes(sortColumn) || isMeasurementSort(sortColumn) ? sortColumn : 'object_name';
 
     const lineError = invalidLineParam(searchParams);
     if (lineError) {
       return NextResponse.json({ error: lineError }, { status: 400 });
     }
 
-    // `q=`: a predicate tree (Catalog Read Model phase 3) selects the objects
-    // in place of the filter parameters; sort, paging, `search` and the
-    // `line` / `band` display columns still apply.
-    const tree = parseTreeParam(searchParams);
+    // One selection path (lib/server/catalog-query.ts): the filter parameters
+    // as tree nodes, ANDed with `q=` (a predicate tree, Catalog Read Model
+    // phase 3). Sort, paging, `search` and the `line` / `band` display columns
+    // apply on top.
+    const q = parseTreeParam(searchParams);
+    if (q.error) {
+      return NextResponse.json({ error: q.error }, { status: 400 });
+    }
+    // Old column names in `q` (objects.id, objects.object_id as the name)
+    // read as the new ones.
+    const qTree = q.tree ? (upgradeTree(q.tree, 'objects') as Record<string, unknown>) : null;
+    const tree = apiFilterTree(searchParams, 'objects', qTree, {
+      programs: filterPrograms,
+      listIds: await resolveListIds(supabase, parseCSV(searchParams.get('lists')), userId),
+    });
     if (tree.error) {
       return NextResponse.json({ error: tree.error }, { status: 400 });
     }
 
-    const rpcParams = {
+    // p_viewer_id scopes each object's `lists` to what this key's user may
+    // see: the service-role client bypasses the RLS that does so in the portal.
+    const common = {
       p_program_slugs: accessibleProgramSlugs,
-      p_filter_programs: filterPrograms && filterPrograms.length > 0 ? filterPrograms : null,
-      p_fields: parseCSV(searchParams.get('fields')),
-      p_gratings: parseCSV(searchParams.get('gratings')),
-      p_gratings_mode: searchParams.get('gratings_mode') || 'any',
-      p_observations: parseCSV(searchParams.get('observations')),
-      p_redshift_quality: parseIntCSV(searchParams.get('redshift_quality')),
-      p_redshift_min: searchParams.get('redshift_min') ? parseFloat(searchParams.get('redshift_min')!) : null,
-      p_redshift_max: searchParams.get('redshift_max') ? parseFloat(searchParams.get('redshift_max')!) : null,
-      p_max_snr_min: searchParams.get('max_snr_min') ? parseFloat(searchParams.get('max_snr_min')!) : null,
-      p_max_snr_max: searchParams.get('max_snr_max') ? parseFloat(searchParams.get('max_snr_max')!) : null,
-      p_max_exposure_time_min: searchParams.get('max_exposure_time_min') ? parseFloat(searchParams.get('max_exposure_time_min')!) : null,
-      p_max_exposure_time_max: searchParams.get('max_exposure_time_max') ? parseFloat(searchParams.get('max_exposure_time_max')!) : null,
+      p_include_unpublished: includeUnpublished,
       p_search: searchParams.get('search') || null,
-      p_inspected_only: inspectedOnly,
-      p_needs_review: needsReview,
-      p_list_ids: listIds,
-      p_list_ids_mode: searchParams.get('list_ids_mode') || 'any',
-      p_coord_ra: coordRa,
-      p_coord_dec: coordDec,
-      p_radius_degrees: radiusDegrees,
-      p_has_photometry: hasPhotometry,
-      p_photo_z_min: searchParams.get('photo_z_min') ? parseFloat(searchParams.get('photo_z_min')!) : null,
-      p_photo_z_max: searchParams.get('photo_z_max') ? parseFloat(searchParams.get('photo_z_max')!) : null,
       p_sort_column: finalSortColumn,
       p_sort_direction: sortDirection,
       p_page: page,
       p_page_size: limit,
-      p_include_unpublished: includeUnpublished,
       p_include_count: includeCount,
+      p_viewer_id: userId,
       ...cursorRpcParams(cursor),
       ...lineFilterRpcParams(searchParams),
       ...bandFilterRpcParams(searchParams),
       ...measurementColumnsRpcParams(searchParams),
-    };
+    } as Database['public']['Functions']['get_filtered_objects_paginated']['Args'];
+    const reference = distanceReference(searchParams);
+    const { data, error } = tree.tree
+      ? await supabase.rpc('catalog_query_objects', { p_tree: tree.tree as Json, ...common, ...reference })
+      : await supabase.rpc('get_filtered_objects_paginated', common);
 
-    // p_viewer_id scopes each object's `lists` to what this key's user may see:
-    // the service-role client bypasses the RLS that does so in the portal.
-    let { data, error } = tree.tree
-      ? await supabase.rpc('catalog_query_objects', {
-          p_tree: tree.tree,
-          p_program_slugs: accessibleProgramSlugs,
-          p_include_unpublished: includeUnpublished,
-          p_search: searchParams.get('search') || null,
-          p_sort_column: finalSortColumn,
-          p_sort_direction: sortDirection,
-          p_page: page,
-          p_page_size: limit,
-          p_include_count: includeCount,
-          ...cursorRpcParams(cursor),
-          // ra / dec alone are the distance reference (the distance column and
-          // sort); the tree's cone does the selecting
-          p_coord_ra: ra && dec ? parseFloat(ra) : null,
-          p_coord_dec: ra && dec ? parseFloat(dec) : null,
-          p_viewer_id: userId,
-          ...lineFilterRpcParams(searchParams),
-          ...bandFilterRpcParams(searchParams),
-          ...measurementColumnsRpcParams(searchParams),
-        })
-      : await supabase.rpc('get_filtered_objects_paginated', {
-          ...rpcParams,
-          p_viewer_id: userId,
-        });
-
-    // Deploy window: the Vercel build and the Supabase migration land
-    // independently on merge. Against an RPC that does not know p_viewer_id yet
-    // (PostgREST: no matching function), retry without it. That RPC does not
-    // scope `lists` at all, so its lists are dropped below (fail closed).
-    let listsUnscoped = false;
     const rejected = treeRejection(error);
     if (rejected) {
       return NextResponse.json({ error: rejected }, { status: 400 });
-    }
-    if (!tree.tree && error && error.code === 'PGRST202') {
-      console.warn('v1/objects: RPC without p_viewer_id; retrying without it, lists withheld');
-      ({ data, error } = await supabase.rpc('get_filtered_objects_paginated', rpcParams));
-      listsUnscoped = true;
     }
 
     if (error) {
@@ -263,9 +193,9 @@ export async function GET(request: NextRequest) {
       }
     }
 
-    const objects: Record<string, unknown>[] = result.targets || [];
+    const objects: Record<string, unknown>[] = (result.targets || []) as Record<string, unknown>[];
     return NextResponse.json(
-      { data: listsUnscoped ? objects.map(o => ({ ...o, lists: [] })) : objects, pagination },
+      { data: objects, pagination },
       { headers },
     );
   } catch (error) {

@@ -1,12 +1,42 @@
 """Shared fixtures for CAMPFIRE API tests."""
 
+import os
+
 import pytest
 import json
 
 
 # ---------------------------------------------------------------------------
+# No test touches a real data root
+# ---------------------------------------------------------------------------
+
+@pytest.fixture(autouse=True)
+def _never_the_real_data_root(monkeypatch, tmp_path_factory):
+    """On a reduction machine ``$CAMPFIRE_ROOT`` points at real data. A test
+    that reaches a path helper its patch no longer covers would write there
+    (it has happened: a pulled ``exposures.json`` landed in the real
+    ``reference/`` tree). Point the variable at an empty temporary directory
+    for every test instead. Left unset where it is unset (CI), so tests of the
+    "not set" error still see it unset."""
+    if os.environ.get('CAMPFIRE_ROOT'):
+        monkeypatch.setenv('CAMPFIRE_ROOT', str(tmp_path_factory.mktemp('campfire_root')))
+
+
+# ---------------------------------------------------------------------------
 # Shared in-memory fakes (tests/fakes.py, tests/fake_s3.py)
 # ---------------------------------------------------------------------------
+
+@pytest.fixture(autouse=True)
+def _test_templates(monkeypatch):
+    """Release pages and Zenodo descriptions are written from the tests' own
+    templates (tests/templates.py), never from the shipped ones: those are
+    the owner's prose, and no test may depend on its wording."""
+    from campfire import dr_record
+
+    from .templates import TEMPLATES
+    shipped = dr_record.load_template
+    monkeypatch.setattr(dr_record, 'load_template', lambda name: TEMPLATES[name] if name in TEMPLATES else shipped(name))
+
 
 @pytest.fixture
 def fake_postgrest():
@@ -15,6 +45,48 @@ def fake_postgrest():
     (see ``tests/fakes.py`` for the semantics and the assertion surface)."""
     from tests.fakes import FakePostgrest
     return FakePostgrest
+
+
+@pytest.fixture
+def second_instrument(monkeypatch):
+    """A second imaging instrument, ``testcam``, registered for one test the way
+    a real one is: a profile in ``deploy.nircam.IMAGING_PROFILES`` and a product
+    vocabulary in ``modality.IMAGING``. Everything about it differs from
+    NIRCam's profile (exposure names, stage table, config table, filter units),
+    so a test that passes is not passing on NIRCam's defaults.
+
+    ``campfire_layout`` has no ``testcam_*`` kinds, so ``deploy.nircam.storage_key``
+    is stubbed for them (NIRCam's keys still come from the layout). Returns the
+    instrument token.
+    """
+    from campfire import modality
+    from campfire.deploy import nircam as nc
+
+    name = 'testcam'
+    monkeypatch.setitem(nc.IMAGING_PROFILES, name, nc.ImagingProfile(
+        instrument=name, label='TestCam', exposure_glob='tc*_cal.fits',
+        cfp_to_stage=(('CFP_ONE', 'one'), ('CFP_TWO', 'two')), first_stage='zero',
+        combine_stamps=('CFP_TWO',),
+        name_parts=lambda stem: (stem[:4], 'tc1'), detector_keyword=None,
+        config_table=name, filter_unit_nm=1))
+    monkeypatch.setitem(modality.IMAGING.instruments, name, {
+        'mosaics': modality.ProductKind((f'{name}_mosaic',), final=True),
+        'exposures': modality.ProductKind((f'{name}_exposure',)),
+        'expmaps': modality.ProductKind((f'{name}_expmap',)),
+    })
+    real_key = nc.storage_key
+
+    def storage_key(kind, scope, filename, **kw):
+        if not kind.startswith(f'{name}_'):
+            return real_key(kind, scope, filename, **kw)
+        parts = ['data', 'products', name, scope.field]
+        if getattr(scope, 'filt', None):
+            parts.append(scope.filt)
+        gz = '.gz' if kind == f'{name}_mosaic' and filename.endswith('.fits') else ''
+        return '/'.join(parts + [filename]) + gz
+
+    monkeypatch.setattr(nc, 'storage_key', storage_key)
+    return name
 
 
 @pytest.fixture
@@ -36,13 +108,13 @@ def sample_objects_response():
     """Sample response from /api/v1/objects endpoint.
 
     One object with inspection state + embedded spectra (each with
-    spectrum_id, dq_flags, and per-spectrum redshift_auto).
+    spectrum_id, spectrum_name, dq_flags, and per-spectrum redshift_auto).
     """
     return {
         "data": [
             {
-                "id": 1,
-                "object_id": "CAMPFIRE-J023629.63-053243.2",
+                "object_id": 1,
+                "object_name": "CAMPFIRE-J023629.63-053243.2",
                 "field": "uds",
                 "ra": 34.12345,
                 "dec": -5.67890,
@@ -60,14 +132,13 @@ def sample_objects_response():
                 "has_photometry": False,
                 "is_active": True,
                 "member_targets": [
-                    {"target_id": "ember_uds_p4_123456", "program_slug": "ember-uds", "observation": "ember_uds_p4"}
+                    {"target_name": "ember_uds_p4_123456", "program_slug": "ember-uds", "observation": "ember_uds_p4"}
                 ],
-                "member_target_ids": ["ember_uds_p4_123456"],
                 "spectra": [
                     {
-                        "id": 1,
-                        "spectrum_id": "ember_uds_p4_prism_clear_123456",
-                        "target_id": "ember_uds_p4_123456",
+                        "spectrum_id": 1,
+                        "spectrum_name": "ember_uds_p4_prism_clear_123456",
+                        "target_name": "ember_uds_p4_123456",
                         "grating": "PRISM",
                         "fits_path": "ember_uds_p4/ember_uds_p4_PRISM_CLEAR_123456_spec.fits",
                         "signal_to_noise": 15.5,
@@ -75,9 +146,9 @@ def sample_objects_response():
                         "dq_flags": 0,
                     },
                     {
-                        "id": 2,
-                        "spectrum_id": "ember_uds_p4_g395m_f290lp_123456",
-                        "target_id": "ember_uds_p4_123456",
+                        "spectrum_id": 2,
+                        "spectrum_name": "ember_uds_p4_g395m_f290lp_123456",
+                        "target_name": "ember_uds_p4_123456",
                         "grating": "G395M",
                         "fits_path": "ember_uds_p4/ember_uds_p4_G395M_F290LP_123456_spec.fits",
                         "signal_to_noise": 8.2,
@@ -101,10 +172,10 @@ def sample_spectra_response():
     return {
         "data": [
             {
-                "id": 1,
-                "spectrum_id": "ember_uds_p4_prism_clear_123456",
-                "target_id": "ember_uds_p4_123456",
-                "object_id": "CAMPFIRE-J023629.63-053243.2",
+                "spectrum_id": 1,
+                "spectrum_name": "ember_uds_p4_prism_clear_123456",
+                "target_name": "ember_uds_p4_123456",
+                "parent_object_name": "CAMPFIRE-J023629.63-053243.2",
                 "grating": "PRISM",
                 "fits_path": "ember_uds_p4/ember_uds_p4_PRISM_CLEAR_123456_spec.fits",
                 "signal_to_noise": 15.5,
@@ -129,8 +200,8 @@ def sample_metadata_response():
     """Sample response from /api/v1/metadata endpoint."""
     return {
         "programs": [
-            {"program_id": 1, "program_name": "EMBER-UDS", "pi_name": "Jane Doe", "is_public": True},
-            {"program_id": 2, "program_name": "CAPERS", "pi_name": "John Smith", "is_public": False},
+            {"program_slug": "ember-uds", "program_name": "EMBER-UDS", "pi_name": "Jane Doe", "is_public": True},
+            {"program_slug": "capers", "program_name": "CAPERS", "pi_name": "John Smith", "is_public": False},
         ],
         "fields": ["COSMOS", "UDS", "EGS"],
         "gratings": ["PRISM", "G140M", "G235M", "G395M"],

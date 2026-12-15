@@ -83,6 +83,19 @@ class FakeS3:
                 self.objects.discard(k)          # a missing key deletes cleanly (S3 semantics)
         return {'Errors': errs} if errs else {}
 
+    def list_objects_v2(self, Bucket, Prefix='', MaxKeys=1000, **_kw):
+        keys = sorted(k for k in self.objects if k.startswith(Prefix))[:MaxKeys]
+        return {'KeyCount': len(keys), 'Contents': [{'Key': k} for k in keys]}
+
+    def get_paginator(self, name):
+        assert name == 'list_objects_v2'
+        outer = self
+
+        class _Pages:
+            def paginate(self, Bucket, Prefix=''):
+                yield outer.list_objects_v2(Bucket=Bucket, Prefix=Prefix)
+        return _Pages()
+
 
 def test_gc_candidates_pages_archive_collectable_on_id():
     rows = [_row(i) for i in range(1, 6)]

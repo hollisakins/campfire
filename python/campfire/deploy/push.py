@@ -39,7 +39,7 @@ from campfire.deploy.url_batches import url_batches
 import os
 import time
 from pathlib import Path
-from typing import Callable, Optional
+from typing import Callable, Iterable, Optional
 
 from campfire_layout import KeyScheme, Scope, storage_key
 
@@ -60,7 +60,7 @@ from campfire.deploy.r2 import UploadTask, upload_files_parallel
 _PLAN_COLUMNS = (
     'id, backend, bucket, storage_key, content_hash, sci_dq_hash, wcs_hash, '
     'size_bytes, content_type, product_type, instrument, status, observation, '
-    'field, filter, spectrum_id, exposure_ref, deployment_id, cfpipe_version, '
+    'field, filter, spectrum_name, exposure_ref, deployment_id, cfpipe_version, '
     'created_at, updated_at'
 )
 
@@ -226,12 +226,16 @@ def plan_remote_push(
     if store:
         # Cache the fresh server rows (preserves local_*/pushed_* on conflict)
         # and record identity-confirmed unchanged files so the next run takes
-        # the stat fast path.
-        if server_rows:
-            store.upsert_storage_objects(list(server_rows.values()))
-        for key, identity, mtime, size in plan.confirmed:
-            store.mark_object_pushed(key, identity, mtime, size, commit=False)
-        store.commit()
+        # the stat fast path. Best-effort, as every mirror write (#575).
+        try:
+            if server_rows:
+                store.upsert_storage_objects(list(server_rows.values()))
+            for key, identity, mtime, size in plan.confirmed:
+                store.mark_object_pushed(key, identity, mtime, size, commit=False)
+            store.commit()
+        except Exception as e:  # noqa: BLE001 - the mirror must not sink a push
+            print(f"  Note: local storage mirror write failed ({type(e).__name__}: {e}); "
+                  f"planning continues from the cloud registry.")
 
     return plan, server_rows
 
@@ -305,44 +309,63 @@ def registration_flusher(
         )
         upsert_storage_objects(client, rows)
 
-        if store:
-            store.upsert_storage_objects(rows)
-            by_key = {r['storage_key']: r for r in rows}
-            for t in batch:
-                row = by_key.get(t.r2_key)
-                if row is None:
-                    continue  # unregistered product type
-                try:
-                    st = os.stat(t.local_path)
-                except OSError:
-                    continue
-                kind = identity_kind_for_key(t.r2_key)
-                identity = (
-                    compose_identity(row.get('sci_dq_hash'), row.get('wcs_hash'))
-                    if kind == 'sci_dq' else row.get('content_hash')
-                )
-                store.mark_object_pushed(
-                    t.r2_key, identity, st.st_mtime, st.st_size, commit=False)
-                # Pull-side write-through: a pushed tree file IS materialized
-                # locally and byte-identical to the cloud copy — record it so
-                # `status`/`pull` see it without a verify pass. Generated
-                # (temp-dir) products fall outside the products tree and skip.
-                try:
-                    rel = Path(t.local_path).resolve().relative_to(prod_dir)
-                except ValueError:
-                    continue
-                store.mark_object_synced(
-                    storage_key=t.r2_key,
-                    local_path=str(rel),
-                    local_file_hash=row.get('content_hash'),
-                    local_file_size=st.st_size,
-                    local_file_mtime=st.st_mtime,
-                )
-            store.commit()
+        # The local mirror is best-effort (see open_reducer_store): it only
+        # supplies the next run's stat fast path. The server registry write above
+        # is what makes this batch durable, so a mirror failure (a corrupted
+        # meta/campfire.db, e.g. two hosts writing it over NFS, #575) is reported
+        # once and the mirror is dropped for the rest of the run, never the push.
+        if mirror['store'] is not None:
+            try:
+                _mirror_batch(mirror['store'], batch, rows, prod_dir)
+            except Exception as e:  # noqa: BLE001 - the mirror must not sink a push
+                mirror['store'] = None
+                print(f"\n  Note: local storage mirror write failed ({type(e).__name__}: {e}); "
+                      f"continuing without it. The cloud registry is unaffected; "
+                      f"the next push re-plans from it.")
+
+    mirror = {'store': store}
 
     if heartbeat is not None:
         return _HeartbeatingFlusher(_flush, batch_size=batch_size, heartbeat=heartbeat)
     return BatchFlusher(_flush, batch_size=batch_size)
+
+
+def _mirror_batch(store, batch: list[UploadTask], rows: list[dict], prod_dir: Path) -> None:
+    """Record one registered batch in the local mirror: the registry rows, the
+    pushed_* fast-path state and, for tree files, the synced local copy."""
+    store.upsert_storage_objects(rows)
+    by_key = {r['storage_key']: r for r in rows}
+    for t in batch:
+        row = by_key.get(t.r2_key)
+        if row is None:
+            continue  # unregistered product type
+        try:
+            st = os.stat(t.local_path)
+        except OSError:
+            continue
+        kind = identity_kind_for_key(t.r2_key)
+        identity = (
+            compose_identity(row.get('sci_dq_hash'), row.get('wcs_hash'))
+            if kind == 'sci_dq' else row.get('content_hash')
+        )
+        store.mark_object_pushed(
+            t.r2_key, identity, st.st_mtime, st.st_size, commit=False)
+        # Pull-side write-through: a pushed tree file IS materialized
+        # locally and byte-identical to the cloud copy — record it so
+        # `status`/`pull` see it without a verify pass. Generated
+        # (temp-dir) products fall outside the products tree and skip.
+        try:
+            rel = Path(t.local_path).resolve().relative_to(prod_dir)
+        except ValueError:
+            continue
+        store.mark_object_synced(
+            storage_key=t.r2_key,
+            local_path=str(rel),
+            local_file_hash=row.get('content_hash'),
+            local_file_size=st.st_size,
+            local_file_mtime=st.st_mtime,
+        )
+    store.commit()
 
 
 # ---------------------------------------------------------------------------
@@ -354,18 +377,22 @@ def push_observation(
     config: dict,
     *,
     source_ids: Optional[list[int]] = None,
+    products: Optional[Iterable[str]] = None,
     dry_run: bool = False,
     workers: Optional[int] = None,
     dry_run_note: bool = True,
 ) -> dict:
     """Push a NIRSpec observation's tree products to OSN (bytes only).
 
-    Covers the pipeline-written products: stage-3 finals, canonical
-    spectrum-exposure intermediates, detector rate files and their master
-    backgrounds. Deploy-generated
-    derivatives (spectrum JSON, zfit JSON, thumbnails) are NOT pushed — they
-    are cheap, regenerated at deploy time, and belong to the publication step.
+    Covers the pipeline-written products, by ``campfire push spec --products``
+    name (``None`` = all three): ``spectra`` (stage-3 finals), ``exposures``
+    (canonical spectrum-exposures) and ``rates`` (detector rate files and their
+    master backgrounds).
+    Deploy-generated derivatives (spectrum JSON, zfit JSON, thumbnails) are NOT
+    pushed — they are cheap, regenerated at deploy time, and belong to the
+    publication step.
     """
+    want = set(products) if products is not None else {'spectra', 'exposures', 'rates'}
     from campfire.deploy.deploy import resolve_obs_dir, _filter_exposures_by_source_ids
     from campfire.deploy.discover import (
         discover_mbkg_files, discover_rate_files, discover_spectrum_exposures,
@@ -378,7 +405,7 @@ def push_observation(
     tasks: list[UploadTask] = []
     cfpipe_version = None
 
-    summary = load_summary(obs_dir, obs_name, required=False)
+    summary = load_summary(obs_dir, obs_name, required=False) if 'spectra' in want else None
     if summary is not None and len(summary) > 0:
         cfpipe_version = summary.meta.get('cfpipe_version')
         if source_ids:
@@ -389,7 +416,7 @@ def push_observation(
                                scheme=KeyScheme.CANONICAL),
                 'application/fits'))
 
-    exposure_files = discover_spectrum_exposures(obs_dir)
+    exposure_files = discover_spectrum_exposures(obs_dir) if 'exposures' in want else []
     if source_ids:
         exposure_files = _filter_exposures_by_source_ids(exposure_files, source_ids)
     for p in exposure_files:
@@ -399,13 +426,13 @@ def push_observation(
             'application/fits'))
 
     # Rate files are source-independent (per-detector) — never filtered.
-    for p in discover_rate_files(obs_dir):
+    for p in (discover_rate_files(obs_dir) if 'rates' in want else []):
         tasks.append(UploadTask(
             p, storage_key('nirspec_rate', scope, p.name,
                            scheme=KeyScheme.CANONICAL),
             'application/fits'))
     # The master background of each rate file (also per-detector, never filtered).
-    for p in discover_mbkg_files(obs_dir):
+    for p in (discover_mbkg_files(obs_dir) if 'rates' in want else []):
         tasks.append(UploadTask(
             p, storage_key('nirspec_mbkg', scope, p.name,
                            scheme=KeyScheme.CANONICAL),
@@ -469,32 +496,112 @@ def push_observation(
             'skipped': len(plan.unchanged)}
 
 
+def _field_instruments(field: str, instruments: Optional[Iterable[str]] = None) -> list[str]:
+    """The imaging instruments a field push covers: those named, else every one
+    with products of the field on this machine (the default instrument when
+    none has, so its missing directory is what gets reported)."""
+    from campfire.deploy.nircam import imaging_instruments, instruments_on_disk
+    if instruments:
+        return list(instruments)
+    return instruments_on_disk(field) or list(imaging_instruments())[:1]
+
+
+def field_mosaic_tiles(field: str, filters: Optional[list[str]] = None,
+                       instruments: Optional[Iterable[str]] = None) -> set[str]:
+    """Tiles of the field's deployable mosaics on disk, as ``push_field`` scopes
+    them, across its imaging instruments (or ``instruments``).
+
+    ``campfire push im --tile`` checks its selection against this for every named
+    field before anything is uploaded, so a tile that matches no mosaic is a usage
+    error instead of a warning after the other products were pushed. Raises
+    ``ValueError`` when the mosaics cannot be scoped to fields.toml.
+    """
+    from campfire.deploy.nircam import (
+        _discover_filters, _resolve_imaging_dirs, deployable_mosaics,
+        discover_mosaics, imaging_profile, scope_mosaics_to_fields_toml,
+    )
+    tiles: set[str] = set()
+    for instrument in _field_instruments(field, instruments):
+        dirs = _resolve_imaging_dirs(instrument, field)
+        if not dirs['products'].exists():
+            continue
+        available = _discover_filters(dirs)
+        chosen = [f for f in filters if f in available] if filters else available
+        if not chosen:
+            continue
+        mosaics = scope_mosaics_to_fields_toml(
+            deployable_mosaics(discover_mosaics(dirs, field, chosen,
+                                                imaging_profile(instrument))), field)
+        tiles |= {m['tile'] for m in mosaics if m.get('tile')}
+    return tiles
+
+
 def push_field(
     field: str,
     config: dict,
     *,
     filters: Optional[list[str]] = None,
+    products: Optional[Iterable[str]] = None,
+    tiles: Optional[Iterable[str]] = None,
+    dry_run: bool = False,
+    workers: Optional[int] = None,
+    dry_run_note: bool = True,
+    instruments: Optional[Iterable[str]] = None,
+) -> dict:
+    """Push an imaging field's tree products to OSN (bytes only).
+
+    Every imaging instrument with products of the field on this machine, one
+    after another, or those named by ``instruments`` (``push im --instrument``);
+    the counts are summed.
+
+    Covers, by ``campfire push im --products`` name (``None`` = all three):
+    ``exposures`` (canonical exposures, sci_dq identity, plus their preview/full
+    PNGs), ``expmaps`` (coverage maps plus their plots and the field layout
+    plot) and ``mosaics``
+    (whole-file identity), the mosaics optionally narrowed to ``tiles`` (the
+    tile each mosaic's manifest names; a tile this field lacks pushes no mosaic
+    of it, and the CLI rejects a tile no named field has before any upload, via
+    ``field_mosaic_tiles``). No deployment is recorded and no
+    ``exposures``/``mosaics`` rows are touched — a later
+    ``campfire deploy --field`` attaches everything to a deployment and
+    dedup-skips the bytes this push landed.
+    """
+    chosen = _field_instruments(field, instruments)
+    total = {'planned': 0, 'pushed': 0, 'failed': 0, 'skipped': 0}
+    for instrument in chosen:
+        counts = _push_field_instrument(
+            field, config, instrument, filters=filters, products=products, tiles=tiles,
+            dry_run=dry_run, workers=workers,
+            # the dry-run note once, after the last instrument
+            dry_run_note=dry_run_note and instrument == chosen[-1])
+        for k in total:
+            total[k] += counts.get(k, 0)
+    return total
+
+
+def _push_field_instrument(
+    field: str,
+    config: dict,
+    instrument: str,
+    *,
+    filters: Optional[list[str]] = None,
+    products: Optional[Iterable[str]] = None,
+    tiles: Optional[Iterable[str]] = None,
     dry_run: bool = False,
     workers: Optional[int] = None,
     dry_run_note: bool = True,
 ) -> dict:
-    """Push a NIRCam field's tree products to OSN (bytes only).
-
-    Covers canonical exposures (sci_dq identity), expmaps, preview/full PNGs,
-    and mosaics (whole-file identity). No deployment is recorded and no
-    ``nircam_exposures``/``nircam_images`` rows are touched — a later
-    ``campfire deploy --field`` attaches everything to a deployment and
-    dedup-skips the bytes this push landed.
-    """
+    """One instrument's share of :func:`push_field`."""
     from campfire.deploy.nircam import (
-        _discover_filters, _resolve_nircam_dirs, build_fits_upload_tasks,
+        _discover_filters, _resolve_imaging_dirs, build_fits_upload_tasks,
         build_upload_tasks, deployable_mosaics, discover_expmap_tasks,
-        discover_exposures, discover_mosaics, scope_mosaics_to_fields_toml,
-        _read_field_provenance,
+        discover_exposures, discover_layout_tasks, discover_mosaics, imaging_profile,
+        mosaic_upload_tasks, scope_mosaics_to_fields_toml, _read_field_provenance,
     )
     from campfire.deploy.supabase import get_supabase_client, get_user_id_from_token
 
-    dirs = _resolve_nircam_dirs(field)
+    profile = imaging_profile(instrument)
+    dirs = _resolve_imaging_dirs(instrument, field)
     if not dirs['products'].exists():
         print(f"Error: Products directory not found: {dirs['products']}")
         return {'planned': 0, 'pushed': 0, 'failed': 0, 'skipped': 0}
@@ -515,23 +622,39 @@ def push_field(
     else:
         filters = available
 
-    exposures = discover_exposures(dirs, filters)
-    tasks: list[UploadTask] = list(build_fits_upload_tasks(field, exposures))
-    tasks += list(discover_expmap_tasks(dirs, field, filters))
-    tasks += [t[0] for t in build_upload_tasks(dirs, field, filters)]
-    # Scope mosaics to the current fields.toml — a stray on-disk tile/epoch must
-    # not have its bytes pushed to OSN (they would sit orphaned, un-indexed).
-    try:
-        scoped_mosaics = scope_mosaics_to_fields_toml(
-            deployable_mosaics(discover_mosaics(dirs, field, filters)), field)
-    except ValueError as e:
-        print(f"Error: {e}")
-        return {'planned': 0, 'pushed': 0, 'failed': 0, 'skipped': 0}
-    tasks += [UploadTask(m['path'], m['storage_key'], m['content_type'])
-              for m in scoped_mosaics]
+    want = set(products) if products is not None else {'exposures', 'expmaps', 'mosaics'}
+    tasks: list[UploadTask] = []
+    if 'exposures' in want:
+        exposures = discover_exposures(dirs, filters, profile)
+        tasks += list(build_fits_upload_tasks(field, exposures, profile))
+        tasks += [t[0] for t in build_upload_tasks(dirs, field, filters, profile)]
+    if 'expmaps' in want:
+        # The coverage maps and the field layout plot drawn from them: the same
+        # files `campfire deploy --field --products expmaps` ships.
+        tasks += list(discover_expmap_tasks(dirs, field, filters, profile))
+        tasks += list(discover_layout_tasks(dirs, field, profile))
+    if 'mosaics' in want:
+        # Scope mosaics to the current fields.toml — a stray on-disk tile/epoch must
+        # not have its bytes pushed to OSN (they would sit orphaned, un-indexed).
+        try:
+            scoped_mosaics = scope_mosaics_to_fields_toml(
+                deployable_mosaics(discover_mosaics(dirs, field, filters, profile)), field)
+        except ValueError as e:
+            print(f"Error: {e}")
+            return {'planned': 0, 'pushed': 0, 'failed': 0, 'skipped': 0}
+        if tiles:
+            tile_set = set(tiles)
+            found = {m.get('tile') for m in scoped_mosaics}
+            missing = sorted(tile_set - found)
+            if missing:
+                print(f"Warning: no mosaics for tile(s): {', '.join(missing)} "
+                      f"(found: {', '.join(sorted(t for t in found if t)) or 'none'})")
+            scoped_mosaics = [m for m in scoped_mosaics if m.get('tile') in tile_set]
+        tasks += mosaic_upload_tasks(scoped_mosaics)
 
-    print(f"Field: {field}")
+    print(f"Field: {field} ({profile.label})")
     print(f"  Filters: {', '.join(filters)}")
+    print(f"  Products: {', '.join(sorted(want))}" + (f" (tiles: {', '.join(tiles)})" if tiles else ""))
     print(f"  Tree products discovered: {len(tasks)}")
     if not tasks:
         print("  Nothing to push.")
@@ -551,7 +674,8 @@ def push_field(
         return {'planned': len(tasks), 'pushed': 0, 'failed': 0,
                 'skipped': len(plan.unchanged)}
 
-    cfpipe_version, _jwst, _crds = _read_field_provenance(dirs, field, filters)
+    cfpipe_version, _jwst, _crds = _read_field_provenance(dirs, field, filters,
+                                                          profile=profile)
     user_id = get_user_id_from_token(config)
     # Transport-compressed uploads (gzipped mosaics) report their stored byte
     # count; the flusher writes it to registry.stored_size_bytes. Wired here as

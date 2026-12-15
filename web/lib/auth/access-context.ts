@@ -12,7 +12,7 @@
 //   - ordinary user: grants (user_program_access) ∪ public programs
 //   - admin: every program (the single point where operators inherit access)
 //   - link account: ONLY its scoped observation's program; no is_public
-//     union, no grants (docs/design-public-mirror.md §5.1); a field-scoped
+//     union, no grants; a field-scoped
 //     link gets '{}' (NIRCam narrows on the field axis instead)
 //   - revoked / expired link, or an unreadable profile: nothing (fail-closed)
 // Keep the two in lock-step; lib/auth/access-context.test.ts pins them.
@@ -30,6 +30,7 @@
 // backstop, and link traffic is negligible.
 
 import type { SupabaseClient } from '@supabase/supabase-js';
+import type { Database } from "@/lib/supabase/database.types";
 import { createServiceClient } from '@/lib/supabase/service';
 
 /**
@@ -112,7 +113,7 @@ function deadContext(userId: string): AccessContext {
   };
 }
 
-async function computeAccessContext(userId: string, db: SupabaseClient): Promise<AccessContext> {
+async function computeAccessContext(userId: string, db: SupabaseClient<Database>): Promise<AccessContext> {
   // One wall-clock hop: the three independent reads in parallel.
   const [profileRes, grantsRes, programsRes] = await Promise.all([
     db
@@ -121,7 +122,7 @@ async function computeAccessContext(userId: string, db: SupabaseClient): Promise
       .eq('user_id', userId)
       .maybeSingle(),
     db.from('user_program_access').select('program_slug').eq('user_id', userId),
-    db.from('programs').select('slug, is_public'),
+    db.from('programs').select('program_slug, is_public'),
   ]);
 
   if (profileRes.error || grantsRes.error || programsRes.error) {
@@ -135,7 +136,7 @@ async function computeAccessContext(userId: string, db: SupabaseClient): Promise
     | { is_admin: boolean | null; is_link_account: boolean | null; can_comment: boolean | null; can_inspect: boolean | null }
     | null;
   const grantedSlugs = (grantsRes.data ?? []).map((r: { program_slug: string }) => r.program_slug);
-  const programs = (programsRes.data ?? []) as { slug: string; is_public: boolean | null }[];
+  const programs = (programsRes.data ?? []) as { program_slug: string; is_public: boolean | null }[];
 
   const base = {
     userId,
@@ -176,7 +177,7 @@ async function computeAccessContext(userId: string, db: SupabaseClient): Promise
       const { data: obs, error: obsErr } = await db
         .from('observations')
         .select('program_slug')
-        .eq('name', linkScope.observation)
+        .eq('observation', linkScope.observation)
         .maybeSingle();
       if (obsErr) throw obsErr;
       if (obs?.program_slug) accessibleSlugs = [obs.program_slug];
@@ -187,8 +188,8 @@ async function computeAccessContext(userId: string, db: SupabaseClient): Promise
   }
 
   const accessibleSlugs = base.isAdmin
-    ? programs.map(p => p.slug)
-    : [...new Set([...programs.filter(p => p.is_public === true).map(p => p.slug), ...grantedSlugs])];
+    ? programs.map(p => p.program_slug)
+    : [...new Set([...programs.filter(p => p.is_public === true).map(p => p.program_slug), ...grantedSlugs])];
 
   return { ...base, isLinkAccount: false, linkScope: null, accessibleSlugs };
 }
@@ -209,7 +210,7 @@ function sweep(now: number): void {
  *
  * `db` is injectable for tests; production callers omit it.
  */
-export function getAccessContext(userId: string, db?: SupabaseClient): Promise<AccessContext> {
+export function getAccessContext(userId: string, db?: SupabaseClient<Database>): Promise<AccessContext> {
   const now = Date.now();
   const hit = cache.get(userId);
   if (hit && hit.expiresAt > now) return hit.promise;

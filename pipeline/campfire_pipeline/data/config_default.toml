@@ -1,29 +1,21 @@
 # CAMPFIRE Pipeline — Default Configuration
 # Export with: cfpipe config > my_config.toml
 
-[pipeline]
-    # Reduction version is auto-resolved from setuptools-scm git tags of the
-    # form `pipeline-vX.Y.Z` (e.g. "0.4.0", or "0.4.1.dev3+g7f4e2c1.d20260504"
-    # for unreleased dev builds). Override only for ad-hoc tagged runs:
-    # version = "experimental-bkg-tweak"
-
 [environment]
     CRDS_SERVER_URL = "https://jwst-crds.stsci.edu"
-    CRDS_CONTEXT = "jwst_1481.pmap"
-
-# All pipeline data lives under a single $CAMPFIRE_ROOT (default ~/campfire):
-# raw/, products/, reference/, cache/. Relocate the whole tree by setting
-# $CAMPFIRE_ROOT; symlink an individual subdir if it must live elsewhere.
+    CRDS_CONTEXT = "jwst_1614.pmap"
 
 [logging]
     level = "INFO"
     format = "%(asctime)s - %(name)s - %(levelname)s - %(message)s"
 
 # === NIRSpec ===
-
 [nirspec.stage1]
-    do_clean_flicker_noise = true # handled by iterative bkg subtraction
-    mask_science_regions = true
+    do_clean_flicker_noise = true # in-ramp 1/f cleaning, cleaned up further by the rate-level pass
+    mask_science_regions = true # mask traces with CAMPFIRE's own trace mask (override_wavelength_range applies)
+    flicker_fit_method = "median"
+    flicker_background_method = "median"
+    flicker_n_sigma = 1.5 
     cleanup_uncal = true
     cleanup_rateints = true
     subtract_2d = false
@@ -35,8 +27,10 @@
     do_row_1f = true # only used for PRISM
     plot = true
     
-    [nirspec.stage1.override_wavelength_range] # mask beyond the nominal wavelength range, to cover higher-order spectra
-        # (G140M/F100LP, G235M/F170LP and the H gratings with those filters are masked to 5.3 um whatever these say)
+    [nirspec.stage1.override_wavelength_range] 
+        # mask beyond the nominal wavelength range, to cover higher-order spectra
+        # (G140M/F100LP, G235M/F170LP and the H gratings with those filters: always to 5.3 um)
+        PRISM = [0.50, 5.6]
         G140M = [0.70, 2.5]
         G235M = [1.66, 4.0]
         G395M = [2.87, 5.5]
@@ -45,7 +39,7 @@
         G395H = [2.87, 5.5]
 
 [nirspec.masks]
-    auto_apply = true   # at stage2a entry, auto re-apply manual masks if they're stale vs the rate file
+    auto_apply = true 
 
 [nirspec.stage2]
     set_stellarity = 1.0
@@ -55,40 +49,12 @@
     # grating without one); none of this is configurable.
     rectify = true
     plot_bkgsub = true
-    # Stage 2b: a background exposure that puts another catalog source (the MSA plan's
-    # SOURCE_INFO, placed along the slitlet at every dither point) within
-    # slitlet_neighbor_max_distance of a source's position in an exposure (slit units: a
-    # shutter's open height is 1, the pitch 1.15) is not subtracted when that neighbor's
-    # light is at least slitlet_neighbor_min_background of the master background (frame
-    # before subtraction, over one shutter height around it, median over the spectrum) and
-    # another background exposure remains. Otherwise the exposure keeps them all and is
-    # flagged (BKGWHY "every background exposure: ..."). With three exposures a kept
-    # neighbor biases the source by half its light, negative. A manual override of the same
-    # exposure wins. A very large min_background keeps every background exposure.
-    slitlet_neighbor_min_background = 0.02
-    slitlet_neighbor_max_distance = 0.75
-    empirical_wavecorr = false
-    # Master background (docs/design-nirspec-master-background.md §4): the background of
-    # each exposure x detector from its empty shutters, its tables in the rate file (step 1,
-    # before stage 2a) and <root>_<nod>_<nrsN>_mbkg.fits with the background modeled onto
-    # the detector (step 2, end of stage 2a). Always made; its settings are fixed in
-    # the code (master_bkg.SETTINGS) and recorded in each product's header.
-    # master_bkg_plot writes the QA PDF of every exposure x detector (no product depends on it).
-    master_bkg_plot = true
-    # Extend G140M/F100LP and G235M/F170LP past their nominal red cutoff, using the
-    # next-redder grating's calibration: a committed extended photom reference plus
-    # extended fflat/sflat/wavelengthrange generated on the fly. Opt-in per observation
-    # ([<obs>.stage2]). Only those two grating/filter combos are affected; every other
-    # config runs normally. Stage 1's mask and the master background follow those traces
-    # to 5.3 um whatever this says.
-    extend_g140m_g235m = false
-
-    # Stuck-closed shutters: master-background step 1 (before stage 2a) fits every
-    # commanded-open shutter's background in each rate frame (nirspec/shutter_fit.py), calls
-    # the stuck ones per exposure root (master_bkg.SETTINGS stuck_*) and merges them into the
-    # observation's stuck list as auto entries, every disperser. false: the calls are still
-    # made and stored (the rate file's CALLS table) but not written to the list.
-    detect_stuck_shutters = true
+    slitlet_neighbor_min_background = 0.02            # a neighbor in the slitlet this bright (fraction of the master background) drops a background exposure
+    slitlet_neighbor_max_distance = 0.75              # ... when within this distance of the source (slit units)
+    empirical_wavecorr = true                         # empirical wavecorr from JADES DR4
+    master_bkg_plot = true                            # QA PDF of the master background per exposure x detector
+    extend_g140m_g235m = false                        # extend blue/green grating calibration
+    detect_stuck_shutters = true                      # write the stuck-closed shutter calls to the stuck list
 
 [nirspec.stage3]
     method = "nodded"
@@ -254,14 +220,7 @@
     refine_dv_g395h = 5
 
 [nirspec.line_fitting]
-    # Emission-line fluxes at the INSPECTED redshift (cfpipe nirspec linefit).
-    # Redshifts come from reference/nirspec/<obs>/redshifts.toml, written by
-    # `campfire pull --obs <obs>` from the portal's inspection state; spectra
-    # whose object is below min_quality (2 tentative, 3 probable, 4 secure) are
-    # skipped, never fit at a guess. Values below 2 are clamped to 2: a
-    # quality-0 object's portal redshift is the pipeline's own auto fit, which
-    # only `linefit --allow-auto` may use (stamped ZSRC=auto).
-    min_quality = 3
+    min_quality = 3          # skip spectra below min_quality from the archive inspections 
     plot = true
     # The LSF is the grating R-curve scaled by [nirspec.redshift_fitting].f_LSF_<grating>.
     dv_max = 1000            # km/s, |velocity offset| allowed vs the inspected z (gratings)
@@ -320,24 +279,16 @@
     gratings = ["g140h", "g235h", "g395h"]
 
 # === NIRCam ===
-# Flat per-step layout for the canonical-exposure pipeline.
-# Run individual steps with `cfpipe nircam <step>` or whole phases with
-# `cfpipe nircam process` (per-exposure) and `cfpipe nircam combine`
-# (ensemble through resample).
-
 [nircam]
 
 # --- process phase (per-exposure) ---
-
 [nircam.detector1]
     clean_flicker_noise = false
+    in_ramp_persistence = true
+    persistence_time = "packaged" # seconds, or "packaged" for snowblind's measured per-detector time
 
 [nircam.jackknife]
-    # Re-zero jump-segmented ramp fits against the exposure's frame-common
-    # ramp curvature (the snowball-circle / CR-speckle zero-point bias).
-    # Self-calibrating per exposure: one extra RampFitStep on the real ramp
-    # with candidate flag patterns assigned to clean pixels. See
-    # steps/jackknife.py for the mechanism and known limits.
+    # Re-zero jump-segmented ramp fits against the exposure's frame-common ramp curvature 
     enabled = true
     max_patterns = 256            # cap on calibrated flag patterns
     min_pixels_per_pattern = 2000 # clean-pixel budget that sets the adaptive cap
@@ -346,96 +297,27 @@
     bright_clip_sigma = 5.0       # clean-sky selection (no SRCMASK exists yet)
 
 [nircam.persistence]
-    # No tunable parameters; reserved for future snowblind config.
+    # Cross-exposure persistence flagging (snowblind.PersistenceFlagStep):
+    time = "packaged" # seconds, or "packaged" for snowblind's measured per-detector time (2238 s for NRCA1 up to 12602 s for NRCB4).
 
 [nircam.wisp]
-    # Subtraction method: "nmf" (multi-component NMF, Wu et al. 2026 /
-    # arXiv:2601.15958, via the nmfwisp package) or "template" (legacy scaled
-    # STScI template). "nmf" automatically falls back to "template" for any
-    # (detector, filter) nmfwisp ships no template for (e.g. F140M).
-    method = "nmf"
-    nmf_correct_1f = false     # let nmfwisp iterate 1/f during the fit; off because
-                               # campfire removes striping in the later bkg step
-    mask_nsigma = 3            # detection threshold (sigma) for the source mask used
-                               # in the wisp fit. Lower masks fainter source wings that
-                               # would otherwise be fit as wisp flux (a sweep showed the
-                               # old 5.5 inflated the wisp amplitude ~20%). Applies to
-                               # both methods.
-    mask_dilate = 8            # binary-dilation iterations grown onto the source mask
-                               # before fitting, to swallow wings past the nsigma
-                               # isophote (0 disables). Secondary to mask_nsigma;
-                               # nsigma=3 + dilate=8 sit on the converged plateau.
-    mask_iterations = 5        # NMF only: max source-mask/amplitude passes. The
-                               # first mask is built on a frame that still contains
-                               # the wisp, so detect_sources treats a bright wisp as
-                               # a source and masks the pixels the solve scores —
-                               # under-subtracting bright wisps, and at the extreme
-                               # starving the region entirely (A2744/F200W nrcb4: the
-                               # wisp core is 7.6 sigma over sky against a 3-sigma
-                               # threshold, 97.6% of t50 is detected, and t50 & ~mask
-                               # hits ZERO px, forcing the hSNR fallback and a
-                               # -0.006..-0.014 MJy/sr over-subtracted bowl).
-                               # Re-detecting on the subtracted frame fixes it;
-                               # converges in 2-4 passes. 1 = single-pass (legacy).
-    # Which pixels the NMF amplitude solve scores. "hsnr" = the template's own
-    # MASK_hSNR extension (nmfwisp behaviour); "tNN" = pixels above NN% of the
-    # summed template's peak. MASK_hSNR is misnamed — on nrcb4 F200W it is
-    # ~511k pixels of which ~90% sit below 20% of the template peak, and a
-    # mirrored-model null test returns as much signal from those as the real
-    # ones, i.e. they measure large-scale background. Being ~200x more numerous
-    # they set the fit, and NNLS then zeros the components that carry the
-    # filament (W=[0.54,0,0] on nrcb4 F200W). At "t50" the same exposure gives
-    # [0.84,0.70,0.75] and the filament clears — including in the DELIVERED
-    # frame, where it otherwise survives bkg (a 64 px background mesh cannot
-    # follow a narrow filament).
+    method = "nmf" #(Wu et al. 2026 / arXiv:2601.15958, via the nmfwisp package) or "template" (scaled STScI template)
+    nmf_correct_1f = false
+    mask_nsigma = 3
+    mask_dilate = 8
+    mask_iterations = 5
     nmf_fit_region = "t50"
-    # Pixel weighting for the solve. "ivar" = the ERR array (nmfwisp
-    # behaviour); "flat" = uniform. ERR carries a Poisson term computed from
-    # the *measured* signal (spearman(err, data) = +0.63..+0.70 on every wisp
-    # detector), so positive excesses are down-weighted and the amplitude is
-    # biased low. "flat" removes that bias but is DANGEROUS on low-wisp frames:
-    # across a 23-pair matrix it over-subtracts (mean core residual -0.38 sigma
-    # at hsnr, worst -1.54), and on frames with little wisp it has blown up to
-    # W=16. Prefer moving nmf_fit_region over switching this.
     nmf_fit_sigma = "ivar"
-    apply_flat = true          # template method: flat-field the fitting copy
+    apply_flat = true 
     use_custom_flat = false
     plot = true
 
 [nircam.bkg]
-    # Unified background step (replaces striping + sky + variance). Builds ONE
-    # source mask (SubtractBackground, mask-only by default — the astrophysical
-    # sky is left for the mosaic) and shares it across an iterative per-amp
-    # chain: per-amp pedestal (owns the per-exposure DC) -> column median ->
-    # amp-row GP rho~5 (fine 1/f) -> amp-row GP rho~20 (amp-row banding).
-    # See docs/design-nircam-unified-background.md.
     n_iterations = 3
     plot = true
-    # Applied 2-D background per exposure. Each iteration fits Background2D on
-    # the running residual (see [nircam.bkg.bkg2d]) and subtracts the model.
-    #
-    # ON BY DEFAULT (was opt-in). This makes the package agree with the
-    # long-standing practice it was written for: the reduction config here has
-    # set subtract_2d = true for EVERY NIRCam field, blank and cluster alike,
-    # for the life of the unified bkg step — the false default was already the
-    # path nothing ran on.
-    #
-    # KNOW THE TRADE: a fine-box fit removes ICL and bright-galaxy wings by
-    # construction. That is the point on cluster fields; on blank fields it
-    # also removes real extended wing/sky structure. What bounds the loss is
-    # the [nircam.bkg.bkg2d] box_size / extra_dilate pair, chosen by the
-    # synthetic cluster sweep for zero median aperture-flux loss on compact,
-    # extended AND bright galaxies simultaneously. Set false to leave the
-    # astrophysical sky in place for the mosaic to handle.
-    #
-    # NOTE: the per-exposure skip is CFP_BKG-presence-based, so flipping this
-    # on already-processed exposures needs --overwrite (or reset --from image2).
     subtract_2d = true
 
     [nircam.bkg.mask]
-        # SubtractBackground mask config (mask only). Mosaic-like depth: the
-        # aggressive tier/dilation preserves detected-source flux while the deep
-        # threshold masks the source wings that would bias the pedestal / 1/f.
         ring_radius_in = 80
         ring_width = 4
         ring_downsample = 4
@@ -444,265 +326,57 @@
         ring_clip_filter_size = 3
         tier_kernel_size = [25, 15, 5, 2]
         tier_npixels = [15, 10, 3, 1]
-        tier_nsigma = [1.5, 1.5, 1.5, 1.5]
-        tier_dilate_size = [33, 25, 21, 19]
-        # Fold JUMP_DET/SATURATED/PERSISTENCE DQ into the *fit* mask (not
-        # detection): they carry residual signal that would bias the per-amp
-        # estimate; the GP tolerates the extra masking.
+        tier_nsigma = [0.5, 0.5, 0.5, 0.5]
+        tier_dilate_size = [17, 13, 11, 9]
+        tier_seed_nsigma = [1.5, 1.5, 1.5, 1.5]
+        tier_grow_max_factor = 0.0
         mask_aggressive_dq = true
-        # Pathology guard: if any aggressive-DQ class blankets more than this
-        # fraction of a frame it is broken calibration (e.g. JUMP_DET runaway on
-        # low-NGROUPS ramps), not real transients — including it would starve the
-        # Background2D detrend and hard-fail the step. That bit is dropped from
-        # the fit mask for that exposure only (underlying pixels kept as sky).
-        # 1.0 disables the guard.
-        #
-        # Lowered 0.85 -> 0.50 (2026-07-27). 0.85 only caught near-total
-        # blankets and let a real runaway through: A2744 f444w
-        # jw03073008001_03201 carries JUMP_DET on 79-81% of every LW detector,
-        # so the guard missed by ~4 points. Folding that bit into the fit mask
-        # left 11.4% of pixels usable and a median of 58 unmasked pixels per
-        # amp-row (a healthy frame has 279). The amp-row GP then estimates each
-        # row offset from ~58 pixels; its self-adapting amplitude clamps to the
-        # noise floor sigma/sqrt(n), which the small n inflates, and the
-        # resulting noise-dominated offsets are applied to ALL pixels —
-        # including the 81% the fit never saw — INJECTING row/column structure
-        # rather than removing it. Measured on that exposure: masked row sigma
-        # 0.00050 (no 1/f) -> 0.00084 (with 1/f) at 0.85, versus 0.00011 at
-        # 0.50. A depth-matched healthy control is unchanged by the switch
-        # (0.00013 either way), so this only alters frames the guard should
-        # always have caught. Across a2744 f444w (540 detectors) 8 sit in the
-        # 50-85% band this newly catches; the population median is 8.7%, so
-        # normal frames are nowhere near the threshold.
-        #
-        # NOTE: the real failure condition is "too few pixels per amp-row
-        # survive to fit", not "one DQ bit exceeds X%". A guard on the resulting
-        # usable fraction would catch this class without a tuned constant; this
-        # change is the minimal, low-risk fix.
         mask_aggressive_dq_max_frac = 0.50
 
         [nircam.bkg.mask.pixel_scale_factor]
-            # Mask length params are angular scales in px, tuned at 30 mas.
-            # Rescale per channel to hold the angular scale fixed: SW native
-            # ~31 mas -> 1.0; LW native ~63 mas -> 30/63 ~ 0.5 (halve the px).
             sw = 1.0
             lw = 0.5
 
     [nircam.bkg.pedestal]
-        # DC pedestal owns the per-exposure DC (skymatch): there is no
-        # inter-exposure SkyMatchStep, so this term zeroes each frame to a
-        # common level before drizzle. Its frame mean is meta.background.level.
-        # scope: "auto" (default) = per-amp normally, one full-frame DC when
-        # subtract_2d is on — a per-amp pedestal turns a smooth sky gradient
-        # into a sawtooth the Background2D mesh can't reproduce (amp-boundary
-        # ringing); with the 2-D fit owning the gradient, real per-amp DC
-        # steps are left to the per-amp amp-row GP. Explicit "per_amp" /
-        # "frame" override the auto resolution.
         scope = "auto"
         sigma = 3.0
 
     [nircam.bkg.striping]
-        # Amp-row 1/f estimator. "gp" (default) is the two-scale per-amp GP;
-        # "median" is the legacy 2σ-clipped-median reference arm; "none" is
-        # cfn-only (no campfire 1/f, mask + pedestal only).
-        estimator = "gp"
+        estimator = "gp" # Amp-row 1/f estimator. "gp" (default) is the two-scale per-amp GP; "median" is the legacy 2σ-clipped-median reference arm
         maxiters = 3
-        # Rebuild the source mask each iteration on the running residual (it
-        # sharpens as the frame flattens). Set false to mask once (cheaper).
         remask_each_iter = true
-        # Grow the source tiers by this many px (angular, channel-scaled like
-        # the mask params) for the 1/f fit mask ONLY (column pattern + amp-row
-        # terms; detrend/pedestal/bkg2d keep their own masks). Pushes the
-        # amp-row anchors away from bright-galaxy halos — the mask tiers
-        # structurally cannot reach them (the ring-median pre-filter removes
-        # structure broader than its radius before detection), and
-        # halo-contaminated anchors are what the per-amp GP broadcasts into
-        # the amp-blocky oversubtraction around bright multi-amp sources.
-        # The GP interpolates across the widened gaps (rho_long's job),
-        # reverting to the per-amp DC where nothing anchors. 0 = off (legacy
-        # behavior). Under evaluation on the amprow_halo synthetic harness
-        # (experiments/amprow_halo).
         extra_dilate = 0
-        # With extra_dilate > 0: grow ONLY source-tier footprints of at least
-        # this many px^2 (angular, channel-scaled x f^2). Growing every tier
-        # starves the amp-row anchors frame-wide (hundreds of faint sources
-        # each donate a grown disk) and the GP then follows sampling noise —
-        # measured on the amprow_halo harness: injected row/column striping
-        # and a remask runaway at extra_dilate=150. The artifact drivers are
-        # the few LARGE footprints; 0 grows everything (not recommended).
         extra_dilate_min_area = 0
 
         [nircam.bkg.striping.gp]
-            # rho = SHOTerm correlation length in *rows* (frozen; a detector
-            # readout property, channel/filter-independent). Two scales:
-            # rho_short = fast 1/f, rho_long = amp-row banding (the ρ-sweep
-            # sweet spot; validated on real data). The GP self-adapts its
-            # amplitude per exposure (kernel_sigma_factor is a frozen O(1)
-            # multiplier). See gp_striping.gp_amprow_offsets.
-            rho_short = 5.0
+            rho_short = 5.0 # SHOTerm correlation length in *rows*
             rho_long = 20.0
             kernel_sigma_factor = 1.0
             q = 0.70710678
             sigma_clip = 2.0
             weak_frac = 0.5
-            # Amp-rows with fewer surviving background pixels than this do
-            # not anchor the GP (they become interpolated gap rows): a
-            # MAD-based sigma on a handful of pixels can make a starved,
-            # contaminated row an overconfident anchor. 0 = legacy (any row
-            # with >= 1 pixel anchors). Under evaluation on the amprow_halo
-            # harness alongside striping.extra_dilate.
             min_row_pixels = 0
 
     [nircam.bkg.variance]
-        # VAR_RNOISE rescale (folded in; uses the shared final source mask).
         block_size = 7
 
     [nircam.bkg.detrend]
-        # CONDITIONING detrend: a fit-only, zero-median 2-D structure model
-        # subtracted from the measurement copies so the pedestal / 1/f terms
-        # never see sky gradients or diffuse (scattered-light) structure —
-        # the per-amp terms would otherwise absorb them asymmetrically and
-        # imprint seams at the amp boundaries (cols 512/1024/1536). Never
-        # subtracted from SCI, so flux conservation cannot constrain it.
-        # COARSE box (R. Endsley's design, confirmed by the rj0911
-        # detrend-box A/B 2026-07-17): a coarse mesh conditions the smooth
-        # component — the actual seam driver — while being structurally
-        # unable to absorb banding/amp-DC detail; fine boxes were slightly
-        # WORSE on real frames despite the provisional-1/f theft protection.
-        # box_size is an angular scale in px at SW native ~31 mas,
-        # channel-scaled like the mask params (256 -> 128 px LW native,
-        # matching Endsley's bw=128).
+        # conditioning detrend: zero-median 2-D structure model subtracted from 
+        # the measurement copies so the pedestal / 1/f terms never see sky gradients
         enabled = true
-        # y (row) box. In anisotropic mode (box_size_x > 0, the default) this
-        # is SCALE-EXEMPT and means native ROWS in both channels — rho is a
-        # readout property in rows, so the banding attenuation depends on rows
-        # spanned, not angle subtended. In legacy square mode (box_size_x = 0)
-        # it is channel-scaled as an angular length, as before (256 -> 128 LW).
         box_size = 96
-        # Anisotropic conditioning (opt-in): when > 0, box_size becomes the
-        # y (row) box and box_size_x sets a finer x box, e.g. 96 / 32.
-        # Rationale: banding is fine in y and constant in x within an amp;
-        # the halo/wing structure the amp-row terms steal is smooth in both.
-        # A y-coarse mesh is banding-blind by construction (a 64-row box
-        # averages a rho~20 pattern to ~6%, 96 rows to ~4%) while the fine x
-        # box follows halo column profiles near bright galaxies where the
-        # square coarse box cannot; fit full-width, it is also continuous
-        # across amp boundaries, so amp-DEPENDENT banding is unrepresentable
-        # at any scale. The rj0911 "fine boxes worse" A/B used SQUARE fine
-        # boxes (fine in y too — the configuration that absorbs banding);
-        # anisotropy was untested. Trade: common-mode row structure at
-        # ~50-150 rows may be conditioned away and underfit by h. filter_size
-        # may be a 2-list [y, x] (use [1, 5] to keep full y mesh resolution).
-        # 0 = square legacy box.
-        #
-        # ON BY DEFAULT since the real-frame validation on A2744 (32 exposures
-        # rebuilt from uncal, three arms, judged by eye on post-bkg SCI at a
-        # stretch held common across arms — 96x32 with bkg2d.reject = false was
-        # preferred over the square-box production configuration). Details and
-        # the rejected alternatives: docs/findings-aniso-detrend-a2744.md.
         box_size_x = 32
-        # [y, x]. y = 1 keeps full mesh resolution in the row direction, which
-        # is the point of the anisotropic mesh; the x median filter smooths
-        # across columns. A scalar is still accepted (applied to both axes).
         filter_size = [1, 5]
         sigma = 3.0
         exclude_percentile = 90
 
     [nircam.bkg.bkg2d]
-        # APPLIED 2-D background fit (only used when subtract_2d = true):
-        # the sky-match / ICL-removal subtraction. Deliberately SMOOTH —
-        # its parameters are set by flux conservation, not flatness (the
-        # detrend above owns flatness for the 1/f fit). Length params
-        # (box_size, extra_dilate, reject_dilate) are angular scales in px
-        # tuned at SW native ~31 mas; rescaled per channel via
-        # [nircam.bkg.mask.pixel_scale_factor] like the mask params.
-        # box_size 32 px SW (~1") + filter_size 3 + extra_dilate 20.
-        #
-        # WAS box_size 64 / filter_size 5, chosen by the synthetic cluster
-        # sweep (experiments/bkg2d_synthetic, arm b64_d20) for zero median
-        # aperture-flux loss with ICL removal ~0.6. That pair leaves COMMON-MODE
-        # ROW BANDING in the delivered exposures, which costs mosaic DEPTH:
-        # un-sky-matched frames stacked together add variance that never
-        # averages down, and the mosaic bkgsub removing the mean structure
-        # afterwards cannot recover it.
-        #
-        # WHY 64/5 could not remove it: filter_size is a median filter over the
-        # LOW-RESOLUTION MESH, in units of MESH CELLS — so 5 cells x 64 px is a
-        # ~320 px (~10") footprint, far too coarse for the ~128-row (~4")
-        # structure. Meanwhile the fit-only conditioning detrend (96 rows,
-        # filter_size [1,5] -> full row resolution) CAN represent that
-        # structure, absorbs it into a model that is never subtracted, and so
-        # leaves the amp-row GP nothing to fit. See the trade already noted in
-        # [nircam.bkg.detrend]: "common-mode row structure at ~50-150 rows may
-        # be conditioned away and underfit by h".
-        #
-        # MEASURED on 6 COSMOS f150w frames, real pipeline reruns from uncal
-        # spanning the banding distribution (docs + scripts/claude/cosmos-reproc):
-        #   arm            banding(x noise)  compact  intermed  large   pixel sigma
-        #   64/5 (was)          1.76          ref      ref      ref      1.000
-        #   64/1                0.56        -0.21%   -0.01%   +0.01%     0.998
-        #   32/3 (now)          0.57        +0.24%   -0.05%   -0.01%     0.998
-        #   10/5 (mosaic mesh)  0.60        -0.58%   -0.02%   -0.08%     0.998
-        #   256/5 (control)     3.36        +1.60%   +0.15%   +0.06%     1.012
-        # 32/3 and 64/1 are statistically tied; 32/3 is chosen because
-        # filter_size 3 retains mesh outlier rejection that filter_size 1
-        # discards entirely. The 256/5 control confirms the metrics respond in
-        # the physically correct direction (a too-coarse mesh under-subtracts,
-        # inflating apertures).
-        #
-        # KNOWN COST: DIFFRACTION-SPIKE FLUX. The finer mesh removes ~1% of a
-        # bright star's diffraction spike (-1.03% over 4,832 px). Verified as a
-        # spike, not assumed: two elongated segments 1,530 and 1,745 px from the
-        # star, major axes 9.0 and 7.9 deg off the star-centroid position angle,
-        # both at PA -29.3 deg (one spike split by the detection threshold).
-        # This is REAL PSF FLUX, not contamination — it matters for PSF
-        # modelling and for bright-star photometry in large apertures.
-        # Compact sources in the same frame move -0.03%, and the intermediate
-        # (-0.05%) / large (-0.01%) bins are flat, so the loss is confined to the
-        # extended PSF rather than to source photometry generally.
-        # Measured on ONE star in ONE frame — characterise further before
-        # relying on spike photometry anywhere in the field.
-        # Where in the per-iteration chain the applied fit runs.
-        #   "last" (legacy default): fit on the 1/f-corrected residual, AFTER
-        #       the amp-row terms. Unmasked halo/wing flux around bright
-        #       multi-amp galaxies then leaks into the clipped amp-row
-        #       medians first and is broadcast across each amp's width —
-        #       amp-blocky oversubtraction with hard edges at cols
-        #       512/1024/1536 — and the 2-D fit can never reclaim it (it
-        #       only ever sees the post-h residual; corrections accumulate
-        #       one-way across iterations).
-        #   "first": fit on resid - ped with the halo intact, and condition
-        #       the 1/f measurement on the fitted model, so smooth structure
-        #       is claimed by the smooth model. Recommended for the
-        #       bright-galaxy fields subtract_2d exists for; kept opt-in
-        #       pending the real-frame A/B (docs/handoff-bkg2d-fit-order.md).
-        #       CAUTION: pair with reject = false — the map-outlier reject
-        #       below flags the halo bump in the first-order map as leaked
-        #       source flux and refits it away, cancelling the benefit
-        #       (measured on the synthetic amp-spanning-halo scene; the step
-        #       logs a warning on this combination).
         fit_order = "last"
         box_size = 32
         filter_size = 3
         sigma = 3.0
         exclude_percentile = 90
-        # Grow the source tiers (not off-detector/DQ) by this many px for the
-        # 2-D fit only; the 1/f chain keeps the ungrown mask. >~80 px starts
-        # to hurt: interpolation across the huge holes biases bright sources
-        # low, and >~150 px degrades the sky fit itself.
         extra_dilate = 20
-        # Background-map outlier rejection: refit once with map regions beyond
-        # med + hi*sigma / med - lo*sigma masked (sigma from the lowest
-        # reject_percentile of map values), grown by reject_dilate px. Guards
-        # against source flux leaking through the mask into the fine-box fit.
-        #
-        # Default flipped to FALSE alongside the anisotropic conditioning
-        # detrend: on real A2744 frames the preferred arm was aniso +
-        # reject = false (the reject re-flags extended halo/wing bumps in the
-        # background map as leaked source flux and refits them away, undoing
-        # part of what the conditioning buys). Only affects subtract_2d
-        # fields, since bkg2d runs nowhere else. Set true to restore the
-        # leaked-compact-source guard. See docs/findings-aniso-detrend-a2744.md.
         reject = false
         reject_sigma_hi = 4.0
         reject_sigma_lo = 3.0
@@ -714,14 +388,7 @@
 
 [nircam.diag_striping]
     # Opt-in scattered-light diagonal striping correction. Some exposures
-    # show stripe-like artifacts from off-axis bright stars; the angle is
-    # set by source geometry so it varies per exposure. Default theta
-    # range is a placeholder — enable per field with a range tuned to the
-    # actual scattered-light geometry, e.g.
-    #     [field.diag_striping]
-    #         enabled = true
-    #         theta_min = 25.0
-    #         theta_max = 35.0
+    # show stripe-like artifacts from off-axis bright stars
     enabled = false
     theta_min = 0.0
     theta_max = 90.0
@@ -729,37 +396,14 @@
     theta_fine_step = 0.1
     theta_fine_window = 2.0
     bin_width = 3
-    # 512-px strips align with NIRCam amp boundaries (4 amps × 512 cols).
     column_width = 512
     column_overlap = 0
-    # Cap |M[k+1,b] - M[k,b]| <= max_strip_delta_ratio * max(|M[k,b]|, |M[k+1,b]|)
-    # per diagonal bin so the per-amp amplitude varies smoothly across
-    # adjacent amps. Set to 0 to disable cross-strip regularization.
     max_strip_delta_ratio = 0.3
     maxiters = 3
-    # Unmask SRCMASK components that look like θ-aligned stripes (long, thin,
-    # principal axis aligned with the recovered stripe angle). The masking
-    # built in ``striping`` occasionally catches a bright scattered-light
-    # stripe as a "source" — once masked, the diagonal bin running along
-    # that stripe has no unmasked samples and the per-bin median collapses
-    # to the global-median fallback (typically 0), leaving the stripe
-    # unsubtracted. Filtering releases those pixels.
     unmask_stripe_aligned = true
     stripe_aspect_min = 3.0
     stripe_angle_tol_deg = 10.0
     stripe_min_size = 20
-    # Skip the subtraction when the angle search hasn't found meaningful
-    # stripe signal — applying a model fit to noise does more harm than
-    # good (see ``scripts/diag_striping_score_audit.py`` for derivation).
-    # Skip if EITHER:
-    #   - abs_range = max(-Var(M)) - min(-Var(M)) < skip_abs_range
-    #     (curve is essentially flat at any θ)
-    #   - abs_range < skip_abs_range_at_edge AND the optimum sits within
-    #     skip_boundary_dist degrees of theta_min or theta_max
-    #     (argmin walked to the search wall, no real interior minimum)
-    # Defaults are tuned on F356W UDS; re-audit before exporting to a
-    # different field's data character. Set skip_abs_range = 0 (and the
-    # at-edge pair) to disable.
     skip_abs_range = 1e-7
     skip_abs_range_at_edge = 2e-7
     skip_boundary_dist = 0.3
@@ -769,15 +413,14 @@
     # No tunable parameters.
 
 [nircam.wcs_shift]
-    # Opt-in pre-JHAT astrometric shift. Some exposures land far enough off
-    # the reference catalog that JHAT can't converge; this step applies a
+    # Opt-in pre-align astrometric shift. Some exposures land far enough off
+    # the reference catalog that alignment can't converge; this step applies a
     # bulk shift (delta_ra, delta_dec, delta_roll, scale) to the GWCS to
     # bring them close enough for JHAT to finish the alignment.
     #
     # Rules live entirely under [<field>.wcs_shift] in fields.toml as an
-    # array of tables — there are no package-level rule defaults. The block
-    # is a no-op for fields that don't define any rules.
-    #
+    # array of tables — there are no defaults.
+    # 
     # Example fields.toml:
     #   [[example_uds.wcs_shift]]
     #       files     = ['jw01837002007*', 'jw01837002009*']
@@ -786,18 +429,11 @@
     #       delta_dec = -0.003637
 
 [nircam.preview]
-    # Per-exposure quick-look PNG for the web admin triage UI. Read-only:
-    # renders per-pixel SNR (SCI/ERR) — not raw SCI — downsampled to
-    # ``max_dim`` long-axis pixels, ZScale-stretches, and writes
-    # ``{rootname}_preview.png`` (thumbnail) + ``{rootname}_full.png``
-    # (mask-editor canvas) next to the canonical FITS. SNR keeps the reviewer's
-    # eye on residuals the error model under-weights (real mask candidates)
-    # rather than on snowballs the jump step has already error-inflated and
-    # down-weighted.
     max_dim = 1024
     cmap = "Greys"
 
 [nircam.jhat]
+    # deprecated, superseded by `align`
     verbose = true
     debug = true
     rough_cut_px_min = 2.5
@@ -809,85 +445,33 @@
     objmag_lim = [19, 28]
     delta_mag_lim = [-3, 4]
     histocut_order = "dxdy"
-    # Off by default: jhat's diagnostic dxdy_plot crashes with "Axis limits
-    # cannot be NaN or Inf" on exposures with a degenerate best-match sub-panel
-    # (common near the refcat-footprint edge), aborting the run *after* a valid
-    # WCS solution is already computed. Plots are diagnostic-only. Set true to
-    # restore them on fields known to be free of edge exposures.
     saveplots = false
     savephottable = true
 
 [nircam.align]
-    # Adaptive astrometric alignment (replaces the JHAT-based jhat/wcs_shift).
-    # Opt-in per field: default OFF so existing reductions are unchanged. A
-    # field enables it — and names its Gaia-tied reference catalog — in
-    # fields.toml:
-    #     [<field>.align]
-    #         enabled = true
-    #         refcat  = "<file>.ecsv"   # in the field's astrom_cats dir
-    # With align enabled the process phase replaces `jhat` with `align`
-    # (`wcs_shift` still runs first, to apply manual offsets for exposures with
-    # corrupted pointing metadata).
-    enabled = false
-    # --- Coarse: pooled per-module (or per-channel) shift+rotation --------------
-    # One rshift is fit from all of a module's detectors at once (SIAF fixed),
-    # matched to the refcat by the JHAT-ported OffsetHistogramMatch: a 2-D
-    # pairwise-offset histogram grabs the gross translation (pass 0 only),
-    # then every image source is 1-NN-paired to the refcat and the TRUE pairs
-    # are selected by consensus — they pile into one narrow peak of the
-    # per-axis offset histogram (rotation-slope scan + sigma clip) while false
-    # pairs scatter. Nothing is pair-enumerated, so the matcher cannot hit
-    # tweakwcs/stimage's MatchSourceConfusionError on clustered extragalactic
-    # catalogs (39% of COSMOS LW exposures under the previous XYXYMatch).
-    # All detectors of a pool share ONE offset histogram, so pooling makes the
-    # consensus peak stronger, not weaker.
-    # true: pool both modules into ONE coarse fit; false: fit per module (A, B
-    # separate). Pooling was previously off because a spurious per-module SIAF
-    # offset could cross-contaminate the shared fit. The offset that motivated
-    # that caution turned out NOT to be SIAF — it is differential velocity
-    # aberration (a scale a pooled rshift cannot express), now removed
-    # deterministically by `dva_repivot`, so the original objection no longer
-    # applies. With that fix plus significance-based fine-fit acceptance, a
-    # pooled solve leaves no per-module systematic: measured on f410m, the
-    # module-to-module offset against the reference catalog is 0.26 mas with
-    # 93.3% of detectors carrying their own fine fit.
-    # Pooling is established SAFE; its BENEFIT is not quantified — on f410m
-    # under the old acceptance test it was a wash (0.215 vs 0.210 mas), and no
-    # matched non-pooled arm was run under the new one. It is on because a
-    # shared coarse fit is better conditioned (twice the sources for LW, where a
-    # per-module pool is a single detector), which should help sparse or
-    # low-match exposures — the regime that is still untested.
-    pool_modules      = true
-    # --- Differential velocity aberration (DVA) re-reference ------------------
-    # jwst's assign_wcs corrects DVA per detector, scaling about THAT detector's
-    # own aperture reference (dva_corr_model(va_scale, v2_ref, v3_ref) builds
-    # v' = v_ref + va_scale*(v - v_ref)). Each reference point therefore never
-    # moves, and the SEPARATION between two detectors' reference points keeps the
-    # full uncorrected aberration: (1 - va_scale) * |dv_ref|. For the NIRCam LW
-    # pair (|dv_ref| = 175.34") at COSMOS's |1 - va_scale| ~ 1e-4 that is ~13 mas
-    # — measured on 3258 COSMOS LW exposures as a module-to-module differential
-    # matching this prediction in sign and magnitude.
+    # Astrometric alignment (replaces the deprecated jhat step).
+    # Requires catalogs assigned per-field in fields.toml:
+    # [<field>.align]
+    #    
+    #    absolute  = "<file>.ecsv"   # external, absolute catalog (Gaia / Legacy Surveys / HSC)
+    #    reference = "<file>.ecsv"   # optional: a denser catalog in the same frame, e.g. from `cfpipe nircam refcat build`
+    # Both are files in the field's astrom_cats dir.
     #
-    # That residual is a pure SCALE about a point outside each detector, which a
-    # pooled `rshift` cannot express — so it is exactly what makes pool_modules
-    # lossy. Re-referencing every detector of a pool to one shared pivot removes
-    # it (a per-detector shift of (va_scale-1)*(v_ref - v_pivot)).
-    #
-    # A strict no-op for a single-detector pool (LW with pool_modules=false), so
-    # it is safe on by default; for a multi-detector SW pool it also removes the
-    # smaller intra-pool residual (~5 mas across a module's ~130" span).
+    # Align is a phase of its own: process, align, combine. 
+
+    # --- Initial coarse fit ---
+    tie_visits = true # optimize relative astrometry by tying overlapping visits together
+    pool_modules      = true # if true, pool both modules into ONE coarse fit; false: fit per module (A, B separate).
+    pool              = "visit"     # "exposure" | "visit"; if "visit", each exposure is first fit relative to other exposures in the visit, then to the reference catalog as one. 
+    tie_min_matched   = 20 
+    visit_fitgeom      = "general"
+    visit_fine_fitgeom = "none"
+    exposure_fits     = false
     dva_repivot       = true    # re-reference DVA to a pool-common pivot
     dva_pivot         = "pool"  # "pool": centroid of the pool's v2_ref/v3_ref
-                                #   (leaves the pool's mean position unchanged);
-                                # "boresight": V2=V3=0
     coarse_searchrad  = 70.0    # arcsec; gross-shift 2-D-hist radius (>= max
-                                # acquisition offset to recover; 70" covers 60")
     refine_niter      = 3       # coarse match->fit->rematch iters (recovers roll)
-    # Histogram-consensus knobs (JHAT names/values — the validated COSMOS
-    # [nircam.jhat] configuration). *_px values are IMAGE PIXELS, converted to
-    # tangent-plane arcsec per pool, so SW/LW each get physical values.
     d2d_max           = 1.5     # arcsec; drop 1-NN pairs farther than this
-                                # (after the gross shift)
     binsize_px        = 0.02    # offset-histogram bin (px)
     gaussian_sigma_px = 0.2     # histogram smoothing sigma (px)
     rough_cut_px_min  = 2.5     # clamp on the rough cut around the peak (px);
@@ -895,118 +479,34 @@
     nfwhm             = 2.5     # rough cut = nfwhm * peak FWHM before clamping
     hist_nsigma       = 3.0     # sigma-clip of the de-rotated offsets
     histocut_order    = "dxdy"  # cut dx-vs-y first ("dxdy") or dy-vs-x ("dydx")
-    slope_max         = 0.0048828125  # rotation-scan half-range, dimensionless
-                                      # (= JHAT's 10px/2048px ~ 0.28 deg)
+    slope_max         = 0.0048828125  # rotation-scan half-range, dimensionless (= JHAT's 10px/2048px ~ 0.28 deg)
     slope_nsteps      = 200     # rotation-scan steps across [-slope_max, +]
-    # The gross shift must EARN its keep. `_gross_shift` is an argmax over a
-    # 2*coarse_searchrad square of 0.5" bins, and its risk grows as the fraction
-    # of true counterparts falls: on a sparse catalog (EGS f470n: ~26 true
-    # refcat counterparts per detector against several hundred detections) a
-    # clustering-scale peak outvotes the true one and drags the pool 6-63".
-    # Nothing downstream can recover, because the wrong peak is INTERNALLY
-    # consistent - the 1-NN re-pairing happens at the shifted positions, d2d_max
-    # confines the survivors to the false offset, and the fit's rmse is measured
-    # on those same pairs (reported 0.0-0.2" on a WCS tens of arcsec wrong).
-    # So the candidate shift is vetted: count image sources with a reference
-    # within the consensus rough-cut radius (2.5 px) with and without it, and
-    # adopt it only if it retains this fraction of them. Relative, so there is
-    # no per-filter value. What it separates, measured on real pools, is "this
-    # pool NEEDS a translation prior" (COSMOS acquisition failure: 2 -> 418
-    # tight pairs, ratio 209) from "it does not" - both the 16 mis-locked EGS
-    # f470n/f460m pools (ratio 0.019-0.32) AND clean dense COSMOS pools
-    # (1248 -> 41, 0.033: the gross proposal is itself only good to ~0.25", so
-    # a CORRECT proposal also loses tight pairs). Declining a redundant prior
-    # is a measured no-op - same WCS, same 16.4/14.8 mas - while declining a
-    # harmful one is the fix. So 0.8 decides between >= 209 and <= 0.32.
-    # Declining costs only a redundant translation prior: the matcher then runs
-    # its searchrad=None path, the one every iterate pass already uses.
-    # 0 disables the check (A/B arm only).
+
     gross_min_keep_frac = 0.8
-    # delta_mag_lim = [-3.0, 4.0]   # keep a 1-NN pair only if image_mag -
-                                # refcat_mag lies in this window (JHAT's COSMOS
-                                # value). Needs calibrated detection mags (auto
-                                # when frames are MJy/sr) AND a refcat whose
-                                # 'mag' zeropoint is trustworthy — refcat mags
-                                # are heterogeneous across build backends, so
-                                # this stays off by default. Pairs missing
-                                # either mag are never cut.
-    # --- Fine: per-detector fit on top of the coarse ---------------------------
-    # EVERY detector with enough verified (mutual-NN) matches gets an
-    # individual fit on its pre-matched pairs — jhat fits every detector,
-    # always, and a sub-tolerance systematic SIAF offset must not survive just
-    # because it is small. fine_fitgeom is the CEILING dof; each detector
-    # falls down the ladder (general -> rshift -> shift -> keep-coarse) by its
-    # match count; the floors are the guard against noise-chasing fits
-    # (fine_min_shift = jhat's own minobj = 3). jhat only ever fits rshift per
-    # detector, so rshift is the default ceiling.
+    # --- Fine per-detector fit after the coarse one ---
     fine_fitgeom      = "rshift"  # "general" | "rshift" | "shift"
     fine_min_general  = 10        # >= this many 1-to-1 matches -> allow general
     fine_min_rshift   = 4         # >= this -> allow rshift
     fine_min_shift    = 3         # >= this -> allow shift; below -> keep coarse
-                                  # (= jhat's tweakreg minobj)
-    # Acceptance: take the per-detector fit when the shift it applies is
-    # SIGNIFICANT against the noise adopting it costs, t = |shift|/(sigma/sqrt n).
-    # Keeping the pooled coarse attitude is right when a detector has no offset
-    # of its own (the pool averages ~M times more pairs); the per-detector fit is
-    # right when its offset exceeds the noise of estimating it. Choosing on a
-    # residual IMPROVEMENT instead cannot express that trade-off — the fit is
-    # judged on a re-matched sample rather than the one it minimized, so with no
-    # offset present it is a coin flip.
-    # Measured on COSMOS f410m (2-detector pools) and f210m (8-detector pools)
-    # with the fine fit disabled, so the per-detector offsets were observed
-    # unbiased: median t = 3.1 / 3.4 against a null expectation of 1.18 — real
-    # offsets of 3.0 / 5.0 mas versus 1.0 / 1.4 mas of fit noise. The old
-    # residual test behaved like t > 3, accepting only 44% / 59% and leaving
-    # 1.69 / 1.96 mas of per-detector error; 1.4 leaves 0.94 / 1.39 mas.
-    # Theory agrees: minimum MSE sits at sqrt(2 - 1/M) = 1.22 (M=2) .. 1.41
-    # (M=8), and the empirical optimum landed on exactly those values. The
-    # optimum is FLAT over 1.0-1.5, so the exact choice is not delicate.
-    # 0 accepts every fit that does not degrade the residual.
     fine_min_significance = 1.4
     tolerance         = 0.05      # arcsec; QA/reporting only — flags a detector
-                                  # as within tolerance; gates nothing
     match_radius      = 0.5       # arcsec; 1-to-1 NN radius for residuals + fine match
     min_matched       = 6         # per-pool reject-to-NOT_ALIGNED floor (1-to-1)
     min_coverage_arcsec = 5.0     # matched sources must span >= this (conditions rot)
     ref_border_arcmin = 1.2     # refcat footprint margin (>= coarse_searchrad); arcmin
-    # Backstop residual gate: any detector whose final 1-to-1 residual exceeds
-    # this (arcsec) is individually rejected to NOT_ALIGNED (WCS preserved,
-    # quarantined from combine) — no plausible-but-wrong solution may reach a
-    # mosaic. Healthy solves sit at ~0.02-0.03"; the COSMOS A2/A3
-    # misregistrations this guards against sat at 0.20-0.24".
     max_residual_arcsec = 0.1
-    # --- Detection (per detector, no count cap) --------------------------------
-    # SEP segmentation of the SNR map (sci/err), mirroring the refcat build
-    # (refcat/extract.py) so image-side detections correspond to refcat
-    # entries. Point-source (DAOStarFinder) detection is retired: over bright
-    # extended galaxies it found thousands of *bright* substructure peaks
-    # tracing the same galaxy clustering as the refcat, and the coarse
-    # gross-shift 2-D offset histogram grew clustering-scale peaks that could
-    # beat the true offset — dragging well-pointed exposures tens of arcsec
-    # (COSMOS A2/A3 f277w). Detection magnitudes are CALIBRATED AB whenever
-    # the frame is MJy/sr with PIXAR_SR (Kron photometry + JHAT's zeropoint
-    # convention) — so objmag_lim takes real AB values; on a frame with no
-    # zeropoint the cut is skipped loudly rather than applied to instrumental
-    # mags.
+
+    # --- Detection (per detector, no count cap) ---
     snr_thresh = 3.0            # per-pixel detection threshold on the SNR map
     minarea = 15                # min connected pixels above snr_thresh
     deblend_nthresh = 32        # SEP deblender: number of thresholds
     deblend_cont = 0.001        # SEP deblender: min contrast
     snr_min = 10.0              # drop sources below this integrated flux SNR
-                                # (flux/fluxerr; same cut as the refcat build)
+    centroid_sigma = 1.5        # (flux/fluxerr; same cut as the refcat build)
     edge = 8                    # drop detections within this many px of a border
     fwhm = 1.5                  # fallback matched-filter kernel FWHM (px);
                                 # per-filter override below
-    # objmag_lim = [19.0, 28.0] # keep only this AB-mag window (JHAT's COSMOS
-                                # value); off by default — DQ saturation
-                                # masking already guards the bright end
 
-    # Per-filter matched-filter kernel FWHM (detector pixels) — the kernel
-    # should track the PSF core, which runs from ~F070W to ~F480M, so one fwhm
-    # is wrong across the SW+LW channels; the align worker keys detection off
-    # each member's filter, falling back to the scalar `fwhm` above for any
-    # filter not listed. Values ≈ PSF-core FWHM / pixel-scale — approximate;
-    # tune per field on real data.
     [nircam.align.psf_fwhm_by_filter]
         f070w = 1.5
         f090w = 1.6
@@ -1020,12 +520,77 @@
         f480m = 2.6
 
 # --- combine phase (ensemble) ---
+[nircam.align.tie]
+    # Visit tie (align/tie.py), stage 2 of the align phase, switched by [nircam.align].tie_visits
+    
+    unit           = "visit"   # "visit" | "module": what gets its own map (per filter)
+    tolerance      = 0.1       # mas; a visit moved by less than this is left as it is
+    snr_min        = 50.0      # detections used
+    link_radius    = 0.10      # arcsec; detections closer than this are one source
+    min_detections = 2         # exposures that must see a source, where a detector
+                               #   was exposed more than once in the visit
+    star_radius    = 0.08      # arcsec; detection to catalog star at the visit epoch
+                               #   (tight: fragments of a saturated star sit ~0.2" off)
+    anchor_radius  = 0.20      # arcsec; source to stationary catalog row
+    sig_detection  = 8.0       # mas per detection
+    sig_floor      = 2.0       # mas; floor of a visit's mean position of a source
+    sig_catalog    = 60.0      # Position error of a stationary catalog row, mas per axis
+    sig_star       = 5.0       # mas floor per star detection
+    sig_pm_floor   = 0.1       # mas/yr added to the catalog's proper-motion errors
+    sig_linear     = 5.0       # mas/arcmin prior on a visit's scale/rotation/shear
+    sig_chromatic  = 3.0       # mas; a source's position from one filter to another
+                               #   (joint solves over several filters only)
+    min_shared     = 30        # shared sources below which a visit is reported weak
+    detector_shift = "sw"
+    sig_detector   = 5.0       # mas; prior on a detector's shift. 2 holds back
+                               #   F162M (1.5 mas left instead of 1.2); 15 is no
+                               #   better than 5
+    min_detector_ties = 15     # a detector with fewer ties on shared sources
+                               #   takes no shift (its visit's map alone)
+
+[nircam.align.build]
+    # `cfpipe nircam refcat build`: the field's reference catalog from its own
+    filters       = ["f277w", "f356w", "f444w"]
+    snr_thresh    = 3.0        # extraction: per-pixel S/N detection threshold
+    minarea       = 15         # extraction: connected pixels above it
+    snr_min       = 10.0       # extraction: integrated S/N kept
+    mag_range     = []         # extraction: [min, max] AB; [] = no cut
+    merge_radius  = 3.0        # arcsec; an absolute row this close to an
+                               #   extracted source is dropped
+    keep_stars    = true       # absolute rows with a proper motion keep their
+                               #   catalog position and motion (and win over an
+                               #   extracted source within merge_radius)
+    tile_radius   = 0.2        # arcsec; one source extracted from two tiles
+    sig_extracted = 5.0        # mas; position error written for the extracted
+                               #   rows (`pos_err`). Absolute rows get
+                               #   [nircam.align.tie].sig_catalog.
+    # catalog = "<field>_reference.ecsv"       # output name (default shown)
 
 [nircam.apply_mask]
-    # No tunable keys: the user region masks are recorded as a CFMASK extension
-    # on the canonical exposure and honored via DO_NOT_USE on the combine
-    # working copy (good_bits='~DO_NOT_USE'). The former mask_flag / mask_set_nan
-    # knobs are gone — the mask now lives purely in the DQ contract.
+    # No tunable parameters
+
+[nircam.spike_mask]
+    # BETA: developed on one field (MACS0647, two roll angles); not yet tested
+    # on many fields or filters.
+    # Opt-in automatic diffraction-spike mask, using Gaia stars. A spike pixel 
+    # is masked ONLY where another roll angle covers the same sky. 
+    enabled = false
+    mode = "mask"
+    mag_limit = 19.0 # Skip stars fainter than this predicted AB magnitude in the filter. 
+    gaia_g_max = 19.5 # Gaia G limit of the catalog query (deep enough for red stars).
+    threshold_sigma = 0.3
+    grow = 2
+    grow_per_mag_arcsec = 0.07
+    grow_ref_mag = 18.0
+    roll_tolerance_deg = 0.15
+    model = "measured"
+    width_scale = 1.8             # short-wavelength channel
+    width_scale_lw = 1.0          # long-wavelength channel
+    max_radius_arcsec = 300.0     # never mask farther than this from a star
+    pa_cluster_deg = 3.0          # roll angles closer than this are one angle
+    require_other_angle = true
+    min_width_px = 6              # drop mask fragments narrower than this
+    gate_cell_arcsec = 0.12       # sky cell used to compare coverage
 
 [nircam.bad_pixel]
     # Opt-in "consistently bad" pixel detector: stacks the DO_NOT_USE bit
@@ -1038,46 +603,7 @@
     threshold = 0.8
 
 [nircam.outlier]
-    # Waterfall growth of large OUTLIER DQ regions (opt-in). Detector-fixed
-    # artifacts (scattered-light arcs/glints) move on-sky between dithers so
-    # outlier detection flags their bright cores, but the sub-threshold
-    # wings survive into the mosaic. When enabled, connected OUTLIER
-    # components with area >= grow_min_area px seed a hysteresis expansion
-    # ("waterfall", SExtractor-isophote style): each seed floods through
-    # connected pixels of the smoothed residual above grow_expand_nsigma
-    # sigma, so the mask follows the artifact's actual morphology and stops
-    # at the (flat, post-bkg) background. Small components (cosmic rays,
-    # galaxy-core speckles) are untouched — rj0911 F444W: ~5 large vs
-    # ~13000 small components/frame. Guards: components expanding beyond
-    # grow_max_factor x their seed area (bright-star halos flooding their
-    # own PSF wings) fall back to a plain grow_radius px dilation of the
-    # seed. Grown px are flagged OUTLIER|DO_NOT_USE; depth cost is one
-    # dither, confined to artifact neighbourhoods (<1% of frame).
-    #
-    # grow_deblend: photutils-deblend each expanded region (multi-threshold
-    # watershed on the smoothed residual) and release deblended children
-    # that contain no seed pixels AND peak >2x above the seeded artifact —
-    # neighbouring galaxies whose isophotes touch the artifact's wings keep
-    # their depth instead of being masked. The peak-ratio guard keeps the
-    # artifact's own noise-split wing chunks masked (watershed alone
-    # over-segments flat-topped elongated artifacts).
-    #
-    # grow_negative: seeds sitting on negative residuals (oversubtracted
-    # wisp/background regions — the base detection thresholds |sci-blot|,
-    # so both signs seed) expand through connected pixels *below*
-    # -grow_expand_nsigma sigma instead of above. Self-limiting: if every
-    # dither is oversubtracted identically the median matches them and no
-    # seed forms, so only exposures that disagree with the ensemble are
-    # rejected.
-    # grow_edge_buffer: OUTLIER pixels within this many px of the frame
-    # edge never seed growth (per-pixel; a large artifact reaching the
-    # edge still seeds from its deeper interior part). Detection flags
-    # near-contiguous strips along trimmed exposure edges and the
-    # saturated cores of stars falling near the edge — both would
-    # otherwise seed floods into real sources at the frame boundary.
-    # (Weightless pixels — already DO_NOT_USE before detection — are
-    # additionally always excluded from seeding, no knob.)
-    grow_large_regions = false
+    grow_large_regions = false # waterfall growth of large OUTLIER DQ regions (opt-in)
     grow_min_area = 100
     grow_expand_nsigma = 1.5
     grow_max_factor = 40
@@ -1085,17 +611,7 @@
     grow_deblend = true
     grow_negative = true
     grow_edge_buffer = 50
-    # implementation = "jwst" routes outlier detection through
-    # `jwst.pipeline.calwebb_image3.Image3Pipeline` per visit (with
-    # intra-program cross-visit overlap padding). "campfire" runs the
-    # same per-visit grouping and intra-program scoping but routes
-    # the drizzle/median/blot through campfire's bbox-sliced drizzle
-    # primitive + `MedianComputer`, with a per-visit intermediate WCS
-    # built via `wcs_from_sregions` (input native pscale, ref-input
-    # rotation — same convention jwst uses internally). Same
-    # observable contract: per-visit `outlier_<visit>_manifest.json`,
-    # per-exposure CFP_OUT stamping. Issue #138 Phase 2.
-    implementation = "jwst"
+
     max_radius = 20
     good_bits = "~DO_NOT_USE"
     weight_type = "ivm"
@@ -1107,94 +623,26 @@
     snr = "3.0 2.0"
     backg = 0.0
     resample_data = true
-    # cross_program_overlap: when true, each visit's outlier median pool
-    # includes any spatially-overlapping exposure regardless of program
-    # (legacy behavior). When false (default), the pool is scoped to the
-    # same JWST program — avoids drizzling the same CRF once for every
-    # foreign program's visit that happens to overlap, which is the
-    # dominant cost driver in heavily-observed footprints (COSMOS center).
-    # CR statistics within the program are unchanged.
     cross_program_overlap = false
     plot = true
 
 [nircam.resample]
     mode = "tile"
-    # Write the drizzle CONTEXT extension tile-compressed (GZIP_1, lossless).
-    # CON is one int32 plane per 32 inputs, each at FULL tile size, so its cost
-    # is tile_area * n_inputs/32 and it dominates the i2d: an a2744 1.26 Gpix
-    # tile with 534 inputs needs 17 planes = 80 GiB, against 14 GiB for
-    # SCI+ERR+WHT combined. Almost every bit is zero (a pixel is touched by a
-    # handful of inputs, not hundreds), so it compresses ~50x. Measured on that
-    # tile: ~95 GiB -> ~16 GiB.
-    # `hdul['CON'].data` reads back identically through astropy; nothing in this
-    # repository reads CON at all. Set false if an external, non-astropy reader
-    # needs a plain ImageHDU.
-    # Applies to both `implementation` backends, but the cost differs: the
-    # campfire backend saves a CON placeholder and swaps the compressed
-    # extension in, so the uncompressed array never reaches the disk, while the
-    # jwst backend writes it first (inside jwst's own resample step) and then
-    # rewrites the i2d compressed — one extra read+write per tile. Peak RSS is
-    # the same either way; the rewrite streams CON tile-by-tile.
-    compress_context = true
-    # Write the drizzle context cube (CON) into the i2d at all.
-    #
-    # CON is one int32 plane per 32 inputs at FULL tile size, so it costs
-    # tile_area * 4 * ceil(n_inputs/32) of RAM while drizzling, before any
-    # compression on write. On a deep tile that dwarfs everything else: COSMOS
-    # f200w `primer` (1.15 Gpix, 3,903 inputs) needs 122 planes = 521 GiB,
-    # which no 512 GB node can hold, against ~18 GiB for SCI+WHT+variance.
-    #
-    # NOTHING IN THIS PIPELINE READS CON: `split_extensions` writes out only
-    # sci/err/wht/srcmask, and bkgsub does not touch it. It is retained purely
-    # as an output product for external consumers, so it is safe to turn off
-    # when a tile would otherwise not fit. With this false the science drizzle
-    # runs with `disable_ctx=True` (the path the variance drizzle already uses)
-    # and the i2d carries a 1x1x1 CON placeholder, preserving the HDU layout.
-    # That placeholder is marked `CFNOCTX = T` in the primary header so a
-    # consumer can tell it from a genuinely empty context.
-    #
-    # Honored by the campfire backend only (jwst's Image3Pipeline always
-    # materialises CON). Not part of the manifest config hash (which covers
-    # pixel-affecting settings only), so flipping it does not mark tiles stale.
-    write_context = true
-    # implementation = "jwst" routes the per-tile drizzle through
-    # `jwst.pipeline.calwebb_image3.Image3Pipeline` (stcal Resample,
-    # the historical default). "campfire" uses the campfire-native
-    # drizzle in `nircam/drizzle.py` — variance trick, output-bbox
-    # slicing, no per-component variance bookkeeping. The two paths
-    # produce SCI bit-equal mod accumulation order on ivm weighting;
-    # ERR agrees to ~1%. See issue #138.
-    implementation = "jwst"
+    compress_context = true # if true, write the drizzle CONTEXT extension tile-compressed (GZIP_1, lossless)
+    write_context = false # whether to write the drizzle context cube (CON) into the i2d at all
     pixel_scale = "30mas"
-    # Version-free mosaic naming (epic #261, N2 / D3): one canonical mosaic per
-    # (field, filter, tile, pixel_scale). Do not reintroduce a [version] segment.
     mosaic_name = "mosaic_nircam_[filter]_[field_name]_[pixel_scale]_[tile]"
     pixfrac = 1
     kernel = "square"
     background_subtract = true
-    # Keep the full-size _i2d_before_bkgsub.fits rollback snapshot after
-    # subtracting the mosaic background. The bkgsub-done record is the
-    # CFP_BKGS stamp on the i2d itself (issue #427), so the snapshot is a
-    # pure convenience copy: deletable at any time to reclaim space, and
-    # skippable up front by setting this false (its only cost is losing the
-    # rollback and the _bkgsub.png before/after plot).
     keep_pre_bkgsub = true
+    crop_to_coverage = true # crop before bkgsub, to speedup
     ring_radius_in = 80
     ring_width = 4
     ring_downsample = 4
     ring_clip_max_sigma = 5.0
     ring_clip_box_size = 100
     ring_clip_filter_size = 3
-    # Compact-source detection cascade (aggressive -> fine). The former
-    # "tier 0" giant-galaxy pre-tier (100 sigma / 30k px core, 600 px
-    # dilation) was REMOVED together with the introduction of bg_guard: the
-    # A2744 120" A/B showed the fit inside a tier-0 hole is pure
-    # extrapolation (negative area ~3x worse than without the tier, ~9x
-    # worse even after guard cleanup), and the tier never fired on the
-    # envelope-dominated BCGs it was meant to protect. The guard bounds the
-    # background with the observed flux floor instead — it works under
-    # masks, so no protective hole is needed. See nircam/bkgsub.py and
-    # pipeline/experiments/bkg_nonneg.
     tier_kernel_size = [25, 15, 5, 2]
     tier_npixels = [15, 10, 3, 1]
     tier_nsigma = [1.5, 1.5, 1.5, 1.5]
@@ -1204,45 +652,16 @@
     bg_exclude_percentile = 90
     bg_sigma = 3
     bg_interpolator = "zoom"
-    # Depth-aware source masking (issue: variable-depth tiles). Detection and
-    # ring-clip thresholds run on the noise-equalized image SCI*sqrt(WHT), so
-    # one global RMS threshold holds at every depth. With the flux-space
-    # thresholds a deep-dominated tile pins the global RMS to the deep value
-    # and mass-flags shallow-coverage noise as sources — the 2-D fit then has
-    # no data there and extrapolates, leaving (or inventing) background
-    # structure in the shallow regions. Uniform-depth tiles are unaffected.
-    # false = legacy flux-space thresholds.
-    wht_aware = true
-    # Background-map outlier rejection for the MOSAIC-level fit (same guard
-    # as [nircam.bkg.bkg2d].reject; see SubtractBackground.bg_reject*).
-    # Default off: existing mosaics stay byte-identical and keep their
-    # config_hash. Enabling it per field changes the tile hash, forcing a
-    # rebuild. rj0911 F444W A/B (2026-07-17): extended residual-ICL removal
-    # was IDENTICAL either way (too smooth to trip the threshold) and the
-    # guard conserved compact BCG-envelope light — but it flagged a large
-    # contiguous scattered-light patch (~5% of coverage) and the refit
-    # imprinted box-scale steps at the reject-region boundary, visibly
-    # degrading the mosaic. The guard suits compact-bump leakage (bright
-    # stars on blank fields), not frames with large contiguous artifacts.
-    # A/B per field before adopting.
+    wht_aware = true # depth-aware source masking, needed for strongly inhomogeneous tiles
+    
+    # Background-map outlier rejection for the MOSAIC-level fit 
     bg_reject = false
     bg_reject_sigma_hi = 4.0
     bg_reject_sigma_lo = 3.0
     bg_reject_percentile = 60.0
     bg_reject_dilate = 40.0
+
     # Negativity guard (see SubtractBackground.bg_guard in nircam/bkgsub.py):
-    # constrains the final background map so the subtracted mosaic carries no
-    # statistically significant negative structure (true flux >= 0 makes the
-    # observed flux floor an upper bound on the background, even under
-    # masks). Two data-side corrections: a maskless one-sided ceiling capping
-    # the background mesh (multi-scale min over guard_ceiling_boxes,
-    # self-calibrated on quiet sky, k-sigma slack), then a detection-gated
-    # iterated trough pass lifting coherent negative residual regions to the
-    # -t sigma floor. Noise model is s/sqrt(WHT) (source-independent).
-    # Default ON: validated on A2744 F444W 120" cutouts (cluster core
-    # negative structure 159k px -> 1.3k px, empty-aperture medians
-    # unchanged; blank-tile null is a near-no-op by construction of the
-    # gate). NOTE: enabling changes tile config hashes -> mosaic rebuild.
     bg_guard = true
     guard_ceiling_boxes = [32, 64, 128]
     guard_ceiling_k = 2.0
@@ -1256,3 +675,659 @@
     plot_downsample = 4
     thumbnail_max_dim = 500   # table thumbnail PNG: long-side cap (px)
     quicklook_max_dim = 4096  # popup quick-look PNG: long-side cap (px)
+
+
+# MIRI imaging
+[miri.detector1]
+    # Detector1Pipeline runs with the parameters CRDS delivers, as the
+    # published reductions do. CRDS already corrects cosmic-ray showers from
+    # F560W to F1500W (extend_snr_threshold 3, ellipse ratio 1.1).
+    #
+    # Filters listed here take [miri.detector1.shower_jump] instead. None by
+    # default: with the more aggressive settings below at F560W and F1000W,
+    # final mosaics were no deeper on SMILES (0.99-1.00 of the CRDS depth in
+    # 0.33" apertures) and up to 23% shallower in some Abell 2744 visits at
+    # F1000W (0.94 over the mosaic); at F770W they flagged 99% of the pixels.
+    shower_filters = []
+
+    [miri.detector1.shower_jump]
+        find_showers = true
+        extend_snr_threshold = 1.2
+        extend_ellipse_expand_ratio = 1.6
+
+    # [miri.detector1.steps.<step>] passes parameters to a pipeline step for
+    # every exposure, e.g. [miri.detector1.steps.jump] rejection_threshold = 5
+
+[miri.image2]
+    # Image2Pipeline with CRDS parameters; its background subtraction and
+    # resampling are always off. [miri.image2.steps.<step>] overrides a step.
+
+[miri.edge]
+    # Rows flagged at the top and bottom of the imager and Lyot fields, and
+    # columns at their left and right (0: none; the step still flags what is
+    # outside those fields). After the super-background, structure along a
+    # row is left only in the top 4-12 rows at F1500W-F2550W (2-4x
+    # mid-detector at F2100W/F2550W); those rows still add more coverage than
+    # noise. Against 16 rows, 0 made every filter's mosaic deeper by 0.5-1.4%
+    # on SMILES and Abell 2744 (25 rows: 0.8% shallower at F2100W/F2550W), and
+    # removed the noisier seams between SMILES pointings that the SMILES DR1
+    # mosaics, which keep those rows, did not have.
+    rows = 0
+    columns = 0
+    # The same for the Lyot field alone (the larger of the two applies
+    # there). On Abell 2744 F1500W the top Lyot rows of visit 6123005001,
+    # the only other visit in 6743001001's pool, run up to 0.75 MJy/sr below
+    # its middle; under the masks along that edge it was 6743's only donor,
+    # and left a glow along the field's top. 16 removed it, at 0.0-0.4% of
+    # depth across the nine Abell 2744 filters; elsewhere the top Lyot rows
+    # end within 0.1 sigma of the middle. Set per field
+    # ([<field>.miri.edge]).
+    lyot_rows = 0
+    lyot_columns = 0
+
+[miri.superbg]
+    # Median of the field's own exposures per filter, sources masked, the
+    # exposure itself left out (miri/superbg.py).
+    #
+    # Each visit's template is built from the exposures nearest to it in
+    # time (its own included), because the detector pattern changes over
+    # days. Measured on PRIMER-COSMOS: visits up to ~6 days apart differ no
+    # more than visits of the same day; 6-10 days apart the edge of the
+    # imager beside the notch can differ ten times more (F1800W); months
+    # apart the whole pattern differs 10-30 times more, at any level.
+    #
+    # Furthest a donor may be from the visit, in days (0: no limit).
+    max_days = 5.0
+    # Largest difference in background level between a donor and the visit,
+    # as a fraction of the visit's level (0: no limit, the default). Within
+    # one field the level adds nothing once time is limited, and at F560W
+    # (35% level range across SMILES) a 10% tolerance left a visit without a
+    # pool; it is meant for exposures taken elsewhere on the sky.
+    level_tolerance = 0
+    # Most exposures in a pool (the nearest are kept).
+    max_pool = 48
+    # A visit with fewer exposures than this inside the limits takes the
+    # nearest min_pool anyway and is reported: it needs exposures taken
+    # closer in time.
+    min_pool = 12
+    # "time": the pools above. "auto": after the last mask pass a fast search
+    # adds (and drops) whole visits while that flattens the visit's own
+    # exposures by more than auto_tol (relative), up to auto_max_pool
+    # exposures, and goes on adding until the pool is as large as the time
+    # pool. Where it stopped, each pool of that extension and the time pool
+    # are then run through the template and the bkg step, and scored by the
+    # scatter of 0.33" apertures in the visit's mosaic; the best replaces the
+    # time pool only if it is more than auto_margin (relative) better, at
+    # auto_confidence over bootstrap draws of the apertures: the best of
+    # several noisy scores is biased low, and a visit of few apertures is
+    # not measured well enough to switch. The templates are the step's own
+    # (with the two-scale term where it applies). The bkg runs use the
+    # step's workers (-p) and add minutes per filter. The time limits above
+    # still serve the mask passes and that reference. See
+    # superbg.select_pools.
+    #
+    # A candidate that leaves more of the visit's mosaic uncovered than the
+    # time pool (by more than one aperture) is not used: aperture scatter
+    # cannot see a hole, and on Abell 2744 F560W the best-scoring pool of
+    # visit 4530001001 left 3% of it without coverage. Default "auto": with
+    # that rule, against "time", Abell 2744 mosaics were 0.4-0.7% deeper at
+    # F770W, F1000W, F1280W and F1800W, a few visits 10% deeper, and no
+    # filter shallower.
+    pool = "auto"
+    auto_tol = 0.001
+    auto_max_pool = 96
+    auto_margin = 0.02
+    auto_confidence = 0.975
+    # Fewer exposures than this in a filter: no template at all.
+    min_exposures = 4
+    # Rounds of template -> subtract -> re-detect sources before the final
+    # templates. Masks are [miri.bkg.mask], with the keys of
+    # [miri.superbg.mask] replaced. A median over many donors already rejects
+    # a source few of them share; the mask is for the ones many share (the
+    # same pointing) and bright wings, and every masked pixel is a donor
+    # lost: half the bkg step's dilation (below) made mosaics 0.5-5% deeper
+    # on Abell 2744 and SMILES with source fluxes unchanged (within 0.05% to
+    # F1800W, 0.5% at F2100W/F2550W); no mask at all left the sources' own
+    # light in the template from F1800W on (+11% in flux at F2550W).
+    mask_iterations = 2
+    # Each round also detects sources in the mosaic of each visit (about twice
+    # as deep as one exposure) and adds them to the per-exposure masks, which
+    # still catch what only one exposure shows.
+    visit_masks = true
+    # A field can add a mask of its own, a FITS image with a celestial WCS,
+    # nonzero where masked (a segmentation map or SRCMASK of deeper imaging),
+    # in reference/miri/<field>/masks/ or given as an absolute path:
+    #     [<field>.miri.superbg]
+    #         mask_file = "<name>.fits"
+    # Each exposure is masked wherever it falls on a masked pixel of the file,
+    # in every pass, on top of the masks found in the data.
+    # Filters whose template adds the fine structure of the exposure's own
+    # visit (scales below two_scale_highpass pixels). At F2100W and F2550W
+    # the pattern changes between visits hours apart: on SMILES an all-visits
+    # template leaves 1.7-2.4x the ideal pixel noise there. From F1280W to
+    # F1800W the term cost 11-14% in depth for no gain in flatness. It is
+    # added only to exposures with at least min_pool donors: built from a
+    # few siblings over a few-donor template it adds their noise (Abell
+    # 2744 F2550W, 3 donors: mosaic 1.5x noisier with it; F2100W, 11: 1.12x).
+    two_scale_filters = ["f2100w", "f2550w"]
+    two_scale_highpass = 25
+    # Holes of the template: pixels masked in every donor, or (with
+    # hole_fill on) whose donors would add more than hole_noise times the
+    # exposure's own pixel noise. hole_fill > 0 interpolates them from the
+    # pixels around them at that scale in pixels; 0 (the default) leaves them
+    # without a template and flagged DO_NOT_USE, and the mosaic fills them
+    # from other exposures. The interpolation is a weighted mean, so a warm
+    # pixel beside a hole spreads into it: on Abell 2744 F560W it left
+    # negative blobs and made the mosaic 5% noisier than 0, which lost under
+    # 0.1% of the mosaic's coverage. (It was meant for small dithers such as
+    # program 7078's, where half the imager had no donor near in time.)
+    hole_fill = 0
+    hole_noise = 1.0
+    # Mesh cell (pixels) on which each pool member's smooth deviation from
+    # the pool's median is removed before the donors are combined
+    # (superbg.matched_stack; 0: off), in the final templates and the pool
+    # choice, not the mask passes. With 16: noise at masked fake-source
+    # sites 4-5% lower with the same recovered flux, mosaics 0.2-1.1%
+    # deeper.
+    donor_match = 16
+    # Where every other exposure of a visit masks a pixel, take the template
+    # there from all the other visits' exposures, offset to the rest of the
+    # template on a mesh of this many pixels (superbg.fill_from_all; 0:
+    # off), in the final templates. A small-dither visit masks the same area
+    # around a bright source in every exposure, and the few frames of its
+    # pool's other visit, the only donors there, left disks of light around
+    # those sources: on Abell 2744 F1000W (visit 4530001001, pool 6761's 4
+    # short exposures) the light 2.5-3" from its brightest star went from
+    # 0.023 to 0.009 MJy/sr, what its raw frames hold against other visits'
+    # background. Depth unchanged or up to 0.5% deeper on all nine Abell 2744
+    # filters; fluxes and under-mask recovery unchanged.
+    fill_pool = 16
+    # Pixels this far out of a pool's stack are flagged in every exposure
+    # of the visit.
+    # Of pixels above 5 sigma on SMILES, 70-93% repeat between halves of the
+    # data; at the 3 sigma SMILES used, 46-78%.
+    warm_nsigma = 5.0
+
+    # A table [miri.superbg.by_filter.<filter>] replaces any key above for one
+    # filter. None is set by default: no limit on time (max_days = 0) left
+    # the deep visits of Abell 2744 F770W (program 5578) 50-90% noisier in
+    # 0.3" apertures, their pool filled with shallower exposures of other
+    # programs, and changed no other visit measurably; on SMILES (F770W,
+    # F1800W) no max_days or max_pool changed the depth by more than 2%.
+
+    # Keys of [miri.bkg.mask] replaced for the template's masks: half its
+    # dilation (see mask_iterations).
+    [miri.superbg.mask]
+        tier_dilate_size = [16, 12, 10, 9]
+
+    # Keys of the masks above replaced for the visit-mosaic detections only,
+    # whose dilation is 0.6x the per-exposure one. Measured with the bkg
+    # step's full dilation on Abell 2744 F770W: 0.6x masked 36% of the good
+    # pixels instead of 49%, with the same depth and the same share of faint
+    # injected sources caught (67% and 100% at 0.4 and 0.8 x an exposure's
+    # pixel noise); 0.4x and 0.25x lost depth and flux.
+    [miri.superbg.visit_mask]
+        tier_dilate_size = [10, 7, 6, 5]
+
+[miri.bkg]
+    # The chain NIRCam's bkg step runs (imaging/bkg_chain.py), with a level
+    # per region (imager, Lyot), a smooth 2-D model and a median per column
+    # and per row.
+    n_iterations = 3
+    subtract_2d = true
+
+    [miri.bkg.mask]
+        # NIRCam's tiered source mask, lengths written at 30 mas. Each filter
+        # scales them by 0.5 x max(1, FWHM / FWHM(F770W)); a
+        # [miri.bkg.mask.pixel_scale_factor] table (filter = factor)
+        # overrides that.
+        ring_radius_in = 80
+        ring_width = 4
+        ring_downsample = 4
+        ring_clip_max_sigma = 5.0
+        ring_clip_box_size = 100
+        ring_clip_filter_size = 3
+        tier_kernel_size = [25, 15, 5, 2]
+        tier_npixels = [15, 10, 3, 1]
+        tier_nsigma = [1.5, 1.5, 1.5, 1.5]
+        tier_dilate_size = [33, 25, 21, 19]
+
+    [miri.bkg.pedestal]
+        sigma = 3.0
+        maxiters = 3
+
+    [miri.bkg.striping]
+        rows = true
+        columns = true
+        # Length in rows of a running median over the row levels. 1 = one free
+        # level per row, the published recipe, which left the row residual at
+        # 0.8-0.9x the white-noise expectation on SMILES; a 15-row smoothing
+        # left visible striping.
+        row_smooth = 1
+        # Pixels (0: off): the levels left along each row (column) after the
+        # terms above, in windows of this many columns (rows), half a window
+        # apart, in the imager and Lyot fields separately (readout.windowed_term).
+        # It removes row/column spikes and striping that drifts along the row.
+        # A source the mask misses raises the median of its lines, so the term
+        # takes a share of its flux: on Abell 2744 F1000W, injected sources
+        # at unmasked sites came back at 0.98x the flux of no windows with
+        # 256 (S/N 0.98x; blank-sky noise 1% lower), 0.93x with 128 (S/N
+        # 0.94x, though blank sky reads 3.5% lower). Masked sources and the
+        # fluxes of bright ones are unchanged.
+        row_window = 256
+        column_window = 256
+        # Each window's level is scaled by n / (n + window_shrink), n its
+        # unmasked pixels in the line, so it fades to 0 where a mask covers
+        # the window instead of resting on the few pixels left (a hard cutoff
+        # left streaks beside bright sources, worst in the red filters).
+        window_shrink = 64
+        remask_each_iter = true
+
+    [miri.bkg.bkg2d]
+        # Mesh size in detector pixels (3.5"), and the size in mesh cells of
+        # the median filter run over the mesh before it is interpolated.
+        box_size = 32
+        filter_size = 3
+        sigma = 3.0
+        exclude_percentile = 90
+        # Source footprints are grown by this (30 mas units, scaled like the
+        # mask) before the fit.
+        extra_dilate = 20
+        reject = false
+        # "first": fit the smooth model before the row and column medians.
+        fit_order = "first"
+
+    [miri.bkg.variance]
+        # Rescale the variance arrays and ERR so their total matches the
+        # measured sky scatter. The pipeline's errors are within 4% from F560W
+        # to F1800W on SMILES, 16% low at F2100W and 37% low at F2550W.
+        rescale = true
+        block_size = 7
+
+[miri.preview]
+    max_dim = 1024
+    cmap = "Greys"
+
+[miri.apply_mask]
+
+[miri.align]
+    # Keys not set here are [nircam.align]'s: the align phase is NIRCam's.
+    enabled = false
+    # Detection. A MIRI exposure has few sources (SMILES, per exposure:
+    # 13 at F1800W and F2100W with NIRCam's threshold of 3, 20 with 2, of
+    # which 97% match a catalog source within half a PSF width).
+    snr_thresh = 2.0
+    snr_min = 5.0
+    # Common sources needed to tie two exposures of a visit, so the visit is
+    # fitted to the catalog as one. NIRCam's 20 is more than most MIRI
+    # exposures share beyond F1500W; an exposure that fails the tie is fitted
+    # on its own, on a third as many sources.
+    tie_min_matched = 8
+    # Matching radii and position errors below are written for a PSF as
+    # narrow as F770W's (0.27") or narrower; a longer filter multiplies them
+    # by FWHM / FWHM(F770W). The keys scaled: match_radius, d2d_max,
+    # max_residual_arcsec, tolerance, and the tie's link_radius,
+    # anchor_radius, star_radius, sig_detection and sig_floor.
+    psf_scaling = true
+
+    # Detection FWHM in detector pixels (0.11").
+    [miri.align.psf_fwhm_by_filter]
+        f560w = 1.9
+        f770w = 2.4
+        f1000w = 3.0
+        f1130w = 3.4
+        f1280w = 3.8
+        f1500w = 4.4
+        f1800w = 5.4
+        f2100w = 6.1
+        f2550w = 7.3
+
+    # The catalogs are the field's, as for NIRCam ([<field>.miri.align]
+    # absolute / reference, files in the field's astrometric-catalog
+    # directory). A filter can be given a reference catalog of its own, for
+    # instance one extracted from a shorter filter's mosaic:
+    #     [<field>.miri.align.reference_by_filter]
+    #         f1800w = "<field>_f1500w.ecsv"
+    # It replaces `reference` for that filter only.
+    #
+    # A filter with too few sources per exposure to be fitted (F2550W: about
+    # one detection per exposure) can take the per-visit corrections of
+    # another filter of the same visits instead, named per field:
+    #     [<field>.miri.align.borrow]
+    #         f2550w = "f770w"
+    # The donor is aligned on its own sources and must be aligned first. Only
+    # the visit's correction is passed on (align/borrow.py); a visit the donor
+    # has no solution for stays NOT_ALIGNED. A donor exposure whose own shift
+    # is more than borrow_outlier_mas from its visit's is left out of the
+    # visit's correction.
+    borrow_outlier_mas = 50.0
+
+    [miri.align.tie]
+        # One detector: a per-detector shift would duplicate the visit's.
+        detector_shift = "none"
+        # Detections used to tie visits; NIRCam's 50 leaves a MIRI visit
+        # a handful.
+        snr_min = 20.0
+
+[miri.outlier]
+    # NIRCam's per-visit outlier engine with the stock jwst thresholds
+    # (snr, scale, maskpt are the OutlierDetectionStep defaults, which is
+    # what the published reductions run).
+    grow_large_regions = false
+    max_radius = 20
+    good_bits = "~DO_NOT_USE"
+    weight_type = "ivm"
+    pixfrac = 1.0
+    kernel = "square"
+    fillval = "INDEF"
+    maskpt = 0.7
+    scale = "1.2 0.7"
+    snr = "5.0 4.0"
+    backg = 0.0
+    resample_data = true
+    cross_program_overlap = false
+    plot = true
+
+[miri.resample]
+    mode = "tile"
+    compress_context = true
+    write_context = true
+    # SMILES and the other surveys drizzle to 60 mas.
+    pixel_scale = "60mas"
+    mosaic_name = "mosaic_miri_[filter]_[field_name]_[pixel_scale]_[tile]"
+    pixfrac = 1
+    kernel = "square"
+    # Mosaic background subtraction, NIRCam's recipe and values. Its lengths
+    # are in mosaic pixels and sized for a PSF a few pixels wide, which at
+    # 60 mas is F560W and F770W; with bkgsub_psf_scaling the longer filters
+    # scale them by FWHM / FWHM(F770W). On SMILES this left the 5" sky
+    # scatter at 0.6-0.8x that of the SMILES release in every filter, at
+    # unchanged bright-source fluxes.
+    background_subtract = true
+    bkgsub_psf_scaling = true
+    keep_pre_bkgsub = true
+    crop_to_coverage = true
+    ring_radius_in = 80
+    ring_width = 4
+    ring_downsample = 4
+    ring_clip_max_sigma = 5.0
+    ring_clip_box_size = 100
+    ring_clip_filter_size = 3
+    tier_kernel_size = [25, 15, 5, 2]
+    tier_npixels = [15, 10, 3, 1]
+    tier_nsigma = [1.5, 1.5, 1.5, 1.5]
+    # NIRCam's dilation at its angular scale: half its pixels at 60 mas.
+    tier_dilate_size = [17, 13, 11, 9]
+    bg_box_size = 10
+    bg_filter_size = 5
+    bg_exclude_percentile = 90
+    bg_sigma = 3
+    bg_interpolator = "zoom"
+    wht_aware = true
+    bg_reject = false
+    bg_reject_sigma_hi = 4.0
+    bg_reject_sigma_lo = 3.0
+    bg_reject_percentile = 60.0
+    bg_reject_dilate = 40.0
+    bg_guard = true
+    guard_ceiling_boxes = [32, 64, 128]
+    guard_ceiling_k = 2.0
+    guard_ceiling_sigma_upper = 1.0
+    guard_trough_sigmas = [5.0, 15.0]
+    guard_trough_t = 2.0
+    guard_trough_npix = 8.0
+    guard_trough_max_iter = 12
+    split_extensions = true
+    plot = true
+    plot_downsample = 4
+    thumbnail_max_dim = 500
+    quicklook_max_dim = 4096
+
+
+# ===========================================================================
+# Roman WFI imaging
+# ===========================================================================
+#
+# Same shape as [nircam.*] and [miri.*]: one flat table per step, overridden
+# per field by [<field>.romanwfi.<step>] in fields.toml. The reduction starts
+# from Level 2 files (calibrated, one per detector), so there is no detector
+# or image stage. Steps shared with NIRCam (preview, apply_mask, outlier,
+# resample, align) take the same keys.
+
+[romanwfi.ingest]
+    # No parameters: units, variances, data quality and WCS of the Level 2
+    # file, in the canonical file layout (roman/steps/ingest.py).
+
+[romanwfi.bkg]
+    # The chain NIRCam's and MIRI's bkg steps run (imaging/bkg_chain.py), with
+    # a level per amplifier (32), a smooth 2-D model, a level per column and a
+    # level per row common to the detector (roman/readout.py). Two rounds:
+    # a third changed nothing measurable on simulated exposures with a
+    # ground-test readout pattern added, at half again the time.
+    n_iterations = 2
+    subtract_2d = true
+
+    [romanwfi.bkg.mask]
+        # NIRCam's tiered source mask, lengths written at 30 mas and scaled
+        # to the detector pixel (x 30/110). pixel_scale_factor overrides the
+        # scale.
+        ring_radius_in = 80
+        ring_width = 4
+        ring_downsample = 4
+        ring_clip_max_sigma = 5.0
+        ring_clip_box_size = 100
+        ring_clip_filter_size = 3
+        tier_kernel_size = [25, 15, 5, 2]
+        tier_npixels = [15, 10, 3, 1]
+        tier_nsigma = [1.5, 1.5, 1.5, 1.5]
+        tier_dilate_size = [33, 25, 21, 19]
+
+    [romanwfi.bkg.pedestal]
+        sigma = 3.0
+        maxiters = 3
+
+    [romanwfi.bkg.striping]
+        rows = true
+        columns = true
+        # A row or a column with fewer unmasked pixels than this takes its
+        # neighbours' level (rows) or none (columns).
+        row_min_pixels = 400
+        column_min_pixels = 200
+        # Per amplifier and row, what is left after the common row level,
+        # smoothed over amp_smooth rows. On the same test it took the
+        # residual pattern on 4" scales from 1.5 to 1.2 times white noise,
+        # but a term this local (14" x 7") can also follow faint extended
+        # emission; off by default.
+        per_amp = false
+        amp_smooth = 65
+        remask_each_iter = true
+
+    [romanwfi.bkg.bkg2d]
+        # Mesh size in detector pixels (14"), and the size in mesh cells of
+        # the median filter run over the mesh before it is interpolated.
+        box_size = 128
+        filter_size = 3
+        sigma = 3.0
+        exclude_percentile = 90
+        # Source footprints are grown by this (30 mas units, scaled like the
+        # mask) before the fit.
+        extra_dilate = 20
+        reject = false
+        # "first": fit the smooth model before the row and column levels.
+        fit_order = "first"
+
+    [romanwfi.bkg.variance]
+        # VAR_RNOISE leaves the step as the background-limited variance
+        # (read noise plus the sky's Poisson noise). rescale brings it to the
+        # measured sky scatter, over blocks of block_size pixels.
+        rescale = true
+        block_size = 7
+
+[romanwfi.preview]
+    max_dim = 1024
+    cmap = "Greys"
+
+[romanwfi.apply_mask]
+
+[romanwfi.detect]
+    # Sources detected on each exposure once, for every field (inside bkg;
+    # roman/steps/detect.py): what a field's tie works from. A process step,
+    # so a field cannot override it.
+    snr_thresh = 3.0
+    # The PSF is undersampled (FWHM 0.6-1.5 detector pixels), so a star at
+    # the limit covers a handful of pixels.
+    minarea = 5
+    deblend_nthresh = 32
+    deblend_cont = 0.001
+    snr_min = 10.0
+    centroid_sigma = 1.5
+    edge = 8
+    fwhm = 1.5
+
+    # Kernel FWHM in detector pixels (0.11"): the PSF and the pixel.
+    [romanwfi.detect.fwhm_by_filter]
+        f062 = 1.2
+        f087 = 1.2
+        f106 = 1.3
+        f129 = 1.4
+        f146 = 1.4
+        f158 = 1.6
+        f184 = 1.7
+        f213 = 1.9
+
+[romanwfi.align]
+    # On by default: every exposure is checked against the field's catalog
+    # of Gaia stars. `cfpipe romanwfi refcat` makes it (<field>_gaia_dr4.ecsv
+    # in the field's astrometric-catalog directory; it needs the network,
+    # align does not), or a field names its own in [<field>.romanwfi.align]
+    # (absolute / reference, as for NIRCam). With enabled = false the Level 2 WCS is used
+    # as delivered, unchecked.
+    #
+    # method = "detector" (roman/align.py): each detector of each exposure is
+    # fitted on its own to the catalog's stars at its epoch, from the
+    # Level 2 WCS. An exposure that cannot be fitted keeps its Level 2 WCS,
+    # with a warning at align and at every combine. method = "tie"
+    # (roman/tie.py): the exposures of a filter are tied to each other, a
+    # map per visit and a shift per detector, from every source they share.
+    # The result is kept with the field, never on the shared exposures. Only
+    # `enabled`, `method`, the catalog keys and the two tables below apply;
+    # keys not set here are [nircam.align]'s.
+    enabled = true
+    method = "detector"
+
+    [romanwfi.align.detector]
+        # Detections used: this S/N or more, and no saturated or unusable
+        # pixel in the core (steps/detect.py).
+        snr_min = 30.0
+        # arcsec. A Level 2 WCS wrong by less than search_radius is found
+        # and corrected; a detection is matched to a star within
+        # match_radius of it once that offset is known.
+        search_radius = 1.0
+        match_radius = 0.1
+        # Stars for a shift and a 2 x 2 matrix; below that a shift alone,
+        # down to min_shift; below that the Level 2 WCS is kept.
+        min_general = 20
+        min_shift = 5
+        # mas per star and axis: a fit scattering more is not used.
+        max_rms = 12.0
+        # mas: a Level 2 WCS further than this from the catalog is reported
+        # (and corrected).
+        warn_offset = 20.0
+        clip = 3.0
+
+    [romanwfi.align.tie]
+        # A linear map per visit and a shift of its own per detector: where
+        # the eighteen detectors sit against each other is not taken as known.
+        detector_shift = "all"
+
+[romanwfi.outlier]
+    # The chip pass (imaging/outlier.py). snr and scale are the two-pass
+    # thresholds of the stcal test. The ramp fit of the Level 2 file has
+    # already removed most cosmic rays; what is left is what it missed and
+    # what moves between dithers.
+    # "block": on the projection region's own grid at the detector's scale,
+    # in blocks of block_cells x block_cells sky cells. An exposure is
+    # compared with every exposure of its program that overlaps it, whatever
+    # tiles the run is for, and its flags are the same whatever the block;
+    # it is flagged again when one of those exposures changes. "filter": one
+    # pass per program on one grid, each exposure drizzled once (a grid the
+    # size of the field); "visit": NIRCam's per-visit pass.
+    scope = "block"
+    block_cells = 8
+    # Temporary directory of the outlier pass (default: $CAMPFIRE_SCRATCH/tmp
+    # when set, otherwise the work directory).
+    scratch_dir = ""
+    good_bits = "~DO_NOT_USE"
+    pixfrac = 1.0
+    kernel = "square"
+    scale = "1.2 0.7"
+    snr = "5.0 4.0"
+    cross_program_overlap = false
+    grow_large_regions = false
+    plot = false
+
+[romanwfi.resample]
+    mode = "tile"
+    compress_context = true
+    write_context = true
+    # On a field's own tiles (a JWST field): 2 x 2 NIRCam 30 mas pixels, so
+    # the grids nest; set [<field>.romanwfi.resample].pixel_scale to change
+    # it. A Roman sky cell is always 55 mas, half the detector pixel, the
+    # scale of the mission's own mosaics (Field.tile_pixel_scale).
+    pixel_scale = "60mas"
+    # Sky cells are drizzled in blocks of up to block_cells x block_cells
+    # cells and cut apart (imaging/blocks.py): each exposure is read and
+    # mapped once per block, not once per cell. A cell is the same whatever
+    # the block; a block of 4 x 4 holds about 10 GB of arrays. Cells carry no
+    # context image.
+    block_cells = 4
+    mosaic_name = "mosaic_romanwfi_[filter]_[field_name]_[pixel_scale]_[tile]"
+    pixfrac = 1
+    kernel = "square"
+    # Mosaic background subtraction: NIRCam's recipe and values (lengths in
+    # mosaic pixels).
+    background_subtract = true
+    # A mosaic's files. Its planes are written as separate files
+    # (_sci, _err, _wht, _srcmask, _exp). keep_i2d keeps the _i2d.fits they
+    # are cut from, keep_pre_bkgsub a copy of it from before the background
+    # subtraction. Unset, both are kept for a field's own tiles and neither
+    # for a sky cell (a survey has a great many); set them to decide for
+    # both. Cells never carry a context image (write_context).
+    # keep_i2d = false
+    # keep_pre_bkgsub = false
+    min_sky_boxes = 25    # fewer usable sky boxes: the cell gets no files (0: keep all)
+    crop_to_coverage = true
+    ring_radius_in = 80
+    ring_width = 4
+    ring_downsample = 4
+    ring_clip_max_sigma = 5.0
+    ring_clip_box_size = 100
+    ring_clip_filter_size = 3
+    tier_kernel_size = [25, 15, 5, 2]
+    tier_npixels = [15, 10, 3, 1]
+    tier_nsigma = [1.5, 1.5, 1.5, 1.5]
+    tier_dilate_size = [33, 25, 21, 19]
+    bg_box_size = 10
+    bg_filter_size = 5
+    bg_exclude_percentile = 90
+    bg_sigma = 3
+    bg_interpolator = "zoom"
+    wht_aware = true
+    bg_reject = false
+    bg_reject_sigma_hi = 4.0
+    bg_reject_sigma_lo = 3.0
+    bg_reject_percentile = 60.0
+    bg_reject_dilate = 40.0
+    bg_guard = true
+    guard_ceiling_boxes = [32, 64, 128]
+    guard_ceiling_k = 2.0
+    guard_ceiling_sigma_upper = 1.0
+    guard_trough_sigmas = [5.0, 15.0]
+    guard_trough_t = 2.0
+    guard_trough_npix = 8.0
+    guard_trough_max_iter = 12
+    split_extensions = true
+    plot = true
+    plot_downsample = 4
+    thumbnail_max_dim = 500
+    quicklook_max_dim = 4096

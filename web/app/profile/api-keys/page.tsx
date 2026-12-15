@@ -317,7 +317,7 @@ export default function ApiKeysPage() {
             <div>
               <p className="text-sm font-medium text-text-primary mb-1.5">1. Install</p>
               <div className="bg-card rounded-lg p-3 font-mono text-sm border border-border">
-                <span className="text-text-primary">pip install &quot;git+https://github.com/hollisakins/campfire.git#subdirectory=python/&quot;</span>
+                <span className="text-text-primary">pip install campfire-jwst</span>
               </div>
             </div>
 

@@ -21,7 +21,7 @@ ALTER TABLE user_profiles ENABLE ROW LEVEL SECURITY;
 -- All authenticated users can read all profiles (needed for comment author
 -- names, inspection tracking "last inspected by", admin user list).
 --
--- EXCEPT link accounts (docs/design-public-mirror.md §5.4), which see only
+-- EXCEPT link accounts, which see only
 -- themselves. This is the sharpest edge in the whole share-link feature: a link
 -- account is a real authenticated principal, so without this conjunct handing
 -- someone a share link would also hand them the name and username of every
@@ -102,7 +102,7 @@ ALTER TABLE programs ENABLE ROW LEVEL SECURITY;
 -- Public programs visible to all authenticated users.
 -- Private programs visible only to users with explicit access.
 --
--- Link accounts (docs/design-public-mirror.md §5.4) see only the program their
+-- Link accounts see only the program their
 -- scope belongs to -- accessible_program_slugs() already excludes the is_public
 -- union for them, and this policy has to say the same thing directly since it
 -- predates that helper and tests is_public inline.
@@ -111,10 +111,10 @@ CREATE POLICY "accessible_programs_select"
   ON programs FOR SELECT TO authenticated
   USING (
     CASE WHEN (SELECT public.is_link_account()) THEN
-      slug = ANY((SELECT public.accessible_program_slugs())::text[])
+      program_slug = ANY((SELECT public.accessible_program_slugs())::text[])
     ELSE
       is_public = true
-      OR slug IN (SELECT program_slug FROM user_program_access WHERE user_id = (SELECT auth.uid()))
+      OR programs.program_slug IN (SELECT upa.program_slug FROM user_program_access upa WHERE upa.user_id = (SELECT auth.uid()))
     END
   );
 
@@ -145,10 +145,10 @@ CREATE POLICY "admin_programs_update"
 ALTER TABLE fields ENABLE ROW LEVEL SECURITY;
 
 -- A field is visible once it has at least one published NIRCam mosaic — mirrors
--- the deploy_status gate on nircam_images so a field's config (name, filters,
+-- the deploy_status gate on mosaics so a field's config (name, filters,
 -- tangent point) is not exposed while its data is still draft. Admins see all.
 --
--- Link accounts (docs/design-public-mirror.md §5.3) see only their own field's
+-- Link accounts see only their own field's
 -- config row, and only when the link may see some mosaic of it -- an
 -- include_drafts link can see a field whose data is still entirely in prep,
 -- which is exactly the "shared but not published" case.
@@ -157,17 +157,17 @@ CREATE POLICY "accessible_fields_select"
   ON fields FOR SELECT TO authenticated
   USING (
     CASE WHEN (SELECT public.is_link_account()) THEN
-      name = (SELECT public.link_field())
+      field = (SELECT public.link_field())
       AND EXISTS (
-        SELECT 1 FROM nircam_images ni
-        WHERE ni.field = fields.name
+        SELECT 1 FROM mosaics ni
+        WHERE ni.field = fields.field
           AND (ni.deploy_status = 'published'
                OR (ni.deploy_status = 'draft' AND (SELECT public.link_sees_drafts())))
       )
     ELSE
       EXISTS (
-        SELECT 1 FROM nircam_images ni
-        WHERE ni.field = fields.name AND ni.deploy_status = 'published'
+        SELECT 1 FROM mosaics ni
+        WHERE ni.field = fields.field AND ni.deploy_status = 'published'
       )
       OR (SELECT public.is_admin())
     END
@@ -193,7 +193,7 @@ CREATE POLICY "admin_fields_update"
 ALTER TABLE observations ENABLE ROW LEVEL SECURITY;
 
 -- Observations visible if the parent program is accessible.
--- Share links (docs/design-public-mirror.md §5.2): a link sees only the one
+-- Share links: a link sees only the one
 -- observation it was minted for, not its program's siblings.
 DROP POLICY IF EXISTS "accessible_observations_select" ON observations;
 CREATE POLICY "accessible_observations_select"
@@ -201,7 +201,7 @@ CREATE POLICY "accessible_observations_select"
   USING (
     program_slug = ANY((SELECT public.accessible_program_slugs())::text[])
     AND ((SELECT NOT public.is_link_account())
-         OR name = (SELECT public.link_observation()))
+         OR observation = (SELECT public.link_observation()))
   );
 
 -- Admins can insert observations (deploy CLI).
@@ -216,6 +216,21 @@ CREATE POLICY "admin_observations_update"
   ON observations FOR UPDATE TO authenticated
   USING ((SELECT public.is_admin()))
   WITH CHECK ((SELECT public.is_admin()));
+
+
+-- =============================================================================
+-- pointings
+-- =============================================================================
+
+ALTER TABLE pointings ENABLE ROW LEVEL SECURITY;
+
+-- A pointing is readable iff its observation is: the EXISTS runs under the
+-- caller's own observations RLS (program access, share-link scope). No write
+-- policy: only sync_observation_pointings (SECURITY DEFINER) writes the table.
+DROP POLICY IF EXISTS "select_pointings_by_observation" ON pointings;
+CREATE POLICY "select_pointings_by_observation"
+  ON pointings FOR SELECT TO authenticated
+  USING (EXISTS (SELECT 1 FROM public.observations o WHERE o.observation = pointings.observation));
 
 
 -- =============================================================================
@@ -237,7 +252,7 @@ CREATE POLICY "select_targets_by_access"
     -- /api/targets/[id], tile-thumbnail). Admins see all.
     AND (has_published_spectrum OR (SELECT public.is_admin())
          OR (SELECT public.link_sees_drafts()))
-    -- Share links (docs/design-public-mirror.md §5.2): narrow from the whole
+    -- Share links: narrow from the whole
     -- program to the one shared observation. accessible_program_slugs() already
     -- pinned a link to its scope's program, but a program can hold many
     -- observations and only one of them was shared.
@@ -263,7 +278,7 @@ CREATE POLICY "admin_targets_insert"
   ON targets FOR INSERT TO authenticated
   WITH CHECK ((SELECT public.is_admin()));
 
--- Admins can update all target fields (deploy CLI: pipeline fields, redshift drift reset).
+-- Admins can update all target fields (deploy CLI: pipeline fields).
 DROP POLICY IF EXISTS "admin_targets_update" ON targets;
 CREATE POLICY "admin_targets_update"
   ON targets FOR UPDATE TO authenticated
@@ -309,7 +324,7 @@ CREATE POLICY "select_objects_by_access"
     -- filter them too; this makes a direct read of the table correct as well
     -- (docs: Catalog Read Model, phase 0). Share links do not see them either.
     AND (is_active OR (SELECT public.is_admin()))
-    -- Share links (docs/design-public-mirror.md §5.2). Array-overlap form: an
+    -- Share links. Array-overlap form: an
     -- object is a cross-observation merge, so it is in scope when the shared
     -- observation is ANY of its members. The object's OTHER members stay hidden
     -- at the target/spectrum level, so a link sees the object as a stub carrying
@@ -365,6 +380,43 @@ CREATE POLICY "admin_objects_delete"
 
 
 -- =============================================================================
+-- object_program_aggregates / object_aggregate_mismatches (internal)
+-- =============================================================================
+-- No write policy: only the SECURITY DEFINER refresh functions write them.
+
+ALTER TABLE object_program_aggregates ENABLE ROW LEVEL SECURITY;
+
+-- A program's contribution is read like the program's targets: the program
+-- must be accessible, a share link reads its one observation, and the
+-- all-status rows (drafts and revoked spectra counted) are admin-only, as
+-- the targets and spectra a non-admin cannot see. No is_public column: the
+-- rule reads accessible_program_slugs(), so making a program public changes
+-- no row.
+DROP POLICY IF EXISTS "select_object_program_aggregates_by_access" ON object_program_aggregates;
+CREATE POLICY "select_object_program_aggregates_by_access"
+  ON object_program_aggregates FOR SELECT TO authenticated
+  USING (
+    -- containment, not = ANY: a program test the planner keeps out of the
+    -- index condition, so a key lookup is one descent on (object_id, mode)
+    -- rather than one per accessible program
+    ARRAY[program_slug] <@ (SELECT public.accessible_program_slugs())::text[]
+    AND (NOT include_unpublished OR (SELECT public.is_admin()))
+    AND ((SELECT NOT public.is_link_account())
+         OR observation = (SELECT public.link_observation()))
+  );
+
+ALTER TABLE object_aggregate_mismatches ENABLE ROW LEVEL SECURITY;
+
+-- A row names an object id and a mode, nothing of its members; every read
+-- joins it to the objects row under that table's policy. A per-row test here
+-- (EXISTS on objects) was planned as a scan of the whole catalog per list call.
+DROP POLICY IF EXISTS "select_object_aggregate_mismatches_by_access" ON object_aggregate_mismatches;
+CREATE POLICY "select_object_aggregate_mismatches_by_access"
+  ON object_aggregate_mismatches FOR SELECT TO authenticated
+  USING (true);
+
+
+-- =============================================================================
 -- catalog_matches
 -- =============================================================================
 
@@ -372,11 +424,11 @@ ALTER TABLE catalog_matches ENABLE ROW LEVEL SECURITY;
 
 -- Photometry visible if the linked object is accessible.
 -- The object subquery mirrors select_objects_by_access, including its share-link
--- conjuncts (docs/design-public-mirror.md §5.2). Re-derived inline rather than
+-- conjuncts. Re-derived inline rather than
 -- inherited, matching how this policy already re-derives the program check.
 --
 -- Perf T2-A (#504): correlated on the object PRIMARY KEY rather than
--- `object_id IN (SELECT o.id ...)`. Under PostgREST's generic plans the IN form
+-- `object_id IN (SELECT o.object_id ...)`. Under PostgREST's generic plans the IN form
 -- hashed every accessible object (~1 100 buffers, 21 ms) to answer a one-row
 -- read; the PK probe costs ~4 buffers per photometry row. This is the shape
 -- the audit's crossover analysis (~2 400 rows) endorses for a table that is
@@ -388,7 +440,7 @@ CREATE POLICY "select_catalog_matches_by_access"
   USING (
     object_id IS NOT NULL AND EXISTS (
       SELECT 1 FROM objects o
-      WHERE o.id = catalog_matches.object_id
+      WHERE o.object_id = catalog_matches.object_id
         AND o.programs && (SELECT public.accessible_program_slugs())
         -- B1 (#217): no photometry for objects with no published spectrum.
         AND (o.has_published_spectrum OR (SELECT public.is_admin())
@@ -445,7 +497,7 @@ CREATE POLICY "select_photometry_by_parent"
   USING (
     EXISTS (
       SELECT 1 FROM public.catalog_matches p
-      WHERE p.id = photometry.match_id
+      WHERE p.match_id = photometry.match_id
     )
   );
 
@@ -484,7 +536,7 @@ ALTER TABLE object_lists ENABLE ROW LEVEL SECURITY;
 -- for every non-admin. Evaluated against the candidate row itself, the
 -- disjunct passes for owned rows (and short-circuits the function call).
 --
--- Link accounts (docs/design-public-mirror.md §5.4) see no lists at all. A list
+-- Link accounts see no lists at all. A list
 -- is a curation artifact of the CAMPFIRE community, not part of a data scope --
 -- its name and description would leak collaborators' working notes to an
 -- outside viewer. Members are separately gated (select_list_members).
@@ -542,7 +594,7 @@ ALTER TABLE object_list_members ENABLE ROW LEVEL SECURITY;
 -- Members with NULL object_id (orphaned) are visible to anyone who can edit
 -- the list's members (owner, public_edit, editor-role share) — co-editors
 -- need to see orphans; read-only viewers don't.
--- Link accounts (docs/design-public-mirror.md §5.4) see no list members: they
+-- Link accounts see no list members: they
 -- see no lists at all (select_lists), and membership would leak which sources
 -- CAMPFIRE users have curated together.
 DROP POLICY IF EXISTS "select_list_members" ON object_list_members;
@@ -554,7 +606,7 @@ CREATE POLICY "select_list_members"
     AND (
       (object_id IS NULL AND list_id IN (SELECT public.member_editable_list_ids()))
       OR object_id IN (
-        SELECT o.id FROM objects o
+        SELECT o.object_id FROM objects o
         WHERE o.programs && (SELECT public.accessible_program_slugs())
           -- B1 (#217): list members matched to an unpublished-only object are
           -- hidden from non-admins (the object itself is invisible).
@@ -574,8 +626,9 @@ CREATE POLICY "insert_list_members"
     AND list_id IN (SELECT public.member_editable_list_ids())
   );
 
--- can_comment users can update members in member-editable lists
--- (needed for upsert ON CONFLICT DO UPDATE when re-linking coordinate entries).
+-- can_comment users can update members in member-editable lists: tagging an
+-- object re-links the coordinate-only member at its position (audited by
+-- track_list_member_relink).
 DROP POLICY IF EXISTS "update_list_members" ON object_list_members;
 CREATE POLICY "update_list_members"
   ON object_list_members FOR UPDATE TO authenticated
@@ -708,7 +761,7 @@ ALTER TABLE spectra ENABLE ROW LEVEL SECURITY;
 -- Perf T2-A (#504, decision D-A): row-local. program_slug and observation are
 -- copies of the parent target's columns (trigger-owned, see triggers.sql §5d),
 -- so the program gate is the same `= ANY((SELECT ...))` shape targets and
--- objects use (2-5 buffers) instead of `target_id IN (SELECT ... FROM targets)`,
+-- objects use (2-5 buffers) instead of `target_name IN (SELECT ... FROM targets)`,
 -- which under PostgREST's generic plans hashed every accessible target
 -- (~35 k rows, ~9.7 k buffers on prod) before looking at the row.
 -- storage_objects inherits the win: its spectrum branch probes this table.
@@ -719,7 +772,7 @@ CREATE POLICY "select_spectra_by_access"
     -- Program scope; is_public first as a planner aid (see select_objects_by_access).
     (((SELECT NOT public.is_link_account()) AND is_public)
      OR program_slug = ANY((SELECT public.accessible_program_slugs())::text[]))
-    -- Share links (docs/design-public-mirror.md §5.2): narrow from the whole
+    -- Share links: narrow from the whole
     -- program to the one shared observation. The old targets subquery got this
     -- for free from select_targets_by_access; row-local means restating it.
     AND ((SELECT NOT public.is_link_account())
@@ -729,7 +782,7 @@ CREATE POLICY "select_spectra_by_access"
     -- web routes that read spectra directly and never call an RPC (/api/spectrum,
     -- /api/download, /api/redshift-fit, /api/spectrum-thumbnail). Admins see all.
     --
-    -- ...and, since share links (docs/design-public-mirror.md §6), an
+    -- ...and, since share links, an
     -- include_drafts link account -- but only for rows already inside its scope,
     -- which the program + observation conjuncts above enforce. 'revoked' stays
     -- hidden from links too: link_sees_drafts() relaxes the gate to draft,
@@ -787,14 +840,14 @@ CREATE POLICY "update_spectra_dq_by_access"
 ALTER TABLE comments ENABLE ROW LEVEL SECURITY;
 
 -- Comments visible if their parent target or object is in an accessible program.
--- Link accounts (docs/design-public-mirror.md §5.4) see no comments at all.
+-- Link accounts see no comments at all.
 -- Unlike photometry, a comment is not part of the data -- it is CAMPFIRE users
 -- talking to each other about a source, often candidly and often about sources
 -- the link holder can legitimately see. Scoping it to the shared observation
 -- would still expose that discussion, so deny outright rather than narrow.
 --
 -- Perf T2-A (#504): both branches are correlated on the parent PRIMARY KEY
--- (targets.id / objects.id) instead of `IN (SELECT ... FROM targets/objects)`.
+-- (targets.target_id / objects.object_id) instead of `IN (SELECT ... FROM targets/objects)`.
 -- The IN form was prod's single most expensive statement: under PostgREST's
 -- generic plans it hashed every accessible target (~35 k rows, ~9.7 k buffers,
 -- 230 ms mean over 166 k calls = 37 % of all DB time) to answer a read that
@@ -813,7 +866,7 @@ CREATE POLICY "select_comments_by_access"
       -- Target-level comments
       (target_id IS NOT NULL AND EXISTS (
         SELECT 1 FROM targets t
-        WHERE t.id = comments.target_id
+        WHERE t.target_id = comments.target_id
           AND t.program_slug = ANY((SELECT public.accessible_program_slugs())::text[])
           AND (t.has_published_spectrum OR (SELECT public.is_admin()))  -- B1 (#217)
       ))
@@ -821,7 +874,7 @@ CREATE POLICY "select_comments_by_access"
       -- Object-level comments
       (target_id IS NULL AND object_id IS NOT NULL AND EXISTS (
         SELECT 1 FROM objects o
-        WHERE o.id = comments.object_id
+        WHERE o.object_id = comments.object_id
           AND o.programs && (SELECT public.accessible_program_slugs())
           AND (o.has_published_spectrum OR (SELECT public.is_admin()))  -- B1 (#217)
           AND (o.is_active OR (SELECT public.is_admin()))
@@ -838,14 +891,14 @@ CREATE POLICY "insert_comments_by_access"
       -- Target-level comments
       (target_id IS NOT NULL AND EXISTS (
         SELECT 1 FROM targets t
-        WHERE t.id = comments.target_id
+        WHERE t.target_id = comments.target_id
           AND t.program_slug = ANY((SELECT public.accessible_program_slugs())::text[])
       ))
       OR
       -- Object-level comments
       (target_id IS NULL AND object_id IS NOT NULL AND EXISTS (
         SELECT 1 FROM objects o
-        WHERE o.id = comments.object_id
+        WHERE o.object_id = comments.object_id
           AND o.programs && (SELECT public.accessible_program_slugs())
       ))
     )
@@ -862,7 +915,7 @@ ALTER TABLE flag_audit_log ENABLE ROW LEVEL SECURITY;
 -- Audit log visible if the parent target/object/spectrum is in an accessible
 -- program. Rows now point at exactly one of the three subject columns
 -- (enforced by the table check constraint), so we OR across them.
--- Link accounts (docs/design-public-mirror.md §5.4) see no audit history, for
+-- Link accounts see no audit history, for
 -- the same reason they see no comments: it is a record of CAMPFIRE users'
 -- inspection decisions (who changed what quality flag, when), not data about
 -- the scope.
@@ -873,19 +926,19 @@ CREATE POLICY "select_audit_by_access"
     (SELECT NOT public.is_link_account())
     AND (
       (target_id IS NOT NULL AND target_id IN (
-        SELECT t.id FROM targets t
+        SELECT t.target_id FROM targets t
         WHERE t.program_slug = ANY((SELECT public.accessible_program_slugs())::text[])
           AND (t.has_published_spectrum OR (SELECT public.is_admin()))  -- B1 (#217)
       ))
       OR (object_id IS NOT NULL AND object_id IN (
-        SELECT o.id FROM objects o
+        SELECT o.object_id FROM objects o
         WHERE o.programs && (SELECT public.accessible_program_slugs())
           AND (o.has_published_spectrum OR (SELECT public.is_admin()))  -- B1 (#217)
           AND (o.is_active OR (SELECT public.is_admin()))
       ))
       OR (spectrum_id IS NOT NULL AND spectrum_id IN (
-        SELECT s.id FROM spectra s
-        JOIN targets t ON t.target_id = s.target_id
+        SELECT s.spectrum_id FROM spectra s
+        JOIN targets t ON t.target_name = s.target_name
         WHERE t.program_slug = ANY((SELECT public.accessible_program_slugs())::text[])
           AND (s.deploy_status = 'published' OR (SELECT public.is_admin()))  -- B1 (#217)
       ))
@@ -901,19 +954,19 @@ CREATE POLICY "insert_audit_by_access"
   ON flag_audit_log FOR INSERT TO authenticated
   WITH CHECK (
     (target_id IS NOT NULL AND target_id IN (
-      SELECT t.id FROM targets t
+      SELECT t.target_id FROM targets t
       WHERE t.program_slug = ANY((SELECT public.accessible_program_slugs())::text[])
         AND (t.has_published_spectrum OR (SELECT public.is_admin()))  -- B1 (#217)
     ))
     OR (object_id IS NOT NULL AND object_id IN (
-      SELECT o.id FROM objects o
+      SELECT o.object_id FROM objects o
       WHERE o.programs && (SELECT public.accessible_program_slugs())
         AND (o.has_published_spectrum OR (SELECT public.is_admin()))  -- B1 (#217)
         AND (o.is_active OR (SELECT public.is_admin()))
     ))
     OR (spectrum_id IS NOT NULL AND spectrum_id IN (
-      SELECT s.id FROM spectra s
-      JOIN targets t ON t.target_id = s.target_id
+      SELECT s.spectrum_id FROM spectra s
+      JOIN targets t ON t.target_name = s.target_name
       WHERE t.program_slug = ANY((SELECT public.accessible_program_slugs())::text[])
         AND (s.deploy_status = 'published' OR (SELECT public.is_admin()))  -- B1 (#217)
     ))
@@ -921,22 +974,22 @@ CREATE POLICY "insert_audit_by_access"
 
 
 -- =============================================================================
--- nircam_images
+-- mosaics
 -- =============================================================================
 
-ALTER TABLE nircam_images ENABLE ROW LEVEL SECURITY;
+ALTER TABLE mosaics ENABLE ROW LEVEL SECURITY;
 
 -- Published mosaics are public science (a field spans multiple programs, so there
 -- is no per-program scope — published => visible to everyone); draft/revoked are
 -- admin-only (epic #261, N2). Mirrors the spectra deploy_status gate.
--- Link accounts (docs/design-public-mirror.md §5.3) see only their own field's
+-- Link accounts see only their own field's
 -- mosaics, plus that field's drafts when the link opted in. NIRCam carries no
 -- program gating at all -- a field spans programs, so accessible_program_slugs()
 -- has nothing to say here -- which makes the field name the ONLY thing standing
 -- between a link and every published mosaic in the archive.
-DROP POLICY IF EXISTS "authenticated_select_nircam" ON nircam_images;
-CREATE POLICY "authenticated_select_nircam"
-  ON nircam_images FOR SELECT TO authenticated
+DROP POLICY IF EXISTS "authenticated_select_mosaics" ON mosaics;
+CREATE POLICY "authenticated_select_mosaics"
+  ON mosaics FOR SELECT TO authenticated
   USING (
     CASE WHEN (SELECT public.is_link_account()) THEN
       field = (SELECT public.link_field())
@@ -949,44 +1002,44 @@ CREATE POLICY "authenticated_select_nircam"
 
 -- Admins write the mosaic index. The NIRCam mosaic deploy (`campfire deploy
 -- --field`) runs in login mode through RLS and upserts these rows
--- (_upsert_nircam_images = INSERT ... ON CONFLICT DO UPDATE), so BOTH an INSERT
--- and an UPDATE policy are required. Mirrors nircam_exposures / fields. Publish
+-- (_upsert_mosaics = INSERT ... ON CONFLICT DO UPDATE), so BOTH an INSERT
+-- and an UPDATE policy are required. Mirrors exposures / fields. Publish
 -- and revoke flip deploy_status via the SECURITY DEFINER set_deployment_status
 -- RPC, which bypasses RLS and so is unaffected.
-DROP POLICY IF EXISTS "admin_insert_nircam" ON nircam_images;
-CREATE POLICY "admin_insert_nircam"
-  ON nircam_images FOR INSERT TO authenticated
+DROP POLICY IF EXISTS "admin_insert_mosaics" ON mosaics;
+CREATE POLICY "admin_insert_mosaics"
+  ON mosaics FOR INSERT TO authenticated
   WITH CHECK ((SELECT public.is_admin()));
 
-DROP POLICY IF EXISTS "admin_update_nircam" ON nircam_images;
-CREATE POLICY "admin_update_nircam"
-  ON nircam_images FOR UPDATE TO authenticated
+DROP POLICY IF EXISTS "admin_update_mosaics" ON mosaics;
+CREATE POLICY "admin_update_mosaics"
+  ON mosaics FOR UPDATE TO authenticated
   USING ((SELECT public.is_admin()))
   WITH CHECK ((SELECT public.is_admin()));
 
 
 -- =============================================================================
--- nircam_exposures (admin-only)
+-- exposures (admin-only)
 -- =============================================================================
 
-ALTER TABLE nircam_exposures ENABLE ROW LEVEL SECURITY;
+ALTER TABLE exposures ENABLE ROW LEVEL SECURITY;
 
 -- Admins can read all exposures.
-DROP POLICY IF EXISTS "admin_select_exposures" ON nircam_exposures;
+DROP POLICY IF EXISTS "admin_select_exposures" ON exposures;
 CREATE POLICY "admin_select_exposures"
-  ON nircam_exposures FOR SELECT TO authenticated
+  ON exposures FOR SELECT TO authenticated
   USING ((SELECT public.is_admin()));
 
 -- Admins can insert exposures.
-DROP POLICY IF EXISTS "admin_insert_exposures" ON nircam_exposures;
+DROP POLICY IF EXISTS "admin_insert_exposures" ON exposures;
 CREATE POLICY "admin_insert_exposures"
-  ON nircam_exposures FOR INSERT TO authenticated
+  ON exposures FOR INSERT TO authenticated
   WITH CHECK ((SELECT public.is_admin()));
 
 -- Admins can update exposures.
-DROP POLICY IF EXISTS "admin_update_exposures" ON nircam_exposures;
+DROP POLICY IF EXISTS "admin_update_exposures" ON exposures;
 CREATE POLICY "admin_update_exposures"
-  ON nircam_exposures FOR UPDATE TO authenticated
+  ON exposures FOR UPDATE TO authenticated
   USING ((SELECT public.is_admin()))
   WITH CHECK ((SELECT public.is_admin()));
 
@@ -1033,7 +1086,7 @@ CREATE POLICY "select_line_fits_by_spectrum"
   USING (
     EXISTS (
       SELECT 1 FROM public.spectra s
-      WHERE s.id = line_fits.spectrum_id
+      WHERE s.spectrum_id = line_fits.spectrum_id
     )
   );
 
@@ -1070,7 +1123,7 @@ CREATE POLICY "select_lines_by_spectrum"
   USING (
     EXISTS (
       SELECT 1 FROM public.spectra s
-      WHERE s.id = lines.spectrum_id
+      WHERE s.spectrum_id = lines.spectrum_id
     )
   );
 
@@ -1095,7 +1148,7 @@ CREATE POLICY "admin_delete_lines"
 -- spectrum_exposures (admin-only — NIRSpec intermediates, epic #210 B2)
 -- =============================================================================
 -- Reduction intermediates, never user-facing science. Admin-only, mirroring
--- nircam_exposures. Deploy writes them under service_role (RLS bypassed).
+-- exposures. Deploy writes them under service_role (RLS bypassed).
 
 ALTER TABLE spectrum_exposures ENABLE ROW LEVEL SECURITY;
 
@@ -1139,36 +1192,6 @@ CREATE POLICY "admin_update_nirspec_source_review"
   ON nirspec_source_review FOR UPDATE TO authenticated
   USING ((SELECT public.is_admin()))
   WITH CHECK ((SELECT public.is_admin()));
-
-
--- =============================================================================
--- nirspec_stuck_shutters (admin-only — physical stuck-shutter list)
--- =============================================================================
--- Same shape as nirspec_source_review, plus DELETE: clearing a web mark on the
--- nods review removes its row (no row = the pipeline's own auto call decides).
-
-ALTER TABLE nirspec_stuck_shutters ENABLE ROW LEVEL SECURITY;
-
-DROP POLICY IF EXISTS "admin_select_nirspec_stuck_shutters" ON nirspec_stuck_shutters;
-CREATE POLICY "admin_select_nirspec_stuck_shutters"
-  ON nirspec_stuck_shutters FOR SELECT TO authenticated
-  USING ((SELECT public.is_admin()));
-
-DROP POLICY IF EXISTS "admin_insert_nirspec_stuck_shutters" ON nirspec_stuck_shutters;
-CREATE POLICY "admin_insert_nirspec_stuck_shutters"
-  ON nirspec_stuck_shutters FOR INSERT TO authenticated
-  WITH CHECK ((SELECT public.is_admin()));
-
-DROP POLICY IF EXISTS "admin_update_nirspec_stuck_shutters" ON nirspec_stuck_shutters;
-CREATE POLICY "admin_update_nirspec_stuck_shutters"
-  ON nirspec_stuck_shutters FOR UPDATE TO authenticated
-  USING ((SELECT public.is_admin()))
-  WITH CHECK ((SELECT public.is_admin()));
-
-DROP POLICY IF EXISTS "admin_delete_nirspec_stuck_shutters" ON nirspec_stuck_shutters;
-CREATE POLICY "admin_delete_nirspec_stuck_shutters"
-  ON nirspec_stuck_shutters FOR DELETE TO authenticated
-  USING ((SELECT public.is_admin()));
 
 
 -- =============================================================================
@@ -1245,17 +1268,17 @@ DROP POLICY IF EXISTS "admin_select_storage_objects" ON storage_objects;
 -- (program access + published); exposure/object-level rows are gated by their
 -- deployment (program via its observation + published status). Drafts/revoked
 -- and out-of-program rows stay hidden from non-admins. Rows with neither a
--- spectrum_id nor a deployment_id (e.g. backfilled NIRCam) are admin-only until
+-- spectrum_name nor a deployment_id (e.g. backfilled NIRCam) are admin-only until
 -- those land.
 --
 -- Perf T2-A (#504): the spectrum branch reads spectra.program_slug /
 -- spectra.observation (trigger-owned copies of the target's columns) instead of
--- joining targets, so the probe is one index lookup on spectra(spectrum_id) and
+-- joining targets, so the probe is one index lookup on spectra(spectrum_name) and
 -- the spectra RLS it runs under is itself row-local now. Before, the nested
 -- select_spectra_by_access hashed every accessible target per row (~900
 -- buffers for a one-row read on the download / manifest path).
 --
--- Share links (docs/design-public-mirror.md §5.2/§5.3) enter here in two ways.
+-- Share links enter here in two ways.
 -- allow_download gates the whole policy: a link minted with downloads off sees
 -- catalog rows and plots but cannot presign a single byte, because every
 -- download path in the portal and the API runs through storage_objects. Then
@@ -1275,7 +1298,7 @@ DROP POLICY IF EXISTS "admin_select_storage_objects" ON storage_objects;
 -- must currently be published (draft for a link that sees drafts). Link
 -- accounts are narrowed on the row's own observation. Only status 'archived'
 -- qualifies: a 'collected' row has no bytes behind it. Mosaic freeze copies
--- (no spectrum_id; P4) stay admin-only until the freeze lands its own branch.
+-- (no spectrum_name; P4) stay admin-only until the freeze lands its own branch.
 -- filter_accessible_storage_keys / filter_link_storage_keys restate this for
 -- the API path; supabase/tests/check_archive_authz.sql pins all three.
 DROP POLICY IF EXISTS "select_storage_objects_by_access" ON storage_objects;
@@ -1289,18 +1312,18 @@ CREATE POLICY "select_storage_objects_by_access"
     AND (
     (status = 'active'
     AND (
-      (storage_objects.spectrum_id IS NOT NULL AND EXISTS (
+      (storage_objects.spectrum_name IS NOT NULL AND EXISTS (
          SELECT 1 FROM spectra s
-         WHERE s.spectrum_id = storage_objects.spectrum_id
+         WHERE s.spectrum_name = storage_objects.spectrum_name
            AND (s.deploy_status = 'published'
                 OR (s.deploy_status = 'draft' AND (SELECT public.link_sees_drafts())))
            AND s.program_slug = ANY((SELECT public.accessible_program_slugs())::text[])
            AND ((SELECT NOT public.is_link_account())
                 OR s.observation = (SELECT public.link_observation()))))
       OR
-      (storage_objects.spectrum_id IS NULL AND storage_objects.deployment_id IS NOT NULL AND EXISTS (
+      (storage_objects.spectrum_name IS NULL AND storage_objects.deployment_id IS NOT NULL AND EXISTS (
          SELECT 1 FROM deployments d
-         LEFT JOIN observations o ON o.name = d.observation
+         LEFT JOIN observations o ON o.observation = d.observation
          WHERE d.id = storage_objects.deployment_id
            AND (d.status = 'published'
                 OR (d.status = 'draft' AND (SELECT public.link_sees_drafts())))
@@ -1316,13 +1339,13 @@ CREATE POLICY "select_storage_objects_by_access"
     ))
     OR
     (storage_objects.root = 'archive' AND status = 'archived'
-     AND storage_objects.spectrum_id IS NOT NULL
+     AND storage_objects.spectrum_name IS NOT NULL
      AND storage_objects.program_slug = ANY((SELECT public.accessible_program_slugs())::text[])
      AND ((SELECT NOT public.is_link_account())
           OR storage_objects.observation = (SELECT public.link_observation()))
      AND EXISTS (
        SELECT 1 FROM spectra s
-       WHERE s.spectrum_id = storage_objects.spectrum_id
+       WHERE s.spectrum_name = storage_objects.spectrum_name
          AND (s.deploy_status = 'published'
               OR (s.deploy_status = 'draft' AND (SELECT public.link_sees_drafts())))))
     )
@@ -1364,7 +1387,7 @@ ALTER TABLE map_layers ENABLE ROW LEVEL SECURITY;
 
 -- All authenticated users can read map layers.
 --
--- A link account (docs/design-public-mirror.md §5.3) sees only its own field's
+-- A link account sees only its own field's
 -- layers. The tiles themselves are served from a public CDN base URL with no
 -- auth, so this controls which layers are DISCOVERABLE -- exactly the same
 -- protection every other user has, no more and no less. An observation-scoped
@@ -1400,7 +1423,7 @@ CREATE POLICY "Service role has full access to map layers"
 ALTER TABLE fitsgl_datasets ENABLE ROW LEVEL SECURITY;
 
 -- Visibility DERIVES from the backing mosaics — the table carries no
--- deploy_status of its own. A dataset is public iff EVERY nircam_images mosaic it
+-- deploy_status of its own. A dataset is public iff EVERY mosaic (a mosaics row) it
 -- was built from (same field, one of its `tiles`, one of its `bands`, same
 -- pixel_scale, full-field epoch) is published — the pyramid in the public tiles
 -- bucket is built from all of them, so a composite mixing published + draft mosaics
@@ -1408,7 +1431,7 @@ ALTER TABLE fitsgl_datasets ENABLE ROW LEVEL SECURITY;
 -- SECURITY DEFINER fitsgl_dataset_is_public() so it can see the draft rows a
 -- non-admin's own RLS would hide (mirrors how the PNG map only shows deliberately-
 -- published tiles). Admins see every dataset.
--- Link accounts (docs/design-public-mirror.md §5.3) see only their own field's
+-- Link accounts see only their own field's
 -- datasets. The is_public derivation still applies on top: a link account is not
 -- an admin, so a composite mixing published and draft mosaics stays hidden the
 -- same way it does for everyone else. Deliberately NOT relaxed for
@@ -1445,55 +1468,6 @@ CREATE POLICY "service_role_fitsgl_datasets_all"
 
 
 -- =============================================================================
--- slit_regions
--- =============================================================================
-
-ALTER TABLE slit_regions ENABLE ROW LEVEL SECURITY;
-
--- All authenticated users can read slit regions, EXCEPT those belonging to an
--- object whose spectra are all unpublished (B1 #217). NOT EXISTS form: a slit is
--- hidden only when a matching objects row exists AND is unpublished — orphan
--- slits (no objects row) stay visible, so there is zero change while everything
--- is published. Program-scoping of this table is tracked in #229.
--- Link accounts (docs/design-public-mirror.md §5.2) see only their own
--- observation's slits. This policy has no program gate at all -- it is
--- admin-or-not-unpublished -- so without the scope conjunct a NIRSpec link would
--- expose slit geometry for every observation in the archive. The table carries
--- `observation` directly (fk_slit_regions_observation), so the narrowing is a
--- plain equality; a field-scoped link gets nothing, since link_observation() is
--- NULL for it.
-DROP POLICY IF EXISTS "Authenticated users can view slit regions" ON slit_regions;
-CREATE POLICY "Authenticated users can view slit regions"
-  ON slit_regions FOR SELECT TO authenticated
-  USING (
-    (
-      (SELECT NOT public.is_link_account())
-      OR observation = (SELECT public.link_observation())
-    )
-    AND (
-      (SELECT public.is_admin())
-      OR (SELECT public.link_sees_drafts())
-      OR NOT EXISTS (
-        SELECT 1 FROM objects o
-        WHERE o.object_id = slit_regions.object_id AND o.has_published_spectrum = false
-      )
-    )
-  );
-
--- Admins can insert slit regions (deploy CLI).
-DROP POLICY IF EXISTS "admin_slit_regions_insert" ON slit_regions;
-CREATE POLICY "admin_slit_regions_insert"
-  ON slit_regions FOR INSERT TO authenticated
-  WITH CHECK ((SELECT public.is_admin()));
-
--- Admins can delete slit regions (deploy CLI: delete-then-insert pattern).
-DROP POLICY IF EXISTS "admin_slit_regions_delete" ON slit_regions;
-CREATE POLICY "admin_slit_regions_delete"
-  ON slit_regions FOR DELETE TO authenticated
-  USING ((SELECT public.is_admin()));
-
-
--- =============================================================================
 -- shutters
 -- =============================================================================
 
@@ -1506,17 +1480,17 @@ ALTER TABLE shutters ENABLE ROW LEVEL SECURITY;
 -- trigger-owned copy of the shutter's target's flag (triggers.sql §5d), so the
 -- gate is a column test instead of the old per-row NOT EXISTS probe into
 -- objects, which cost a 5 000-row map page ~30 k buffers for non-admins (8× an
--- admin's). Semantics are the target's, not the object's: shutters.object_id
--- is the target_id namespace, and the old objects join only ever matched the
+-- admin's). Semantics are the target's, not the object's: shutters.target_name
+-- is the target's name, and the old objects join only ever matched the
 -- object's namesake target, so a draft re-observation of a published object
 -- used to expose its MSA geometry. A shutter with no targets row keeps the
 -- default (true) and stays visible, as orphans did before. NOTE: the
 -- get_*_shutters RPCs are SECURITY INVOKER, so this policy is their gate;
 -- /api/v1/shutters runs under the service role and gates separately.
 -- Program-scoping of this table is tracked in #229.
--- Same shape as slit_regions above: no program gate of its own, so the share
+-- No program gate of its own, so the share
 -- link scope conjunct is what keeps a NIRSpec link off every other
--- observation's shutter layout (docs/design-public-mirror.md §5.2).
+-- observation's shutter layout.
 DROP POLICY IF EXISTS "Authenticated users can view shutters" ON shutters;
 CREATE POLICY "Authenticated users can view shutters"
   ON shutters FOR SELECT TO authenticated
@@ -1553,7 +1527,7 @@ ALTER TABLE deployments ENABLE ROW LEVEL SECURITY;
 
 -- All authenticated users can read the deployment log (transparency).
 --
--- A link account (docs/design-public-mirror.md §5.4) sees only deployments of
+-- A link account sees only deployments of
 -- its OWN scope. Narrowed rather than denied outright, deliberately: the
 -- provenance a colleague looking at someone else's reduction most needs
 -- (cfpipe_version, CRDS context, who deployed it and when) lives on these rows,
@@ -1803,8 +1777,8 @@ CREATE POLICY "Users can view own API keys"
   ON api_keys FOR SELECT TO authenticated
   USING ((SELECT auth.uid()) = user_id);
 
--- Users can create own API keys. Link accounts cannot (docs/design-public-mirror.md
--- §5.5): an sk_ key is a durable credential that outlives revocation, and the
+-- Users can create own API keys. Link accounts cannot:
+-- an sk_ key is a durable credential that outlives revocation, and the
 -- programmatic API refuses link accounts anyway (validateAuth) -- refuse the
 -- mint at the source too, mirroring authorize_device_code.
 DROP POLICY IF EXISTS "Users can create own API keys" ON api_keys;
@@ -1830,7 +1804,7 @@ CREATE POLICY "Users can delete own API keys"
 
 
 -- =============================================================================
--- share_links  (docs/design-public-mirror.md)
+-- share_links
 -- =============================================================================
 
 ALTER TABLE share_links ENABLE ROW LEVEL SECURITY;
@@ -1856,7 +1830,7 @@ CREATE POLICY "admin_manage_share_links"
 
 
 -- =============================================================================
--- Data releases (P4a, docs/design-data-releases.md §4.4)
+-- Data releases
 -- =============================================================================
 -- A reader sees a DR ∩ the programs they currently hold, through the same
 -- accessible_program_slugs() path as live. Rows are visible only under a tag
@@ -1869,16 +1843,23 @@ CREATE POLICY "admin_manage_share_links"
 ALTER TABLE dr_releases ENABLE ROW LEVEL SECURITY;
 ALTER TABLE dr_spectra ENABLE ROW LEVEL SECURITY;
 ALTER TABLE dr_targets ENABLE ROW LEVEL SECURITY;
+ALTER TABLE dr_programs ENABLE ROW LEVEL SECURITY;
+ALTER TABLE dr_observations ENABLE ROW LEVEL SECURITY;
+ALTER TABLE dr_shutters ENABLE ROW LEVEL SECURITY;
 ALTER TABLE dr_objects ENABLE ROW LEVEL SECURITY;
 ALTER TABLE dr_manifest ENABLE ROW LEVEL SECURITY;
 ALTER TABLE dr_line_fits ENABLE ROW LEVEL SECURITY;
 ALTER TABLE dr_lines ENABLE ROW LEVEL SECURITY;
-ALTER TABLE dr_catalog_matches ENABLE ROW LEVEL SECURITY;
-ALTER TABLE dr_photometry ENABLE ROW LEVEL SECURITY;
-ALTER TABLE dr_nircam_images ENABLE ROW LEVEL SECURITY;
+ALTER TABLE dr_mosaics ENABLE ROW LEVEL SECURITY;
 ALTER TABLE dr_fields ENABLE ROW LEVEL SECURITY;
 ALTER TABLE dr_filter_options ENABLE ROW LEVEL SECURITY;
+ALTER TABLE dr_docs ENABLE ROW LEVEL SECURITY;
+ALTER TABLE dr_errata ENABLE ROW LEVEL SECURITY;
 ALTER TABLE dr_exports ENABLE ROW LEVEL SECURITY;
+ALTER TABLE dr_release_totals ENABLE ROW LEVEL SECURITY;
+ALTER TABLE dr_deposits ENABLE ROW LEVEL SECURITY;
+ALTER TABLE dr_deposit_series ENABLE ROW LEVEL SECURITY;
+ALTER TABLE dr_index_schemas ENABLE ROW LEVEL SECURITY;
 
 DROP POLICY IF EXISTS "select_dr_releases" ON dr_releases;
 CREATE POLICY "select_dr_releases"
@@ -1888,48 +1869,62 @@ CREATE POLICY "select_dr_releases"
     AND tag = ANY((SELECT public.dr_visible_tags())::text[])
   );
 
--- Frozen catalog tables (P6b): each policy is the LIVE table's SELECT
--- predicate verbatim (so a release reads through the cat_* views exactly as
--- live does, and the RPCs scope aggregates per viewer the same way), plus
--- "no link accounts" and "the tag is visible" (published to everyone,
--- every state to admins; dr_visible_tags). Parent lookups stay within the
--- same tag.
-
--- spectra: select_spectra_by_access
+-- Frozen spectroscopy tables: staging for a release's exports, its index
+-- schema (rel_<tag>) and its snapshot (snap_<tag>), which are what readers
+-- query. Admins only; the functions that build from them run as their owner.
 DROP POLICY IF EXISTS "select_dr_spectra" ON dr_spectra;
 CREATE POLICY "select_dr_spectra"
   ON dr_spectra FOR SELECT TO authenticated
-  USING (
-    (SELECT NOT public.is_link_account())
-    AND tag = ANY((SELECT public.dr_visible_tags())::text[])
-    AND program_slug = ANY((SELECT public.accessible_program_slugs())::text[])
-    AND (deploy_status = 'published' OR (SELECT public.is_admin()))
-  );
+  USING ((SELECT public.is_admin()));
 
--- targets: select_targets_by_access
 DROP POLICY IF EXISTS "select_dr_targets" ON dr_targets;
 CREATE POLICY "select_dr_targets"
   ON dr_targets FOR SELECT TO authenticated
-  USING (
-    (SELECT NOT public.is_link_account())
-    AND tag = ANY((SELECT public.dr_visible_tags())::text[])
-    AND program_slug = ANY((SELECT public.accessible_program_slugs())::text[])
-    AND (has_published_spectrum OR (SELECT public.is_admin()))
-  );
+  USING ((SELECT public.is_admin()));
 
--- objects: select_objects_by_access (array overlap: a reader holding any of
--- the object's programs sees the row; the RPCs scope the aggregates)
+DROP POLICY IF EXISTS "select_dr_programs" ON dr_programs;
+CREATE POLICY "select_dr_programs"
+  ON dr_programs FOR SELECT TO authenticated
+  USING ((SELECT public.is_admin()));
+
+DROP POLICY IF EXISTS "select_dr_observations" ON dr_observations;
+CREATE POLICY "select_dr_observations"
+  ON dr_observations FOR SELECT TO authenticated
+  USING ((SELECT public.is_admin()));
+
+DROP POLICY IF EXISTS "select_dr_shutters" ON dr_shutters;
+CREATE POLICY "select_dr_shutters"
+  ON dr_shutters FOR SELECT TO authenticated
+  USING ((SELECT public.is_admin()));
+
 DROP POLICY IF EXISTS "select_dr_objects" ON dr_objects;
 CREATE POLICY "select_dr_objects"
   ON dr_objects FOR SELECT TO authenticated
-  USING (
-    (SELECT NOT public.is_link_account())
-    AND tag = ANY((SELECT public.dr_visible_tags())::text[])
-    AND programs && (SELECT public.accessible_program_slugs())
-    AND (has_published_spectrum OR (SELECT public.is_admin()))
-  );
+  USING ((SELECT public.is_admin()));
 
--- Program-scoped rows (NIRSpec finals and sidecars) by program_slug;
+DROP POLICY IF EXISTS "select_dr_line_fits" ON dr_line_fits;
+CREATE POLICY "select_dr_line_fits"
+  ON dr_line_fits FOR SELECT TO authenticated
+  USING ((SELECT public.is_admin()));
+
+DROP POLICY IF EXISTS "select_dr_lines" ON dr_lines;
+CREATE POLICY "select_dr_lines"
+  ON dr_lines FOR SELECT TO authenticated
+  USING ((SELECT public.is_admin()));
+
+DROP POLICY IF EXISTS "select_dr_filter_options" ON dr_filter_options;
+CREATE POLICY "select_dr_filter_options"
+  ON dr_filter_options FOR SELECT TO authenticated
+  USING ((SELECT public.is_admin()));
+
+-- The frozen rows a release page reads directly: its file list, an imaging
+-- field's mosaics and fields, and its docs. Each is the live table's SELECT
+-- predicate plus "no link accounts" and "the tag is visible" (published to
+-- everyone, every state to admins; dr_visible_tags).
+
+-- Program-scoped rows (NIRSpec finals and sidecars) by program_slug, with the
+-- programs public at the release's freeze (dr_readable_release_programs: a
+-- program proprietary then stays its members' under that tag);
 -- field-level rows (mosaics; program_slug IS NULL) are visible to every
 -- authenticated account, as published field deployments are live.
 DROP POLICY IF EXISTS "select_dr_manifest" ON dr_manifest;
@@ -1938,63 +1933,16 @@ CREATE POLICY "select_dr_manifest"
   USING (
     (SELECT NOT public.is_link_account())
     AND tag = ANY((SELECT public.dr_visible_tags())::text[])
+    -- a program row by the visibility of the release's freeze, membership today
     AND (program_slug IS NULL
-         OR program_slug = ANY((SELECT public.accessible_program_slugs())::text[]))
+         OR (tag, program_slug) IN (SELECT r.tag, r.program_slug FROM public.dr_readable_release_programs() r))
   );
 
--- line_fits: select_line_fits_by_spectrum (the frozen parent)
-DROP POLICY IF EXISTS "select_dr_line_fits" ON dr_line_fits;
-CREATE POLICY "select_dr_line_fits"
-  ON dr_line_fits FOR SELECT TO authenticated
-  USING (
-    EXISTS (
-      SELECT 1 FROM public.dr_spectra s
-      WHERE s.tag = dr_line_fits.tag AND s.id = dr_line_fits.spectrum_id
-    )
-  );
-
--- lines: select_lines_by_spectrum
-DROP POLICY IF EXISTS "select_dr_lines" ON dr_lines;
-CREATE POLICY "select_dr_lines"
-  ON dr_lines FOR SELECT TO authenticated
-  USING (
-    EXISTS (
-      SELECT 1 FROM public.dr_spectra s
-      WHERE s.tag = dr_lines.tag AND s.id = dr_lines.spectrum_id
-    )
-  );
-
--- catalog_matches: select_catalog_matches_by_access (through the frozen object)
-DROP POLICY IF EXISTS "select_dr_catalog_matches" ON dr_catalog_matches;
-CREATE POLICY "select_dr_catalog_matches"
-  ON dr_catalog_matches FOR SELECT TO authenticated
-  USING (
-    (SELECT NOT public.is_link_account())
-    AND tag = ANY((SELECT public.dr_visible_tags())::text[])
-    AND object_id IS NOT NULL AND EXISTS (
-      SELECT 1 FROM public.dr_objects o
-      WHERE o.tag = dr_catalog_matches.tag AND o.id = dr_catalog_matches.object_id
-        AND o.programs && (SELECT public.accessible_program_slugs())
-        AND (o.has_published_spectrum OR (SELECT public.is_admin()))
-    )
-  );
-
--- photometry: select_photometry_by_parent
-DROP POLICY IF EXISTS "select_dr_photometry" ON dr_photometry;
-CREATE POLICY "select_dr_photometry"
-  ON dr_photometry FOR SELECT TO authenticated
-  USING (
-    EXISTS (
-      SELECT 1 FROM public.dr_catalog_matches p
-      WHERE p.tag = dr_photometry.tag AND p.id = dr_photometry.match_id
-    )
-  );
-
--- nircam_images: authenticated_select_nircam (no link accounts here, so the
+-- mosaics: authenticated_select_mosaics (no link accounts here, so the
 -- non-link branch alone)
-DROP POLICY IF EXISTS "select_dr_nircam_images" ON dr_nircam_images;
-CREATE POLICY "select_dr_nircam_images"
-  ON dr_nircam_images FOR SELECT TO authenticated
+DROP POLICY IF EXISTS "select_dr_mosaics" ON dr_mosaics;
+CREATE POLICY "select_dr_mosaics"
+  ON dr_mosaics FOR SELECT TO authenticated
   USING (
     (SELECT NOT public.is_link_account())
     AND tag = ANY((SELECT public.dr_visible_tags())::text[])
@@ -2011,16 +1959,26 @@ CREATE POLICY "select_dr_fields"
     (SELECT NOT public.is_link_account())
     AND tag = ANY((SELECT public.dr_visible_tags())::text[])
     AND (EXISTS (
-           SELECT 1 FROM public.dr_nircam_images ni
-           WHERE ni.tag = dr_fields.tag AND ni.field = dr_fields.name AND ni.deploy_status = 'published'
+           SELECT 1 FROM public.dr_mosaics ni
+           WHERE ni.tag = dr_fields.tag AND ni.field = dr_fields.field AND ni.deploy_status = 'published'
          )
          OR (SELECT public.is_admin()))
   );
 
--- the dropdown options of a visible release
-DROP POLICY IF EXISTS "select_dr_filter_options" ON dr_filter_options;
-CREATE POLICY "select_dr_filter_options"
-  ON dr_filter_options FOR SELECT TO authenticated
+-- A release's docs read wherever the release row does.
+DROP POLICY IF EXISTS "select_dr_docs" ON dr_docs;
+CREATE POLICY "select_dr_docs"
+  ON dr_docs FOR SELECT TO authenticated
+  USING (
+    (SELECT NOT public.is_link_account())
+    AND tag = ANY((SELECT public.dr_visible_tags())::text[])
+  );
+
+-- A release's errata read wherever its docs do (a withdrawn release's are
+-- read by admins only: its page does not show them).
+DROP POLICY IF EXISTS "select_dr_errata" ON dr_errata;
+CREATE POLICY "select_dr_errata"
+  ON dr_errata FOR SELECT TO authenticated
   USING (
     (SELECT NOT public.is_link_account())
     AND tag = ANY((SELECT public.dr_visible_tags())::text[])
@@ -2033,122 +1991,95 @@ CREATE POLICY "admin_select_dr_exports"
   ON dr_exports FOR SELECT TO authenticated
   USING ((SELECT public.is_admin()));
 
+-- A freeze's totals cover proprietary programs: admins only.
+DROP POLICY IF EXISTS "admin_select_dr_release_totals" ON dr_release_totals;
+CREATE POLICY "admin_select_dr_release_totals"
+  ON dr_release_totals FOR SELECT TO authenticated
+  USING ((SELECT public.is_admin()));
+
+-- How a release is published (its deposit, the publish checks) is
+-- operational state: admins only. The release row carries the DOIs.
+DROP POLICY IF EXISTS "admin_select_dr_deposits" ON dr_deposits;
+CREATE POLICY "admin_select_dr_deposits"
+  ON dr_deposits FOR SELECT TO authenticated
+  USING ((SELECT public.is_admin()));
+
+DROP POLICY IF EXISTS "admin_select_dr_deposit_series" ON dr_deposit_series;
+CREATE POLICY "admin_select_dr_deposit_series"
+  ON dr_deposit_series FOR SELECT TO authenticated
+  USING ((SELECT public.is_admin()));
+
+-- Index schemas are operational state; readers find them through public.releases.
+DROP POLICY IF EXISTS "admin_select_dr_index_schemas" ON dr_index_schemas;
+CREATE POLICY "admin_select_dr_index_schemas"
+  ON dr_index_schemas FOR SELECT TO authenticated
+  USING ((SELECT public.is_admin()));
+
 -- ============================================================================
--- campfire_reader (Catalog Read Model phase 4, docs/reader-role.md)
+-- campfire_reader (supabase/reader-role.md)
 -- ============================================================================
--- A read-only Postgres login for public data: what an anonymous reader of the
--- portal could see, as SQL. Every predicate is a stored column, never a
--- helper function: the role has no JWT, no auth.uid() and no EXECUTE on
--- anything, so the policies have to be self-contained. The child tables
--- (lines, line_fits, photometry, catalog_matches and their dr_* twins) gate
--- through the parent they reference; the parent's reader policy applies
--- inside the EXISTS, so a child row is visible exactly when its parent is.
--- The frozen twins use the frozen is_public / published / active columns, so
--- a release reads as it was frozen. dr_filter_options is not granted: its
--- arrays (observations, fields) are built over every frozen member, private
--- programs included, and a row-level predicate cannot scope an array.
--- check_reader_role.sql is the guard.
+-- A read-only Postgres login for public data. It reads the live catalog
+-- through the views of schema catalog (catalog.sql, generated from
+-- model/model.json), which state their row predicates themselves, and holds
+-- no grant or policy on the live catalog tables. check_reader_role.sql is the
+-- guard.
 
-CREATE POLICY "reader_select_programs"
-  ON programs FOR SELECT TO campfire_reader
-  USING (is_public);
-
-CREATE POLICY "reader_select_observations"
-  ON observations FOR SELECT TO campfire_reader
-  USING (EXISTS (SELECT 1 FROM public.programs p WHERE p.slug = observations.program_slug AND p.is_public));
-
-CREATE POLICY "reader_select_nircam_images"
-  ON nircam_images FOR SELECT TO campfire_reader
-  USING (deploy_status = 'published');
-
-CREATE POLICY "reader_select_fields"
-  ON fields FOR SELECT TO campfire_reader
-  USING (EXISTS (SELECT 1 FROM public.nircam_images ni WHERE ni.field = fields.name AND ni.deploy_status = 'published'));
-
-CREATE POLICY "reader_select_objects"
-  ON objects FOR SELECT TO campfire_reader
-  USING (is_public AND is_active AND has_published_spectrum);
-
-CREATE POLICY "reader_select_targets"
-  ON targets FOR SELECT TO campfire_reader
-  USING (is_public AND has_published_spectrum);
-
-CREATE POLICY "reader_select_spectra"
-  ON spectra FOR SELECT TO campfire_reader
-  USING (is_public AND deploy_status = 'published');
-
-CREATE POLICY "reader_select_line_fits"
-  ON line_fits FOR SELECT TO campfire_reader
-  USING (EXISTS (SELECT 1 FROM public.spectra s WHERE s.id = line_fits.spectrum_id));
-
-CREATE POLICY "reader_select_lines"
-  ON lines FOR SELECT TO campfire_reader
-  USING (EXISTS (SELECT 1 FROM public.spectra s WHERE s.id = lines.spectrum_id));
-
-CREATE POLICY "reader_select_catalog_matches"
-  ON catalog_matches FOR SELECT TO campfire_reader
-  USING (object_id IS NOT NULL AND EXISTS (SELECT 1 FROM public.objects o WHERE o.id = catalog_matches.object_id));
-
-CREATE POLICY "reader_select_photometry"
-  ON photometry FOR SELECT TO campfire_reader
-  USING (EXISTS (SELECT 1 FROM public.catalog_matches p WHERE p.id = photometry.match_id));
-
+-- Releases. The reader and anon (a signed-out visitor of /releases) read the
+-- same page of a published or retired release: its row, its docs and its
+-- errata. The reader also reads its mosaic index and field rows, and the
+-- manifest rows no program owns (page figures, field products); anon reads
+-- those only while release_data_signed_out() (the data of a release needs an
+-- account), except what the release's pages show: the page document's
+-- figures (component 'page') and a field's layout figure. A spectroscopy
+-- release's catalog is not read here: it has a schema of its own
+-- (rel_<tag>, public.releases names it), built from the release's files and
+-- granted whole, with no policy, and read by the portal through
+-- release_query (release_data_schema). check_release_account_gate.sql is the
+-- guard of anon's rows.
 CREATE POLICY "reader_select_dr_releases"
-  ON dr_releases FOR SELECT TO campfire_reader
-  USING (state = 'published');
+  ON dr_releases FOR SELECT TO campfire_reader, anon
+  USING (state IN ('published', 'retired'));
 
-CREATE POLICY "reader_select_dr_objects"
-  ON dr_objects FOR SELECT TO campfire_reader
-  USING (is_public AND is_active AND has_published_spectrum
-         AND EXISTS (SELECT 1 FROM public.dr_releases r WHERE r.tag = dr_objects.tag AND r.state = 'published'));
+CREATE POLICY "reader_select_dr_docs"
+  ON dr_docs FOR SELECT TO campfire_reader, anon
+  USING (EXISTS (SELECT 1 FROM public.dr_releases r WHERE r.tag = dr_docs.tag AND r.state IN ('published', 'retired')));
 
-CREATE POLICY "reader_select_dr_targets"
-  ON dr_targets FOR SELECT TO campfire_reader
-  USING (is_public AND has_published_spectrum
-         AND EXISTS (SELECT 1 FROM public.dr_releases r WHERE r.tag = dr_targets.tag AND r.state = 'published'));
+CREATE POLICY "reader_select_dr_errata"
+  ON dr_errata FOR SELECT TO campfire_reader, anon
+  USING (EXISTS (SELECT 1 FROM public.dr_releases r WHERE r.tag = dr_errata.tag AND r.state IN ('published', 'retired')));
 
-CREATE POLICY "reader_select_dr_spectra"
-  ON dr_spectra FOR SELECT TO campfire_reader
-  USING (is_public AND deploy_status = 'published'
-         AND EXISTS (SELECT 1 FROM public.dr_releases r WHERE r.tag = dr_spectra.tag AND r.state = 'published'));
+CREATE POLICY "reader_select_dr_manifest"
+  ON dr_manifest FOR SELECT TO campfire_reader
+  USING (spectrum_name IS NULL AND program_slug IS NULL
+         AND EXISTS (SELECT 1 FROM public.dr_releases r WHERE r.tag = dr_manifest.tag AND r.state IN ('published', 'retired')));
 
-CREATE POLICY "reader_select_dr_line_fits"
-  ON dr_line_fits FOR SELECT TO campfire_reader
-  USING (EXISTS (SELECT 1 FROM public.dr_spectra s WHERE s.tag = dr_line_fits.tag AND s.id = dr_line_fits.spectrum_id));
+CREATE POLICY "anon_select_dr_manifest"
+  ON dr_manifest FOR SELECT TO anon
+  USING (spectrum_name IS NULL AND program_slug IS NULL
+         AND EXISTS (SELECT 1 FROM public.dr_releases r WHERE r.tag = dr_manifest.tag AND r.state IN ('published', 'retired'))
+         AND (component = 'page' OR product_type LIKE '%\_layout' OR (SELECT public.release_data_signed_out())));
 
-CREATE POLICY "reader_select_dr_lines"
-  ON dr_lines FOR SELECT TO campfire_reader
-  USING (EXISTS (SELECT 1 FROM public.dr_spectra s WHERE s.tag = dr_lines.tag AND s.id = dr_lines.spectrum_id));
-
-CREATE POLICY "reader_select_dr_catalog_matches"
-  ON dr_catalog_matches FOR SELECT TO campfire_reader
-  USING (object_id IS NOT NULL
-         AND EXISTS (SELECT 1 FROM public.dr_objects o WHERE o.tag = dr_catalog_matches.tag AND o.id = dr_catalog_matches.object_id));
-
-CREATE POLICY "reader_select_dr_photometry"
-  ON dr_photometry FOR SELECT TO campfire_reader
-  USING (EXISTS (SELECT 1 FROM public.dr_catalog_matches p WHERE p.tag = dr_photometry.tag AND p.id = dr_photometry.match_id));
-
-CREATE POLICY "reader_select_dr_nircam_images"
-  ON dr_nircam_images FOR SELECT TO campfire_reader
+CREATE POLICY "reader_select_dr_mosaics"
+  ON dr_mosaics FOR SELECT TO campfire_reader
   USING (deploy_status = 'published'
-         AND EXISTS (SELECT 1 FROM public.dr_releases r WHERE r.tag = dr_nircam_images.tag AND r.state = 'published'));
+         AND EXISTS (SELECT 1 FROM public.dr_releases r WHERE r.tag = dr_mosaics.tag AND r.state IN ('published', 'retired')));
+
+CREATE POLICY "anon_select_dr_mosaics"
+  ON dr_mosaics FOR SELECT TO anon
+  USING (deploy_status = 'published'
+         AND EXISTS (SELECT 1 FROM public.dr_releases r WHERE r.tag = dr_mosaics.tag AND r.state IN ('published', 'retired'))
+         AND (SELECT public.release_data_signed_out()));
 
 CREATE POLICY "reader_select_dr_fields"
   ON dr_fields FOR SELECT TO campfire_reader
-  USING (EXISTS (SELECT 1 FROM public.dr_releases r WHERE r.tag = dr_fields.tag AND r.state = 'published')
-         AND EXISTS (SELECT 1 FROM public.dr_nircam_images ni
-                     WHERE ni.tag = dr_fields.tag AND ni.field = dr_fields.name AND ni.deploy_status = 'published'));
+  USING (EXISTS (SELECT 1 FROM public.dr_releases r WHERE r.tag = dr_fields.tag AND r.state IN ('published', 'retired'))
+         AND EXISTS (SELECT 1 FROM public.dr_mosaics ni
+                     WHERE ni.tag = dr_fields.tag AND ni.field = dr_fields.field AND ni.deploy_status = 'published'));
 
--- a NIRSpec member is visible exactly when its frozen spectrum is (the frozen
--- is_public, not the live program flag, so the manifest and dr_spectra agree
--- however a program's visibility moves after the freeze); a field product
--- (no program) is open; a program-scoped row without a spectrum is not shown
-CREATE POLICY "reader_select_dr_manifest"
-  ON dr_manifest FOR SELECT TO campfire_reader
-  USING (EXISTS (SELECT 1 FROM public.dr_releases r WHERE r.tag = dr_manifest.tag AND r.state = 'published')
-         AND ((spectrum_id IS NOT NULL
-               AND EXISTS (SELECT 1 FROM public.dr_spectra s
-                           WHERE s.tag = dr_manifest.tag AND s.spectrum_id = dr_manifest.spectrum_id
-                             AND s.is_public AND s.deploy_status = 'published'))
-              OR (spectrum_id IS NULL AND program_slug IS NULL)));
+CREATE POLICY "anon_select_dr_fields"
+  ON dr_fields FOR SELECT TO anon
+  USING (EXISTS (SELECT 1 FROM public.dr_releases r WHERE r.tag = dr_fields.tag AND r.state IN ('published', 'retired'))
+         AND EXISTS (SELECT 1 FROM public.dr_mosaics ni
+                     WHERE ni.tag = dr_fields.tag AND ni.field = dr_fields.field AND ni.deploy_status = 'published')
+         AND (SELECT public.release_data_signed_out()));
+

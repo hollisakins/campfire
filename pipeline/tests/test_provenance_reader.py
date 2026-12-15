@@ -52,8 +52,8 @@ def _write_spec_fits(path: Path, *, cmpfrver: str, cmpfrtim: str | None,
     return path
 
 
-def test_cfpipe_version_from_header_carries_override(tmp_path):
-    """The override string lands in cfpipe_version (not a recomputed git
+def test_cfpipe_version_from_header_is_verbatim(tmp_path):
+    """The header string lands in cfpipe_version (not a recomputed git
     string), and the collapsed reduction_version key is gone."""
     p = _write_spec_fits(
         tmp_path / "ember_uds_p4_prism_clear_100_spec.fits",

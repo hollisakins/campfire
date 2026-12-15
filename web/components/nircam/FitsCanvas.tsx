@@ -47,9 +47,9 @@ async function loadMbkg(key: string, signal: AbortSignal): Promise<SciImage> {
 }
 
 async function loadView(
-  fitsKey: string, mbkgKey: string | undefined, view: FitsView, signal: AbortSignal,
+  fitsKey: string, mbkgKey: string | undefined, view: FitsView, chips: number | undefined, signal: AbortSignal,
 ): Promise<SciImage> {
-  if (!mbkgKey) return fetchSciImage(await resolveFitsSource(fitsKey, signal), signal);
+  if (!mbkgKey) return fetchSciImage(await resolveFitsSource(fitsKey, signal), signal, { chips });
   if (view === 'rate') return loadSci(fitsKey, signal);
   if (view === 'mbkg') return loadMbkg(mbkgKey, signal);
   const key = `diff:${fitsKey}:${mbkgKey}`;
@@ -97,6 +97,8 @@ interface Props {
   /** Canonical `nirspec_mbkg` key; needed for the two master-background views. */
   mbkgKey?: string;
   view?: FitsView;
+  /** SCI extensions the detector has (ACS/WFC: 2), stacked bottom to top. Default 1. */
+  chips?: number;
   width: number;
   height: number;
   stretch: StretchMode;
@@ -110,7 +112,7 @@ interface Props {
 }
 
 export default function FitsCanvas({
-  fitsKey, mbkgKey, view = 'rate', width, height, stretch, colormap, vmin, vmax, onLoad, onError,
+  fitsKey, mbkgKey, view = 'rate', chips, width, height, stretch, colormap, vmin, vmax, onLoad, onError,
 }: Props) {
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
   const viewerRef = useRef<FitsImageViewer | null>(null);
@@ -151,7 +153,7 @@ export default function FitsCanvas({
     const controller = new AbortController();
     (async () => {
       try {
-        const image = await loadView(fitsKey, mbkgKey, view, controller.signal);
+        const image = await loadView(fitsKey, mbkgKey, view, chips, controller.signal);
         const shared = mbkgKey ? await rateLimits(fitsKey, controller.signal) : null;
         if (controller.signal.aborted) return;
         viewer.setImage(image);          // auto-ZScales
@@ -177,7 +179,7 @@ export default function FitsCanvas({
     })();
     return () => controller.abort();
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [fitsKey, mbkgKey, view]);
+  }, [fitsKey, mbkgKey, view, chips]);
 
   useEffect(() => { viewerRef.current?.setStretchMode(stretch); }, [stretch]);
   useEffect(() => { viewerRef.current?.setColormap(colormap); }, [colormap]);

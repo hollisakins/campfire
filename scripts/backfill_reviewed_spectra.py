@@ -1,7 +1,6 @@
 #!/usr/bin/env python3
 """
-One-time seeding of the needs-review state (docs/design-needs-review.md, P3,
-decision D-P3-1).
+One-time seeding of the needs-review state.
 
 The server-side ``seed_reviewed_spectra()`` pages over the signed-off objects
 whose ``reviewed_spectrum_ids`` is still NULL and records, for each, the
@@ -67,7 +66,7 @@ def main() -> int:
     if args.dry_run:
         print(f"{totals['scanned']:,} signed-off object(s) without a reviewed set (nothing written)")
         return 0
-    badged = (sb.table('objects').select('id', count='exact').eq('needs_review', True)
+    badged = (sb.table('objects').select('object_id', count='exact').eq('needs_review', True)
               .limit(1).execute().count) or 0
     print(f"Done: seeded {totals['seeded']:,} of {totals['scanned']:,} scanned, "
           f"badges flipped {totals['flipped']:,}; {badged:,} object(s) now need review.")

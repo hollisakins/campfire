@@ -1,0 +1,11 @@
+[Unit]
+Description=CAMPFIRE staging refresh (04:00 UTC: after the 03:30 backup, before the 04:30 matview refresh and 05:00 snapshot)
+
+[Timer]
+OnCalendar=*-*-* 04:00:00 UTC
+# No catch-up after downtime: a refresh at boot could land on production's
+# busy hours; staging simply keeps yesterday's copy.
+Persistent=false
+
+[Install]
+WantedBy=timers.target

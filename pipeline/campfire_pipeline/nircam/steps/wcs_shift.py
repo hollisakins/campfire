@@ -59,7 +59,7 @@ _ALIGN_STAMP_KEYS = ('CFP_JHAT', 'CFP_ALGN')
 # Align's own extensions/keywords. Imported from the align I/O layer rather than
 # re-spelled, so a new diagnostic can never be added there and silently survive
 # a wcs_shift here. (align.apply does not import steps, so there is no cycle.)
-from campfire_pipeline.nircam.align.apply import (  # noqa: E402
+from campfire_pipeline.imaging.align.apply import (  # noqa: E402
     ALGN_BAK_EXTNAME as _ALGN_BAK_EXTNAME,
     ALGNCAT_EXTNAME as _ALGNCAT_EXTNAME,
     ALGN_DIAG_COMMENTS as _ALGN_DIAG_KEYS,
@@ -209,7 +209,7 @@ def wcs_shift_step(exposure_file, field, step_config, overwrite=False,
                 data=sm.data.copy(), header=sm.header.copy(), name='SRCMASK',
             )
 
-    model = ImageModel(exposure_file, memmap=False)
+    model = ImageModel(exposure_file)
 
     if already_applied:
         if existing_wcs_bak is None:

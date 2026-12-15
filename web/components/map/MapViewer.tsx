@@ -23,7 +23,7 @@ import { CoordinateOverlay } from './CoordinateOverlay';
 import { MapContextMenu } from './MapContextMenu';
 import { CanvasMarkerLayer } from './CanvasMarkerLayer';
 import { CanvasSlitLayer } from './CanvasSlitLayer';
-import type { SlitRegion, Shutter, SkyBbox } from '@/lib/actions/map';
+import type { Shutter, SkyBbox } from '@/lib/actions/map';
 import { browserUrl } from '@/lib/host-aliases';
 
 import 'leaflet/dist/leaflet.css';
@@ -327,12 +327,12 @@ export function MapViewer({
     return markers.filter(markerFilter).length;
   }, [markers, markerFilter]);
 
-  // Bridge: map target_ids (used in shutters.object_id) → object_ids
+  // Bridge: map target names (shutters.target_name) → object names
   const targetIdToObjectId = useMemo(() => {
     const map = new Map<string, string>();
     for (const m of markers) {
-      for (const tid of m.member_target_ids) {
-        map.set(tid, m.object_id);
+      for (const tid of m.member_target_names) {
+        map.set(tid, m.object_name);
       }
     }
     return map;
@@ -341,8 +341,8 @@ export function MapViewer({
   // Build slit filter from filteredIdSet via target→object bridge
   const slitFilter = useMemo(() => {
     if (!filteredIdSet) return undefined;
-    return (slit: SlitRegion | Shutter) => {
-      const objectId = targetIdToObjectId.get(slit.object_id);
+    return (slit: Shutter) => {
+      const objectId = targetIdToObjectId.get(slit.target_name);
       return objectId ? filteredIdSet.has(objectId) : false;
     };
   }, [filteredIdSet, targetIdToObjectId]);
@@ -593,11 +593,11 @@ export function MapViewer({
               <div className="text-sm min-w-[200px]">
                 <div className="font-mono font-bold mb-1">
                   <Link
-                    href={`/nirspec/objects/${encodeURIComponent(popupState.marker.object_id)}`}
+                    href={`/nirspec/objects/${encodeURIComponent(popupState.marker.object_name)}`}
                     className="text-primary-text hover:text-primary underline"
                     onClick={() => sessionStorage.setItem('campfire-map-return-url', window.location.href)}
                   >
-                    {popupState.marker.object_id}
+                    {popupState.marker.object_name}
                   </Link>
                 </div>
                 <div className="space-y-0.5 text-xs">

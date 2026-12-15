@@ -12,7 +12,10 @@ from astropy.io import fits
 from astropy.table import Table
 
 from campfire_pipeline.common.io import log
-from campfire_pipeline.nirspec.metafile import MetaFile
+from campfire_pipeline.nirspec.metafile import MetaFile, has_primary_source
+from campfire_pipeline.nirspec.nodata import (
+    REASON_NO_DATA_ON_DETECTOR, mark_all_shutters_stuck, mark_nodata,
+)
 from campfire_pipeline.nirspec.observation import Observation
 
 
@@ -350,7 +353,10 @@ def run_stage2a(obs, stage_config, source_ids='all', overwrite=False,
         dispatch(resample_single_exposure, list(files), n_processes=n_processes,
                 overwrite=overwrite)
         stuck_dict = _stuck_table_to_dict(obs.stuck_closed_shutters)
+        # Sources that were skipped as nodata / all-stuck (or dropped by the
+        # grating/filter selection) have no canonical file: nothing to plot.
         plot_inputs = [files[files['source_id'] == sid] for sid in source_ids_processed]
+        plot_inputs = [f for f in plot_inputs if len(f) > 0]
         dispatch(plot_stage2a_results, plot_inputs, n_processes=n_processes,
                  stuck_shutters=stuck_dict, stuck_entries=_stuck_entries(obs),
                  shutter_calls=_shutter_calls(obs, files))
@@ -468,12 +474,28 @@ def run_stage2b(obs, stage_config, source_ids='all', overwrite=False,
             )
 
 
+def fixedslit_source_type(set_stellarity):
+    """jwst ``srctype`` override for a fixed-slit target, or None to keep APT's.
+
+    Mirrors how jwst's ``srctype`` step classifies an MSA source from its
+    metafile stellarity: above 0.75 is ``POINT``, otherwise ``EXTENDED``, and a
+    negative (unknown) stellarity defaults to ``POINT``.
+    """
+    if set_stellarity is None or set_stellarity is False:
+        return None
+    stellarity = float(set_stellarity)
+    if stellarity < 0 or stellarity > 0.75:
+        return 'POINT'
+    return 'EXTENDED'
+
+
 def _run_stage2a_fixedslit(
         rate_file,
         obs: Observation,
         overwrite: bool = False,
         wavecorr_override=None,
         extended_refs=None,
+        set_stellarity=None,
     ):
     """Stage 2a for standalone NIRSpec fixed-slit (NRS_FIXEDSLIT) exposures.
 
@@ -486,6 +508,12 @@ def _run_stage2a_fixedslit(
     unchanged. The product filename matches the MSA convention
     ``{root}_{nod}_{detector}_{source_id}`` so :meth:`Observation.discover_files`
     parses it identically.
+
+    ``set_stellarity`` plays the role it plays for MSA sources: there is no
+    metafile stellarity to overwrite, so it is mapped to the ``srctype`` step's
+    ``source_type`` override instead. Without it jwst falls back to the APT
+    source type (``SRCTYAPT``); an ``EXTENDED`` target then gets the uniform
+    path-loss correction, which :func:`fix_units` reads as "no source flux".
     """
     from jwst.pipeline import Spec2Pipeline
     from jwst.associations import asn_from_list
@@ -549,6 +577,9 @@ def _run_stage2a_fixedslit(
             'bkg_subtract': {'skip': True},
             'resample_spec': {'skip': True},
         }
+        source_type = fixedslit_source_type(set_stellarity)
+        if source_type:
+            steps['srctype'] = {'source_type': source_type}
         if wavecorr_override:
             steps['wavecorr'] = {'override_wavecorr': wavecorr_override}
         if extended_override:
@@ -572,8 +603,9 @@ def _run_stage2a_fixedslit(
             source_ids_processed.append(source_id)
         except NoDataOnDetectorError:
             log(f'No data on detector for {prod_name}')
-            with open(nodata_marker, 'w') as f:
-                f.write('NoDataOnDetectorError\n')
+            # Retire a canonical an earlier run left (e.g. before a stuck-shutter
+            # edit moved every open shutter off this detector).
+            mark_nodata(prod_name, REASON_NO_DATA_ON_DETECTOR)
 
         # Promote the cal product to the bare canonical file + stamp cards + CFP_CAL.
         _finalize_canonical(prod_name, cards)
@@ -646,8 +678,28 @@ def _nodata_marker(prod_name):
 
 
 def _write_nodata_marker(prod_name):
-    with open(_nodata_marker(prod_name), 'w') as f:
-        f.write('NoDataOnDetectorError\n')
+    """No data on the detector for *prod_name*: the marker, and a canonical an earlier
+    run left is retired (``nodata.mark_nodata``)."""
+    mark_nodata(prod_name, REASON_NO_DATA_ON_DETECTOR)
+
+
+def _mark_all_stuck(prod_name, rows):
+    """The product of a source whose own shutters are all stuck closed: nodata."""
+    removed = mark_all_shutters_stuck(prod_name)
+    what = 'All shutters' if len(rows) == 0 else 'All shutters of the source'
+    log(f'{what} marked as stuck closed for {prod_name}, skipping extraction'
+        + (f' (removed stale {", ".join(removed)})' if removed else ''))
+
+
+def _all_stuck_marker_stale(marker, main_metafile, source_id, stuck):
+    """True when *marker* says every shutter of the source was stuck closed and the stuck
+    list (a veto, a reversed automatic call) now leaves the source a shutter."""
+    from campfire_pipeline.nirspec.nodata import REASON_ALL_SHUTTERS_STUCK
+    with open(marker) as f:
+        if f.read().strip() != REASON_ALL_SHUTTERS_STUCK:
+            return False
+    rows, _ordinals, _keys = _drop_stuck(main_metafile.rows_for_source(source_id), stuck)
+    return has_primary_source(rows)
 
 
 def _point_rate_at_metafile(rate_file, metafile_name):
@@ -993,8 +1045,11 @@ def _run_spec2_round(rate_file, obs, main_metafile, rnd, index, *, root,
         rows, ordinals, keys = _drop_stuck(main_metafile.rows_for_source(sid), stuck)
         cards_by_source[sid] = _source_cards(obs, main_metafile, sid, ordinals, extended_override, keys,
                                              rate_file=rate_file)
-        if len(rows) == 0:
-            log(f'All shutters marked as stuck closed for {base}_{sid}, skipping extraction')
+        # every shutter of the source stuck closed, at every dither, even when the slitlet
+        # keeps other shutters: Spec2 on a slit with no primary writes a canonical of other
+        # light. Retire a canonical an earlier run left and mark the product nodata.
+        if not has_primary_source(rows):
+            _mark_all_stuck(f'{base}_{sid}', rows)
             all_stuck.append(sid)
             continue
         rows_by_source[sid] = rows
@@ -1137,9 +1192,9 @@ def _run_spec2_per_source(rate_file, obs, main_metafile, source_ids, *, root,
             source_metafile.shutter_table, stuck)
         cards = _source_cards(obs, main_metafile, source_id, ordinals, extended_override, keys, rate_file=rate_file)
 
-        # Skip extraction if all shutters are stuck closed
-        if len(source_metafile.shutter_table) == 0:
-            log(f'All shutters marked as stuck closed for {prod_name}, skipping extraction')
+        # Skip extraction if every shutter of the source is stuck closed (see _run_spec2_round)
+        if not has_primary_source(source_metafile.shutter_table):
+            _mark_all_stuck(prod_name, source_metafile.shutter_table)
             continue
 
         source_metafile.write(obs.workspace_dir, overwrite=True)
@@ -1202,6 +1257,7 @@ def run_stage2a_single_rate(
         return _run_stage2a_fixedslit(
             rate_file, obs, overwrite=overwrite,
             wavecorr_override=wavecorr_override, extended_refs=extended_refs,
+            set_stellarity=set_stellarity,
         )
 
     # Handle directory changes
@@ -1273,7 +1329,8 @@ def run_stage2a_single_rate(
             prod_name = f'{base}_{source_id}'
             nodata_marker = _nodata_marker(prod_name)
             if (not overwrite and source_id not in rerun_source_ids
-                    and (os.path.exists(nodata_marker)
+                    and ((os.path.exists(nodata_marker) and not _all_stuck_marker_stale(
+                              nodata_marker, main_metafile, source_id, common['stuck']))
                          or (os.path.exists(f'{prod_name}.fits') and not _canonical_stuck_changed(
                              f'{prod_name}.fits', main_metafile, source_id, common['stuck'])
                              and not _canonical_variance_changed(f'{prod_name}.fits', rate_file)))):

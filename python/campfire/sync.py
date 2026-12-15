@@ -17,8 +17,9 @@ import requests
 from tqdm import tqdm
 
 from .api.session import create_download_session
+from .catalog_model import check_catalog_model
 from .db.store import DOWNLOADABLE_PRODUCT_TYPES, FINAL_PRODUCT_TYPES
-from .exceptions import CampfireError, DownloadError
+from .exceptions import CampfireError, ClientTooOld, DownloadError
 
 
 # Single hashing implementation lives in the shared storage core; re-exported
@@ -49,8 +50,9 @@ def _make_progress(show, unit, desc, position=None):
     return pbar, callback
 
 
-def _tombstones_not_refetched(deleted_ids, rows):
-    """Tombstones minus the rows this walk fetched anyway.
+def _tombstones_not_refetched(deleted_ids, rows, key):
+    """Tombstones minus the rows this walk fetched anyway (``key`` is the
+    stream's integer key: ``object_id``, ``spectrum_id``, the registry ``id``).
 
     ``deleted_ids`` is a snapshot taken on the first page; later pages are
     later snapshots. A row that changed between the two (a spectrum published
@@ -61,7 +63,7 @@ def _tombstones_not_refetched(deleted_ids, rows):
     """
     if not deleted_ids:
         return []
-    fetched = {r.get("id") for r in rows}
+    fetched = {r.get(key) for r in rows}
     return [i for i in deleted_ids if i not in fetched]
 
 
@@ -78,7 +80,7 @@ def _apply_objects(store, fetched, updated_since, sync_ts):
     obj_count = store.upsert_objects(all_objects)
 
     purged = 0
-    deleted_ids = _tombstones_not_refetched(deleted_ids, all_objects)
+    deleted_ids = _tombstones_not_refetched(deleted_ids, all_objects, "object_id")
     if deleted_ids:
         purged += store.delete_objects_by_ids(deleted_ids)
 
@@ -111,7 +113,7 @@ def _apply_spectra(store, fetched, updated_since, sync_ts):
     spec_count = store.upsert_spectra(all_spectra)
 
     purge_result = None
-    deleted_ids = _tombstones_not_refetched(deleted_ids, all_spectra)
+    deleted_ids = _tombstones_not_refetched(deleted_ids, all_spectra, "spectrum_id")
     if deleted_ids:
         n = store.delete_spectra_by_ids(deleted_ids)
         if n:
@@ -166,6 +168,27 @@ def _sync_tags(api, store, show_progress):
         return 0
 
 
+def _parse_ts(ts: str) -> Optional[datetime]:
+    try:
+        dt = datetime.fromisoformat(ts.replace("Z", "+00:00"))
+    except (AttributeError, ValueError):
+        return None
+    return dt if dt.tzinfo else dt.replace(tzinfo=timezone.utc)
+
+
+def _next_storage_cursor(previous: Optional[str], rows) -> Optional[str]:
+    """The storage walk's cursor after applying ``rows``: the newest server
+    ``updated_at`` among them, never behind the cursor the walk started from.
+    Only rows this walk fetched count (see ``LocalStore.get_storage_sync_cursor``)."""
+    latest, latest_dt = previous, _parse_ts(previous) if previous else None
+    for r in rows:
+        ts = r.get("updated_at")
+        dt = _parse_ts(ts) if ts else None
+        if dt is not None and (latest_dt is None or dt > latest_dt):
+            latest, latest_dt = ts, dt
+    return latest
+
+
 def _apply_storage(store, fetched, updated_since, sync_ts):
     """Apply the fetched storage_objects mirror to the local store.
 
@@ -184,7 +207,7 @@ def _apply_storage(store, fetched, updated_since, sync_ts):
 
     purged = store.drop_unmirrored_storage_rows(DOWNLOADABLE_PRODUCT_TYPES)
     orphaned: List[str] = []
-    deleted_ids = _tombstones_not_refetched(deleted_ids, all_rows)
+    deleted_ids = _tombstones_not_refetched(deleted_ids, all_rows, "id")
     if deleted_ids:
         res = store.delete_storage_objects_by_ids(deleted_ids)
         purged += res["purged"]
@@ -203,10 +226,31 @@ def _apply_storage(store, fetched, updated_since, sync_ts):
 #: default. The registry also carries every spectrum's sidecars (JSON, 1-D
 #: JSON, zfit, line fits), previews and rate files — several rows per spectrum
 #: that no client command reads — and the intermediates, which are fetched per
-#: selection when `pull --intermediate` asks for them. Walking only this set is
+#: selection when a pull asks for them (`--products exposures`, ...). Walking only this set is
 #: what keeps the storage stream, the largest of the five, proportional to the
 #: spectra catalog instead of several times it.
 MIRRORED_PRODUCT_TYPES = FINAL_PRODUCT_TYPES
+
+# The kinds the local index was last synced with (``_meta``). The storage walk
+# is incremental on ``updated_at`` over the mirrored kinds, so a kind that
+# joins the set (another imaging instrument's mosaics, after NIRCam's) has
+# registry rows older than the cursor that an incremental walk would never
+# return. A sync that
+# finds the set grown walks the new kinds once, in full. An index written
+# before the set was recorded mirrored the two kinds below.
+_MIRRORED_META = "mirrored_product_types"
+_MIRRORED_BEFORE_RECORDED = ("nirspec_spec", "nircam_mosaic")
+
+
+def _newly_mirrored_types(store) -> List[str]:
+    """Mirrored kinds the local index has never walked."""
+    raw = store.get_meta(_MIRRORED_META)
+    try:
+        known = set(json.loads(raw)) if raw else set(_MIRRORED_BEFORE_RECORDED)
+    except (TypeError, ValueError):
+        known = set(_MIRRORED_BEFORE_RECORDED)
+    return [t for t in MIRRORED_PRODUCT_TYPES if t not in known]
+
 
 # The five independent /sync/* catalogs, each pinned to a fixed progress row
 # (option A): a stable stacked group so every count stays anchored to a real
@@ -404,11 +448,45 @@ def _purge_after_bootstrap(store, purge_ts: str) -> dict:
     return purged
 
 
+#: ``sync_metadata``'s default for ``server_version``: fetch it.
+_FETCH_VERSION = object()
+
+#: ``_meta`` keys holding the catalog model the server served at the last sync.
+CATALOG_MODEL_META = ("catalog_model_major", "catalog_model_minor")
+
+
+def fetch_server_version(api) -> Optional[dict]:
+    """The server's ``/version`` answer, or None when it cannot be read.
+
+    A sync never stops because this check failed (an older server, a network
+    hiccup): only a 426 (:class:`ClientTooOld`) raises, since every later
+    request would be refused the same way.
+    """
+    try:
+        data = api.get_version()
+    except ClientTooOld:
+        raise
+    except Exception:  # noqa: BLE001 - the check is advisory
+        return None
+    return data if isinstance(data, dict) else None
+
+
+def _record_catalog_model(store, model) -> None:
+    """Note the server's catalog model in ``_meta`` after a completed sync."""
+    if not isinstance(model, dict):
+        return
+    for key, field in zip(CATALOG_MODEL_META, ("major", "minor")):
+        value = model.get(field)
+        if isinstance(value, int) and not isinstance(value, bool):
+            store.set_meta(key, str(value))
+
+
 def sync_metadata(
     api, store, meta_dir: Path,
     show_progress: bool = False,
     full: bool = False,
     use_snapshot: bool = True,
+    server_version=_FETCH_VERSION,
 ) -> dict:
     """Sync the objects + spectra catalog from the server.
 
@@ -418,6 +496,13 @@ def sync_metadata(
     only fetches records modified since the last sync (incremental), using
     the server-side ``updated_at`` timestamp.
 
+    Before anything else it compares the server's catalog model
+    (``catalog_model`` in ``/version``) with the one this client is written
+    for and raises :class:`~campfire.catalog_model.CatalogModelMismatch`
+    without touching the store when the majors differ. ``server_version`` is
+    an answer the caller already fetched (``fetch_server_version``; None when
+    it could not be read), so the run asks only once.
+
     Returns
     -------
     dict
@@ -425,6 +510,11 @@ def sync_metadata(
         line_fits, tags, stale_count, stale_files, incremental.
     """
     from .db.export import export_catalogs
+
+    if server_version is _FETCH_VERSION:
+        server_version = fetch_server_version(api)
+    catalog_model = (server_version or {}).get("catalog_model")
+    check_catalog_model(catalog_model)
 
     use_bars = show_progress and sys.stderr.isatty()
 
@@ -446,10 +536,11 @@ def sync_metadata(
     cursors = {
         "objects": None if full else store.get_max_objects_updated_at(),
         "spectra": None if full else store.get_max_spectra_updated_at(),
-        # Finals only: the on-demand intermediate rows carry their own
-        # timestamps and must not advance the catalog walk's cursor.
-        "storage": None if full else store.get_max_storage_updated_at(
-            product_types=list(MIRRORED_PRODUCT_TYPES)),
+        # The walk's own recorded cursor, not the mirror's newest row: deploys
+        # and on-demand intermediate pulls also write the mirror, and their
+        # timestamps would skip rows other reducers registered meanwhile. An
+        # index with no recorded cursor walks storage in full once.
+        "storage": None if full else store.get_storage_sync_cursor(),
         "photometry": None if full else store.get_max_photometry_updated_at(),
         "line_fits": None if full else store.get_max_line_fits_updated_at(),
     }
@@ -484,6 +575,15 @@ def sync_metadata(
     storage_count, storage_purged, storage_orphaned = _apply_storage(
         store, fetched["storage"], cursors["storage"], sync_ts
     )
+    # An incremental walk never returns the older rows of a kind this client
+    # has only now begun to mirror: fetch those kinds whole, once. (A full walk
+    # or a snapshot bootstrap with its catch-up already covers every kind.)
+    if pending is None and cursors["storage"] is not None:
+        new_kinds = _newly_mirrored_types(store)
+        if new_kinds:
+            new_rows, _total, _deleted = api.fetch_all_storage(
+                updated_since=None, product_types=new_kinds)
+            storage_count += store.upsert_storage_objects(new_rows)
     phot_count, phot_purged = _apply_photometry(
         store, fetched["photometry"], cursors["photometry"], sync_ts
     )
@@ -505,7 +605,8 @@ def sync_metadata(
             if show_progress:
                 print("  Catalog snapshot too old to verify; fetching live.", file=sys.stderr)
             return sync_metadata(api, store, meta_dir, show_progress=show_progress,
-                                 full=True, use_snapshot=False)
+                                 full=True, use_snapshot=False,
+                                 server_version=server_version)
         obj_purged += store.delete_objects_by_ids(deleted.get("objects") or [])
         n = store.delete_spectra_by_ids(deleted.get("spectra") or [])
         if n:
@@ -536,6 +637,9 @@ def sync_metadata(
         store.set_meta("snapshot_started_at", pending["started_at"])
     # Every walk that got here completed: nothing left to recover.
     _set_bootstrap_state(store, None)
+    store.set_storage_sync_cursor(
+        _next_storage_cursor(cursors["storage"], fetched["storage"][0]))
+    store.set_meta(_MIRRORED_META, json.dumps(sorted(MIRRORED_PRODUCT_TYPES)))
 
     # 3. Sync tag metadata (single request), then export CSVs.
     tags_count = _sync_tags(api, store, show_progress)
@@ -546,6 +650,8 @@ def sync_metadata(
     stale = store.get_stale_objects()
 
     obs_set = set(store.get_synced_observations())
+
+    _record_catalog_model(store, catalog_model)
 
     result = {
         "observations": len(obs_set),
@@ -586,7 +692,7 @@ def refresh_storage_scope(
 
     ``campfire sync`` mirrors finals only (``MIRRORED_PRODUCT_TYPES``); the
     intermediate kinds are fetched here, for the observations / fields a
-    ``pull --intermediate`` is about to act on, so a user who never pulls
+    pull that names them in ``--products`` is about to act on, so a user who never pulls
     intermediates never pages through them. The walk is a full one for the
     slice (no ``updated_since``), after which mirror rows in the same slice the
     server no longer returned are purged — the same tree-shaped reconciliation
@@ -672,6 +778,9 @@ def _download_and_verify_key(
                 if tail:
                     f.write(tail)
                     hasher.update(tail)
+                if not decompressor.eof:
+                    # a gzip stream cut short: no hash may be there to catch it
+                    raise zlib.error("the gzip stream ended before its end of stream")
 
         computed_hash = f"sha256:{hasher.hexdigest()}"
 
@@ -694,7 +803,7 @@ def _download_and_verify_key(
         }
     except DownloadError:
         raise
-    except requests.RequestException as e:
+    except (requests.RequestException, zlib.error) as e:
         if tmp_path.exists():
             tmp_path.unlink()
         raise DownloadError(f"Failed to download {key}: {e}")
@@ -713,6 +822,7 @@ def download_objects(
     fields: Optional[List[str]] = None,
     filters: Optional[List[str]] = None,
     dr: Optional[str] = None,
+    tiles: Optional[List[str]] = None,
 ) -> dict:
     """Download storage objects for the given observations/fields + product types.
 
@@ -720,8 +830,8 @@ def download_objects(
     storage_objects mirror, presign the to-download set, fetch in parallel,
     verify ``content_hash``, and record local state. ``fields`` selects
     field-scoped NIRCam rows (``observation IS NULL``); ``filters`` narrows those
-    to specific NIRCam filters. Used for NIRSpec finals, intermediates, and
-    NIRCam alike. With ``dr=<tag>`` (``campfire pull --dr``) the store is the
+    to specific NIRCam filters and ``tiles`` their mosaics to specific tiles. Used for NIRSpec finals, intermediates, and
+    NIRCam alike. With ``dr=<tag>`` (``campfire pull spec --dr``) the store is the
     release's, the urls are the release's archived copies, and the verified
     ``content_hash`` is the hash of those bytes (the release store carries it).
     """
@@ -731,6 +841,7 @@ def download_objects(
         gratings=gratings,
         fields=list(fields) if fields else None,
         filters=list(filters) if filters else None,
+        tiles=list(tiles) if tiles else None,
     )
     to_download = [row for rows in pending.values() for row in rows]
 

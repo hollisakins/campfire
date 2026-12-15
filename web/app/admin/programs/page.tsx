@@ -49,9 +49,9 @@ export default function AdminProgramsPage() {
   }, [fetchPrograms]);
 
   const togglePublic = async (program: ProgramWithStats) => {
-    setUpdatingProgram(program.slug);
+    setUpdatingProgram(program.program_slug);
     try {
-      const response = await fetch(`/api/programs/${program.slug}`, {
+      const response = await fetch(`/api/programs/${program.program_slug}`, {
         method: 'PATCH',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ is_public: !program.is_public }),
@@ -134,14 +134,14 @@ export default function AdminProgramsPage() {
               </tr>
             ) : (
               programs.map((program) => (
-                <tr key={program.slug}>
+                <tr key={program.program_slug}>
                   <td className="px-6 py-4">
                     <div>
                       <div className="text-sm font-medium text-text-primary">
-                        {program.program_name || program.slug}
+                        {program.program_name || program.program_slug}
                       </div>
                       <div className="text-xs text-text-secondary">
-                        {program.slug}
+                        {program.program_slug}
                       </div>
                     </div>
                   </td>
@@ -186,9 +186,9 @@ export default function AdminProgramsPage() {
                       variant="secondary"
                       size="sm"
                       onClick={() => togglePublic(program)}
-                      disabled={updatingProgram === program.slug}
+                      disabled={updatingProgram === program.program_slug}
                     >
-                      {updatingProgram === program.slug ? (
+                      {updatingProgram === program.program_slug ? (
                         <Loader2 className="w-4 h-4 animate-spin" />
                       ) : program.is_public ? (
                         <>

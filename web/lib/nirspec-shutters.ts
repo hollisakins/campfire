@@ -60,7 +60,7 @@ export interface ShutterOverlayRegion extends ShutterRegion {
 export interface ShutterOverlayInput {
   /** SHUTSTA header string from the s2d SCI extension; its length is the current shutter count. */
   shutsta: string | null | undefined;
-  /** 1-indexed shutter ordinals marked stuck (nirspec_stuck_shutters, ``stuckOrdinals``). */
+  /** 1-indexed shutter ordinals flagged as stuck (from nirspec_source_review.stuck_shutters). */
   stuckList: number[];
   /** STKSHTRS header from the s2d PRIMARY extension ('N/A' ⇒ pre-reprocessing). A
    *  reprocessed cell's list of removed ordinals sets its geometry: the pipeline plot
@@ -120,83 +120,4 @@ export function shutterOverlayRegions(input: ShutterOverlayInput): ShutterOverla
     const ordinal = ordinals[k]!;
     return { ...region, ordinal, stuck: stuckSet.has(ordinal) };
   });
-}
-
-// ---------------------------------------------------------------------------
-// Physical shutters (nirspec_stuck_shutters). A shutter is keyed per exposure root
-// (MSA configuration) by "q<quadrant>r<row>c<column>", the metafile's
-// shutter_quadrant / shutter_row / shutter_column — the same key as
-// campfire_pipeline.nirspec.stuck_list and the table's CHECK.
-// ---------------------------------------------------------------------------
-
-export const SHUTTER_KEY_RE = /^q([1-4])r(\d+)c(\d+)$/;
-
-/** An exposure root (MSA configuration), e.g. "jw07076001001_03101": the read route and
- * the write action of nirspec_stuck_shutters accept the same ones. The sequence's
- * activity counts in base 36 past the ninth ("jw12497004001_0410f"). */
-export const EXPOSURE_ROOT_RE = /^jw\d{11}_[0-9a-z]{5}$/;
-
-export interface ShutterKey { q: number; r: number; c: number }
-
-export function parseShutterKey(key: string): ShutterKey | null {
-  const m = SHUTTER_KEY_RE.exec(key);
-  return m ? { q: Number(m[1]), r: Number(m[2]), c: Number(m[3]) } : null;
-}
-
-/**
- * The legacy ordinal frame of a source's slitlet: ordinal k (1-indexed) is the k-th
- * distinct shutter column in ascending order (stuck_list.source_columns), mapped to
- * every physical key at that column. `keys` is spectrum_exposures.msa_shutters.
- */
-export function slitletOrdinals(keys: string[]): Map<number, string[]> {
-  const byCol = new Map<number, string[]>();
-  for (const key of keys) {
-    const p = parseShutterKey(key);
-    if (!p) continue;
-    const list = byCol.get(p.c) ?? [];
-    list.push(key);
-    byCol.set(p.c, list);
-  }
-  const out = new Map<number, string[]>();
-  [...byCol.keys()].sort((a, b) => a - b).forEach((c, i) => out.set(i + 1, byCol.get(c)!));
-  return out;
-}
-
-/** The web's view of one row of nirspec_stuck_shutters (auto calls are never in the DB). */
-export interface StuckShutterMark {
-  origin: 'manual' | 'web';
-  stuck: boolean;
-}
-
-/** The ordinals (overlay frame) of a slitlet whose shutters are marked stuck. */
-export function stuckOrdinals(keys: string[], marks: Map<string, StuckShutterMark>): number[] {
-  const out: number[] = [];
-  for (const [ordinal, ks] of slitletOrdinals(keys)) {
-    if (ks.some((k) => marks.get(k)?.stuck)) out.push(ordinal);
-  }
-  return out;
-}
-
-/**
- * The web mark a click on a cutout's shutter band sends for its physical shutters
- * (`rows`: their current marks). A band drawn open is marked stuck. A band drawn
- * stuck is cleared: its web rows are deleted when they are what makes it stuck, else
- * the pipeline's own call (in the cell's STKSHTRS, never in the database) is vetoed;
- * a band already vetoed has its veto deleted. `null` = delete the web rows.
- */
-export function cutoutClickMark(drawnStuck: boolean, rows: (StuckShutterMark | undefined)[]): boolean | null {
-  if (rows.length > 0 && rows.every((r) => r?.stuck === true)) return null;
-  if (!drawnStuck) return true;
-  return rows.length > 0 && rows.every((r) => r?.stuck === false) ? null : false;
-}
-
-/**
- * The web cycle for one shutter: no row → stuck → not stuck (a veto of the
- * pipeline's own call) → no row. `null` = delete the web row. A manual row is set
- * locally and never changed from the web: `undefined`.
- */
-export function nextWebMark(cur: StuckShutterMark | undefined): boolean | null | undefined {
-  if (cur?.origin === 'manual') return undefined;
-  if (!cur) return true;
-  return cur.stuck ? false : null;
 }

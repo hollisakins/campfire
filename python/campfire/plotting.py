@@ -14,7 +14,7 @@ try:
 except ImportError:
     raise ImportError(
         "Interactive plotting requires the [plotting] extra. "
-        "Install with: pip install 'campfire[plotting]' (or: pip install plotly). "
+        "Install with: pip install 'campfire-jwst[plotting]' (or: pip install plotly). "
         "For a quick matplotlib plot without plotly, use SpectrumData.plot()."
     )
 

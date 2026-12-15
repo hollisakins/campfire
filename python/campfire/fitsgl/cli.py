@@ -24,7 +24,7 @@ def fitsgl_group():
 
 
 @fitsgl_group.command('build')
-@click.option('--field', required=True, help='NIRCam field name (e.g. cosmos).')
+@click.option('--field', required=True, help='Field name (e.g. cosmos).')
 @click.option('--tile', default=None,
               help='Build a single-tile standalone dataset instead of the fiducial '
                    'composite (the only path for off-grid tiles like PRIMER).')
@@ -53,7 +53,7 @@ def build_cmd(field, tile, pixel_scale, processes, out_dir, overwrite):
 
 
 @fitsgl_group.command('deploy')
-@click.option('--field', required=True, help='NIRCam field name (e.g. cosmos).')
+@click.option('--field', required=True, help='Field name (e.g. cosmos).')
 @click.option('--tile', default=None,
               help='Deploy a single-tile standalone dataset instead of the composite.')
 @click.option('--pixel-scale', default='30mas', show_default=True,
@@ -61,6 +61,10 @@ def build_cmd(field, tile, pixel_scale, processes, out_dir, overwrite):
 @click.option('--viewer-origin', default='*', show_default=True,
               help='CORS Allow-Origin set on the tiles bucket. Default "*" (public, '
                    'derived data; also covers preview deploys with dynamic origins).')
+@click.option('--skip-cors', is_flag=True,
+              help='Do not set the tiles bucket\'s CORS rule. For a bucket whose rule is '
+                   'already in place when the credentials can write objects but not '
+                   'bucket settings (an R2 "Object Read & Write" token).')
 @click.option('--out-dir', default=None,
               help='Dataset output root (default: $CAMPFIRE_ROOT/fitsgl).')
 @click.option('--dry-run', is_flag=True,
@@ -73,7 +77,7 @@ def build_cmd(field, tile, pixel_scale, processes, out_dir, overwrite):
               help='Authenticate to Supabase with a service-role key and use local '
                    'CAMPFIRE_S3_TILES_* creds (unattended / CI). Equivalent to '
                    'CAMPFIRE_DEPLOY_MODE=service-role.')
-def deploy_cmd(field, tile, pixel_scale, viewer_origin, out_dir, dry_run,
+def deploy_cmd(field, tile, pixel_scale, viewer_origin, skip_cors, out_dir, dry_run,
                config_path, local, service_role):
     """Deploy a built FitsGL dataset to campfire-tiles + upsert its fitsgl_datasets row.
 
@@ -98,4 +102,5 @@ def deploy_cmd(field, tile, pixel_scale, viewer_origin, out_dir, dry_run,
     _deploy.run_deploy(
         field, config=config, client=client, tile=tile, pixel_scale=pixel_scale,
         viewer_origin=viewer_origin, dry_run=dry_run, out_dir=out_dir,
+        set_cors=not skip_cors,
     )

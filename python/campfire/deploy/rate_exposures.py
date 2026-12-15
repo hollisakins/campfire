@@ -1,7 +1,7 @@
 """NIRSpec rate-exposure triage upsert (P2, design §3.2).
 
 Populates the ``nirspec_rate_exposures`` table — the detector-grain analogue of
-``nircam_exposures`` — from the rate files ``discover_rate_files`` finds. Split
+the imaging ``exposures`` table — from the rate files ``discover_rate_files`` finds. Split
 ownership mirrors ``nircam._upsert_exposures``: a re-deploy UPDATE writes ONLY the
 identity/render columns and OMITS ``review_status``/``mask_regions``/``notes`` so
 it never clobbers web triage; new rows seed ``review_status='pending'``. Mask state

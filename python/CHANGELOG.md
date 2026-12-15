@@ -1,0 +1,307 @@
+# CAMPFIRE client changelog
+
+Changes to the `campfire` Python client and CLI (`python/`) that users notice:
+new commands and options, changed behavior, fixes, and when an upgrade is
+required.
+
+Versions are git tags of the form `campfire-vX.Y.Z`. A PR that changes the
+client adds an entry under `## Unreleased` and leaves the version alone;
+`scripts/release-pr.sh --client X.Y.Z` writes the version and renames the
+section when the release goes to `main`. When that PR merges, the tag is
+created and the release is published to PyPI as `campfire-jwst` (with
+`campfire-layout` at the same version). Install a specific release:
+
+```
+pip install campfire-jwst==X.Y.Z
+```
+
+## Unreleased
+
+- `query_lines()` on a release read with proprietary data has the
+  `release_part` column, as `query_spectra()` and `query_objects()` do.
+- `Campfire.sync()` checks the server's catalog model before it rebuilds an
+  older local catalog, and a rebuild stops if the old database cannot be read.
+- Data releases carry no photometry. The matches of objects to photometric
+  catalogs, their fluxes and photometric redshifts, and the P(z) curves are
+  not CAMPFIRE's own products: they stay in the live catalog (`campfire sync`,
+  `cf.get_object(name).photometry`), and neither a release's tables nor its
+  proprietary data hold them. On `Campfire(dr=TAG)` an object has no
+  photometry and a `has_photometry` filter is refused. Admins:
+  `campfire dr freeze`, `dr build` and `dr release` no longer take
+  `--photometry`.
+
+- A data release can be pulled with its proprietary data. Signed in,
+  `campfire pull spec --dr TAG` also fetches the programs you have access to
+  that were proprietary when the release was frozen: the same rows the portal
+  shows with "Include proprietary data". In that release they remain visible
+  only to users with access, even after the programs become public. An
+  account with no such program gets the public release only. The proprietary
+  data is named on its own line and kept beside the release, and
+  `--public-only` pulls the public release only. `Campfire(dr=TAG)` reads
+  both, with a `release_part` column (`public` or `proprietary`) on every
+  row; `Campfire(dr=TAG, public_only=True)` reads the public release only.
+  `cite()` names the proprietary programs on a line of their own. An expired
+  login or a failed answer stops the pull and keeps the proprietary data
+  fetched before.
+
+- Data releases need a CAMPFIRE account:
+  `campfire pull spec --dr TAG` and `campfire dr list` need `campfire login`
+  and say so when you are not logged in. A release already pulled is opened
+  and cited with no login and no network. `campfire pull spec --dr TAG` now
+  downloads the release's bundle (its tables, data model and checksums,
+  verified file by file) instead of per-table export files.
+  A pulled release keeps the tables and columns of its own data model:
+  `Campfire(dr=TAG)` opens it after a client upgrade with no network,
+  rebuilding its local store from the kept bundle, and a release of a data
+  model the client does not read is refused with both versions named. A
+  pulled release now cites with its authors, offline. The release itself
+  holds only its public tables; proprietary data is kept beside it (see
+  above). A release pulled with an earlier client needs one
+  `campfire pull spec --dr TAG` to be read.
+
+- A release bundle no longer carries `download.sh`. Its `README.md` ends with
+  the commands that fetch the data files with an account: `pip install
+  campfire-jwst`, `campfire login`, then `campfire pull spec --dr TAG --all`
+  (or `campfire pull im --dr TAG --all` for an imaging release).
+
+- Data releases (admins): a release is not published while its page has no
+  text or still has a TODO line of the draft. `campfire dr release` and
+  `campfire dr publish` stop before the DOI is reserved and say to run
+  `campfire dr page push TAG DIR`; the database refuses it too. The page of a
+  published release can still be edited, but not back to a TODO line.
+
+- The client now knows which version of the catalog's tables it was written
+  for. `campfire sync` compares it with the one the server serves and stops,
+  before touching the local catalog, when they differ, saying whether to
+  upgrade; `campfire deploy` declares it when it takes its lease, so the
+  database refuses a client built for other tables before anything is
+  written. When the server refuses a client as too old, every command now
+  says so in one message with the upgrade command, instead of an HTTP error,
+  and login and token refresh now report the real client version (they sent
+  `0.1.0`).
+- Deploy (admins): `campfire deploy` writes the renamed catalog tables and
+  needs a database that has them. `campfire deploy slits` is gone (the slit
+  table no longer exists). `campfire deploy objects split --move` takes
+  target names, and `--object` / `--into` take an object's name or its
+  integer key. `campfire deploy remove` refuses when spectra of the
+  observation were inspected (reviewed at the last inspection, DQ-flagged,
+  an unpublished spectrum that existed when its object was last inspected,
+  or any spectrum of an inspected object with no record of what its
+  inspection covered) unless `--force`.
+- Removed: `campfire deploy zfit`. A re-run redshift fit reaches the catalog
+  with the observation's full deploy (`campfire deploy --obs OBS`), which
+  also recomputes the objects' redshifts.
+
+- **Breaking: the client follows the catalog's renamed keys.** `<thing>_id`
+  is now always the integer key and `<thing>_name` the text name; there are no
+  aliases for the old names, whose meaning changed. `Object.object_id` is the
+  integer and `Object.object_name` the name; `Spectrum` has `spectrum_id`
+  (integer), `spectrum_name`, `object_id` (integer), `object_name` and
+  `target_name` (was `target_id`); `SpectrumCollection` adds `spectrum_name`,
+  `object_name` and `target_name` (was `target_id`); `SpectrumData.spectrum_id`
+  is now `spectrum_name` (`from_fits(spectrum_name=...)`); `Photometry.flux_unit`
+  is gone (fluxes are uJy). `get_object`, `get_spectrum`, `open_spectrum`,
+  `get_spectrum_data`, `get_redshift_fit_data`, `get_cutout`, `get_shutters`,
+  `get_shutters_region` and `plot_cutout` take the name (`object_name=` /
+  `spectrum_name=` by keyword). `query_lines` takes `target_names=` and
+  `object_names=` (the object the fitted redshift came from). `stack_spectra`
+  and `calibrate_and_stack` take `object_name=`, and a stack is named
+  `stack:<object_name>:<grating>`. `tag_objects` / `untag_objects` take object
+  names, or a table with an `object_name` column. `query_objects` and
+  `query_spectra` sort by `object_name` / `spectrum_name` by default, and their
+  tables, like `meta/*.csv` and `query_lines`, carry the new column names
+  (`object_id`, `object_name`, `spectrum_id`, `spectrum_name`, `target_name`,
+  `member_target_names`, `fit_object_name`); `objects.csv` no longer has
+  `observations`, `member_target_ids` or `staleness_reason`. In
+  `campfire.imaging`, `plot_cutout(target_names=...)` and
+  `shutters_to_ds9_region(target_names=..., object_name=...)` take the
+  object's member target names (what a shutter names) in place of
+  `object_id=` / `target_object_id=`, and shutter positions are `ra` / `dec`.
+  `campfire tag add|remove SLUG OBJECT_NAMES`. A provenance file is now
+  `campfire-provenance/2` (`spectrum_name`, `object_name`); files written by
+  earlier clients still load. Requires the server release with the renamed
+  `/api/v1`.
+- The local catalog (`meta/campfire.db`) is rebuilt on the first sync after
+  upgrading: the record of downloaded and pushed files is kept, and the sync
+  is a full one. A local catalog of another version is no longer deleted.
+  Emission lines and photometry bands are tables of their own in it (`lines`,
+  `photometry`).
+- A corrupt or cut-short gzipped download (a mosaic) is reported as a failed
+  download, and no partial file is left behind.
+
+## v1.0.0 — 2026-12-10
+
+- `campfire pull spec --products rates` fetches the archive's stage-1 rate
+  files; they were push-only until now. Like exposures, rates are indexed on
+  demand for the selection and placed under `products/nirspec/<obs>/`.
+- `campfire sync` no longer misses file updates that another reducer deployed
+  between your last sync and your own next `campfire deploy`. The storage walk
+  used the newest row in the local mirror as its cursor, and a deploy writes
+  its own rows there, so the cursor skipped everything published in between
+  (and `pull --stale` could not see those updates). The walk now keeps its own
+  cursor. The first sync after upgrading walks the file registry in full once,
+  which also repairs an affected mirror. A spectrum with no file row no longer
+  makes `campfire sync` fail at the catalog export.
+- Data releases (admins): `campfire dr withdraw TAG --reason ... [--affects ...]
+  [--replaced-by TAG]` stores what the release's public withdrawal page shows
+  and marks the release's published Zenodo record as withdrawn (title and
+  notice; the record is never deleted). Without `CAMPFIRE_ZENODO_TOKEN` the
+  release is withdrawn and the command says how to finish; running it again
+  marks the record, and `dr publish` of a withdrawn release takes the marking
+  off. `dr deposit status` shows the marking, and `campfire dr deposit sync TAG`
+  finishes it whenever a command could not (no token, Zenodo failed): it sends
+  the record so that it says what the release is, and changes nothing else. New `campfire dr erratum
+  add|list|remove` for dated errata on a release's page; `--known-issues` now
+  records an erratum. `dr retire` states when a release does not meet the
+  retirement guideline (a year old, or two newer versions) and asks; `--yes`
+  goes on. `dr purge` now deletes everything under `dr/<tag>/` and fails when
+  a file could not be deleted. Requires the server release that adds
+  `dr_release_notice` and `dr_errata`.
+
+- `campfire deploy --obs` now prunes what a re-reduction no longer has: targets
+  missing from the new summary (e.g. sources whose shutters are all stuck
+  closed, which earlier pipeline versions let through), and spectra for
+  gratings a target lost, along with their files. Before, a redeploy only
+  added and updated, so those stayed live with their old spectra. The plan
+  lists the pruned rows. A target or spectrum carrying comments, DQ flags or
+  flag history is kept, with a warning. Nothing is pruned with
+  `--source-ids`, and a summary that drops more than 20% of an observation's
+  targets is refused as likely truncated. `--supabase-only` prunes catalog
+  rows but no files, and a file a data release still needs is left until a
+  later deploy.
+- A re-reduction deployed under a new observation name (a rename or split,
+  before `deploy rename-migrate`) no longer fails with
+  `idx_storage_objects_product_exposure_active` while the old observation is
+  still live: it takes over the old observation's exposure files in the
+  registry. `deploy remove` of the old observation still deletes their bytes.
+  An exposure a data release still needs is refused with a clear message.
+
+- Tag objects from Python and the command line: `cf.tag_objects(tag, objects)`,
+  `cf.untag_objects(tag, objects)` and `campfire tag add|remove SLUG ID...`
+  (`--from-file` for a list of ids). Only tags you created can be edited this
+  way; shared and community tags are still edited in the portal, where tags
+  are also created. The local catalog follows the edit at once. Requires the
+  portal release that adds `POST /api/v1/lists/members`; against an older
+  server the call says so.
+- `campfire deploy --obs ... --dry-run` no longer builds the spectrum JSON and
+  redshift-fit sidecars only to delete them: it lists how many the deploy will
+  build, without sizes, and compares only the files on disk with the cloud. A
+  dry run of a few hundred spectra takes seconds instead of minutes. The
+  deploy itself is unchanged.
+
+- **Published on PyPI as `campfire-jwst`:** `pip install campfire-jwst`
+  (`pip install -U campfire-jwst` to upgrade). The command and the Python
+  package are still `campfire`; `campfire-layout` comes along at the same
+  version. The `[fitsgl]` extra installs `fitsgl` from PyPI, and `[deploy]` no
+  longer lists `campfire-pipeline` (deploy machines install it from a
+  checkout, as `install.py` does).
+
+- Imaging commands are no longer NIRCam-only. `campfire deploy --field` runs
+  one deploy per imaging instrument with products on disk, and `deploy publish`
+  / `deploy revoke --field` cover every instrument's deployments; `--instrument`
+  narrows each. `push im --instrument` now narrows the push (it was ignored).
+  Reviewer masks and triage status sync per instrument, under
+  `reference/<instrument>/<field>/`. Nothing changes for an existing NIRCam
+  field. Requires the portal release that
+  renames the imaging tables (`exposures`, `mosaics`), and that release raises
+  the minimum client to 1.0.0: an older client cannot deploy a field or sync
+  review state.
+- MIRI imaging is deployed and reviewed like NIRCam. `campfire deploy --field`
+  covers a field's MIRI exposures, previews and mosaics (`--instrument miri` for
+  those alone), `push im` / `pull im` take `--instrument miri`, and
+  `config pull|push|diff --masks` syncs MIRI masks and triage status under
+  `reference/miri/<field>/`, where `cfpipe miri` reads them. The alignment check
+  before a deploy uses `[<field>.miri.align]` and the field's NIRCam catalogs.
+  A local catalog picks up the MIRI mosaics on its next `campfire sync`.
+- MIRI exposure maps and the field layout plot (`cfpipe miri expmap`) deploy
+  with the field: `expmaps` is a MIRI product of `campfire deploy --field`,
+  `push im` and `pull im`, and the deploy records MIRI's sky coverage.
+
+- `campfire deploy --field F --changelog "..."` records what changed in a
+  deploy; without it, a deploy that changes mosaics asks (`--no-changelog`
+  skips). The entry is one instrument's: one `--changelog` over several
+  instruments is recorded on each instrument the run changes. The field page
+  lists the entries since the field's latest release, and the next release's
+  notes start from them.
+- A field deploy uploads each mosaic's manifest (what it was built from) and
+  the alignment catalog the mosaics used, for every imaging instrument.
+  `campfire pull im` fetches them with the mosaics; `--tile` narrows the
+  manifests and keeps the alignment catalog. `campfire sync` does not mirror
+  them.
+- Data releases: a release is one scope, the NIRSpec catalog or one imaging
+  field with every instrument that has published mosaics; `campfire dr release`
+  runs the freeze, the byte pass, the export, the page draft and the bundle in
+  one command. A published release is its public data, readable with no
+  account: tables as ECSV and FITS, a file list with checksums, and a
+  curl-only download script in the bundle. A spectroscopy release also gets a
+  database schema of its own (`campfire dr index`) and a snapshot for members
+  (`campfire dr snapshot`), and a `pointings` table: each MSA pointing of its
+  observations, with the outline of the quadrants on the sky. For a field, `dr release --field F` takes the field
+  name alone, names any instrument left out for having drafts only, and refuses
+  while a published mosaic has no manifest that lists its inputs (re-combine
+  the field first). The comparison with the field's previous release is per
+  instrument ("NIRCam: unchanged"), and the release records which instruments
+  changed.
+
+- `campfire dr publish` gives a release its DOI: a record on Zenodo
+  (`CAMPFIRE_ZENODO_TOKEN` in the environment; `--sandbox` for a rehearsal
+  with a test DOI), reserved before the bundle is built so the bundle carries
+  it, then checked, deposited and published. Each step is recorded: an
+  interrupted publish goes on where it stopped and never takes a second DOI,
+  and the bundle that was deposited is the one served. `--no-doi` publishes
+  without one, `--doi` names one minted elsewhere. New: `campfire dr deposit
+  status|umbrella|discard`, `campfire dr doi`, `campfire dr authors --suggest`
+  and `--file` (authors with an ORCID iD and affiliation). `campfire dr
+  release` ends with the same sequence and takes `--sandbox`, `--no-doi` and
+  `--community`. Every bundle's README now ends with where the data files are
+  served from. A publish without a publish record is refused by the server.
+  Before the deposit the publish stops for a review of the Zenodo record: the
+  proposed description (written from the template
+  `campfire/data/zenodo_description_spectroscopy.md` or `..._imaging.md`,
+  which name the release's numbers as placeholders) and metadata are written to
+  `./<tag>-zenodo/` (`--review-dir`) to edit, and the next run deposits what
+  the folder holds, saved with the release (`--no-review` skips the stop).
+  `campfire dr deposit preview` writes the record to read at any time, with
+  `preview.html`; `campfire dr deposit update` edits a published record's
+  description, title, creators and keywords. The umbrella record's
+  description is a template too (`zenodo_umbrella.md`).
+
+- The page `campfire dr release` drafts is a Markdown template per scope
+  (`campfire/data/release_page_spectroscopy.md`, `release_page_imaging.md`).
+  A spectroscopy draft now describes the release in prose (spectra, objects,
+  programs, gratings, inspected redshifts) with no table of programs; what
+  changed sits under what the release holds, known limitations under the
+  reduction. An imaging release's record names the program IDs of the
+  exposures behind its mosaics (recorded when the bundle is built).
+
+- `campfire dr status` shows what a freeze held over every program
+  (admins) beside the release's public numbers. The numbers a release
+  carries publicly (`campfire dr list`, `/api/v1/dr`) now count its public
+  programs only; they used to cover proprietary ones too. A release whose
+  files are archived and not yet exported reads `copying`, and can no longer
+  be re-frozen out from under its archive; `campfire dr snapshot` replaces a
+  snapshot left over from an earlier freeze of the tag.
+
+- A spectroscopy release's `programs`, `observations`, `pointings` and
+  `shutters` tables are the records frozen with it: editing a program or
+  re-deploying shutters after the freeze no longer changes what the bundle or
+  the snapshot holds. A release frozen before this is re-frozen before its
+  bundle is built. `campfire deploy shutters` now takes the observation's
+  deploy lease, like the other writers a freeze reads.
+
+## Before tags (0.5.0 – 0.8.0)
+
+These versions were bumped in feature PRs and have no `campfire-v*` tag.
+
+- **0.8.0** (2026-11-17): `campfire pull` / `push` take a modality first
+  (`spec` / `im`) with `--products`, `--instrument` and `--tile`; the old flag
+  syntax is answered with the new command.
+- **0.7.0** (2026-10-29): data releases on the client: `campfire pull --dr`,
+  `Campfire(dr=)`, `identify`, `cite`, `provenance`, and the sync tail's
+  release and access notices.
+- **0.6.1** (2026-09-24): `/sync/lines` is read in pages of 250 rows; upgrade
+  if `sync --full` fails on line fits.
+- **0.6.0** (2026-09-24): a first-time sync bootstraps from the nightly catalog
+  snapshot instead of walking every stream.
+- **0.5.0** (2026-09-05): keyset pagination for every list and sync walk.
+  Required: older clients are refused by the sync endpoints.

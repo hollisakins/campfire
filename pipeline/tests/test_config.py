@@ -1,6 +1,8 @@
 """Tests for config path resolution and environment setup."""
 
 import os
+
+import pytest
 from pathlib import Path
 from unittest import mock
 
@@ -73,3 +75,11 @@ class TestSetupEnvironmentCrdsPath:
             setup_environment(config)
             expected = os.path.join(str(Path.home() / "campfire"), "cache", "crds")
             assert os.environ["CRDS_PATH"] == expected
+
+
+def test_pipeline_version_override_rejected(tmp_path):
+    from campfire_pipeline.config import load_config
+    p = tmp_path / 'config.toml'
+    p.write_text('[pipeline]\nversion = "experimental"\n')
+    with pytest.raises(ValueError, match='no longer supported'):
+        load_config(str(p))

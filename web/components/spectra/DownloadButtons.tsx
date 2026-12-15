@@ -6,7 +6,9 @@ import { Download, Loader2 } from 'lucide-react';
 import type { Spectrum } from '@/lib/types';
 import { generateObjectFitsDownloadUrls } from '@/lib/actions/download';
 import { downloadFilesAsZip } from '@/lib/utils/zip-download';
-import { withDrParam } from '@/lib/fetch-json';
+import { fetchJson } from '@/lib/fetch-json';
+import { useCatalogSource } from '@/lib/sources/client';
+import { sourceUrl, type CatalogSource } from '@/lib/sources/source';
 
 interface DownloadButtonsProps {
   spectra: Spectrum[];
@@ -14,6 +16,7 @@ interface DownloadButtonsProps {
 }
 
 export const DownloadButtons: React.FC<DownloadButtonsProps> = ({ spectra, targetId }) => {
+  const source = useCatalogSource();
   const [downloading, setDownloading] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [batchProgress, setBatchProgress] = useState<string | null>(null);
@@ -34,7 +37,11 @@ export const DownloadButtons: React.FC<DownloadButtonsProps> = ({ spectra, targe
       // supplies CORS) and zipping is the only reliable way to deliver multiple
       // files — sequential per-file anchor downloads get popup-blocked after the
       // first, so only one file ever saved.
-      const result = await generateObjectFitsDownloadUrls(allPaths, targetId);
+      // a release or snapshot hands out its own copies, through its own route
+      const result = source.api
+        ? await fetchJson<Awaited<ReturnType<typeof generateObjectFitsDownloadUrls>>>(
+            sourceUrl(source, `/api/download/bundle?name=${encodeURIComponent(targetId)}&${allPaths.map((p) => `path=${encodeURIComponent(p)}`).join('&')}`))
+        : await generateObjectFitsDownloadUrls(allPaths, targetId);
 
       if (result.error || !result.files) {
         setError(result.error || 'Failed to generate download URLs');
@@ -95,10 +102,14 @@ export const DownloadButtons: React.FC<DownloadButtonsProps> = ({ spectra, targe
 /**
  * Download a single FITS file
  */
-export async function downloadSingleFile(fitsPath: string, dr: string | null = null): Promise<void> {
-  // Under a release the route hands out the archived copy; the request must
-  // name the release (P6c-2).
-  const response = await fetch(withDrParam(`/api/download?path=${encodeURIComponent(fitsPath)}`, dr));
+export async function downloadSingleFile(fitsPath: string, source?: CatalogSource): Promise<void> {
+  const filename = fitsPath.split('/').pop() || 'spectrum.fits';
+  // A release or snapshot answers with a redirect to the file itself.
+  if (source?.api) {
+    await downloadFile(sourceUrl(source, `/api/download?path=${encodeURIComponent(fitsPath)}`), filename);
+    return;
+  }
+  const response = await fetch(`/api/download?path=${encodeURIComponent(fitsPath)}`);
 
   if (!response.ok) {
     const data = await response.json();
@@ -106,7 +117,6 @@ export async function downloadSingleFile(fitsPath: string, dr: string | null = n
   }
 
   const { url } = await response.json();
-  const filename = fitsPath.split('/').pop() || 'spectrum.fits';
 
   await downloadFile(url, filename);
 }

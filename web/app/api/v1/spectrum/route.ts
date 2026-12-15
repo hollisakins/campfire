@@ -1,11 +1,10 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { createServiceClient } from '@/lib/supabase/service';
 import { authenticateApiRequest } from '@/lib/api-auth';
-import { assertBearerReleaseAccess } from '@/lib/server/bearer-release';
+import { rejectReleaseParam } from '@/lib/server/bearer-release';
 import { getAccessiblePrograms, isAdminUser } from '@/lib/api-helpers';
 import { streamSidecar } from '@/lib/server/sidecar-stream';
 import { deriveSibling } from '@/lib/layout';
-import { resolveReleaseMembersAs } from '@/lib/server/dr-files';
 
 export interface SpectrumData {
   wave: number[];
@@ -20,18 +19,22 @@ export interface SpectrumData {
 }
 
 /**
- * GET /api/v1/spectrum?spectrum_id=X
+ * GET /api/v1/spectrum?spectrum_name=X
  * GET /api/v1/spectrum?path=<fits_path>
  *
  * Fetches the JSON spectrum data for plotting.
  * Requires API key authentication.
  *
  * Query parameters:
- * - spectrum_id: Stable per-spectrum identifier (from spectra.spectrum_id)
+ * - spectrum_name: the spectrum's name (spectra.spectrum_name). The old
+ *   parameter name `spectrum_id` is accepted, and always read as the name.
  * OR
  * - path: Direct FITS path (from query results)
  */
 export async function GET(request: NextRequest) {
+  // Live-only by contract: a `dr` parameter is refused, not ignored.
+  const dr400 = rejectReleaseParam(request.nextUrl.searchParams);
+  if (dr400) return dr400;
   // Validate API key
   const principal = await authenticateApiRequest(request);
   const userId = principal?.userId ?? null;
@@ -45,20 +48,16 @@ export async function GET(request: NextRequest) {
 
   try {
     // Create Supabase client with service role
-    // `dr=<tag>`: browse a data release (P6c-2), gated against the caller's
-    // own visibility before the header is forwarded.
-    const release = await assertBearerReleaseAccess(request, principal!);
-    if (release.response) return release.response;
-    const supabase = createServiceClient({ dr: release.tag });
+    const supabase = createServiceClient();
 
     // Parse query parameters
     const searchParams = request.nextUrl.searchParams;
-    const spectrumId = searchParams.get('spectrum_id');
+    const spectrumName = searchParams.get('spectrum_name') || searchParams.get('spectrum_id');
     const pathParam = searchParams.get('path');
 
-    if (!spectrumId && !pathParam) {
+    if (!spectrumName && !pathParam) {
       return NextResponse.json(
-        { error: 'Missing required parameters: either spectrum_id or path' },
+        { error: 'Missing required parameters: either spectrum_name or path' },
         { status: 400 }
       );
     }
@@ -66,7 +65,7 @@ export async function GET(request: NextRequest) {
     // Get accessible programs for this user. Service-role reads bypass RLS,
     // so unpublished spectra are gated here: a non-admin must never receive
     // flux/wave/2D JSON for a draft/revoked spectrum, whether resolved by
-    // spectrum_id or by fits_path. No-op in B1.
+    // spectrum_name or by fits_path. No-op in B1.
     const [accessibleProgramSlugs, isAdmin] = await Promise.all([
       getAccessiblePrograms(userId),
       isAdminUser(userId),
@@ -82,14 +81,13 @@ export async function GET(request: NextRequest) {
     // One lookup resolves the row, its fits_path and its program in either
     // branch — the embedded join replaces the two follow-up queries that
     // used to re-fetch what this row already carried (#497).
-    // cat_spectra: the live row, or the release's frozen row under `dr=`
-    // (views carry no FK metadata; the row's own program_slug is the scope).
+    // The row's own program_slug is the scope.
     let rowQuery = supabase
-      .from('cat_spectra')
+      .from('spectra')
       .select('fits_path, program_slug');
     rowQuery = pathParam
       ? rowQuery.eq('fits_path', pathParam)
-      : rowQuery.eq('spectrum_id', spectrumId!);
+      : rowQuery.eq('spectrum_name', spectrumName!);
     if (!isAdmin) {
       rowQuery = rowQuery.eq('deploy_status', 'published');
     }
@@ -97,7 +95,7 @@ export async function GET(request: NextRequest) {
 
     if (spectrumRowError || !spectrumRow) {
       return NextResponse.json(
-        { error: pathParam ? 'Spectrum not found' : `No spectrum found for ${spectrumId}` },
+        { error: pathParam ? 'Spectrum not found' : `No spectrum found for ${spectrumName}` },
         { status: 404 }
       );
     }
@@ -113,15 +111,7 @@ export async function GET(request: NextRequest) {
     const fitsPath = spectrumRow.fits_path;
 
     // Derive the spectrum-JSON sibling key via the shared layout contract.
-    // Under a release: the archived copy, or a 404 (P6c-2).
-    let jsonPath: string | null = deriveSibling(fitsPath, 'spectrum_json');
-    if (release.tag) {
-      const members = await resolveReleaseMembersAs(supabase, release.tag, [jsonPath], {
-        accessible: accessibleProgramSlugs, isAdmin,
-      });
-      jsonPath = members.get(jsonPath)?.archiveKey ?? null;
-      if (!jsonPath) return NextResponse.json({ error: 'Spectrum not found' }, { status: 404 });
-    }
+    const jsonPath = deriveSibling(fitsPath, 'spectrum_json');
 
     // Stream the sidecar through untouched (perf T2-D2, #508). Bearer
     // requests bypass Vercel's shared cache; `private` states the

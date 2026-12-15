@@ -27,6 +27,36 @@ The ``_lines.fits`` product::
 
 :func:`read_lines_file` and :func:`lines_payload` are what ``campfire deploy
 lines`` uses to turn the product into a ``line_fits`` row.
+
+Why this is a separate, post-inspection step
+--------------------------------------------
+The pipeline's own redshift is wrong often enough that fitting lines at it
+would fill the catalog with junk (mis-assigned [OIII]/Hα, "lines" on continuum
+bumps). The redshift that is right is the one a person signed off on the
+portal, at the object level, usually weeks after the reduction ran on a
+machine with no cloud access. So line fitting is not a stage of ``run --all``
+but its own loop::
+
+    reduce → deploy → inspect on the portal → campfire pull
+           → cfpipe nirspec linefit → campfire deploy lines
+
+Alternatives that were rejected: fitting at the automatic redshift and
+re-fitting "later" (no trigger, and every consumer must remember to filter);
+fitting in the web tier on sign-off (re-implements pipeline numerics outside
+the package that versions them); fitting in the Python client (the client is a
+consumer, not a producer).
+
+The pipeline owns the fitter because line fluxes are scientific output under
+its changelog discipline (``CMPFRVER`` plus ``LFITVER``), because the line
+widths must use the same R-curves and ``f_LSF`` calibration as the redshift
+fitter, and because ``linelist.py`` is the catalog's key space.
+
+A published fit records what it was fit at (``z_used``, ``z_quality``,
+``object_version``, ``spectrum_hash``). When an inspector revises a redshift
+or a spectrum is re-reduced, the catalog flags the fit ``stale_redshift`` /
+``stale_spectrum``; re-running the same loop refits only what changed. Fits at
+the automatic redshift are an opt-in escape hatch at every step
+(``--allow-auto`` here, ``--allow-auto-z`` on deploy, ``z_source`` in every row).
 """
 
 from __future__ import annotations
@@ -458,7 +488,7 @@ def _fit_one(args):
 
 
 def run_linefit(obs, config, source_ids=None, overwrite=False, n_processes=1,
-                allow_auto=False, gratings=None) -> dict:
+                allow_auto=False, gratings=None, filters=None) -> dict:
     """Fit emission lines for every spectrum in *obs* at its inspected redshift.
 
     Parameters
@@ -476,6 +506,9 @@ def run_linefit(obs, config, source_ids=None, overwrite=False, n_processes=1,
         Fall back to the zfit ``ZBEST`` for spectra without a usable inspected
         redshift (QA only — flagged ``ZSRC='auto'`` in the product).
     gratings : list of str, optional
+        Restrict to spectra of these gratings (case-insensitive).
+    filters : list of str, optional
+        Restrict to spectra of these filters (case-insensitive, issue #446).
 
     Returns
     -------
@@ -492,22 +525,23 @@ def run_linefit(obs, config, source_ids=None, overwrite=False, n_processes=1,
     zfit_opts = config.get('nirspec', {}).get('redshift_fitting', {})
     min_quality = int(options.get('min_quality', 3))
     plot = bool(options.get('plot', True))
-    cfpipe_version = get_reduction_version(config)
+    cfpipe_version = get_reduction_version()
 
     workspace = obs.workspace_dir
     if not os.path.isdir(workspace):
         log.warning(f"No products directory for {obs.name} at {workspace} — "
-                    f"run `campfire pull --obs {obs.name}` (or reduce) first")
+                    f"run `campfire pull spec --obs {obs.name}` (or reduce) first")
         return dict(fit=0, skipped_uptodate=0, skipped_no_z=0, failed=0)
     ref_file = redshifts_path(obs.reference_dir)
     redshifts = load_redshifts(ref_file)
     if not redshifts:
-        log.warning(f"No inspected redshifts at {ref_file} — run `campfire pull --obs {obs.name}` "
+        log.warning(f"No inspected redshifts at {ref_file} — run `campfire pull spec --obs {obs.name}` "
                     f"first{' (falling back to zfit redshifts)' if allow_auto else ''}")
 
     spec_files = sorted(glob.glob(os.path.join(workspace, '*_spec.fits')))
     wanted_sids = {str(s) for s in source_ids} if source_ids else None
     wanted_gr = {g.lower() for g in gratings} if gratings else None
+    wanted_filt = {f.lower() for f in filters} if filters else None
 
     tasks = []
     counts = dict(fit=0, skipped_uptodate=0, skipped_no_z=0, failed=0)
@@ -519,6 +553,8 @@ def run_linefit(obs, config, source_ids=None, overwrite=False, n_processes=1,
         if wanted_sids is not None and source_id not in wanted_sids:
             continue
         if wanted_gr is not None and grating not in wanted_gr:
+            continue
+        if wanted_filt is not None and parsed['filter'].lower() not in wanted_filt:
             continue
         target_id = f"{obs.name}_{source_id}"
         zfit_path = spec_file.replace('_spec.fits', '_zfit.fits')

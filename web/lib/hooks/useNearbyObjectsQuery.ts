@@ -1,8 +1,7 @@
 'use client';
 
 import { useQuery } from '@tanstack/react-query';
-import { fetchJson } from '@/lib/fetch-json';
-import { useDrTag } from '@/lib/dr/client';
+import { useSourceReads } from '@/lib/sources/client';
 import type { NearbyObjectsResponse } from '@/app/api/objects/near/route';
 
 export type { NearbyObject } from '@/app/api/objects/near/route';
@@ -21,19 +20,19 @@ export function useNearbyObjectsQuery(params: {
   dec: number;
   radiusArcsec: number;
   limit: number;
-  /** object_id to leave out of the result (the object being viewed). */
+  /** Object name to leave out of the result (the object being viewed). */
   exclude?: string;
   enabled?: boolean;
 }) {
   const { ra, dec, radiusArcsec, limit, exclude, enabled = true } = params;
-  const dr = useDrTag();
+  const { key: dr, get } = useSourceReads();
   return useQuery<NearbyObjectsResponse>({
-    queryKey: ['nearbyObjects', ra, dec, radiusArcsec, limit, exclude ?? '', dr ?? 'live'],
+    queryKey: ['nearbyObjects', ra, dec, radiusArcsec, limit, exclude ?? '', dr],
     queryFn: ({ signal }) =>
-      fetchJson<NearbyObjectsResponse>(
+      get<NearbyObjectsResponse>(
         `/api/objects/near?ra=${ra}&dec=${dec}&radius=${radiusArcsec}&limit=${limit}`
           + (exclude ? `&exclude=${encodeURIComponent(exclude)}` : ''),
-        { signal, dr },
+        { signal },
       ),
     enabled,
     staleTime: NEARBY_STALE_MS,

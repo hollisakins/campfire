@@ -1,6 +1,9 @@
 """
 jhat: WCS alignment via JHAT against a reference catalog.
 
+Deprecated: superseded by the ``align`` phase (``nircam/align``). No step list
+or command runs this module; it is kept for reference.
+
 Per-exposure step. Runs ``jhat.align_wcs_batch`` on a single canonical
 exposure file inside a private scratch directory, stamps ``CFP_JHAT`` with
 the refcat name on the scratch output, and atomically replaces the

@@ -1,0 +1,15 @@
+# %ECSV 1.0
+# ---
+# delimiter: ','
+# datatype:
+# - {"name":"observation","datatype":"string","description":"CAMPFIRE identifier of the observation: the key of this table. spectra.observation refers to it."}
+# - {"name":"program_slug","datatype":"string","description":"Program of the observation (programs.program_slug)."}
+# - {"name":"field","datatype":"string","description":"Field the observation is in."}
+# - {"name":"jwst_program_id","datatype":"int64","description":"JWST program number (STScI) of the observation."}
+# - {"name":"n_pointings","datatype":"int64","description":"Number of MSA pointings of the observation."}
+# meta: {"release":"nirspec-v0.1","table":"observations","data_model":"spectroscopy/1"}
+# schema: astropy-2.0
+observation,program_slug,field,jwst_program_id,n_pointings
+castellano3073_p10,castellano3073,a2744,3073,2
+ceers2,ceers,egs,1345,1
+go1871,go_1871,goods-n,1871,

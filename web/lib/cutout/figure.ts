@@ -274,8 +274,8 @@ export function shuttersSvg(
   const strokeWidth = Math.max(1, size / 300);
   const polys = shutters.map((s) => {
     const corners = shutterCorners(
-      s.center_ra,
-      s.center_dec,
+      s.ra,
+      s.dec,
       s.position_angle,
       s.aperture_width_arcsec,
       s.aperture_height_arcsec,

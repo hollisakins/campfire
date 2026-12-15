@@ -92,8 +92,11 @@ def test_the_map_reproduces_stcal(weight_type):
     ref = _stcal(exps, out_wcs, weight_type)
     d = _map(exps, out_wcs, weight_type)
     got = d.drizzle({e['name']: {'data': e['data']} for e in exps}, variances=True)
-    for k in ('data', 'wht', 'var_rnoise', 'var_poisson', 'var_flat', 'err'):
+    for k in ('data', 'wht'):
         np.testing.assert_array_equal(got[k], ref[k], err_msg=k)
+    # the variances agree to float32 rounding (to the bit until jwst 3.0)
+    for k in ('var_rnoise', 'var_poisson', 'var_flat', 'err'):
+        np.testing.assert_allclose(got[k], ref[k], rtol=5e-7, err_msg=k)
     # the map is reused: a second drizzle through it gives the same again
     again = d.drizzle({e['name']: {'data': e['data']} for e in exps}, variances=True)
     np.testing.assert_array_equal(again['data'], got['data'])
@@ -148,8 +151,9 @@ def test_a_frame_replaces_every_array():
         e['dq'][8, 8] |= 1
     got = d.drizzle({e['name']: {k: e[k] for k in DM.NAN_EXTENSIONS + ('dq',)} for e in other}, variances=True)
     ref = _stcal([dict(o, wcs=e['wcs']) for e, o in zip(exps, other)], out_wcs)
-    for k in ('data', 'wht', 'err'):
+    for k in ('data', 'wht'):
         np.testing.assert_array_equal(got[k], ref[k], err_msg=k)
+    np.testing.assert_allclose(got['err'], ref['err'], rtol=5e-7, err_msg='err')
 
 
 def test_match_nans_and_flags_is_jwst():

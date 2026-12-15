@@ -1,7 +1,8 @@
 'use client';
 
 import React, { useMemo, useRef } from 'react';
-import { DrLink } from '@/lib/dr/client';
+import Link from 'next/link';
+import { useCatalogLinks } from '@/lib/sources/client';
 import { useNearbyObjectsQuery } from '@/lib/hooks/useNearbyObjectsQuery';
 import { useInView } from '@/lib/hooks/useInView';
 import { QUALITY_LABELS } from '@/lib/types';
@@ -11,8 +12,9 @@ import { Card } from '@/components/ui/Card';
 interface NearbyObjectsProps {
   ra: number;
   dec: number;
+  /** The current object's name. */
   currentTargetId: string;
-  /** Additional target IDs to exclude (e.g., member targets of an object) */
+  /** Additional names to exclude (e.g., member targets of an object) */
   excludeTargetIds?: string[];
 }
 
@@ -25,6 +27,7 @@ export const NearbyObjects: React.FC<NearbyObjectsProps> = ({
   currentTargetId,
   excludeTargetIds,
 }) => {
+  const links = useCatalogLinks();
   // This card renders last on the page; fetch only once it is about to
   // scroll into view (#499). The read is a GET route backed by a purpose-built
   // cone RPC (#506) — it used to be the 33-parameter list RPC through a
@@ -40,7 +43,7 @@ export const NearbyObjects: React.FC<NearbyObjectsProps> = ({
     const rows = query.data?.objects ?? [];
     if (!excludeTargetIds || excludeTargetIds.length === 0) return rows;
     const excludeSet = new Set(excludeTargetIds);
-    return rows.filter((obj) => !excludeSet.has(obj.object_id));
+    return rows.filter((obj) => !excludeSet.has(obj.object_name));
   }, [query.data, excludeTargetIds]);
 
   const loading = !inView || query.isPending;
@@ -127,16 +130,16 @@ export const NearbyObjects: React.FC<NearbyObjectsProps> = ({
                 const quality = getQualityInfo(obj.redshift_quality);
                 return (
                   <tr
-                    key={obj.id}
+                    key={obj.object_id}
                     className="border-b border-border hover:bg-card-hover transition-colors"
                   >
                     <td className="py-3 px-4">
-                      <DrLink
-                        href={`/nirspec/objects/${encodeURIComponent(obj.object_id)}`}
+                      <Link
+                        href={links.object(obj.object_name)}
                         className="text-sm font-mono text-primary hover:underline"
                       >
-                        {obj.object_id}
-                      </DrLink>
+                        {obj.object_name}
+                      </Link>
                     </td>
                     <td className="py-3 px-4">
                       <span className="text-sm font-mono text-text-primary">

@@ -8,7 +8,7 @@ import { downloadSingleFile } from './DownloadButtons';
 import { formatExposureTime } from './plotting-utils';
 import { DQ_FLAGS, decodeBitmask, encodeBitmask } from '@/lib/flags';
 import { useAuth } from '@/lib/contexts/AuthContext';
-import { useDrTag } from '@/lib/dr/client';
+import { useCatalogSource, useReadOnly } from '@/lib/sources/client';
 import { useFileAvailability } from './release-files';
 import { disperserLabel, type Spectrum } from '@/lib/types';
 
@@ -21,7 +21,7 @@ const DQ_OPTIONS: FilterOption[] = DQ_FLAGS.map(f => ({
 
 interface SpectrumDetailCardProps {
   spectrum: Spectrum;
-  targetId: string;
+  targetName: string;
   expanded: boolean;
   onToggle: () => void;
   /** Color dot keyed to member target (sidebar palette). */
@@ -34,7 +34,7 @@ interface SpectrumDetailCardProps {
 
 export const SpectrumDetailCard: React.FC<SpectrumDetailCardProps> = ({
   spectrum,
-  targetId,
+  targetName,
   expanded,
   onToggle,
   color,
@@ -44,8 +44,8 @@ export const SpectrumDetailCard: React.FC<SpectrumDetailCardProps> = ({
   const { user, userProfile } = useAuth();
   // Release browsing: read-only; the plot and the download exist only for
   // the members whose archived copies the release holds (P6c-2).
-  const drTag = useDrTag();
-  const readOnly = drTag !== null;
+  const source = useCatalogSource();
+  const readOnly = useReadOnly();
   const files = useFileAvailability(spectrum.fits_path);
   const canEdit = !!(user && userProfile?.can_inspect) && !readOnly;
 
@@ -71,7 +71,7 @@ export const SpectrumDetailCard: React.FC<SpectrumDetailCardProps> = ({
     inflight.current = ctl;
 
     try {
-      const res = await fetch(`/api/spectra/${spectrum.id}/dq`, {
+      const res = await fetch(`/api/spectra/${spectrum.spectrum_id}/dq`, {
         method: 'PATCH',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ dq_flags: nextMask }),
@@ -91,19 +91,19 @@ export const SpectrumDetailCard: React.FC<SpectrumDetailCardProps> = ({
         inflight.current = null;
       }
     }
-  }, [canEdit, dqBitmask, spectrum.id]);
+  }, [canEdit, dqBitmask, spectrum.spectrum_id]);
 
   const handleDownload = useCallback(async () => {
     setDownloading(true);
     setDownloadError(null);
     try {
-      await downloadSingleFile(spectrum.fits_path, drTag);
+      await downloadSingleFile(spectrum.fits_path, source);
     } catch (err) {
       setDownloadError(err instanceof Error ? err.message : 'Download failed');
     } finally {
       setDownloading(false);
     }
-  }, [spectrum.fits_path, drTag]);
+  }, [spectrum.fits_path, source]);
 
   const dqSelected = decodeBitmask(dqBitmask, DQ_FLAGS);
 
@@ -134,7 +134,7 @@ export const SpectrumDetailCard: React.FC<SpectrumDetailCardProps> = ({
         </span>
 
         <span className="text-sm font-mono text-text-primary">
-          {targetId}
+          {targetName}
         </span>
 
         <div className="flex items-center gap-3 text-sm text-text-secondary ml-auto">
@@ -191,7 +191,7 @@ export const SpectrumDetailCard: React.FC<SpectrumDetailCardProps> = ({
             >
               <span className="opacity-70 uppercase tracking-wide">FITS:</span>
               <span className="font-mono text-text-primary truncate">
-                {spectrum.spectrum_id}
+                {spectrum.spectrum_name}
               </span>
             </span>
 
@@ -223,7 +223,7 @@ export const SpectrumDetailCard: React.FC<SpectrumDetailCardProps> = ({
               bare
               fitsPath={spectrum.fits_path}
               grating={spectrum.grating}
-              spectrumId={spectrum.id}
+              spectrumId={spectrum.spectrum_id}
               initialRedshift={objectRedshift}
             />
           )}

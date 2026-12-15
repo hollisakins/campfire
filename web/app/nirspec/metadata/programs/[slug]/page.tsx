@@ -11,7 +11,7 @@ import { LoadingState } from '@/components/ui/LoadingState';
 import { MarkdownRenderer } from '@/components/docs';
 import { useProgramDetailQuery, useProgramExposuresQuery } from '@/lib/hooks/useProgramsQuery';
 import { LogIn, Telescope, ExternalLink, ArrowRight, AlertCircle, ChevronRight, ChevronDown, Download } from 'lucide-react';
-import { useAuth } from '@/lib/contexts/AuthContext';
+import { useCatalogLinks, useCatalogSource, useSourceAccess, useSourceCrumbs } from '@/lib/sources/client';
 import { pointingsToCsv, pointingsToDs9, flattenPointings, downloadBlob } from '@/lib/pointings';
 import { ProvenanceCell } from '@/components/metadata/ProvenanceCell';
 import { ExposuresSubtable } from '@/components/metadata/ExposuresSubtable';
@@ -32,19 +32,22 @@ function formatBytes(bytes: number): string {
   return `${(bytes / Math.pow(k, i)).toFixed(1)} ${sizes[i]}`;
 }
 
-const METADATA_HREF = '/nirspec/metadata';
 
 export default function ProgramDetailPage() {
   const params = useParams();
   const programSlug = params.slug as string;
-  const { user, loading: authLoading } = useAuth();
-  const { data, isLoading } = useProgramDetailQuery(programSlug, !authLoading && !!user);
+  const access = useSourceAccess();
+  const live = useCatalogSource().kind === 'live';
+  const links = useCatalogLinks();
+  const crumbs = useSourceCrumbs();
+  const METADATA_HREF = links.metadata();
+  const { data, isLoading } = useProgramDetailQuery(programSlug, access.enabled);
   const program = data?.program ?? null;
   const observations = data?.observations ?? [];
   const error = data?.error ?? null;
   const loading = isLoading;
   const { data: exposuresData, error: exposuresError } =
-    useProgramExposuresQuery(programSlug, !authLoading && !!user && !!program);
+    useProgramExposuresQuery(programSlug, access.enabled && live && !!program);
   const exposuresByObs = React.useMemo(() => {
     const m = new Map<string, ProgramExposure[]>();
     for (const e of exposuresData?.exposures ?? []) {
@@ -91,18 +94,13 @@ export default function ProgramDetailPage() {
 
   const breadcrumbs = (label: string) => (
     <Breadcrumbs
-      items={[
-        { label: 'CAMPFIRE', href: '/' },
-        { label: 'NIRSpec', href: '/nirspec' },
-        { label: 'Metadata', href: METADATA_HREF },
-        { label },
-      ]}
+      items={[...crumbs, { label: 'Metadata', href: METADATA_HREF }, { label }]}
       className="mb-6"
     />
   );
 
   // Auth gate
-  if (!authLoading && !user) {
+  if (access.signIn) {
     return (
       <div className="container mx-auto px-4 py-8">
         {breadcrumbs(programSlug)}
@@ -165,11 +163,11 @@ export default function ProgramDetailPage() {
     );
   }
 
-  const editorialContent = programContent[program.slug];
+  const editorialContent = programContent[program.program_slug];
 
   return (
     <div className="container mx-auto px-4 py-8 max-w-5xl">
-      {breadcrumbs(program.program_name || program.slug)}
+      {breadcrumbs(program.program_name || program.program_slug)}
 
       {/* Header */}
       <div className="mb-8">
@@ -178,7 +176,7 @@ export default function ProgramDetailPage() {
             <Telescope className="w-8 h-8 text-primary flex-shrink-0" />
             <div>
               <h1 className="text-2xl font-bold text-text-primary">
-                {program.program_name || program.slug}
+                {program.program_name || program.program_slug}
               </h1>
               <p className="text-sm text-text-secondary">
                 {program.jwst_pids && program.jwst_pids.length > 0 && (
@@ -328,7 +326,7 @@ export default function ProgramDetailPage() {
                           </td>
                           <td className="px-4 py-3 text-right">
                             <Link
-                              href={`/nirspec?programs=${program.slug}&observations=${obs.observation}`}
+                              href={links.list(`programs=${program.program_slug}&observations=${obs.observation}`)}
                               className="text-primary hover:text-primary-hover transition-colors"
                               title="View spectra"
                             >
@@ -364,7 +362,7 @@ export default function ProgramDetailPage() {
       {/* View All Link */}
       <div className="text-center">
         <Link
-          href={`/nirspec?programs=${program.slug}`}
+          href={links.list(`programs=${program.program_slug}`)}
           className="inline-flex items-center gap-2 px-6 py-3 bg-primary text-on-primary rounded-lg hover:bg-primary-hover transition-colors"
         >
           View all spectra from this program
@@ -412,6 +410,7 @@ function PointingsSubtable({ pointings, onDownloadCsv, onDownloadDs9 }: Pointing
         <table className="w-full text-xs">
           <thead>
             <tr className="border-b border-border/60 text-text-secondary">
+              <th className="text-left px-2 py-2 font-medium">Visits</th>
               <th className="text-left px-2 py-2 font-medium">MSA Design</th>
               <th className="text-right px-2 py-2 font-medium">RA</th>
               <th className="text-right px-2 py-2 font-medium">Dec</th>
@@ -424,7 +423,10 @@ function PointingsSubtable({ pointings, onDownloadCsv, onDownloadDs9 }: Pointing
           </thead>
           <tbody>
             {pointings.map((p) => (
-              <tr key={p.msametid} className="border-b border-border/30 last:border-b-0">
+              <tr key={`${p.visit_ids?.[0] ?? ''}_${p.msametid}`} className="border-b border-border/30 last:border-b-0">
+                <td className="px-2 py-1.5 text-text-primary font-mono">
+                  {p.visit_ids?.join(', ') ?? '—'}
+                </td>
                 <td className="px-2 py-1.5 text-text-primary font-mono">
                   {p.msametid}
                 </td>

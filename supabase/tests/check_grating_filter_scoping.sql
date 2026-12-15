@@ -6,10 +6,12 @@
 -- access. Filtering on it alone made a PRISM-only row (as displayed) match an
 -- M-grating filter through an unpublished or proprietary sibling spectrum,
 -- and inversely excluded such rows from a "none of M" filter. This asserts
--- the canonical helper objects_matching_grating_filter() and the catalog RPCs
--- get_filtered_objects_paginated() / get_filtered_object_ids() scope the
--- filter to spectra the viewer can actually see. get_adjacent_objects() and
--- get_csv_export_objects() reuse the same helper + pre-filter pattern.
+-- the spectra-side helper objects_matching_grating_filter() and the catalog
+-- RPCs get_filtered_objects_paginated() / get_filtered_object_ids() scope the
+-- filter to spectra the viewer can actually see, and (section 5) that the
+-- lists, which filter the viewer's gratings from objects_scoped, select
+-- exactly the helper's set in every mode. get_adjacent_objects() and
+-- get_csv_export_objects() filter the same objects_scoped column.
 --
 -- Run locally:
 --   eval "$(supabase status -o env | grep '^DB_URL=')"
@@ -26,18 +28,18 @@ DECLARE
   v_ids       TEXT[];
 BEGIN
   -- Fixtures ------------------------------------------------------------------
-  INSERT INTO programs (slug, program_name, is_public) VALUES
+  INSERT INTO programs (program_slug, program_name, is_public) VALUES
     ('zzz_gf_pub',  'Grating Filter Test Public',  true),
     ('zzz_gf_prop', 'Grating Filter Test Private', false);
 
-  INSERT INTO observations (name, program_slug, jwst_program_id, field) VALUES
+  INSERT INTO observations (observation, program_slug, jwst_program_id, field) VALUES
     ('gf_obs_pub',  'zzz_gf_pub',  9993, 'zzz_gf_field'),
     ('gf_obs_prop', 'zzz_gf_prop', 9994, 'zzz_gf_field');
 
   -- Stored aggregates deliberately span everything, mirroring the deploy-time
   -- builder (python/campfire/deploy/objects.py): publication-status-blind and
   -- across all member programs.
-  INSERT INTO objects (object_id, field, ra, dec,
+  INSERT INTO objects (object_name, field, ra, dec,
                        n_targets, n_spectra, programs, gratings, observations,
                        max_snr, max_exposure_time)
   VALUES
@@ -48,15 +50,15 @@ BEGIN
      1, 2, ARRAY['zzz_gf_pub'], ARRAY['G395M','PRISM'],
      ARRAY['gf_obs_pub'], 20.0, 1500.0);
 
-  SELECT id INTO v_obj_mixed FROM objects WHERE object_id = 'TEST-GF-MIXED';
-  SELECT id INTO v_obj_draft FROM objects WHERE object_id = 'TEST-GF-DRAFT';
+  SELECT object_id INTO v_obj_mixed FROM objects WHERE object_name = 'TEST-GF-MIXED';
+  SELECT object_id INTO v_obj_draft FROM objects WHERE object_name = 'TEST-GF-DRAFT';
 
-  INSERT INTO targets (target_id, field, ra, dec, program_slug, observation, object_id) VALUES
+  INSERT INTO targets (target_name, field, ra, dec, program_slug, observation, object_id) VALUES
     ('test-gf-pub',   'zzz_gf_field', 150.0, 2.0, 'zzz_gf_pub',  'gf_obs_pub',  v_obj_mixed),
     ('test-gf-prop',  'zzz_gf_field', 150.0, 2.0, 'zzz_gf_prop', 'gf_obs_prop', v_obj_mixed),
     ('test-gf-draft', 'zzz_gf_field', 150.2, 2.2, 'zzz_gf_pub',  'gf_obs_pub',  v_obj_draft);
 
-  INSERT INTO spectra (target_id, grating, fits_path, signal_to_noise, exposure_time, deploy_status) VALUES
+  INSERT INTO spectra (target_name, grating, fits_path, signal_to_noise, exposure_time, deploy_status) VALUES
     ('test-gf-pub',   'PRISM', '/tmp/gf_pub_prism.fits',    10.0, 1000.0, 'published'),
     ('test-gf-prop',  'G395M', '/tmp/gf_prop_g395m.fits',   30.0, 2000.0, 'published'),
     ('test-gf-draft', 'PRISM', '/tmp/gf_draft_prism.fits',  15.0, 1200.0, 'published'),
@@ -136,7 +138,7 @@ BEGIN
   -- The draft-sibling row must display published-only aggregates.
   SELECT r.row INTO v_row
     FROM jsonb_array_elements(v_json) AS r(row)
-    WHERE r.row ->> 'object_id' = 'TEST-GF-DRAFT';
+    WHERE r.row ->> 'object_name' = 'TEST-GF-DRAFT';
   IF v_row -> 'gratings' <> '["PRISM"]'::jsonb OR (v_row ->> 'n_spectra')::int <> 1 THEN
     RAISE EXCEPTION 'draft-sibling row displays unpublished aggregates: gratings=%, n_spectra=%',
       v_row -> 'gratings', v_row ->> 'n_spectra';
@@ -150,7 +152,7 @@ BEGIN
       p_gratings      => ARRAY['G395M'],
       p_gratings_mode => 'any'
     );
-  IF v_count <> 1 OR (v_json -> 0 ->> 'object_id') <> 'TEST-GF-MIXED' THEN
+  IF v_count <> 1 OR (v_json -> 0 ->> 'object_name') <> 'TEST-GF-MIXED' THEN
     RAISE EXCEPTION 'paginated any=G395M wrong rows for full-access viewer: count=%, rows=%', v_count, v_json;
   END IF;
 
@@ -163,12 +165,12 @@ BEGIN
       p_gratings_mode => 'any',
       p_include_unpublished => true
     );
-  IF v_count <> 1 OR (v_json -> 0 ->> 'object_id') <> 'TEST-GF-DRAFT' THEN
+  IF v_count <> 1 OR (v_json -> 0 ->> 'object_name') <> 'TEST-GF-DRAFT' THEN
     RAISE EXCEPTION 'paginated any=G395M include_unpublished wrong rows: count=%, rows=%', v_count, v_json;
   END IF;
 
   -- 3) get_filtered_object_ids must agree with the paginated RPC -------------
-  SELECT COALESCE(array_agg(f.object_id ORDER BY f.object_id), '{}') INTO v_ids
+  SELECT COALESCE(array_agg(f.object_name ORDER BY f.object_name), '{}') INTO v_ids
     FROM public.get_filtered_object_ids(
       p_program_slugs => ARRAY['zzz_gf_pub'],
       p_fields        => ARRAY['zzz_gf_field'],
@@ -178,7 +180,7 @@ BEGIN
   IF v_ids <> '{}'::text[] THEN
     RAISE EXCEPTION 'object_ids any=G395M leaked PRISM-only rows: %', v_ids;
   END IF;
-  SELECT COALESCE(array_agg(f.object_id ORDER BY f.object_id), '{}') INTO v_ids
+  SELECT COALESCE(array_agg(f.object_name ORDER BY f.object_name), '{}') INTO v_ids
     FROM public.get_filtered_object_ids(
       p_program_slugs => ARRAY['zzz_gf_pub'],
       p_fields        => ARRAY['zzz_gf_field'],
@@ -191,11 +193,10 @@ BEGIN
 
   -- 4) Same guarantees under real RLS, as a normal authenticated viewer ------
   -- The RPCs are SECURITY INVOKER, and the spectra SELECT policy hides
-  -- draft/revoked rows from non-admins outright — so the fast-path probe in
-  -- object_scoped_aggregates that looks for unpublished siblings cannot see
-  -- them here; only its visible-count-vs-stored-n_spectra probe can. This
-  -- section is what catches an RLS-blind fast path (run as owner above, RLS
-  -- is bypassed and the unpublished-probe alone would suffice).
+  -- draft/revoked rows from non-admins outright, so the fast path must not
+  -- depend on seeing them: it is decided by object_aggregate_mismatches,
+  -- written by the owner's triggers. This section catches an RLS-blind fast
+  -- path (run as owner above, RLS is bypassed).
   -- zzz_gf_pub is public, so it is accessible with no JWT claims set.
   PERFORM set_config('role', 'authenticated', true);
 
@@ -228,7 +229,7 @@ BEGIN
   END IF;
   SELECT r.row INTO v_row
     FROM jsonb_array_elements(v_json) AS r(row)
-    WHERE r.row ->> 'object_id' = 'TEST-GF-DRAFT';
+    WHERE r.row ->> 'object_name' = 'TEST-GF-DRAFT';
   IF v_row -> 'gratings' <> '["PRISM"]'::jsonb OR (v_row ->> 'n_spectra')::int <> 1 THEN
     RAISE EXCEPTION 'authenticated: draft-sibling row displays unpublished aggregates: gratings=%, n_spectra=%',
       v_row -> 'gratings', v_row ->> 'n_spectra';
@@ -236,7 +237,39 @@ BEGIN
 
   PERFORM set_config('role', 'none', true);
 
-  RAISE NOTICE 'OK: grating filter scoping holds (helper + paginated + object_ids RPCs, owner + authenticated).';
+  -- 5) The lists select exactly the helper's set, every mode and scope -------
+  DECLARE
+    v_scope   TEXT[];
+    v_unpub   BOOLEAN;
+    v_mode    TEXT;
+    v_sel     TEXT[];
+    v_list    TEXT[];
+    v_helper  TEXT[];
+  BEGIN
+    FOREACH v_scope SLICE 1 IN ARRAY ARRAY[ARRAY['zzz_gf_pub', 'zzz_gf_pub'], ARRAY['zzz_gf_pub', 'zzz_gf_prop']] LOOP
+      FOREACH v_sel SLICE 1 IN ARRAY ARRAY[ARRAY['G395M', 'G395M'], ARRAY['PRISM', 'G395M']] LOOP
+        FOREACH v_mode IN ARRAY ARRAY['any', 'all', 'none'] LOOP
+          FOREACH v_unpub IN ARRAY ARRAY[false, true] LOOP
+            SELECT COALESCE(array_agg(f.object_name ORDER BY f.object_name), '{}') INTO v_list
+              FROM public.get_filtered_object_ids(p_program_slugs => v_scope, p_fields => ARRAY['zzz_gf_field'],
+                                                  p_gratings => v_sel, p_gratings_mode => v_mode,
+                                                  p_include_unpublished => v_unpub) f;
+            SELECT COALESCE(array_agg(o.object_name ORDER BY o.object_name), '{}') INTO v_helper
+              FROM objects o
+             WHERE o.field = 'zzz_gf_field'
+               AND (v_mode = 'none') <> (o.object_id IN (
+                     SELECT public.objects_matching_grating_filter(v_sel, CASE WHEN v_mode = 'all' THEN 'all' ELSE 'any' END, v_scope, v_unpub)));
+            IF v_list IS DISTINCT FROM v_helper THEN
+              RAISE EXCEPTION 'list vs helper (scope %, gratings %, mode %, unpublished %): % vs %',
+                v_scope, v_sel, v_mode, v_unpub, v_list, v_helper;
+            END IF;
+          END LOOP;
+        END LOOP;
+      END LOOP;
+    END LOOP;
+  END;
+
+  RAISE NOTICE 'OK: grating filter scoping holds (helper + paginated + object_ids RPCs, owner + authenticated; the lists select the helper''s set).';
 END $$;
 
 ROLLBACK;

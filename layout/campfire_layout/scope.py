@@ -22,12 +22,12 @@ class LayoutError(ValueError):
 class Instrument(str, Enum):
     NIRSPEC = "nirspec"
     NIRCAM = "nircam"
+    MIRI = "miri"
+    ROMANWFI = "romanwfi"
 
 
 class LifecycleClass(str, Enum):
     """Per-tree lifecycle, driving ``download --intermediate`` / ``delete-local``.
-
-    Mirrors the table in design-intermediate-products.md §3 PR-2.
     """
 
     CLOUD_PRODUCT = "cloud-backed-product"   # products/, tiles/ — re-fetchable from cloud
@@ -64,7 +64,7 @@ class Scope:
     obs: str | None = None              # NIRSpec observation name (products/raw/reference unit)
     field: str | None = None            # NIRCam field name (products/reference unit)
     filt: str | None = None             # filter, e.g. 'f444w'
-    pid: str | None = None              # JWST program id (raw/nircam partition)
+    pid: str | None = None              # JWST program id (raw/nircam, raw/miri partition)
     data_subdir: str | None = None      # raw/nirspec partition (obs-declared)
     source_id: str | None = None        # NIRSpec source / slit id
     detector: str | None = None         # 'nrs1','nrs2','nrcalong',...

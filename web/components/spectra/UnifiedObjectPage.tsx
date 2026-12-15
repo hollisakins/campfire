@@ -23,8 +23,8 @@ import { ObjectComments } from './ObjectComments';
 import { NearbyObjects } from './NearbyObjects';
 import { StalenessBadge } from './StalenessBadge';
 import { useAuth } from '@/lib/contexts/AuthContext';
-import { useDrTag, DrLink } from '@/lib/dr/client';
-import { withDr } from '@/lib/dr/tag';
+import Link from 'next/link';
+import { useCatalogLinks, useCatalogSource, useReadOnly } from '@/lib/sources/client';
 import { ReleaseFilesProvider, type ReleaseFiles } from './release-files';
 
 interface UnifiedObjectPageProps {
@@ -40,7 +40,7 @@ interface UnifiedObjectPageProps {
 
 function buildInitialVisibility(members: ObjectMemberTarget[]): Record<number, boolean> {
   const v: Record<number, boolean> = {};
-  for (const m of members) for (const s of m.spectra) v[s.id] = true;
+  for (const m of members) for (const s of m.spectra) v[s.spectrum_id] = true;
   return v;
 }
 
@@ -48,8 +48,9 @@ export const UnifiedObjectPage: React.FC<UnifiedObjectPageProps> = ({ object, ph
   const { userProfile } = useAuth();
   // Release browsing (P6c-1/2): the page is read-only; its file-driven parts
   // show for the members whose archived copies the release holds.
-  const drTag = useDrTag();
-  const readOnly = drTag !== null;
+  const source = useCatalogSource();
+  const links = useCatalogLinks();
+  const readOnly = useReadOnly();
   const plottable = useMemo(() => (readOnly ? new Set(releaseFiles?.plottable ?? []) : null), [readOnly, releaseFiles]);
   const downloadable = useMemo(() => (readOnly ? new Set(releaseFiles?.downloadable ?? []) : null), [readOnly, releaseFiles]);
   // Local override so the "Mark as reviewed" action in the StalenessBadge can
@@ -60,7 +61,7 @@ export const UnifiedObjectPage: React.FC<UnifiedObjectPageProps> = ({ object, ph
   const colors = useMemo(() => {
     const c: Record<string, string> = {};
     object.member_targets.forEach((m, i) => {
-      c[m.target_id] = MEMBER_COLORS[i % MEMBER_COLORS.length];
+      c[m.target_name] = MEMBER_COLORS[i % MEMBER_COLORS.length];
     });
     return c;
   }, [object.member_targets]);
@@ -84,12 +85,12 @@ export const UnifiedObjectPage: React.FC<UnifiedObjectPageProps> = ({ object, ph
     setSpectrumVisibility(prev => ({ ...prev, [spectrumId]: visible }));
   }, []);
 
-  const handleTargetVisibility = useCallback((targetId: string, visible: boolean) => {
-    const member = object.member_targets.find(m => m.target_id === targetId);
+  const handleTargetVisibility = useCallback((targetName: string, visible: boolean) => {
+    const member = object.member_targets.find(m => m.target_name === targetName);
     if (!member) return;
     setSpectrumVisibility(prev => {
       const next = { ...prev };
-      for (const s of member.spectra) next[s.id] = visible;
+      for (const s of member.spectra) next[s.spectrum_id] = visible;
       return next;
     });
   }, [object.member_targets]);
@@ -109,7 +110,7 @@ export const UnifiedObjectPage: React.FC<UnifiedObjectPageProps> = ({ object, ph
 
   const handleExpandAll = useCallback(() => {
     const all = new Set<number>();
-    for (const m of object.member_targets) for (const s of m.spectra) all.add(s.id);
+    for (const m of object.member_targets) for (const s of m.spectra) all.add(s.spectrum_id);
     setExpandedSpectra(all);
   }, [object.member_targets]);
 
@@ -132,22 +133,22 @@ export const UnifiedObjectPage: React.FC<UnifiedObjectPageProps> = ({ object, ph
     });
   }, []);
 
-  // Deep-link from the spectra table: ?spectrum=<spectrum_id> auto-opens that
-  // card on first paint. Fires once per (object, spectrum_id) pair.
+  // Deep-link from the spectra table: ?spectrum=<spectrum_name> auto-opens that
+  // card on first paint. Fires once per (object, spectrum_name) pair.
   const searchParams = useSearchParams();
   const spectrumParam = searchParams?.get('spectrum') ?? null;
   const jumpedRef = useRef<string | null>(null);
   useEffect(() => {
     if (!spectrumParam) return;
-    const key = `${object.id}:${spectrumParam}`;
+    const key = `${object.object_id}:${spectrumParam}`;
     if (jumpedRef.current === key) return;
     const match = object.member_targets
       .flatMap(m => m.spectra)
-      .find(s => s.spectrum_id === spectrumParam);
+      .find(s => s.spectrum_name === spectrumParam);
     if (!match) return;
     jumpedRef.current = key;
-    handleJumpToSpectrum(match.id);
-  }, [spectrumParam, object.id, object.member_targets, handleJumpToSpectrum]);
+    handleJumpToSpectrum(match.spectrum_id);
+  }, [spectrumParam, object.object_id, object.member_targets, handleJumpToSpectrum]);
 
   // Section 1 filter pills.
   const sortedGratings = useMemo(() =>
@@ -180,10 +181,10 @@ export const UnifiedObjectPage: React.FC<UnifiedObjectPageProps> = ({ object, ph
           fitsPath: s.fits_path,
           // a selected grating goes unsaid unless the filter is the less usual one
           label: selectedGrating && disperserLabel(s.grating, s.filter) === s.grating
-            ? m.target_id
-            : `${m.target_id} (${disperserLabel(s.grating, s.filter)})`,
-          color: getSpectrumShade(colors[m.target_id], i),
-          visible: spectrumVisibility[s.id] ?? true,
+            ? m.target_name
+            : `${m.target_name} (${disperserLabel(s.grating, s.filter)})`,
+          color: getSpectrumShade(colors[m.target_name], i),
+          visible: spectrumVisibility[s.spectrum_id] ?? true,
         }))
     ),
     [filteredMembers, spectrumVisibility, selectedGrating, colors, plottable]
@@ -208,7 +209,7 @@ export const UnifiedObjectPage: React.FC<UnifiedObjectPageProps> = ({ object, ph
 
   // Section 6 — exclude object's own member targets from nearby search.
   const excludeTargetIds = useMemo(
-    () => object.member_targets.map(m => m.target_id),
+    () => object.member_targets.map(m => m.target_name),
     [object.member_targets]
   );
 
@@ -222,20 +223,20 @@ export const UnifiedObjectPage: React.FC<UnifiedObjectPageProps> = ({ object, ph
     version: object.version,
   }), [object.redshift_auto, object.redshift_inspected, object.redshift_quality, object.inspected_used_auto, object.last_inspected_at, object.last_inspected_by, object.version]);
 
-  const inspection = useInspectionState(object.id, initialInspection);
+  const inspection = useInspectionState(object.object_id, initialInspection);
 
   // Reset inspection + expansion when navigating between objects.
-  const prevObjectIdRef = useRef(object.id);
+  const prevObjectIdRef = useRef(object.object_id);
   useEffect(() => {
-    if (object.id !== prevObjectIdRef.current) {
-      prevObjectIdRef.current = object.id;
+    if (object.object_id !== prevObjectIdRef.current) {
+      prevObjectIdRef.current = object.object_id;
       inspection.resetState(initialInspection);
       setExpandedSpectra(new Set());
       setSpectrumVisibility(buildInitialVisibility(object.member_targets));
       setReviewedLocally(false);
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [object.id]);
+  }, [object.object_id]);
 
   // Block accidental nav with unsaved inspection state.
   useEffect(() => {
@@ -251,8 +252,8 @@ export const UnifiedObjectPage: React.FC<UnifiedObjectPageProps> = ({ object, ph
   const cutoutMemberColors = useMemo(() => {
     const mc: Record<string, string> = {};
     for (const m of object.member_targets) {
-      const anyVisible = m.spectra.some(s => spectrumVisibility[s.id] ?? true);
-      if (anyVisible) mc[m.target_id] = colors[m.target_id];
+      const anyVisible = m.spectra.some(s => spectrumVisibility[s.spectrum_id] ?? true);
+      if (anyVisible) mc[m.target_name] = colors[m.target_name];
     }
     return mc;
   }, [object.member_targets, spectrumVisibility, colors]);
@@ -270,7 +271,7 @@ export const UnifiedObjectPage: React.FC<UnifiedObjectPageProps> = ({ object, ph
         <div className="lg:w-[260px] lg:flex-shrink-0 lg:sticky lg:top-4 lg:max-h-[calc(100vh-6rem)] lg:overflow-y-auto lg:border-r lg:border-border lg:pr-3">
           <div className="mb-3">
             <TileThumbnailWithToggle
-              targetId={object.object_id}
+              targetName={object.object_name}
               kind="object"
               size={600}
               displaySize={240}
@@ -278,7 +279,7 @@ export const UnifiedObjectPage: React.FC<UnifiedObjectPageProps> = ({ object, ph
               ra={object.ra}
               dec={object.dec}
               field={object.field}
-              linkToMap={{ field: object.field, ra: object.ra, dec: object.dec }}
+              linkToMap={source.capabilities.edit ? { field: object.field, ra: object.ra, dec: object.dec } : undefined}
               memberColors={cutoutMemberColors}
             />
           </div>
@@ -299,11 +300,11 @@ export const UnifiedObjectPage: React.FC<UnifiedObjectPageProps> = ({ object, ph
           <div className="mb-6">
             <div className="flex items-center gap-3 mb-2 flex-wrap">
               <h1 className="text-3xl font-bold font-mono text-text-primary">
-                {object.object_id}
+                {object.object_name}
               </h1>
               <StalenessBadge
                 needsReview={!reviewedLocally && object.needs_review}
-                objectId={object.id}
+                objectId={object.object_id}
                 version={inspection.version}
                 canMarkReviewed={!readOnly && !!userProfile?.can_inspect}
                 onReviewed={() => setReviewedLocally(true)}
@@ -316,12 +317,12 @@ export const UnifiedObjectPage: React.FC<UnifiedObjectPageProps> = ({ object, ph
             </div>
             <div className="flex items-center gap-2 text-sm text-text-secondary mb-3">
               <span>Field:</span>
-              <DrLink
-                href={`/nirspec?view=objects&fields=${object.field}`}
+              <Link
+                href={links.list(`view=objects&fields=${object.field}`)}
                 className="inline-flex items-center hover:bg-card-hover px-2 py-1 rounded transition-colors text-text-primary"
               >
                 {object.field}
-              </DrLink>
+              </Link>
               <span>&middot;</span>
               <span>
                 {object.n_spectra === 1 ? '1 spectrum' : `${object.n_spectra} spectra`}
@@ -331,7 +332,7 @@ export const UnifiedObjectPage: React.FC<UnifiedObjectPageProps> = ({ object, ph
             </div>
             <div className="flex items-center gap-4 mb-3">
               <CoordinateDisplay ra={object.ra} dec={object.dec} />
-              <ShowOnMapLink ra={object.ra} dec={object.dec} field={object.field} objectId={object.object_id} />
+              {source.capabilities.edit && <ShowOnMapLink ra={object.ra} dec={object.dec} field={object.field} objectId={object.object_name} />}
             </div>
             <div className="flex items-end justify-between gap-4 flex-wrap">
               <MetricCards
@@ -341,10 +342,10 @@ export const UnifiedObjectPage: React.FC<UnifiedObjectPageProps> = ({ object, ph
                 numGratings={object.gratings.length}
               />
               <div className="flex gap-4">
-                {downloadableSpectra.length > 0 && <DownloadButtons spectra={downloadableSpectra} targetId={object.object_id} />}
+                {downloadableSpectra.length > 0 && <DownloadButtons spectra={downloadableSpectra} targetId={object.object_name} />}
                 <CopyLinkButton
-                  targetId={object.object_id}
-                  url={withDr(`/nirspec/objects/${encodeURIComponent(object.object_id)}`, drTag)}
+                  targetId={object.object_name}
+                  url={links.object(object.object_name)}
                 />
               </div>
             </div>
@@ -421,7 +422,7 @@ export const UnifiedObjectPage: React.FC<UnifiedObjectPageProps> = ({ object, ph
                   navigation, and without a remount the viewer's uirevision
                   would carry one object's zoom onto the next object's plot. */}
               <MultiSpectrumViewer
-                key={object.id}
+                key={object.object_id}
                 sources={sources}
                 grating={selectedGrating}
                 redshift={object.redshift}
@@ -459,27 +460,30 @@ export const UnifiedObjectPage: React.FC<UnifiedObjectPageProps> = ({ object, ph
           </section>
 
           {/* === Section 4: Photometry & SED === */}
-          {object.has_photometry && (
+          {source.capabilities.photometry && object.has_photometry && (
             <Suspense fallback={<PhotometrySectionFallback />}>
               <PhotometrySection
                 photometry={photometry}
-                objectId={object.object_id}
+                objectId={object.object_name}
                 bestRedshift={object.redshift}
               />
             </Suspense>
           )}
 
           {/* === Section 5: Discussion === */}
-          <section className="mb-8">
-            <ObjectComments objectDbId={object.id} memberTargets={object.member_targets} />
-          </section>
+          {/* comments belong to the live catalog: a release or snapshot has none */}
+          {source.capabilities.edit && (
+            <section className="mb-8">
+              <ObjectComments objectDbId={object.object_id} memberTargets={object.member_targets} />
+            </section>
+          )}
 
           {/* === Section 6: Nearby Objects === */}
           <section className="mb-8">
             <NearbyObjects
               ra={object.ra}
               dec={object.dec}
-              currentTargetId={object.object_id}
+              currentTargetId={object.object_name}
               excludeTargetIds={excludeTargetIds}
             />
           </section>
@@ -488,7 +492,7 @@ export const UnifiedObjectPage: React.FC<UnifiedObjectPageProps> = ({ object, ph
 
       {!readOnly && (
         <FloatingInspectionPanel
-          objectId={object.id}
+          objectId={object.object_id}
           ra={object.ra}
           dec={object.dec}
           inspection={inspection}

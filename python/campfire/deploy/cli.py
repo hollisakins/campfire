@@ -11,11 +11,8 @@ Usage (as subcommand of campfire):
     campfire deploy --obs ember_uds_p4 --source-ids 12345 67890
 
     campfire deploy json  --obs ember_uds_p4 --source-ids 12345
-    campfire deploy zfit  --obs ember_uds_p4 --force-overwrite
     campfire deploy thumbnails --obs ember_uds_p4
-    campfire deploy slits --obs ember_uds_p4
     campfire deploy remove --obs ember_uds_p4 --dry-run
-    campfire deploy fetch-config --obs ember_uds_p4 --output-dir ./config
 
     campfire deploy objects                    # reconcile (default)
     campfire deploy objects reconcile --field cosmos
@@ -32,6 +29,10 @@ import sys
 import click
 
 from campfire.deploy.config import load_config, load_programs, resolve_imaging_config, resolve_photometry_config, resolve_tiles_dir
+from campfire.modality import (
+    IMAGING, SPECTROSCOPY, ModalityGroup, normalize_names, resolve_instruments,
+    resolve_products,
+)
 
 
 class _VariadicOption(click.Option):
@@ -72,9 +73,7 @@ from campfire.deploy.deploy import (
     deploy_observation,
     deploy_pointings,
     deploy_shutters,
-    deploy_slits,
     deploy_thumbnails,
-    deploy_zfit,
 )
 from campfire.deploy.supabase import (
     get_supabase_client, upsert_programs, refresh_filter_options,
@@ -147,6 +146,28 @@ def shared_options(f):
     return f
 
 
+def _lifecycle_options(f):
+    """Decorator for publish / revoke: like shared_options, but --obs is optional
+    because --field is the alternative (exactly one is checked at run time)."""
+    f = click.option('--config', 'config_path', default=None,
+                     help='Path to deploy config TOML.')(f)
+    f = click.option('--obs', multiple=True, type=str, cls=_VariadicOption,
+                     help='Observation name(s) (e.g. ember_uds_p4).')(f)
+    f = click.option('--dry-run', is_flag=True,
+                     help='Show what would happen without making changes.')(f)
+    f = click.option('--local', is_flag=True,
+                     help='Use local Supabase (127.0.0.1:54321).')(f)
+    return f
+
+
+def _lifecycle_instrument_option(f):
+    """``--instrument`` for publish / revoke --field, as `campfire push im` declares it."""
+    return click.option(
+        '--instrument', 'instruments', multiple=True, cls=_VariadicOption,
+        help=f"With --field: only these instruments' deployments "
+             f"({', '.join(IMAGING.instruments)}; default: every instrument of the field).")(f)
+
+
 def _resolve_local(ctx, local: bool) -> bool:
     """Let top-level ``deploy --local`` propagate into subcommands.
 
@@ -196,11 +217,13 @@ def _run_deploy_flow(fn, *args, **kwargs):
 
     A live lease held by another deploy of the same scope is a clean refusal
     (exit 1 with who/where/since and the --steal-lease way out), not a
-    traceback. Any abnormal exit after the lease was taken — an exception,
+    traceback; so is a database refusing the lease because it serves another
+    catalog model than this client writes. Any abnormal exit after the lease was taken — an exception,
     Ctrl-C, a sys.exit inside the flow — releases the leases this process still
     holds, so a cleanly aborted deploy does not leave a 30-minute lease behind
     (a hard crash cannot release and simply goes stale).
     """
+    from campfire.catalog_model import CatalogModelMismatch
     from campfire.deploy.supabase import DeployScopeBusy, release_active_leases
     try:
         return fn(*args, **kwargs)
@@ -208,6 +231,13 @@ def _run_deploy_flow(fn, *args, **kwargs):
         release_active_leases()
         print()
         print(f"Error: {e.describe()}")
+        sys.exit(1)
+    except CatalogModelMismatch as e:
+        # The database refused the lease: this client writes another catalog
+        # model. Nothing was written.
+        release_active_leases()
+        print()
+        print(f"Error: {e}")
         sys.exit(1)
     except BaseException:
         n = release_active_leases()
@@ -220,7 +250,7 @@ def _under_observation_lease(config: dict, obs_name: str, dry_run: bool, fn, /, 
     """Run a standalone per-observation writer under the observation's deploy lease.
 
     The full `campfire deploy --obs` takes the lease itself; the standalone
-    `deploy json` / `zfit` / `lines` commands write registry rows, spectra and
+    `deploy json` / `lines` commands write registry rows, spectra and
     line fits too, so they hold it as well: begin_deploy_scope refuses while a
     data-release freeze runs, and a live lease makes the freeze refuse, so no
     freeze can snapshot one of them half-way (Codex on #599). Claimed on
@@ -303,6 +333,53 @@ def source_ids_option(f):
     return f
 
 
+def _field_deploy_instruments(field, instrument_names):
+    """The imaging instruments one ``campfire deploy --field`` covers, one deploy
+    each: those named by ``--instrument``, else every instrument with products
+    of the field on this machine. With nothing on disk the first instrument of
+    the vocabulary is returned, so its deploy reports the directory it expected.
+    """
+    if instrument_names:
+        return resolve_instruments(IMAGING, instrument_names)
+    from campfire.deploy.nircam import instruments_on_disk
+    return instruments_on_disk(field) or list(IMAGING.instruments)[:1]
+
+
+def _field_deploy_products(field, product_names, tiles, filter_names, no_mosaics,
+                           instruments=('nircam',)):
+    """Resolve a field deploy's ``--products`` / ``--no-mosaics`` / ``--tile``
+    against the `campfire push im` vocabulary of ``instruments``, before any
+    network call.
+
+    ``--no-mosaics`` is shorthand for every product but mosaics. ``--tile``
+    narrows mosaics, so it needs them in the selection, and a tile that names no
+    deployable mosaic of the field is a usage error, as for ``push im --tile``.
+    """
+    if no_mosaics and product_names:
+        raise click.UsageError('--no-mosaics is shorthand for --products exposures,expmaps; '
+                               'use one or the other.')
+    products = resolve_products(IMAGING, list(instruments), product_names, verb='push')
+    if no_mosaics:
+        products = [p for p in products if p != 'mosaics']
+    tile_list = normalize_names(tiles)
+    if tile_list:
+        if 'mosaics' not in products:
+            raise click.UsageError('--tile narrows mosaics; exposures and expmaps cover the '
+                                   'whole field. Add mosaics to --products, or drop --tile.')
+        from campfire.deploy.push import field_mosaic_tiles
+        filters = [f.lower() for f in normalize_names(filter_names)] or None
+        try:
+            have = field_mosaic_tiles(field, filters, instruments=list(instruments))
+        except ValueError as e:
+            raise click.UsageError(str(e))
+        missing = [t for t in tile_list if t not in have]
+        if missing:
+            raise click.UsageError(
+                f"No mosaics for tile(s) {', '.join(missing)} in {field}; "
+                f"available: {', '.join(sorted(have)) or 'none'}.")
+    return products
+
+
 # ---------------------------------------------------------------------------
 # CLI group (invoke_without_command=True for full deployment)
 # ---------------------------------------------------------------------------
@@ -312,14 +389,30 @@ def source_ids_option(f):
 @click.option('--obs', default=None, multiple=True, type=str, cls=_VariadicOption,
               help='NIRSpec observation name(s) (e.g. ember_uds_p4).')
 @click.option('--field', default=None, type=str,
-              help='NIRCam field name (e.g. cosmos). Deploys exposures/mosaics for '
-                   'the field; mutually exclusive with --obs.')
-@click.option('--filter', 'filter_names', multiple=True, cls=_VariadicOption,
-              help='NIRCam filter(s) to deploy with --field (default: all).')
+              help='Imaging field name (e.g. cosmos). Deploys exposures/mosaics for '
+                   'the field, one deploy per instrument; mutually exclusive with --obs.')
+@click.option('--instrument', 'instruments', multiple=True, cls=_VariadicOption,
+              help=f"--field only: these instruments ({', '.join(IMAGING.instruments)}; "
+                   "default: every one with products of the field on this machine).")
+@click.option('--filter', '--filters', 'filter_names', multiple=True, cls=_VariadicOption,
+              help='--field only: narrow to these filters (default: all).')
+@click.option('--products', 'product_names', multiple=True, cls=_VariadicOption,
+              help='--field only: what to deploy, as for `campfire push im`: '
+                   'mosaics, exposures, expmaps (space or comma separated; default: all).')
+@click.option('--tile', 'tiles', multiple=True, type=str, cls=_VariadicOption,
+              help='--field only: narrow mosaics to these fields.toml tiles.')
 @click.option('--no-mosaics', 'no_mosaics', is_flag=True,
-              help='NIRCam --field only: deploy exposures/expmaps/layout and '
-                   'skip the mosaic stage. For the inspect-then-rebuild loop, '
-                   'where mosaics built before masking are superseded anyway.')
+              help='--field only: shorthand for --products exposures,expmaps. '
+                   'For the inspect-then-rebuild loop, where mosaics built before '
+                   'masking are superseded anyway.')
+@click.option('--changelog', 'changelog', default=None, metavar='TEXT',
+              help='--field only: what changed in this deploy. Shown on the field '
+                   'page until the next release of the field, whose notes it seeds. '
+                   'Recorded per instrument: with several instruments, on each one '
+                   'this run changes. Without it, a deploy that changes mosaics asks, '
+                   'once per instrument.')
+@click.option('--no-changelog', 'no_changelog', is_flag=True,
+              help='--field only: do not ask for a changelog.')
 @click.option('--dry-run', is_flag=True, help='Show what would happen without making changes.')
 @click.option('--source-ids', multiple=True, type=str, default=None,
               cls=_VariadicOption, callback=_parse_source_ids,
@@ -349,16 +442,19 @@ def source_ids_option(f):
                    '(bypasses RLS + presigned URLs). For unattended / CI deploys. '
                    'Equivalent to CAMPFIRE_DEPLOY_MODE=service-role.')
 @click.pass_context
-def deploy_group(ctx, config_path, obs, field, filter_names, no_mosaics, dry_run,
+def deploy_group(ctx, config_path, obs, field, instruments, filter_names, product_names,
+                 tiles, no_mosaics, changelog, no_changelog, dry_run,
                  source_ids, supabase_only, force_overwrite, auto_approve, steal_lease,
                  no_shutters, no_photometry, skip_astrometry, draft, local,
                  service_role):
     """Deploy CAMPFIRE pipeline products to Supabase + object storage.
 
-    NIRSpec: `campfire deploy --obs <obs>`.  NIRCam:
-    `campfire deploy --field <field> [--filter f1 --filter f2] [--draft]` —
-    first-class parity, recording a field-scoped deployment (published by default;
-    --draft holds it admin-only for review, then `deploy publish --field`).
+    NIRSpec: `campfire deploy --obs <obs>`.  Imaging:
+    `campfire deploy --field <field> [--instrument ...] [--products ...]
+    [--filters ...] [--tile ...] [--draft]` — first-class parity, recording a
+    field-scoped deployment per instrument (published by default; --draft holds
+    it admin-only for review, then `deploy publish --field`). --products takes the `campfire push im` names
+    (mosaics, exposures, expmaps); --tile narrows mosaics.
     """
     ctx.ensure_object(dict)
     ctx.obj['local'] = local
@@ -374,29 +470,68 @@ def deploy_group(ctx, config_path, obs, field, filter_names, no_mosaics, dry_run
         _gate_admin(load_config(config_path, local=local,
                                 service_role=ctx.obj['service_role']))
 
-    # When invoked without a subcommand: NIRCam field deploy (--field) or NIRSpec
+    # When invoked without a subcommand: imaging field deploy (--field) or NIRSpec
     # observation deploy (--obs).
     if ctx.invoked_subcommand is None:
         if field and obs:
-            print("Error: --field (NIRCam) and --obs (NIRSpec) are mutually exclusive.")
+            print("Error: --field (imaging) and --obs (NIRSpec) are mutually exclusive.")
             sys.exit(1)
         if no_mosaics and not field:
-            print("Error: --no-mosaics applies to the NIRCam field deploy; "
+            print("Error: --no-mosaics applies to the imaging field deploy; "
                   "use it with --field.")
             sys.exit(1)
+        if (product_names or tiles or filter_names or instruments) and not field:
+            raise click.UsageError(
+                '--instrument, --products, --filters and --tile apply to the imaging '
+                'field deploy; use them with --field.')
+        if (changelog is not None or no_changelog) and not field:
+            print("Error: --changelog / --no-changelog apply to the imaging field "
+                  "deploy; use them with --field.")
+            sys.exit(1)
+        if changelog is not None and no_changelog:
+            print("Error: --changelog and --no-changelog are mutually exclusive.")
+            sys.exit(1)
+        if changelog is not None:
+            from campfire.deploy.supabase import normalize_changelog
+            try:
+                changelog = normalize_changelog(changelog)
+            except ValueError as e:
+                print(f"Error: {e}")
+                sys.exit(1)
+            if changelog is None:
+                print("Error: --changelog is empty; say what changed, or pass --no-changelog.")
+                sys.exit(1)
         if field:
+            chosen = _field_deploy_instruments(field, instruments)
+            products = _field_deploy_products(field, product_names, tiles, filter_names,
+                                              no_mosaics, chosen)
             config = load_config(config_path, local=local,
                                  service_role=ctx.obj['service_role'])
             _announce_auth_mode(config)
             from campfire.deploy.nircam import deploy_nircam
-            _run_deploy_flow(
-                deploy_nircam, field, config,
-                filters=list(filter_names) if filter_names else None,
-                dry_run=dry_run, draft=draft,
-                skip_mosaics=no_mosaics, steal_lease=steal_lease)
+            # One deploy per instrument, one after another, each under the
+            # field's lease and with its own plan and confirmation. A
+            # deployment is one instrument's, and so is its changelog: one
+            # --changelog over several instruments is recorded on each
+            # instrument this run changes, and the question is asked per
+            # instrument.
+            if len(chosen) > 1:
+                print(f"Instruments of '{field}': {', '.join(chosen)} "
+                      f"(one deploy each; --instrument narrows)")
+            for instrument in chosen:
+                _run_deploy_flow(
+                    deploy_nircam, field, config,
+                    filters=[f.lower() for f in normalize_names(filter_names)] or None,
+                    dry_run=dry_run, draft=draft,
+                    products=products, tiles=normalize_names(tiles) or None,
+                    explicit_products=bool(product_names),
+                    steal_lease=steal_lease, auto_approve=auto_approve,
+                    changelog=changelog, no_changelog=no_changelog,
+                    changelog_if_changed=len(chosen) > 1,
+                    instrument=instrument)
             return
         if not obs:
-            print("Error: --obs (NIRSpec) or --field (NIRCam) is required for full deployment.")
+            print("Error: --obs (NIRSpec) or --field (imaging) is required for full deployment.")
             print("Usage: campfire deploy --obs <observation_name>")
             print("       campfire deploy --field <field> [--filter <f> ...] [--draft]")
             sys.exit(1)
@@ -475,31 +610,43 @@ def deploy_group(ctx, config_path, obs, field, filter_names, no_mosaics, dry_run
 # ---------------------------------------------------------------------------
 # push — bytes-only transfer (registered TOP-LEVEL as `campfire push`)
 # ---------------------------------------------------------------------------
+#
+# The mirror of `campfire pull <modality>` (campfire/modality.py): the same
+# modalities, aliases, product names and narrowers, so a pull and a push of
+# the same selection read alike.
 
-@click.command('push')
-@click.option('--config', 'config_path', default=None,
-              help='Path to deploy config TOML.')
-@click.option('--obs', multiple=True, type=str, cls=_VariadicOption,
-              help='NIRSpec observation name(s) to push.')
-@click.option('--field', 'fields', multiple=True, type=str, cls=_VariadicOption,
-              help='NIRCam field(s) to push.')
-@click.option('--filter', 'filter_names', multiple=True, type=str, cls=_VariadicOption,
-              help='NIRCam: limit a field push to these filters.')
-@click.option('--source-ids', multiple=True, type=str, default=None,
-              cls=_VariadicOption, callback=_parse_source_ids,
-              help='NIRSpec: push only specific source IDs.')
-@click.option('--dry-run', is_flag=True,
-              help='Plan only: show new/changed/unchanged counts.')
-@click.option('--workers', type=int, default=None,
-              help='Parallel upload streams (default 16; '
-                   'env CAMPFIRE_DEPLOY_UPLOAD_WORKERS).')
-@click.option('--local', is_flag=True,
-              help='Use local Supabase (127.0.0.1:54321).')
-@click.option('--service-role', 'service_role', is_flag=True,
-              help='Explicit service-role mode for unattended pushes.')
+_PUSH_LEGACY_FLAGS = ('--obs', '--field', '--filter', '--filters', '--source-ids')
+
+
+def _push_options(f):
+    """Auth / transfer flags shared by both push modalities."""
+    f = click.option('--service-role', 'service_role', is_flag=True,
+                     help='Explicit service-role mode for unattended pushes.')(f)
+    f = click.option('--local', is_flag=True,
+                     help='Use local Supabase (127.0.0.1:54321).')(f)
+    f = click.option('--workers', type=int, default=None,
+                     help='Parallel upload streams (default 16; '
+                          'env CAMPFIRE_DEPLOY_UPLOAD_WORKERS).')(f)
+    f = click.option('--dry-run', is_flag=True,
+                     help='Plan only: show new/changed/unchanged counts.')(f)
+    f = click.option('--config', 'config_path', default=None,
+                     help='Path to deploy config TOML.')(f)
+    return f
+
+
+def _push_config(ctx, config_path, local, service_role):
+    config = load_config(
+        config_path, local=_resolve_local(ctx, local),
+        service_role=bool(service_role) or _resolve_service_role(ctx))
+    _gate_admin(config)
+    _announce_auth_mode(config)
+    return config
+
+
+@click.group('push', cls=ModalityGroup, legacy_flags=_PUSH_LEGACY_FLAGS,
+             invoke_without_command=True)
 @click.pass_context
-def push_cmd(ctx, config_path, obs, fields, filter_names, source_ids, dry_run,
-             workers, local, service_role):
+def push_cmd(ctx):
     """Push local tree products to cloud storage (bytes only — no publication).
 
     The local→cloud half of the storage plane (mirror image of `campfire
@@ -516,29 +663,114 @@ def push_cmd(ctx, config_path, obs, fields, filter_names, source_ids, dry_run,
 
     \b
     Examples:
-      campfire push --obs ember_uds_p4 --dry-run
-      campfire push --obs ember_uds_p4 ember_uds_p5
-      campfire push --field cosmos --filter f444w
+      campfire push spec --obs ember_uds_p4 --dry-run
+      campfire push spec --obs ember_uds_p4 ember_uds_p5 --products spectra
+      campfire push im --field cosmos --filters f444w
+      campfire push im --field nep --products mosaics --tile core E
     """
-    if not obs and not fields:
-        raise click.UsageError('Provide --obs and/or --field to scope the push.')
-    config = load_config(
-        config_path, local=_resolve_local(ctx, local),
-        service_role=bool(service_role) or _resolve_service_role(ctx))
-    _gate_admin(config)
-    _announce_auth_mode(config)
+    if not ctx.invoked_subcommand:
+        raise click.UsageError('Pick a modality: `campfire push spec --obs ...` or '
+                               '`campfire push im --field ...`.', ctx)
 
-    from campfire.deploy.push import push_field, push_observation
-    for obs_name in obs:
+
+@click.command('spectroscopy')
+@click.option('--obs', multiple=True, type=str, cls=_VariadicOption,
+              help='Observation name(s) to push.')
+@click.option('--instrument', 'instruments', multiple=True, cls=_VariadicOption,
+              help=f"Only these instruments ({', '.join(SPECTROSCOPY.instruments)}; default: all).")
+@click.option('--products', multiple=True, cls=_VariadicOption,
+              help=f"What to push: {', '.join(SPECTROSCOPY.product_names())} "
+                   "(space or comma separated; default: all).")
+@click.option('--source-ids', multiple=True, type=str, default=None,
+              cls=_VariadicOption, callback=_parse_source_ids,
+              help='Push only specific source IDs (spectra and exposures; '
+                   'rate files are per detector and always go whole).')
+@_push_options
+@click.pass_context
+def push_spectroscopy(ctx, obs, instruments, products, source_ids, config_path, dry_run,
+                      workers, local, service_role):
+    """Spectra, exposures and detector rate files, by observation.
+
+    \b
+    Products:  spectra, exposures, rates  (default: all)
+    Scope:     --obs
+    Narrow:    --source-ids
+    """
+    if not obs:
+        raise click.UsageError('Provide --obs to scope the push.')
+    insts = resolve_instruments(SPECTROSCOPY, instruments)
+    names = resolve_products(SPECTROSCOPY, insts, products, verb='push')
+    config = _push_config(ctx, config_path, local, service_role)
+
+    from campfire.deploy.push import push_observation
+    for obs_name in normalize_names(obs):
         push_observation(
             obs_name, config,
             source_ids=list(source_ids) if source_ids else None,
-            dry_run=dry_run, workers=workers)
-    for field in fields:
+            products=names, dry_run=dry_run, workers=workers)
+
+
+@click.command('imaging')
+@click.option('--field', 'fields', multiple=True, type=str, cls=_VariadicOption,
+              help='Field name(s) to push.')
+@click.option('--instrument', 'instruments', multiple=True, cls=_VariadicOption,
+              help=f"Only these instruments ({', '.join(IMAGING.instruments)}; default: all).")
+@click.option('--products', multiple=True, cls=_VariadicOption,
+              help=f"What to push: {', '.join(IMAGING.product_names())} "
+                   "(space or comma separated; default: all).")
+@click.option('--filters', 'filter_names', multiple=True, type=str, cls=_VariadicOption,
+              help='Narrow to these filters.')
+@click.option('--tile', 'tiles', multiple=True, type=str, cls=_VariadicOption,
+              help='Narrow mosaics to these tiles (fields.toml tile names).')
+@_push_options
+@click.pass_context
+def push_imaging(ctx, fields, instruments, products, filter_names, tiles, config_path,
+                 dry_run, workers, local, service_role):
+    """Mosaics, exposures and exposure maps, by field.
+
+    \b
+    Products:  mosaics, exposures, expmaps  (default: all)
+    Scope:     --field
+    Narrow:    --filters (every product), --tile (mosaics only)
+    """
+    if not fields:
+        raise click.UsageError('Provide --field to scope the push.')
+    insts = resolve_instruments(IMAGING, instruments)
+    names = resolve_products(IMAGING, insts, products, verb='push')
+    tile_list = normalize_names(tiles)
+    if tile_list and 'mosaics' not in names:
+        raise click.UsageError('--tile narrows mosaics; exposures and expmaps cover the whole '
+                               'field. Add mosaics to --products, or drop --tile.')
+    config = _push_config(ctx, config_path, local, service_role)
+
+    from campfire.deploy.push import field_mosaic_tiles, push_field
+    filters = [f.lower() for f in normalize_names(filter_names)] or None
+    field_list = normalize_names(fields)
+    if tile_list:
+        # Checked across every named field before anything moves: a tile that
+        # matches no mosaic is an invalid selection, not a warning after the
+        # exposures and expmaps were already pushed.
+        have: set[str] = set()
+        for field in field_list:
+            try:
+                have |= field_mosaic_tiles(field, filters,
+                                           instruments=insts if instruments else None)
+            except ValueError as e:
+                raise click.UsageError(str(e))
+        missing = [t for t in tile_list if t not in have]
+        if missing:
+            raise click.UsageError(
+                f"No mosaics for tile(s) {', '.join(missing)} in {', '.join(field_list)}; "
+                f"available: {', '.join(sorted(have)) or 'none'}.")
+    for field in field_list:
         push_field(
-            field, config,
-            filters=list(filter_names) if filter_names else None,
-            dry_run=dry_run, workers=workers)
+            field, config, filters=filters, products=names,
+            tiles=tile_list or None, dry_run=dry_run, workers=workers,
+            instruments=insts if instruments else None)
+
+
+push_cmd.add_modality(push_spectroscopy, SPECTROSCOPY.alias)
+push_cmd.add_modality(push_imaging, IMAGING.alias)
 
 
 # ---------------------------------------------------------------------------
@@ -558,26 +790,6 @@ def json_cmd(ctx, config_path, obs, dry_run, local, source_ids):
             obs_name, config,
             dry_run=dry_run,
             source_ids=list(source_ids) if source_ids else None,
-        )
-
-
-@deploy_group.command()
-@shared_options
-@source_ids_option
-@click.option('--force-overwrite', is_flag=True, help='Reset inspection data.')
-@click.option('--auto-approve', is_flag=True, help='Skip confirmation prompts.')
-@click.pass_context
-def zfit(ctx, config_path, obs, dry_run, local, source_ids, force_overwrite, auto_approve):
-    """Deploy zfit JSON files and update redshift_auto."""
-    config = load_config(config_path, local=_resolve_local(ctx, local))
-    for obs_name in obs:
-        _under_observation_lease(
-            config, obs_name, dry_run, deploy_zfit,
-            obs_name, config,
-            dry_run=dry_run,
-            force_overwrite=force_overwrite,
-            source_ids=list(source_ids) if source_ids else None,
-            auto_approve=auto_approve,
         )
 
 
@@ -630,44 +842,49 @@ def thumbnails(ctx, config_path, obs, dry_run, local, source_ids):
         )
 
 
-@deploy_group.command()
-@shared_options
-@click.pass_context
-def slits(ctx, config_path, obs, dry_run, local):
-    """Deploy slit geometry data to Supabase (legacy)."""
-    config = load_config(config_path, local=_resolve_local(ctx, local))
-    for obs_name in obs:
-        deploy_slits(obs_name, config, dry_run=dry_run)
-
-
 def _lifecycle_transition(ctx, config_path, obs, dry_run, local, *, to_status, verb,
-                          field=None):
+                          field=None, instruments=()):
     """Shared body for the publish/revoke subcommands (epic #210, B2 / #261).
 
-    Resolves each observation's (or a NIRCam field's) latest deployment and calls
-    set_deployment_status, which flips the deployment + its spectra / nircam_images
-    + writes audit rows server-side.
+    Resolves each observation's (or an imaging field's) deployments and calls
+    set_deployment_status, which flips the deployment + its spectra / mosaics
+    + writes audit rows server-side. For a field, ``instruments`` (--instrument)
+    narrows the transition to those instruments' deployments; without it every
+    instrument the field has is flipped.
     """
+    if bool(field) == bool(obs):
+        raise click.UsageError("Pass exactly one of --obs or --field.")
+    if instruments and not field:
+        raise click.UsageError("--instrument narrows a field; use it with --field.")
+    named = resolve_instruments(IMAGING, instruments) if instruments else []
     config = load_config(config_path, local=_resolve_local(ctx, local))
     sb = get_supabase_client(config)
     actor = get_user_id_from_token(config)
     if field:
-        # Flip EVERY deployment the field has, not just the latest: a --filter
-        # subset re-deploy spreads a field's objects across deployments, so flipping
-        # only the newest would partially publish (or leave part of a revoked field
-        # public). set_deployment_status per deployment also flips its nircam_images.
+        scope = f"field {field}" + (f" ({', '.join(named)})" if named else "")
+
+        def deployment_ids():
+            if not named:
+                return get_field_deployment_ids(sb, field)
+            ids = {d for inst in named for d in get_field_deployment_ids(sb, field, inst)}
+            return sorted(ids, reverse=True)
+        # Flip EVERY deployment the field has (of the named instruments), not just
+        # the latest: a --filter subset re-deploy spreads a field's objects across
+        # deployments, so flipping only the newest would partially publish (or leave
+        # part of a revoked field public). set_deployment_status per deployment also
+        # flips its mosaics.
         if dry_run:
-            dep_ids = get_field_deployment_ids(sb, field)
+            dep_ids = deployment_ids()
             if not dep_ids:
-                print(f"  field {field}: no deployment found, skipping")
+                print(f"  {scope}: no deployment found, skipping")
                 return
-            print(f"  [dry-run] {verb} field {field} ({len(dep_ids)} deployment(s): "
+            print(f"  [dry-run] {verb} {scope} ({len(dep_ids)} deployment(s): "
                   f"{', '.join('#'+str(d) for d in dep_ids)})")
             return
         def flip_all():
             # resolved under the lease, so a field deploy that finished just before
             # (even the field's first) is included (Codex on #599)
-            current = get_field_deployment_ids(sb, field)
+            current = deployment_ids()
             return current, sum(1 for dep_id in current
                                 if set_deployment_status(sb, dep_id, to_status, actor=actor) is not None)
         # One RPC per deployment, so the field lease keeps a data-release
@@ -675,9 +892,9 @@ def _lifecycle_transition(ctx, config_path, obs, dry_run, local, *, to_status, v
         # field (an observation's flip is a single RPC and needs none).
         current, n_ok = _under_scope_lease(config, 'field', field, False, flip_all)
         if not current:
-            print(f"  field {field}: no deployment found, skipping")
+            print(f"  {scope}: no deployment found, skipping")
             return
-        print(f"  {verb}ed field {field}: {n_ok}/{len(current)} deployment(s) -> {to_status}")
+        print(f"  {verb}ed {scope}: {n_ok}/{len(current)} deployment(s) -> {to_status}")
         return
     for obs_name in obs:
         dep_id = get_latest_deployment_id(sb, obs_name)
@@ -697,23 +914,27 @@ def _lifecycle_transition(ctx, config_path, obs, dry_run, local, *, to_status, v
 
 
 @deploy_group.command()
-@shared_options
-@click.option('--field', default=None, help='NIRCam field to publish (instead of --obs).')
+@_lifecycle_options
+@click.option('--field', default=None, help='Imaging field to publish (instead of --obs).')
+@_lifecycle_instrument_option
 @click.pass_context
-def publish(ctx, config_path, obs, dry_run, local, field):
-    """Publish draft observation(s) or a NIRCam field: make products public."""
+def publish(ctx, config_path, obs, dry_run, local, field, instruments):
+    """Publish draft observation(s) or an imaging field: make products public."""
     _lifecycle_transition(ctx, config_path, obs, dry_run, local,
-                          to_status='published', verb='Publish', field=field)
+                          to_status='published', verb='Publish', field=field,
+                          instruments=instruments)
 
 
 @deploy_group.command()
-@shared_options
-@click.option('--field', default=None, help='NIRCam field to revoke (instead of --obs).')
+@_lifecycle_options
+@click.option('--field', default=None, help='Imaging field to revoke (instead of --obs).')
+@_lifecycle_instrument_option
 @click.pass_context
-def revoke(ctx, config_path, obs, dry_run, local, field):
-    """Revoke published observation(s) or a NIRCam field: hide products (bytes retained)."""
+def revoke(ctx, config_path, obs, dry_run, local, field, instruments):
+    """Revoke published observation(s) or an imaging field: hide products (bytes retained)."""
     _lifecycle_transition(ctx, config_path, obs, dry_run, local,
-                          to_status='revoked', verb='Revoke', field=field)
+                          to_status='revoked', verb='Revoke', field=field,
+                          instruments=instruments)
 
 
 @deploy_group.command('delete-local')
@@ -778,7 +999,7 @@ def delete_local(ctx, config_path, obs, fields, verify, yes, local):
 
     if yes:
         print(f"\nDeleted {grand_deleted} files ({_fmt_bytes(grand_bytes)} freed). "
-              f"Restore with: campfire download --obs <name> "
+              f"Restore with: campfire pull spec --obs <name> "
               f"(or --field <name> --intermediate for NIRCam).")
     else:
         print(f"\nDry run — pass --yes to delete. Interlock: only registered, "
@@ -794,8 +1015,14 @@ def shutters(ctx, config_path, obs, dry_run, local, skip_astrometry):
     """Deploy shutters ECSV data to Supabase."""
     config = load_config(config_path, local=_resolve_local(ctx, local))
     for obs_name in obs:
-        deploy_shutters(obs_name, config, dry_run=dry_run,
-                        skip_astrometry=skip_astrometry)
+        # a release freezes the shutters of its targets, and this replaces an
+        # observation's over several requests (delete, then batches)
+        _under_observation_lease(
+            config, obs_name, dry_run, deploy_shutters,
+            obs_name, config,
+            dry_run=dry_run,
+            skip_astrometry=skip_astrometry,
+        )
 
 
 @deploy_group.command()
@@ -819,7 +1046,7 @@ def pointings(ctx, config_path, obs, dry_run, local):
 @deploy_group.command()
 @shared_options
 @click.option('--force', is_flag=True,
-              help='Proceed even if targets have user inspection data.')
+              help='Proceed even if spectra of the observation were inspected or carry DQ flags.')
 @click.option('--supabase-only', is_flag=True,
               help='Skip R2 deletion, only clean up Supabase.')
 @click.option('--auto-approve', is_flag=True,
@@ -831,12 +1058,12 @@ def remove(ctx, config_path, obs, dry_run, local, force, supabase_only,
            auto_approve, skip_rebuild):
     """Un-deploy observation data from Supabase + R2.
 
-    Wipes targets, spectra, shutters, slit_regions for the observation and
+    Wipes targets, spectra and shutters for the observation and
     the matching R2 prefixes (spectra/, rgb/, sed/), then reconciles the
     objects table for the affected field (preserving inspection state).
     Preserves the observations row and deployments history.
 
-    Refuses if any target has user inspection data unless --force.
+    Refuses if any spectrum was inspected or carries DQ flags, unless --force.
     """
     from campfire.deploy.remove import RemovalLeaseLost, RemovalRefused, remove_observation
 
@@ -854,6 +1081,63 @@ def remove(ctx, config_path, obs, dry_run, local, force, supabase_only,
         except (RemovalLeaseLost, RemovalRefused) as e:
             click.echo(f"\n✗ {e}")
             sys.exit(1)
+
+
+@deploy_group.command('rename-migrate')
+@click.option('--config', 'config_path', default=None, help='Path to deploy config TOML.')
+@click.option('--from', 'old', required=True, help='Old observation name (still deployed).')
+@click.option('--to', 'new', required=True, help='New observation name (already deployed).')
+@click.option('--apply', 'do_apply', is_flag=True,
+              help='Write the migration. Without it, print the plan only.')
+@click.option('--force', is_flag=True,
+              help='Apply despite blockers (objects that removal would orphan).')
+@click.option('--yes', is_flag=True, help='Skip interactive confirmation.')
+@click.option('--local', is_flag=True, help='Use local Supabase (127.0.0.1:54321).')
+@click.pass_context
+def rename_migrate(ctx, config_path, old, new, do_apply, force, yes, local):
+    """Move user-made state from an observation to its renamed re-reduction (admin).
+
+    Run after deploying NEW while OLD is still live, and before
+    `campfire deploy remove --obs OLD`. Moves comments, flag history,
+    per-spectrum DQ flags, reviewed-spectrum sets, program grants and
+    observation share links, pairing targets by source id. Prints the plan
+    unless --apply.
+    """
+    import socket
+
+    from campfire.deploy import rename_migrate as rm
+    from campfire.deploy.supabase import log_deploy_event
+
+    local = _resolve_local(ctx, local)
+    config = load_config(config_path, local=local)
+    if not local:
+        _gate_admin(config, what='rename-migrate')
+    sb = get_supabase_client(config)
+
+    report = rm.plan(sb, old, new)
+    click.echo(rm.format_report(report))
+    if not do_apply:
+        click.echo("\nDry run. Re-run with --apply to write.")
+        return
+    if report.get('blockers') and not force:
+        click.echo("\n✗ Refused: resolve the blockers above, or pass --force.")
+        sys.exit(1)
+    if not yes and not click.confirm("\nApply?", default=False):
+        click.echo("Aborted.")
+        return
+
+    result = rm.apply(sb, old, new, force=force)
+    click.echo(rm.format_report(result))
+    written = result.get('written') or {}
+    log_deploy_event(
+        sb, action='config_sync', actor=get_user_id_from_token(config),
+        observation=new, field=result.get('field'),
+        affected_count=sum(v for v in written.values() if isinstance(v, int)),
+        host=socket.gethostname(),
+        metadata={'scope': 'rename_migrate', 'from': old, 'to': new,
+                  'force': force, 'written': written},
+    )
+    click.echo(f"\nDone. Next: campfire deploy remove --obs {old} --force")
 
 
 # ---------------------------------------------------------------------------
@@ -932,16 +1216,16 @@ def objects_reconcile(ctx, config_path, field, all_fields, dry_run, radius, yes,
 @click.option('--config', 'config_path', default=None,
               help='Path to deploy config TOML.')
 @click.option('--object', 'object_ref', required=True, type=str,
-              help='Object to split (IAU object_id or integer DB id).')
-@click.option('--move', 'move_target_ids', multiple=True, type=str,
+              help='Object to split (IAU object_name or integer object_id).')
+@click.option('--move', 'move_target_names', multiple=True, type=str,
               cls=_VariadicOption, required=True,
-              help='Target ID(s) to move to a new object (repeat or space-separate).')
+              help='Target name(s) to move to a new object (repeat or space-separate).')
 @click.option('--dry-run', is_flag=True, help='Show plan without making changes.')
 @click.option('--yes', is_flag=True, help='Skip interactive confirmation.')
 @click.option('--local', is_flag=True,
               help='Use local Supabase (127.0.0.1:54321).')
 @click.pass_context
-def objects_split(ctx, config_path, object_ref, move_target_ids, dry_run, yes, local):
+def objects_split(ctx, config_path, object_ref, move_target_names, dry_run, yes, local):
     """Manually split an object by moving a subset of its targets to a new row.
 
     The original object keeps its DB id, inspection state, comments, and list
@@ -960,14 +1244,14 @@ def objects_split(ctx, config_path, object_ref, move_target_ids, dry_run, yes, l
     sb = get_supabase_client(config)
     field = resolve_object_ref(sb, object_ref)['field']
     _confirm_then_lease(config, field, dry_run, yes, split_object,
-                        sb, object_ref, list(move_target_ids))
+                        sb, object_ref, list(move_target_names))
 
 
 @objects.command('merge')
 @click.option('--config', 'config_path', default=None,
               help='Path to deploy config TOML.')
 @click.option('--into', 'survivor_ref', required=True, type=str,
-              help='Survivor object (IAU object_id or integer DB id).')
+              help='Survivor object (IAU object_name or integer object_id).')
 @click.option('--from', 'source_refs', multiple=True, type=str,
               cls=_VariadicOption, required=True,
               help='Source object(s) to fold in (repeat or space-separate).')
@@ -1238,32 +1522,28 @@ def sync_fields_cmd(ctx, config_path, field, dry_run, local):
 
 
 # ---------------------------------------------------------------------------
-# fetch-config subcommand
+# Retired commands: answered with their replacement, not a bare "no such command"
 # ---------------------------------------------------------------------------
 
-@deploy_group.command('fetch-config')
-@click.option('--config', 'config_path', default=None, help='Path to deploy config TOML.')
-@click.option('--obs', required=True, type=str, help='Observation name.')
-@click.option('--output-dir', default=None, type=click.Path(),
-              help='Output directory (default: current directory).')
-@click.option('--local', is_flag=True,
-              help='Use local Supabase (127.0.0.1:54321).')
-@click.pass_context
-def fetch_config_cmd(ctx, config_path, obs, output_dir, local):
-    """Fetch reduction config from the database for reproducibility.
+def _retired(group, name: str, message: str):
+    """Register hidden command ``name`` on ``group`` that takes any arguments and
+    fails with ``message`` (exit 2), so an old script or habit learns the new
+    command instead of reading "No such command"."""
+    @group.command(name, hidden=True, add_help_option=False,
+                   context_settings={'ignore_unknown_options': True,
+                                     'allow_extra_args': True})
+    @click.argument('_args', nargs=-1, type=click.UNPROCESSED)
+    def _cmd(_args):
+        raise click.UsageError(message)
+    _cmd.help = f"Retired. {message}"
+    return _cmd
 
-    Retrieves the latest deployment record for the observation and writes:
-    - {obs}_config.toml (effective pipeline config)
-    - {obs}_stuck_closed_shutters.toml (stuck shutter definitions; place at
-      reference/nirspec/<obs>/stuck_closed_shutters.toml to re-reduce)
-    - observations.toml (observation definition fragment)
-    """
-    from pathlib import Path
-    from campfire.deploy.deploy import fetch_config
 
-    config = load_config(config_path, local=_resolve_local(ctx, local))
-    out = Path(output_dir) if output_dir else None
-    fetch_config(obs, config, output_dir=out)
+_retired(deploy_group, 'fetch-config',
+         "`campfire deploy fetch-config` is retired. The current definitions come from "
+         "`campfire config pull --obs <obs>` (the observations.toml section and the "
+         "stuck-shutter / background-override lists); what one deploy used is recorded "
+         "on its `deployments` row (config_snapshot, stuck_shutters, bkg_overrides).")
 
 
 # ---------------------------------------------------------------------------
@@ -1272,35 +1552,23 @@ def fetch_config_cmd(ctx, config_path, obs, output_dir, local):
 
 @deploy_group.group('nircam')
 def nircam():
-    """NIRCam inspection round-trip utilities (epic #261).
+    """NIRCam inspection round-trip (retired commands only).
 
-    Field deploy is the top-level `campfire deploy --field <field>` (parity with
-    `--obs`). These subcommands round-trip the portal's DB-resident inspection
-    state with the reduction workspace: `pull` (masks + exclusions + drift
-    report, the reducer's one-shot after inspecting) and `pull-masks`
-    (region masks → reference/.../masks/*.reg).
+    Field deploy is the top-level `campfire deploy --field <field>`. The portal's
+    reviewer masks and exposure triage status are two-way config, synced per
+    exposure with the exposures table by `campfire config push / pull / diff --masks`
+    (and by the deploy of the field). The old `pull` / `pull-masks` answer with
+    that command.
     """
     pass
 
 
-@nircam.command('pull-masks', hidden=True)
-@click.option('--config', 'config_path', default=None,
-              help='Path to deploy config TOML.')
-@click.option('--field', required=True, help='Field name (e.g. cosmos).')
-@click.option('--dry-run', is_flag=True,
-              help='Show what would be written without touching files.')
-@click.option('--local', is_flag=True,
-              help='Use local Supabase (127.0.0.1:54321).')
-@click.pass_context
-def nircam_pull_masks(ctx, config_path, field, dry_run, local):
-    """Materialize Supabase mask_regions back to reference/.../masks/*.reg.
-
-    Only writes files for exposures with a non-null mask_regions row;
-    .reg files without a DB representation are left alone.
-    """
-    from campfire.deploy.nircam_masks import pull_masks
-    config = load_config(config_path, local=_resolve_local(ctx, local))
-    pull_masks(field, config, dry_run=dry_run)
+for _name in ('pull', 'pull-masks'):
+    _retired(nircam, _name,
+             f"`campfire deploy nircam {_name}` is retired: the NIRCam masks and triage "
+             "status are synced by the config plane. Use `campfire config pull --masks "
+             "--field <field>` (and `campfire config push --masks --field <field>` to "
+             "publish local edits; `campfire config diff --masks --field <field>` to compare).")
 
 
 @deploy_group.group('nirspec')
@@ -1308,15 +1576,19 @@ def nirspec():
     """NIRSpec inspection round-trip utilities (NIRSpec review loop, design §3.5).
 
     Observation deploy is the top-level `campfire deploy --obs <obs>`. These
-    subcommands round-trip the portal's DB-resident review state with the reduction
-    workspace: `pull-redshifts` materializes the inspected redshifts
+    subcommands materialize the portal's DB-resident review state into the reduction
+    workspace: `pull-redshifts` writes the inspected redshifts
     (objects.redshift / redshift_quality) to reference/nirspec/<obs>/redshifts.toml for
-    `cfpipe nirspec linefit`; `pull-rate-masks` materializes the web-drawn rate-file masks
-    (nirspec_rate_exposures.mask_regions) to reference/nirspec/<obs>/masks/*.reg;
-    `pull-stuck-shutters` / `pull-bkg-overrides` materialize the nods-view flags
-    (nirspec_stuck_shutters / nirspec_source_review) to
-    reference/nirspec/<obs>/stuck_closed_shutters.toml and
-    nodded_background_overrides.toml. The pipeline reads all three before stage 2.
+    `cfpipe nirspec linefit`; `pull-rate-masks` writes the web-drawn rate-file masks
+    (nirspec_rate_exposures.mask_regions) to reference/nirspec/<obs>/masks/*.reg.
+    `campfire pull spec --obs <obs>` runs both.
+
+    The stuck-shutter and background-override lists
+    (reference/nirspec/<obs>/stuck_closed_shutters.toml, nodded_background_overrides.toml)
+    are not here: they are two-way config, synced entry by entry with
+    nirspec_source_review by `campfire config push / pull / diff` (and by the deploy
+    of the observation). The old `pull-stuck-shutters` / `pull-bkg-overrides` answer
+    with that command.
     """
     pass
 
@@ -1336,7 +1608,7 @@ def nirspec_pull_redshifts(ctx, config_path, obs, dry_run, local):
     One table per target (objects.redshift + redshift_quality via the target's
     object), regenerated in full from the DB; `cfpipe nirspec linefit` fits
     emission lines at these redshifts. Any user with program access may pull —
-    `campfire pull --obs <obs>` runs this automatically.
+    `campfire pull spec --obs <obs>` runs this automatically.
     """
     from campfire.deploy.nirspec_redshifts import pull_redshifts
     config = load_config(config_path, local=_resolve_local(ctx, local))
@@ -1365,74 +1637,12 @@ def nirspec_pull_rate_masks(ctx, config_path, obs, dry_run, local):
     pull_rate_masks(obs, config, dry_run=dry_run)
 
 
-@nirspec.command('pull-stuck-shutters', hidden=True)
-@click.option('--config', 'config_path', default=None,
-              help='Path to deploy config TOML.')
-@click.option('--obs', required=True, help='Observation name (e.g. ember_uds_p4).')
-@click.option('--dry-run', is_flag=True,
-              help='Show what would be written without touching files.')
-@click.option('--local', is_flag=True,
-              help='Use local Supabase (127.0.0.1:54321).')
-@click.option('--allow-empty', is_flag=True,
-              help='Clear the local web entries even when the DB holds no rows for the observation '
-                   '(every web mark was cleared on the portal).')
-@click.pass_context
-def nirspec_pull_stuck_shutters(ctx, config_path, obs, dry_run, local, allow_empty):
-    """Mirror the web rows of nirspec_stuck_shutters into stuck_closed_shutters.toml.
-
-    Each root's web entries ([<root>.shutters], physical keys) become exactly the
-    DB's; manual and auto entries are never touched (manual > web > auto). A DB with
-    no rows at all for the observation clears no local web entries unless
-    --allow-empty. The pipeline reads the TOML before stage 2.
-    """
-    from campfire.deploy.nirspec_flags import pull_stuck_shutters
-    config = load_config(config_path, local=_resolve_local(ctx, local))
-    pull_stuck_shutters(obs, config, dry_run=dry_run, allow_empty=allow_empty)
-
-
-@nirspec.command('pull-bkg-overrides', hidden=True)
-@click.option('--config', 'config_path', default=None,
-              help='Path to deploy config TOML.')
-@click.option('--obs', required=True, help='Observation name (e.g. ember_uds_p4).')
-@click.option('--dry-run', is_flag=True,
-              help='Show what would be written without touching files.')
-@click.option('--local', is_flag=True,
-              help='Use local Supabase (127.0.0.1:54321).')
-@click.pass_context
-def nirspec_pull_bkg_overrides(ctx, config_path, obs, dry_run, local):
-    """Regenerate nodded_background_overrides.toml from nirspec_source_review.bkg_overrides.
-
-    Clean full-overwrite (no auto-writer to conflict with). The pipeline reads the
-    TOML before stage 2 to pick per-nod background nods (empty list = exclude nod).
-    """
-    from campfire.deploy.nirspec_flags import pull_bkg_overrides
-    config = load_config(config_path, local=_resolve_local(ctx, local))
-    pull_bkg_overrides(obs, config, dry_run=dry_run)
-
-
-@nircam.command('pull', hidden=True)
-@click.option('--config', 'config_path', default=None,
-              help='Path to deploy config TOML.')
-@click.option('--field', required=True, help='Field name (e.g. cosmos).')
-@click.option('--dry-run', is_flag=True,
-              help='Show what would be written without touching files.')
-@click.option('--local', is_flag=True,
-              help='Use local Supabase (127.0.0.1:54321).')
-@click.pass_context
-def nircam_pull(ctx, config_path, field, dry_run, local):
-    """Pull the full review loop: masks + exclusions + drift report (epic #261).
-
-    Materializes DB masks to reference/.../masks/*.reg, the excluded-exposure
-    list to reference/nircam/<field>/exposures.json (which `cfpipe nircam
-    combine` honors), and prints a drift report of local .reg vs DB masks.
-    """
-    from campfire.deploy.nircam_masks import pull_masks, mask_drift_report
-    from campfire.deploy.nircam_exclusions import pull_exclusions
-    config = load_config(config_path, local=_resolve_local(ctx, local))
-    pull_masks(field, config, dry_run=dry_run)
-    pull_exclusions(field, config, dry_run=dry_run)
-    if not dry_run:
-        mask_drift_report(field, config)
+for _name in ('pull-stuck-shutters', 'pull-bkg-overrides'):
+    _retired(nirspec, _name,
+             f"`campfire deploy nirspec {_name}` is retired: the stuck-shutter and "
+             "background-override lists are synced by the config plane. Use "
+             "`campfire config pull --obs <obs>` (and `campfire config push --obs <obs>` "
+             "to publish local edits; `campfire config diff --obs <obs>` to compare).")
 
 
 # ---------------------------------------------------------------------------

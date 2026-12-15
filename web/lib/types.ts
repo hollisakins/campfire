@@ -1,6 +1,7 @@
 // TypeScript type definitions for CAMPFIRE
 // Matches the Supabase database schema
 
+import type { ImagingInstrument } from './imaging-instruments';
 import { REDSHIFT_QUALITY } from '@/lib/flags';
 
 // ============================================
@@ -16,7 +17,7 @@ export interface UserProfile {
   can_comment: boolean;
   can_inspect: boolean;
   is_admin?: boolean;
-  // Share links (docs/design-public-mirror.md): a synthetic principal backing
+  // Share links: a synthetic principal backing
   // one share_links row. Read-only by CHECK constraint, scoped to one field or
   // observation by RLS, and shown a stripped nav.
   is_link_account?: boolean;
@@ -149,7 +150,7 @@ export interface CodeRedemption {
 }
 
 export interface Program {
-  slug: string;
+  program_slug: string;
   program_name: string | null;
   pi_name: string | null;
   description: string | null;
@@ -187,16 +188,21 @@ export interface AccountRequest {
 // Spectra-mode rows: redshift / redshift_quality / last_inspected_* fields
 // are pulled from the parent object by the spectra RPC and surfaced here so
 // the table renderer can type them as `DbTarget`.
+//
+// `target_id` is the row's integer key: the target's (targets.target_id) for
+// the live spectra RPC, the spectrum's for a release or snapshot in spectra
+// mode. In objects mode the table reuses this shape for an object row:
+// `target_id` then holds the object's key and `target_name` the object's name.
 export interface DbTarget {
-  id: number;
-  target_id: string;
+  target_id: number;
+  target_name: string;
   program_slug: string;
   field: string;
   observation: string;
   ra: number;
   dec: number;
   redshift: number | null;           // From parent object
-  redshift_auto: number | null;      // From spectra (per-grating) or transitional target value
+  redshift_auto: number | null;      // The object's (objects mode) or the spectrum's (spectra mode)
   redshift_inspected: number | null; // From parent object
   redshift_quality: number;          // From parent object
   last_inspected_at: string | null;  // From parent object
@@ -207,10 +213,11 @@ export interface DbTarget {
 }
 
 export interface Spectrum {
-  id: number;
-  /** Stable filename-derived identifier (basename of fits_path with `_spec.fits` stripped). */
-  spectrum_id: string;
-  target_id: string;  // FK to targets.target_id (text)
+  /** spectra.spectrum_id, the integer key. */
+  spectrum_id: number;
+  /** Stable filename-derived name (basename of fits_path with `_spec.fits` stripped). */
+  spectrum_name: string;
+  target_name: string;  // FK to targets.target_name
   grating: string;
   /** NIRSpec filter paired with the grating (#683); null until backfilled. */
   filter?: string | null;
@@ -300,8 +307,8 @@ export interface ObjectListOverview extends ObjectList {
 
 export interface ObjectListMemberWithObject extends ObjectListMember {
   object: {
-    id: number;
-    object_id: string;
+    object_id: number;
+    object_name: string;
     field: string;
     ra: number;
     dec: number;
@@ -336,8 +343,12 @@ export interface FlagDefinition {
   description: string | null;
 }
 
+// A row of `mosaics` (the mosaic index of every imaging instrument; the type
+// keeps its name from when the table was NIRCam's alone).
 export interface NircamImage {
-  id?: number;
+  mosaic_id?: number;
+  /** Imaging instrument token (lib/imaging-instruments.ts). */
+  instrument?: string;
   field: string;
   tile: string;
   filter: string;
@@ -351,21 +362,33 @@ export interface NircamImage {
   file_size_stored?: number;
 }
 
-// A per-(field, filter) exposure-coverage map (product_type 'nircam_expmap',
-// sourced from the storage_objects registry). Unlike mosaics there is one
-// fiducial map per field/filter — no tile/extension axes.
+// A per-(field, instrument, filter) exposure-coverage map (product_type
+// '<instrument>_expmap', sourced from the storage_objects registry). Unlike
+// mosaics there is one fiducial map per field/instrument/filter — no
+// tile/extension axes.
 export interface NircamExpmap {
   field: string;
+  /** Imaging instrument token (lib/imaging-instruments.ts). */
+  instrument: string;
   filter: string;
   storage_key: string;
   file_size?: number; // size_bytes from the registry, if available
   /** Expmap grid scale, formatted like the mosaic column ('500mas'). Comes from
-   *  fields.expmap_pixel_scale_arcsec (one grid per field, not per object);
-   *  null for a field deployed before that column was populated. */
+   *  the field's coverage of that instrument (one grid per instrument of a
+   *  field, not per object); null when the deploy recorded none. */
   pixel_scale: string | null;
 }
 
-// One row of the /nircam landing grid (get_nircam_fields RPC + a presigned
+/** One instrument's sky coverage of a field, from its layout JSON at deploy
+ *  (the SQL field_coverage() map's values). */
+export interface FieldCoverage {
+  area_arcmin2?: number;
+  area_deg2?: number;
+  pixel_scale_arcsec?: number;
+  deployment_id?: number;
+}
+
+// One row of the /imaging landing grid (get_nircam_fields RPC + a presigned
 // layout-plot URL). Coverage areas and center come from the `fields` table
 // and are null until the field's first post-redesign deploy.
 export interface NircamFieldCard {
@@ -381,9 +404,23 @@ export interface NircamFieldCard {
   total_bytes: number;
   last_updated: string | null;
   layout_url: string | null;  // presigned <field>_layout.png GET, if deployed
+  /** The imaging instruments with a visible mosaic of the field. */
+  instruments?: string[];
+  /** Sky coverage per instrument. `coverage_area_*` above are NIRCam's; a
+   *  field without NIRCam has its area here only. */
+  coverage?: Record<string, FieldCoverage> | null;
 }
 
-// The /nircam/[field] overview (get_nircam_field_summary RPC): the card fields
+/** Reduction provenance of one instrument's latest published deployment. */
+export interface ImagingProvenance {
+  cfpipe_version: string | null;
+  /** The calibration software's version: jwst for a JWST instrument, the
+   *  HST calibration software's for an HST one. */
+  jwst_version: string | null;
+  crds_context: string | null;
+}
+
+// The /imaging/[field] overview (get_nircam_field_summary RPC): the card fields
 // plus the per-field facet arrays that drive the metadata grid.
 export interface NircamFieldSummary extends Omit<NircamFieldCard, 'layout_url'> {
   filters: string[];
@@ -398,14 +435,19 @@ export interface NircamFieldSummary extends Omit<NircamFieldCard, 'layout_url'> 
   science_hash?: string | null;
   jwst_version: string | null;
   crds_context: string | null;
+  /** The same, per instrument (each instrument is deployed on its own); the
+   *  three fields above are NIRCam's when the field has NIRCam mosaics. */
+  provenance_by_instrument?: Record<string, ImagingProvenance>;
 }
 
-// One row of the field-page data-products table: a mosaic (from nircam_images)
+// One row of the field-page data-products table: a mosaic (from mosaics)
 // or an exposure map folded in as a synthetic `extension: 'exp'` row with no
 // tile/scale axes. `file_path` doubles as the canonical storage key for both
 // kinds — the download action routes on `kind`.
 export interface NircamProductRow {
   kind: 'mosaic' | 'expmap';
+  /** Imaging instrument token (lib/imaging-instruments.ts). */
+  instrument: string;
   field: string;
   filter: string;
   tile: string | null;        // null on expmap rows
@@ -461,8 +503,12 @@ export interface MaskRegionsPayload {
   polygons: MaskPolygon[];
 }
 
+// A row of the `exposures` review table, any imaging instrument. (The name is
+// from when the table was NIRCam's alone; `stage` is NIRCam's list for a NIRCam
+// row and the instrument's own step name for another.)
 export interface NircamExposure {
   id: number;
+  instrument: ImagingInstrument;
   field: string;
   filter: string;
   detector: string;
@@ -471,7 +517,7 @@ export interface NircamExposure {
   date_obs: string | null;
   ra_center: number | null;
   dec_center: number | null;
-  stage: NircamStage;
+  stage: NircamStage | (string & {});
   review_status: 'pending' | 'approved' | 'excluded';
   correction: 'none' | 'needed' | 'done';
   png_path: string | null;
@@ -549,33 +595,20 @@ export interface SpectrumExposure {
   msa_shutters: string[] | null;
 }
 
-// One stuck-closed physical MSA shutter (nirspec_stuck_shutters), per exposure root.
-// origin 'manual' is pushed from the local TOML on deploy; the web writes 'web' only.
-// stuck=false vetoes the pipeline's own (auto) call.
-export interface NirspecStuckShutter {
-  id: number;
-  observation: string;
-  exposure_root: string;
-  shutter: string;
-  origin: 'manual' | 'web';
-  stuck: boolean;
-  note: string | null;
-  created_at: string;
-  updated_at: string;
-  updated_by: string | null;
-}
-
 // Source-scoped editable review flags for the NIRSpec nods loop (P6). One row per
 // (observation, exposure_root, source_id). Both jsonb channels mirror the local
-// reference/nirspec/<obs>/ TOMLs 1:1: stuck_shutters is a legacy ordinal list [1,2,3]
-// (superseded by nirspec_stuck_shutters; no longer written by the web);
+// reference/nirspec/<obs>/ TOMLs 1:1: stuck_shutters is an ordinal list [1,2,3];
 // bkg_overrides is {nod: [bkg nods]} keyed by exposure-sequence number (e.g. {"3":[1]}).
 export interface NirspecSourceReview {
   id: number;
   observation: string;
   exposure_root: string;
   source_id: number;
+  // null = no entry; [] = reviewed, none stuck (the auto-detector respects it).
   stuck_shutters: number[] | null;
+  // Who wrote the stuck entry: typed into the TOML, set here, or auto-detected.
+  // null beside a list = unknown (older rows); the CLI reads it as 'hand'.
+  stuck_source: 'hand' | 'web' | 'auto' | null;
   bkg_overrides: Record<string, number[]> | null;
   notes: string | null;
   created_at: string;
@@ -584,8 +617,9 @@ export interface NirspecSourceReview {
 
 // One entry in observations.pointings — a NIRSpec MSA pointing.
 export interface Pointing {
-  msametid: number;
+  msametid: number; // smallest of the mask's MSAMETIDs; unique only with visit_ids[0]
   msametfl: string;
+  visit_ids?: string[]; // absent on pointings grouped by MSAMETID alone
   ra_center: number;
   dec_center: number;
   pa_aper: number;
@@ -627,7 +661,8 @@ export interface SpectrumTarget extends DbTarget {
   band_columns?: Record<string, { mag: number | null; snr: number | null }> | null;
   num_gratings?: number;
   comments?: CommentWithUser[];
-  parent_object_id?: string;
+  /** The parent object's name (spectra mode). */
+  parent_object_name?: string;
   // Objects mode fields (populated when viewing objects)
   n_targets?: number;
   n_spectra?: number;
@@ -635,40 +670,27 @@ export interface SpectrumTarget extends DbTarget {
   gratings?: string[];
   photo_z?: number | null;
   has_photometry?: boolean;
-  member_targets?: { target_id: string; program_slug: string; observation: string; redshift_auto: number | null }[];
+  member_targets?: { target_name: string; program_slug: string; observation: string }[];
   lists?: { id: number; name: string; slug: string; icon: string | null; color: string | null }[];
-  // Staleness fields surfaced in objects mode only.
-  staleness_reason?: 'new_target' | 'reprocessed' | 'membership_changed' | 'migration_conflict' | null;
   last_data_change_at?: string | null;
-  /** P3 (docs/design-needs-review.md): the server-maintained badge flag. */
+  /** P3: the server-maintained badge flag. */
   needs_review?: boolean;
-  // Legacy shim — DQ flags now live per-spectrum (spectra[i].dq_flags);
-  // a few UI surfaces still read a per-target summary.
-  dq_flags?: number;
 }
 
 // Member targets are stateless provenance — inspection state lives on the
-// parent object. The optional inspection fields are legacy shims for UI
-// surfaces still reading per-target columns.
+// parent object.
 export interface ObjectMemberTarget {
-  id: number;
-  target_id: string;
+  /** targets.target_id, the integer key. */
+  target_id: number;
+  target_name: string;
   program_slug: string;
   program_name: string;
   observation: string;
   ra: number;
   dec: number;
-  redshift_auto: number | null;
   max_snr: number | null;
   max_exposure_time: number | null;
   spectra: Spectrum[];
-  // Legacy shims reflecting deprecated targets.* columns — not authoritative.
-  redshift?: number | null;
-  redshift_inspected?: number | null;
-  redshift_quality?: number;
-  dq_flags?: number;
-  last_inspected_at?: string | null;
-  last_inspected_by?: string | null;
 }
 
 // Photometry band measurement
@@ -696,8 +718,9 @@ export interface ObjectPhotometry {
 }
 
 export interface ObjectDetail {
-  id: number;
-  object_id: string;
+  /** objects.object_id, the integer key. */
+  object_id: number;
+  object_name: string;
   field: string;
   ra: number;
   dec: number;
@@ -720,10 +743,9 @@ export interface ObjectDetail {
   last_inspected_at: string | null;
   last_inspected_by: string | null;
   last_data_change_at: string | null;
-  staleness_reason: 'new_target' | 'reprocessed' | 'membership_changed' | 'migration_conflict' | null;
-  /** P3 (docs/design-needs-review.md): true iff a quality 1-3 object's published
+  /** P3: true iff a quality 1-3 object's published
    *  member spectra differ from the set the inspector saw at sign-off. Maintained
-   *  by the database; the old staleness_reason columns are no longer written. */
+   *  by the database. */
   needs_review: boolean;
   version: number;
   is_active: boolean;

@@ -14,6 +14,7 @@ interface PointingRow extends Pointing {
 
 const CSV_COLUMNS: Array<{ key: keyof PointingRow; header: string }> = [
   { key: 'observation', header: 'observation' },
+  { key: 'visit_ids', header: 'visit_ids' },
   { key: 'msametid', header: 'msametid' },
   { key: 'msametfl', header: 'msametfl' },
   { key: 'jwst_program', header: 'jwst_program' },
@@ -50,7 +51,9 @@ export function pointingsToCsv(rows: PointingRow[]): string {
 export function pointingsToDs9(rows: PointingRow[]): string {
   const lines: string[] = ['# Region file format: DS9', 'icrs'];
   for (const r of rows) {
-    const tag = `${r.observation}_msametid${r.msametid}`;
+    const tag = r.visit_ids?.length
+      ? `${r.observation}_visit${r.visit_ids[0]}_msametid${r.msametid}`
+      : `${r.observation}_msametid${r.msametid}`;
     lines.push(`# composite ${r.ra_center} ${r.dec_center} ${r.pa_aper} ||| tag={${tag}}`);
     for (let q = 0; q < r.footprint.length; q++) {
       const corners = r.footprint[q];

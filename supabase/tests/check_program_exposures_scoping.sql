@@ -20,11 +20,11 @@ DECLARE
   v_count BIGINT;
 BEGIN
   -- Fixtures ------------------------------------------------------------------
-  INSERT INTO programs (slug, program_name, is_public) VALUES
+  INSERT INTO programs (program_slug, program_name, is_public) VALUES
     ('zzz_mb_pub',  'Exposures Test Public',  true),
     ('zzz_mb_prop', 'Exposures Test Private', false);
 
-  INSERT INTO observations (name, program_slug, jwst_program_id, field) VALUES
+  INSERT INTO observations (observation, program_slug, jwst_program_id, field) VALUES
     ('mb_obs_a',     'zzz_mb_pub',  9971, 'zzz_mb_field'),
     ('mb_obs_b',     'zzz_mb_pub',  9971, 'zzz_mb_field'),
     ('mb_obs_draft', 'zzz_mb_pub',  9971, 'zzz_mb_field'),
@@ -32,16 +32,16 @@ BEGIN
 
   -- An observation's exposures are listed once it has a published spectrum;
   -- mb_obs_draft has only a draft one (deployed, not yet published).
-  INSERT INTO targets (target_id, field, ra, dec, program_slug, observation) VALUES
+  INSERT INTO targets (target_name, field, ra, dec, program_slug, observation) VALUES
     ('zzz-mb-a',     'zzz_mb_field', 150.0, 2.0, 'zzz_mb_pub',  'mb_obs_a'),
     ('zzz-mb-b',     'zzz_mb_field', 150.0, 2.0, 'zzz_mb_pub',  'mb_obs_b'),
     ('zzz-mb-draft', 'zzz_mb_field', 150.0, 2.0, 'zzz_mb_pub',  'mb_obs_draft'),
     ('zzz-mb-prop',  'zzz_mb_field', 150.0, 2.0, 'zzz_mb_prop', 'mb_obs_prop');
-  INSERT INTO spectra (target_id, grating, fits_path, signal_to_noise, exposure_time, deploy_status) VALUES
-    ('zzz-mb-a',     'PRISM', '/tmp/zzz_mb_a.fits',     10.0, 1000.0, 'published'),
-    ('zzz-mb-b',     'G395M', '/tmp/zzz_mb_b.fits',     10.0, 1000.0, 'published'),
-    ('zzz-mb-draft', 'PRISM', '/tmp/zzz_mb_draft.fits', 10.0, 1000.0, 'draft'),
-    ('zzz-mb-prop',  'PRISM', '/tmp/zzz_mb_prop.fits',  10.0, 1000.0, 'published');
+  INSERT INTO spectra (target_name, grating, filter, fits_path, signal_to_noise, exposure_time, deploy_status) VALUES
+    ('zzz-mb-a',     'PRISM', 'CLEAR', '/tmp/zzz_mb_a.fits',     10.0, 1000.0, 'published'),
+    ('zzz-mb-b',     'G395M', 'F290LP', '/tmp/zzz_mb_b.fits',     10.0, 1000.0, 'published'),
+    ('zzz-mb-draft', 'PRISM', 'CLEAR', '/tmp/zzz_mb_draft.fits', 10.0, 1000.0, 'draft'),
+    ('zzz-mb-prop',  'PRISM', 'CLEAR', '/tmp/zzz_mb_prop.fits',  10.0, 1000.0, 'published');
 
   INSERT INTO auth.users (id, email) VALUES
     ('00000000-0000-0000-0000-0000000000c1', 'zzz-mb-admin@test.invalid'),

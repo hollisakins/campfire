@@ -5,7 +5,6 @@ Chi-squared redshift fitting: NNLS solvers and per-spectrum fitting functions.
 import os
 import time
 import glob
-import pickle
 import warnings
 import logging
 import numpy as np
@@ -25,7 +24,7 @@ from campfire_pipeline.common.spectral import (
     apply_igm_to_grid,
 )
 from campfire_pipeline.common.igm import load_igm_grid
-from campfire_pipeline.nirspec.templates import assemble_sfhz_template_grid
+from campfire_pipeline.nirspec.templates import assemble_sfhz_template_grid, load_template_grid
 
 
 def calculate_redshift_confidence(z_array, chi2_array, zbest):
@@ -469,6 +468,15 @@ def fit_single_spectrum_sfhz_optimized(spec_file, file_paths, sfhz_meta, zgrid, 
         return False, str(e)
 
 
+def _spec_filter(spec_file):
+    """Lower-case filter name of a ``*_spec.fits`` product, or None if unparseable."""
+    from campfire_pipeline.metadata.reader import parse_fits_filename
+    try:
+        return parse_fits_filename(os.path.basename(spec_file))['filter'].lower()
+    except ValueError:
+        return None
+
+
 def _discover_gratings(workspace_dir):
     """Discover gratings from existing *_spec.fits files in the workspace.
 
@@ -489,7 +497,7 @@ def _discover_gratings(workspace_dir):
 
 
 def fit_redshifts(obs_name, config, source_ids=None, overwrite=False,
-                    workspace_dir=None, gratings=None, n_processes=1):
+                    workspace_dir=None, gratings=None, n_processes=1, filters=None):
     """
     Run redshift fitting for all spectra in an observation.
 
@@ -508,7 +516,10 @@ def fit_redshifts(obs_name, config, source_ids=None, overwrite=False,
     workspace_dir : str, optional
         Explicit workspace directory.  If None, resolved from config + observations.toml.
     gratings : list of str, optional
-        Gratings to fit.  If None, auto-discovered from *_spec.fits files.
+        Restrict fitting to these gratings (case-insensitive). The fitted set is
+        always the gratings with *_spec.fits on disk, intersected with this.
+    filters : list of str, optional
+        Restrict fitting to spectra of these filters (case-insensitive, #446).
     n_processes : int
         Number of parallel workers (default: 1).
     """
@@ -522,26 +533,53 @@ def fit_redshifts(obs_name, config, source_ids=None, overwrite=False,
         # Issue #212 (PR-4): NIRSpec products live under products/nirspec/<obs>/.
         workspace_dir = paths['products_dir'] + f'/nirspec/{obs_name}/'
 
-    if gratings is None:
-        gratings = _discover_gratings(workspace_dir)
+    discovered = _discover_gratings(workspace_dir)
+    if not discovered:
+        logging.getLogger('nirspec_fitting').warning(
+            f"No *_spec.fits files found in {workspace_dir} — nothing to fit")
+        return 0
+    if gratings is not None:
+        # Intersect rather than trust the request: building a grating's
+        # template grid is expensive and pointless with no spectra to fit.
+        wanted = {g.lower() for g in gratings}
+        gratings = [g for g in discovered if g in wanted]
         if not gratings:
             logging.getLogger('nirspec_fitting').warning(
-                f"No *_spec.fits files found in {workspace_dir} — nothing to fit")
+                f"No *_spec.fits files of grating(s) {sorted(wanted)} in {workspace_dir} — nothing to fit")
             return 0
+    else:
+        gratings = discovered
 
     # File paths
     file_paths = {}
     file_paths['input_path'] = workspace_dir if workspace_dir.endswith('/') else workspace_dir + '/'
     file_paths['output_path'] = file_paths['input_path']
 
+    # Resolve each grating's spectra (after the --filter selection) before any
+    # template work, and drop gratings left with none: a selected setting must
+    # not depend on, or wait for, the template grids of excluded ones.
+    wanted_filters = {f.lower() for f in filters} if filters else None
+    spec_files_by_grating = {}
+    for grating in gratings:
+        files = sorted(glob.glob(file_paths['input_path'] + f'/*{grating.lower()}*_spec.fits'))
+        if wanted_filters is not None:
+            files = [sf for sf in files if _spec_filter(sf) in wanted_filters]
+        if files:
+            spec_files_by_grating[grating] = files
+    if not spec_files_by_grating:
+        logging.getLogger('nirspec_fitting').warning(
+            f"No *_spec.fits files of filter(s) {sorted(wanted_filters or [])} "
+            f"in {workspace_dir} — nothing to fit")
+        return 0
+    gratings = [g for g in gratings if g in spec_files_by_grating]
+
     # Build grating -> template grid mapping from config
     template_grids_config = resolve_template_grid_paths(config)
-    grating_to_template = {}
-    grating_to_grid_config = {}
+    grating_to_grid_name = {}
     for name, grid_config in template_grids_config.items():
+        grid_config['file'] = os.path.abspath(grid_config['file'])
         for g in grid_config['gratings']:
-            grating_to_template[g] = os.path.abspath(grid_config['file'])
-            grating_to_grid_config[g] = grid_config
+            grating_to_grid_name[g] = name
 
     options = config.get('nirspec', {}).get('redshift_fitting', {})
     ncores = n_processes
@@ -560,39 +598,30 @@ def fit_redshifts(obs_name, config, source_ids=None, overwrite=False,
     logging.getLogger('numba').setLevel(logging.WARNING)
     logger = logging.getLogger('nirspec_fitting')
 
+    # Load (rebuilding if missing or stale) every grid these gratings use
+    # before fitting any of them, so a grid that can't be built fails the run
+    # up front rather than after hours of fitting other gratings.
+    grids = {}
+    for grating in gratings:
+        name = grating_to_grid_name.get(grating.lower())
+        if name is not None and name not in grids:
+            grids[name] = load_template_grid(name, template_grids_config[name])
+
     for grating in gratings:
         logger.info(f"Fitting {grating} spectra...")
         file_paths['r_curve_file'] = get_r_curve_path(grating)
 
-        # Resolve per-grating template file
-        template_file = grating_to_template.get(grating.lower())
-        if not template_file:
+        grid_name = grating_to_grid_name.get(grating.lower())
+        if grid_name is None:
             logger.error(f"No template grid configured for grating '{grating}' in [template_grids]")
             continue
-
-        grid_config = grating_to_grid_config.get(grating.lower(), {})
+        grid_config = template_grids_config[grid_name]
+        continuum_templates = grids[grid_name]
 
         logger.debug(f"  R-curve: {file_paths['r_curve_file']}")
-        logger.debug(f"  Continuum templates: {template_file}")
-
-        for name, path in [("R-curve", file_paths['r_curve_file']),
-                        ("continuum templates", template_file)]:
-            if not os.path.exists(path):
-                logger.warning(f"{name} file not found: {path}")
-
-        try:
-            with open(template_file, 'rb') as f:
-                continuum_templates = pickle.load(f)
-        except (FileNotFoundError, IOError) as e:
-            logger.error(f"Failed to load template files: {e}")
-            return False, f"Template loading failed: {e}"
-
-        if continuum_templates.get('type') != 'sfhz':
-            logger.error(f"Unsupported template format for grating '{grating}'. "
-                         "Only sfhz templates are supported. Regenerate with 'cfpipe nirspec make-templates'.")
-            continue
-
-        logger.info(f"Using sfhz template format for {grating}")
+        logger.debug(f"  Continuum templates: {grid_config['file']}")
+        if not os.path.exists(file_paths['r_curve_file']):
+            logger.warning(f"R-curve file not found: {file_paths['r_curve_file']}")
 
         # Per-grating f_LSF
         grating_f_LSF_key = f'f_LSF_{grating.lower()}'
@@ -668,13 +697,11 @@ def fit_redshifts(obs_name, config, source_ids=None, overwrite=False,
         fit_args_factory = lambda sf: [sf, file_paths, sfhz_meta, zgrid, logger, save_models, plot_zfit]
 
         # --- Discover spec files, filter, and run ---
-        all_spec_files = np.array(sorted(glob.glob(
-            file_paths['input_path'] + f'/*{grating.lower()}*_spec.fits')))
-        spec_files = all_spec_files
+        spec_files = spec_files_by_grating[grating]
 
         if source_ids is not None:
             actual_spec_files = []
-            for spec_file in all_spec_files:
+            for spec_file in spec_files:
                 source_id = int(spec_file.split('_')[-2])
                 if source_id in source_ids:
                     actual_spec_files.append(spec_file)

@@ -2,7 +2,7 @@
 Supabase database operations.
 
 Handles upserts for programs, objects, and spectra tables, plus
-slit geometry deployment and filter cache refresh.
+shutter deployment and filter cache refresh.
 """
 
 import threading
@@ -11,6 +11,7 @@ from supabase import create_client, Client
 from supabase.client import ClientOptions
 
 from campfire.auth._jwt import get_sub
+from campfire.catalog_model import CATALOG_MODEL_MAJOR, CatalogModelMismatch
 from campfire.deploy.summary import SpectrumKey, spectrum_key
 
 
@@ -137,17 +138,40 @@ def get_user_id_from_token(config: dict) -> str | None:
     return get_sub(token) if token else None
 
 
+CHANGELOG_MAX_CHARS = 2000
+
+
+def normalize_changelog(text: str | None) -> str | None:
+    """A changelog entry as stored: stripped, None when empty, and refused
+    (ValueError) past the column's limit."""
+    text = (text or '').strip()
+    if not text:
+        return None
+    if len(text) > CHANGELOG_MAX_CHARS:
+        raise ValueError(
+            f"the changelog is {len(text)} characters; the limit is {CHANGELOG_MAX_CHARS}")
+    return text
+
+
+def set_deployment_changelog(client: Client, deployment_id: int, changelog: str) -> None:
+    """Record what changed in a deployment (``deployments.changelog``)."""
+    client.table('deployments').update({'changelog': changelog}).eq('id', deployment_id).execute()
+
+
 def insert_deployment(
     client: Client,
     observation: str | None = None,
     deployed_by: str | None = None,
     *,
     field: str | None = None,
+    instrument: str | None = None,
     cfpipe_version: str | None = None,
     jwst_version: str | None = None,
     crds_context: str | None = None,
     config_snapshot: dict | None = None,
     stuck_shutters: dict | None = None,
+    stuck_shutter_sources: dict | None = None,
+    bkg_overrides: dict | None = None,
     reduced_at: str | None = None,
     n_targets: int | None = None,
     n_spectra: int | None = None,
@@ -156,6 +180,7 @@ def insert_deployment(
     source_ids_filter: list[int] | None = None,
     supabase_only: bool = False,
     status: str = 'published',
+    changelog: str | None = None,
 ) -> int | None:
     """
     Insert a deployment record and return its ID.
@@ -163,9 +188,11 @@ def insert_deployment(
     ``status`` is the deployment lifecycle (epic #210): 'published' for a normal
     deploy (stamps published_at=now), 'draft' for a draft / incomplete deploy.
 
-    A deployment is anchored to EXACTLY ONE of a NIRSpec ``observation`` or a NIRCam
-    ``field`` (epic #261; enforced by deployments_scope_check). NIRCam field deploys
+    A deployment is anchored to EXACTLY ONE of a NIRSpec ``observation`` or an imaging
+    ``field`` (epic #261; enforced by deployments_scope_check). Field deploys
     record the same provenance and drive the same draft->published->revoked lifecycle.
+    A field deployment belongs to one imaging ``instrument`` (``'nircam'``
+    or another registered one); when none is given the database records NIRCam.
 
     The deployment record is ALWAYS written (it is the admin-review anchor for the
     draft lifecycle). On a service-role / `--local` deploy there is no user JWT, so
@@ -174,6 +201,8 @@ def insert_deployment(
     """
     if (observation is None) == (field is None):
         raise ValueError("insert_deployment requires exactly one of observation/field")
+    if instrument is not None and field is None:
+        raise ValueError("insert_deployment: only a field deployment has an imaging instrument")
     data = {
         'observation': observation,
         'field': field,
@@ -188,6 +217,12 @@ def insert_deployment(
     if status == 'published':
         from datetime import datetime, timezone
         data['published_at'] = datetime.now(timezone.utc).isoformat()
+    # Sent only when there is one, so a deploy without a changelog does not
+    # depend on the column.
+    if changelog:
+        data['changelog'] = changelog
+    if instrument is not None:
+        data['instrument'] = instrument
     if cfpipe_version:
         data['cfpipe_version'] = cfpipe_version
     if jwst_version:
@@ -196,8 +231,14 @@ def insert_deployment(
         data['crds_context'] = crds_context
     if config_snapshot is not None:
         data['config_snapshot'] = config_snapshot
+    # The lists the reduction used, frozen for provenance (nirspec_flags.
+    # deployment_snapshot): the stuck list, its hand/web/auto tags, the overrides.
     if stuck_shutters is not None:
         data['stuck_shutters'] = stuck_shutters
+    if stuck_shutter_sources is not None:
+        data['stuck_shutter_sources'] = stuck_shutter_sources
+    if bkg_overrides is not None:
+        data['bkg_overrides'] = bkg_overrides
     if reduced_at:
         data['reduced_at'] = reduced_at
     if n_targets is not None:
@@ -373,8 +414,13 @@ def claim_deploy_scope(
 # finalize over the new holder. Only the busy refusal is a hard stop: every other failure
 # is advisory, like the CAS before it, so an older database or a flaky network
 # never blocks a deploy.
+#
+# begin also declares the catalog model this client writes (p_model_major,
+# campfire/catalog_model.py): a database serving another major refuses with
+# CF426 (CatalogModelMismatch), the second hard stop, before anything is written.
 
 DEPLOY_SCOPE_BUSY_SQLSTATE = 'CF409'
+CATALOG_MODEL_MISMATCH_SQLSTATE = 'CF426'
 
 
 class DeployScopeBusy(RuntimeError):
@@ -448,6 +494,35 @@ def _busy_error(exc: Exception) -> tuple[str, dict, str | None] | None:
     return str(message), holder, getattr(exc, 'hint', None)
 
 
+def _model_mismatch(exc: Exception) -> CatalogModelMismatch | None:
+    """The catalog-model refusal of ``begin_deploy_scope`` as
+    :class:`CatalogModelMismatch`, else None. DETAIL is
+    ``{"server_major": n, "client_major": m}``; duck-typed like ``_busy_error``."""
+    code = getattr(exc, 'code', None)
+    message = getattr(exc, 'message', None) or str(exc)
+    if code != CATALOG_MODEL_MISMATCH_SQLSTATE and 'catalog_model_mismatch' not in str(message):
+        return None
+    parsed: dict = {}
+    details = getattr(exc, 'details', None)
+    if details:
+        try:
+            import json as _json
+            value = _json.loads(details) if isinstance(details, str) else details
+            if isinstance(value, dict):
+                parsed = value
+        except Exception:
+            parsed = {}
+
+    def _int(value):
+        try:
+            return int(value) if value is not None and not isinstance(value, bool) else None
+        except (TypeError, ValueError):
+            return None
+    client_major = _int(parsed.get('client_major'))
+    return CatalogModelMismatch(_int(parsed.get('server_major')),
+                                CATALOG_MODEL_MAJOR if client_major is None else client_major)
+
+
 def begin_deploy_scope(
     client: Client, scope_type: str, scope_key: str, *,
     actor: str | None = None, host: str | None = None, steal: bool = False,
@@ -457,18 +532,34 @@ def begin_deploy_scope(
     Returns the RPC json ``{'version', 'took_over_stale', 'stolen', 'previous',
     'leased': True}`` — ``version`` is the CAS value to pass back to
     ``claim_deploy_scope`` at finalize. Raises :class:`DeployScopeBusy` when
-    another deploy holds a live lease and *steal* is False. Any other failure
+    another deploy holds a live lease and *steal* is False, and
+    :class:`CatalogModelMismatch` when the database serves another catalog
+    model than ``CATALOG_MODEL_MAJOR`` (the call declares it). Any other failure
     (RPC missing on an older database, network) returns ``{'version':
     get_deploy_scope_version(...), 'leased': False, 'error': ...}``, which
     :meth:`ScopeLease.begin` turns into :class:`DeployScopeUnavailable`: no
     deploy runs without its lease.
     """
+    params = {
+        'p_scope_type': scope_type, 'p_scope_key': scope_key,
+        'p_actor': actor, 'p_host': host, 'p_steal': bool(steal),
+        'p_model_major': CATALOG_MODEL_MAJOR,
+    }
     try:
-        resp = client.rpc('begin_deploy_scope', {
-            'p_scope_type': scope_type, 'p_scope_key': scope_key,
-            'p_actor': actor, 'p_host': host, 'p_steal': bool(steal),
-        }).execute()
+        try:
+            resp = client.rpc('begin_deploy_scope', params).execute()
+        except Exception as e:
+            # Shim for a database from before p_model_major: PostgREST finds
+            # no function with that argument (PGRST202), so call it without.
+            # Goes away once every database has the parameter.
+            if getattr(e, 'code', None) != 'PGRST202':
+                raise
+            legacy = {k: v for k, v in params.items() if k != 'p_model_major'}
+            resp = client.rpc('begin_deploy_scope', legacy).execute()
     except Exception as e:
+        mismatch = _model_mismatch(e)
+        if mismatch is not None:
+            raise mismatch from e
         busy = _busy_error(e)
         if busy is not None:
             message, holder, hint = busy
@@ -564,8 +655,8 @@ class ScopeLease:
 
     def begin(self) -> int:
         """Take the lease; returns the scope version to CAS at finalize.
-        Raises DeployScopeBusy (see begin_deploy_scope), or
-        DeployScopeUnavailable when the lease could not be taken at all: no
+        Raises DeployScopeBusy or CatalogModelMismatch (see
+        begin_deploy_scope), or DeployScopeUnavailable when the lease could not be taken at all: no
         deploy runs unleased (fail closed; Codex on #599)."""
         info = begin_deploy_scope(
             self.client, self.scope_type, self.scope_key,
@@ -694,20 +785,23 @@ def get_latest_field_deployment_id(client: Client, field: str) -> int | None:
     return None
 
 
-def get_field_deployment_ids(client: Client, field: str) -> list[int]:
-    """ALL deployment ids for a NIRCam field, newest first (epic #261).
+def get_field_deployment_ids(client: Client, field: str,
+                             instrument: str | None = None) -> list[int]:
+    """ALL deployment ids for an imaging field, newest first (epic #261).
 
     publish/revoke act on a whole field, but a field's objects can be spread across
     several deployments (a ``--filter`` subset re-deploy re-points only that subset,
     leaving other filters on an earlier deployment). Flipping just the latest would
     partially publish — or, worse, leave part of a revoked field public — so the
     lifecycle transition flips every deployment the field has.
+
+    ``instrument`` narrows to one imaging instrument's deployments (each deploy
+    is one instrument's); ``None`` is every instrument the field has.
     """
-    resp = (client.table('deployments')
-            .select('id')
-            .eq('field', field)
-            .order('id', desc=True)
-            .execute())
+    query = client.table('deployments').select('id').eq('field', field)
+    if instrument:
+        query = query.eq('instrument', instrument)
+    resp = query.order('id', desc=True).execute()
     return [r['id'] for r in (resp.data or [])]
 
 
@@ -744,27 +838,45 @@ def update_latest_deployment(
     """Update observations.latest_deployment_id after a successful deploy."""
     client.table('observations').update(
         {'latest_deployment_id': deployment_id}
-    ).eq('name', observation).execute()
+    ).eq('observation', observation).execute()
 
 
-def check_existing_objects(client: Client, target_ids: list[str]) -> dict[str, dict]:
+def mark_deployment_completed(client: Client, deployment_id: int | None) -> None:
+    """Stamp ``deployments.completed_at`` — the deploy ran to its end cleanly.
+
+    The deployment row is inserted before any upload (it is the anchor the
+    registration flusher tags storage rows with), so a row whose ``completed_at``
+    stays NULL is one that died part-way or left failed uploads to retry. Callers
+    stamp it last, after every write of the deploy (including the re-point of
+    unchanged objects), and only when no upload failed. Provenance only: storage
+    visibility gates on ``status``, not on this column.
     """
-    Return existing target_ids as a dict keyed by target_id.
+    if not deployment_id:
+        return
+    from datetime import datetime, timezone
+    client.table('deployments').update(
+        {'completed_at': datetime.now(timezone.utc).isoformat()}
+    ).eq('id', deployment_id).execute()
+
+
+def check_existing_objects(client: Client, target_names: list[str]) -> dict[str, dict]:
+    """
+    Return the existing targets among *target_names*, as a dict keyed by target name.
 
     Phase D: targets carry no inspection state any more, so this collapses to a
     membership check used by batch_upsert_objects to route each row to the
     insert vs. update path.
     """
-    if not target_ids:
+    if not target_names:
         return {}
 
     existing = {}
     batch_size = 500
-    for i in range(0, len(target_ids), batch_size):
-        batch = target_ids[i:i + batch_size]
-        resp = client.table('targets').select('target_id').in_('target_id', batch).execute()
+    for i in range(0, len(target_names), batch_size):
+        batch = target_names[i:i + batch_size]
+        resp = client.table('targets').select('target_name').in_('target_name', batch).execute()
         for row in resp.data:
-            existing[row['target_id']] = row
+            existing[row['target_name']] = row
     return existing
 
 
@@ -797,8 +909,8 @@ def _refuse_private_flip(client: Client, slug: str, data: dict, *, force: bool) 
     """
     if data.get('is_public') is not False:
         return False
-    resp = (client.table('programs').select('slug, is_public')
-            .in_('slug', [slug]).execute())
+    resp = (client.table('programs').select('program_slug, is_public')
+            .in_('program_slug', [slug]).execute())
     rows = getattr(resp, 'data', None) or []
     cloud = rows[0] if rows else None
     if not cloud:
@@ -826,6 +938,7 @@ def upsert_programs(
     programs_config: dict[str, dict],
     *,
     force_visibility: bool = False,
+    quiet: bool = False,
 ) -> None:
     """Upsert program records.
 
@@ -864,7 +977,7 @@ def upsert_programs(
         else:
             data = program_config_row(slug, section)
         forced_flip = _refuse_private_flip(client, slug, data, force=force_visibility)
-        client.table('programs').upsert(data, on_conflict='slug').execute()
+        client.table('programs').upsert(data, on_conflict='program_slug').execute()
         if forced_flip:
             # Audit after the write: an event for a flip that then failed
             # would record a withdrawal that never happened.
@@ -872,7 +985,8 @@ def upsert_programs(
                              metadata={'kind': 'program_visibility',
                                        'slug': slug, 'from': True, 'to': False,
                                        'forced': True})
-        print(f"  + {slug} ({data['program_name']})")
+        if not quiet:
+            print(f"  + {slug} ({data['program_name']})")
         if 'config_hash' in data:
             from .config_sync import record_synced
             record_synced('programs', {slug: data['config_hash']})
@@ -898,7 +1012,7 @@ def upsert_observation(
     the typed upsert still lands and the deploy proceeds.
     """
     data = {
-        'name': obs_name,
+        'observation': obs_name,
         'program_slug': program_slug,
         'jwst_program_id': jwst_program_id,
         'field': field,
@@ -921,7 +1035,7 @@ def upsert_observation(
             data['config'] = config_section
             data['config_hash'] = config_hash(config_section)
             data['config_updated_at'] = _dt.datetime.now(_dt.timezone.utc).isoformat()
-    client.table('observations').upsert(data, on_conflict='name').execute()
+    client.table('observations').upsert(data, on_conflict='observation').execute()
     if 'config_hash' in data:
         from .config_sync import record_synced
         record_synced('observations', {obs_name: data['config_hash']})
@@ -939,7 +1053,7 @@ def update_observation_pointings(
     response = (
         client.table('observations')
         .update({'pointings': pointings})
-        .eq('name', obs_name)
+        .eq('observation', obs_name)
         .execute()
     )
     return len(response.data or [])
@@ -967,13 +1081,13 @@ def batch_upsert_objects(
         batch_size: Records per batch
 
     Returns:
-        Tuple of (number of objects upserted, list of new object_ids)
+        Tuple of (number of targets upserted, list of new target names)
     """
     if not objects:
         return 0, []
 
-    target_ids = [o['object_id'] for o in objects]
-    existing = check_existing_objects(client, target_ids)
+    target_names = [o['target_name'] for o in objects]
+    existing = check_existing_objects(client, target_names)
 
     new_records = []
     update_records = []
@@ -985,17 +1099,16 @@ def batch_upsert_objects(
     # (the legacy escape hatch wipes object inspection state in
     # rebuild_field_objects, not here).
     for obj in objects:
-        oid = obj['object_id']
-        is_existing = oid in existing
+        target_name = obj['target_name']
+        is_existing = target_name in existing
 
         data = {
-            'target_id': oid,
+            'target_name': target_name,
             'program_slug': obj['program_slug'],
             'observation': obj['observation'],
             'field': field,
             'ra': obj['ra'],
             'dec': obj['dec'],
-            'redshift_auto': obj['redshift_best'],
         }
 
         if is_existing:
@@ -1011,10 +1124,10 @@ def batch_upsert_objects(
     # Batch upsert updates
     for i in range(0, len(update_records), batch_size):
         batch = update_records[i:i + batch_size]
-        client.table('targets').upsert(batch, on_conflict='target_id').execute()
+        client.table('targets').upsert(batch, on_conflict='target_name').execute()
 
-    new_ids = [r['target_id'] for r in new_records]
-    return len(objects), new_ids, 0
+    new_names = [r['target_name'] for r in new_records]
+    return len(objects), new_names, 0
 
 
 def batch_upsert_spectra(
@@ -1024,9 +1137,9 @@ def batch_upsert_spectra(
 ) -> tuple[int, set[SpectrumKey]]:
     """
     Upsert spectra in batches, keyed on the unique index
-    (target_id, grating, filter) (#683: one grating can pair with two filters).
+    (target_name, grating, filter) (#683: one grating can pair with two filters).
 
-    Uses PostgreSQL ON CONFLICT (target_id, grating, filter) for a single-pass
+    Uses PostgreSQL ON CONFLICT (target_name, grating, filter) for a single-pass
     upsert, eliminating the need to pre-fetch existing records.
 
     Phase C: also returns the set of spectrum keys whose spectrum CONTENT
@@ -1036,7 +1149,7 @@ def batch_upsert_spectra(
     informational.) New rows (no existing hash) are NOT included; their parent
     object instead picks up the membership-based staleness signal.
 
-    "Changed" (P0c, docs/design-data-releases-impl-plan.md §2) is decided on
+    "Changed" is decided on
     the science hash when BOTH the existing row and the new record carry one:
     a rerun that only rewrote the volatile header cards (CMPFRTIM, the DR
     stamp) moves `file_hash` but not `science_hash`, and must not flag the
@@ -1055,11 +1168,11 @@ def batch_upsert_spectra(
     if not spectra:
         return 0, set()
 
-    missing = [s.get('fits_path') or s['target_id'] for s in spectra if spectrum_key(s)[2] is None]
+    missing = [s.get('fits_path') or s['target_name'] for s in spectra if spectrum_key(s)[2] is None]
     if missing:
         raise ValueError(
             f"{len(missing)} spectra record(s) without a NIRSpec filter "
-            f"(e.g. {missing[0]}); the spectra key is (target_id, grating, filter)"
+            f"(e.g. {missing[0]}); the spectra key is (target_name, grating, filter)"
         )
 
     # (file_hash, science_hash) per incoming record.
@@ -1069,11 +1182,11 @@ def batch_upsert_spectra(
     }
 
     # Pre-fetch the existing hashes for these keys. PostgREST can't filter on
-    # tuples, so we fetch by target_id IN (...) and filter Python-side.
+    # tuples, so we fetch by target_name IN (...) and filter Python-side.
     # Spectra per target are few (<8), so the over-fetch is small.
     existing_hashes: dict[SpectrumKey, tuple[str | None, str | None]] = {}
     for row in _rows_for_targets(client, {k[0] for k in new_hashes},
-                                 'target_id, grating, filter, file_hash, science_hash'):
+                                 'target_name, grating, filter, file_hash, science_hash'):
         key = spectrum_key(row)
         if key in new_hashes:
             existing_hashes[key] = (row.get('file_hash'), row.get('science_hash'))
@@ -1087,7 +1200,7 @@ def batch_upsert_spectra(
     for group in by_columns.values():
         for i in range(0, len(group), batch_size):
             client.table('spectra').upsert(
-                group[i:i + batch_size], on_conflict='target_id,grating,filter'
+                group[i:i + batch_size], on_conflict='target_name,grating,filter'
             ).execute()
 
     changed: set[SpectrumKey] = set()
@@ -1122,37 +1235,38 @@ def spectrum_content_changed(
     return old_file != new_file
 
 
-def _rows_for_targets(client: Client, target_ids, columns: str, fetch_batch: int = 200):
-    """Every spectra row of these targets (``columns`` selected), batched by target_id."""
-    target_ids = sorted(target_ids)
-    for i in range(0, len(target_ids), fetch_batch):
+def _rows_for_targets(client: Client, target_names, columns: str, fetch_batch: int = 200):
+    """Every spectra row of these targets (``columns`` selected), batched by target name."""
+    target_names = sorted(target_names)
+    for i in range(0, len(target_names), fetch_batch):
         resp = (
             client.table('spectra')
             .select(columns)
-            .in_('target_id', target_ids[i:i + fetch_batch])
+            .in_('target_name', target_names[i:i + fetch_batch])
             .execute()
         )
         yield from resp.data or []
 
 
 def fetch_spectrum_ids(client: Client, keys) -> dict[SpectrumKey, int]:
-    """``{key: spectra.id}`` for the given spectrum keys (unresolved keys absent).
+    """``{key: spectra.spectrum_id}`` for the given spectrum keys (unresolved keys absent).
 
-    A key is ``(target_id, grating, filter)``. A key whose filter is None (a
+    A key is ``(target_name, grating, filter)``. A key whose filter is None (a
     product that predates the FILTER card) resolves only when its target has
     exactly one spectrum with that grating; otherwise it is ambiguous and
     left out, like a missing row.
 
-    PostgREST cannot filter on tuples: fetch by target_id IN (...) and match
+    PostgREST cannot filter on tuples: fetch by target_name IN (...) and match
     Python-side (spectra per target are few).
     """
     wanted = {(str(t), str(g), f.upper() if f else None) for t, g, f in keys}
     by_key: dict[SpectrumKey, int] = {}
     by_pair: dict[tuple[str, str], list[int]] = {}
-    for row in _rows_for_targets(client, {k[0] for k in wanted}, 'id, target_id, grating, filter'):
+    for row in _rows_for_targets(client, {k[0] for k in wanted},
+                                 'spectrum_id, target_name, grating, filter'):
         key = spectrum_key(row)
-        by_key[key] = int(row['id'])
-        by_pair.setdefault(key[:2], []).append(int(row['id']))
+        by_key[key] = int(row['spectrum_id'])
+        by_pair.setdefault(key[:2], []).append(int(row['spectrum_id']))
     out: dict[SpectrumKey, int] = {}
     for key in wanted:
         if key[2] is not None:
@@ -1180,57 +1294,9 @@ def batch_upsert_line_fits(client: Client, rows: list[dict], batch_size: int = 1
     return len(rows)
 
 
-def update_spectra_zfit_scalars(
-    client: Client,
-    spectra: list[dict],
-) -> int:
-    """Update row-backed zfit scalars without touching spectrum metadata.
-
-    ``deploy zfit`` replaces only the fit artifact, so a full spectra upsert
-    would risk copying unrelated, stale ECSV metadata. Each spectrum
-    (``(target_id, grating, filter)``, resolved to its id) gets a plain UPDATE
-    of just the three scalar columns, which also fires
-    ``bump_spectra_updated_at`` so incremental sync sees the row.
-
-    Not an upsert: PostgREST would send ``INSERT ... ON CONFLICT DO UPDATE``
-    with only these columns, and Postgres checks NOT NULL (fits_path,
-    program_slug, observation) on the proposed row *before* the conflict is
-    resolved, so a partial upsert fails even when the row exists.
-
-    Every spectrum must already exist: a standalone re-fit never creates
-    spectra rows, so a missing one means the ECSV and the catalog disagree,
-    and nothing is written.
-    """
-    if not spectra:
-        return 0
-
-    keys = [spectrum_key(s) for s in spectra]
-    ids = fetch_spectrum_ids(client, keys)
-    missing = sorted({k for k in keys if k not in ids}, key=lambda k: (k[0], k[1], k[2] or ''))
-    if missing:
-        shown = ', '.join('/'.join(p for p in k if p) for k in missing[:5])
-        more = f' (+{len(missing) - 5} more)' if len(missing) > 5 else ''
-        raise RuntimeError(
-            f'zfit scalar update matched 0 spectra rows for {shown}{more}'
-        )
-
-    for s, key in zip(spectra, keys):
-        (
-            client.table('spectra')
-            .update({
-                'redshift_auto': s['redshift_auto'],
-                'chi2_min': s['chi2_min'],
-                'confidence': s['confidence'],
-            })
-            .eq('id', ids[key])
-            .execute()
-        )
-    return len(spectra)
-
-
 def recompute_target_aggregates(
     client: Client,
-    target_ids: list[str],
+    target_names: list[str],
     batch_size: int = 500,
 ) -> int:
     """
@@ -1240,43 +1306,22 @@ def recompute_target_aggregates(
     on large batch upserts.
 
     Args:
-        target_ids: List of target_id strings to recompute
-        batch_size: IDs per RPC call
+        target_names: Target names to recompute
+        batch_size: Names per RPC call
 
     Returns:
         Number of targets updated
     """
-    if not target_ids:
+    if not target_names:
         return 0
 
     total = 0
-    for i in range(0, len(target_ids), batch_size):
-        batch = target_ids[i:i + batch_size]
+    for i in range(0, len(target_names), batch_size):
+        batch = target_names[i:i + batch_size]
         result = client.rpc('recompute_target_aggregates', {
-            'p_target_ids': batch,
+            'p_target_names': batch,
         }).execute()
         total += result.data or 0
-
-    return total
-
-
-def deploy_slits(
-    client: Client,
-    obs_name: str,
-    slits_data: list[dict],
-    batch_size: int = 500,
-) -> int:
-    """
-    Deploy slit geometry: delete existing rows for the observation,
-    then bulk insert new rows.
-    """
-    client.table('slit_regions').delete().eq('observation', obs_name).execute()
-
-    total = 0
-    for i in range(0, len(slits_data), batch_size):
-        batch = slits_data[i:i + batch_size]
-        client.table('slit_regions').insert(batch).execute()
-        total += len(batch)
 
     return total
 
@@ -1302,82 +1347,55 @@ def deploy_shutters(
     return total
 
 
-def fetch_deployment_config(client: Client, obs_name: str) -> dict | None:
+def refresh_filter_options(client: Client, *, quiet: bool = False) -> bool:
+    """Refresh the filter options materialized view.
+
+    The three ``refresh_*`` helpers return whether the refresh succeeded; a
+    failure is always reported, ``quiet`` drops only the progress lines.
     """
-    Fetch observation metadata and latest deployment for config reconstruction.
-
-    Returns a dict with 'observation' and 'deployment' keys, or None if
-    the observation is not found or has no deployment record.
-    """
-    # Query observation
-    obs_resp = client.table('observations').select(
-        'name, program_slug, jwst_program_id, field, '
-        'file_globs, gratings, data_subdir, latest_deployment_id'
-    ).eq('name', obs_name).execute()
-
-    if not obs_resp.data:
-        return None
-
-    obs_row = obs_resp.data[0]
-    dep_id = obs_row.get('latest_deployment_id')
-    if not dep_id:
-        return None
-
-    # Query latest deployment
-    dep_resp = client.table('deployments').select(
-        'id, config_snapshot, stuck_shutters, deployed_at, reduced_at, '
-        'deployed_by, cfpipe_version, jwst_version, crds_context'
-    ).eq('id', dep_id).execute()
-
-    if not dep_resp.data:
-        return None
-
-    return {
-        'observation': {
-            'name': obs_row['name'],
-            'program_slug': obs_row['program_slug'],
-            'field': obs_row['field'],
-            'file_globs': obs_row.get('file_globs', []),
-            'gratings': obs_row.get('gratings', []),
-            'data_subdir': obs_row.get('data_subdir'),
-        },
-        'deployment': dep_resp.data[0],
-    }
-
-
-def refresh_filter_options(client: Client) -> None:
-    """Refresh the filter options materialized view."""
-    print("  Refreshing filter options cache...")
+    if not quiet:
+        print("  Refreshing filter options cache...")
     try:
         client.rpc('refresh_filter_options').execute()
-        print("  Done")
+        if not quiet:
+            print("  Done")
+        return True
     except Exception as e:
         print(f"  Warning: Failed to refresh filter options: {e}")
         print("  Run manually: SELECT refresh_filter_options();")
+        return False
 
 
-def refresh_programs_overview(client: Client) -> None:
+def refresh_programs_overview(client: Client, *, quiet: bool = False) -> bool:
     """Refresh the programs overview materialized view."""
-    print("  Refreshing programs overview cache...")
+    if not quiet:
+        print("  Refreshing programs overview cache...")
     try:
         client.rpc('refresh_programs_overview').execute()
-        print("  Done")
+        if not quiet:
+            print("  Done")
+        return True
     except Exception as e:
         print(f"  Warning: Failed to refresh programs overview: {e}")
         print("  Run manually: SELECT refresh_programs_overview();")
+        return False
 
 
-def refresh_observations_overview(client: Client) -> None:
+def refresh_observations_overview(client: Client, *, quiet: bool = False) -> bool:
     """Refresh the observations overview materialized view (perf T1-5, #501).
 
     Backs get_observations_overview / get_observation_stats for published
     data; a nightly pg_cron job (refresh_all_matviews) is the backstop if a
     deploy is interrupted before this runs.
     """
-    print("  Refreshing observations overview cache...")
+    if not quiet:
+        print("  Refreshing observations overview cache...")
     try:
         client.rpc('refresh_observations_overview').execute()
-        print("  Done")
+        if not quiet:
+            print("  Done")
+        return True
     except Exception as e:
         print(f"  Warning: Failed to refresh observations overview: {e}")
         print("  Run manually: SELECT refresh_observations_overview();")
+        return False

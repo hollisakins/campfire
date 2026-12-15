@@ -5,9 +5,10 @@ import click
 
 def require_pipeline(feature):
     """Import guard for code paths that reuse ``campfire_pipeline`` (the
-    ``campfire[deploy]`` extra). Deploy machines always carry the pipeline —
-    there's no use deploying data you can't reduce — but pip extras aren't
-    tracked at runtime, so this turns the raw ImportError into instructions.
+    deploy profile). Deploy machines always carry the pipeline — there's no
+    use deploying data you can't reduce — but it isn't on PyPI, so the
+    ``[deploy]`` extra can't list it; this turns the raw ImportError into
+    instructions.
     """
     try:
         import campfire_pipeline  # noqa: F401

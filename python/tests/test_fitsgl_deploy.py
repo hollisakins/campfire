@@ -246,3 +246,26 @@ def test_fetch_tiles_credentials_requires_login(monkeypatch):
     with pytest.raises(click.ClickException) as exc:
         fetch_tiles_credentials({})
     assert "campfire login" in exc.value.message
+
+
+# --- --skip-cors ------------------------------------------------------------
+
+def test_skip_cors_reaches_the_deploy(monkeypatch):
+    # An object-only tiles token is denied the bucket-config call; --skip-cors
+    # must turn it off, and the default must keep it on.
+    from click.testing import CliRunner
+    import campfire.deploy.cli as deploy_cli
+    import campfire.deploy.config as deploy_config
+    import campfire.deploy.supabase as deploy_supabase
+    import campfire.fitsgl.deploy as fitsgl_deploy
+    from campfire.fitsgl.cli import fitsgl_group
+
+    seen = []
+    monkeypatch.setattr(deploy_cli, "_gate_admin", lambda config: None)
+    monkeypatch.setattr(deploy_config, "load_config", lambda *a, **k: {})
+    monkeypatch.setattr(deploy_supabase, "get_supabase_client", lambda config: object())
+    monkeypatch.setattr(fitsgl_deploy, "run_deploy", lambda field, **k: seen.append(k["set_cors"]))
+    runner = CliRunner()
+    assert runner.invoke(fitsgl_group, ["deploy", "--field", "cosmos"]).exit_code == 0
+    assert runner.invoke(fitsgl_group, ["deploy", "--field", "cosmos", "--skip-cors"]).exit_code == 0
+    assert seen == [True, False]

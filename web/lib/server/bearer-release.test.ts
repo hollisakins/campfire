@@ -1,22 +1,17 @@
-// The bearer routes' `dr=` gate (P6c-2): a release is forwarded to the
-// service client only after the caller's own visibility admitted it.
+// The bearer file routes' `dr=` gate: the caller's own visibility of the
+// release decides, and nothing else is asked of the database.
 import { describe, it, expect, beforeEach, vi } from 'vitest';
 import { NextRequest } from 'next/server';
 
 vi.mock('server-only', () => ({}));
 
 let releases: Record<string, { state: string }> = {};
-// The service client with the header: the mode confirmation echoes the tag
-// it was created with, unless the test says the hook is dead.
-let hookActive = true;
-let confirmCalls: string[] = [];
+let serviceCalls: string[] = [];
 vi.mock('@/lib/supabase/service', () => ({
-  createServiceClient: (opts: { dr?: string | null } = {}) => ({
-    rpc: async (name: string) => {
-      confirmCalls.push(`${name}:${opts.dr ?? ''}`);
-      return hookActive ? { data: opts.dr ?? null, error: null } : { data: null, error: null };
-    },
-  }),
+  createServiceClient: (...args: unknown[]) => {
+    if (args.length > 0) throw new Error('the service client takes no release');
+    return { rpc: async (name: string) => { serviceCalls.push(name); return { data: null, error: null }; } };
+  },
 }));
 vi.mock('@/lib/server/dr-exports', async () => {
   const actual = await vi.importActual<typeof import('@/lib/server/dr-exports')>('@/lib/server/dr-exports');
@@ -28,7 +23,7 @@ vi.mock('@/lib/server/dr-exports', async () => {
 
 import { assertBearerReleaseAccess, bearerReleaseVisible, rejectReleaseParam } from './bearer-release';
 
-const req = (qs: string) => new NextRequest(`http://x/api/v1/objects${qs}`);
+const req = (qs: string) => new NextRequest(`http://x/api/v1/storage/presign${qs}`);
 const principal = (over: Partial<{ isAdmin: boolean; isLinkAccount: boolean }> = {}) =>
   ({ access: { isAdmin: false, isLinkAccount: false, accessibleSlugs: ['pub'], ...over } }) as never;
 
@@ -38,8 +33,7 @@ beforeEach(() => {
     'DR-draft': { state: 'draft' }, 'DR-freezing': { state: 'freezing' }, 'DR-failed': { state: 'failed' },
     'DR-withdrawn': { state: 'withdrawn' },
   };
-  hookActive = true;
-  confirmCalls = [];
+  serviceCalls = [];
 });
 
 describe('assertBearerReleaseAccess', () => {
@@ -64,19 +58,12 @@ describe('assertBearerReleaseAccess', () => {
       expect((await assertBearerReleaseAccess(req(`?dr=${tag}`), principal({ isAdmin: true }))).response?.status, tag).toBe(404);
     }
     expect(bearerReleaseVisible({ state: 'withdrawn' }, false)).toBe(false);
+    expect(bearerReleaseVisible({ state: 'retired' }, false)).toBe(true);
   });
-  it('confirms the mode on the service client with the header, once, after the gate', async () => {
+  it('asks the database for the release row only: no request hook, no mode to confirm', async () => {
     await assertBearerReleaseAccess(req('?dr=DR-pub'), principal());
-    expect(confirmCalls).toEqual(['dr_browse_tag:DR-pub']);
-    confirmCalls = [];
     await assertBearerReleaseAccess(req('?dr=DR-nope'), principal());
-    expect(confirmCalls).toEqual([]);
-  });
-  it('is a 500, never live rows, when the database does not browse the release', async () => {
-    hookActive = false;
-    const r = await assertBearerReleaseAccess(req('?dr=DR-pub'), principal());
-    expect(r.response?.status).toBe(500);
-    expect(await r.response!.json()).toEqual({ error: 'data release unavailable' });
+    expect(serviceCalls).toEqual([]);
   });
   it('rejectReleaseParam refuses dr on live-only routes with a 400', async () => {
     expect(rejectReleaseParam(new URLSearchParams(''))).toBeNull();

@@ -118,6 +118,7 @@ def test_blended_model_handles_amplitude_variation():
     )
 
 
+@pytest.mark.slow
 def test_residual_helper_composes_with_diagonal():
     """Plant a (smooth) diagonal stripe + small per-row offset; verify
     the two-stage correction (diag subtract → residual fit) recovers a

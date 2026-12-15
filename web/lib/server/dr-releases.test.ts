@@ -1,12 +1,14 @@
-// /releases pages (P6a), server side: the export files a viewer sees on a
-// release page are exactly the ones /api/v1/dr/<tag>/files would hand them.
+// /releases pages, server side: the export files a release page lists are
+// exactly the ones /api/v1/dr/<tag>/files hands out.
 import { describe, expect, it, vi } from 'vitest';
 
 vi.mock('server-only', () => ({}));
-vi.mock('@/lib/supabase/service', () => ({ createServiceClient: () => ({}) }));
+vi.mock('@/lib/supabase/service', () => ({ createServiceClient: () => ({ service: true }) }));
+const anonClient = { anon: true };
+vi.mock('@/lib/supabase/server', () => ({ createClient: async () => anonClient }));
 
 import type { DrExportLedgerRow } from './dr-exports';
-import { visibleFiles } from './dr-releases';
+import { getReadableRelease, releaseViewer, visibleFiles } from './dr-releases';
 
 function row(stream: DrExportLedgerRow['stream'], partition: string, state: DrExportLedgerRow['state'] = 'ready'): DrExportLedgerRow {
   return {
@@ -19,24 +21,40 @@ function row(stream: DrExportLedgerRow['stream'], partition: string, state: DrEx
 describe('visibleFiles', () => {
   const components = ['nirspec', 'nircam/cosmos'];
   const ledger = [
-    row('spectra', 'pub'),
+    row('spectra', 'public'),
     row('spectra', 'priv'),
-    row('objects', 'pub', 'building'),
+    row('objects', 'public', 'building'),
     row('manifest', 'nircam/cosmos'),
     row('spectra', 'nircam/cosmos'),
   ];
 
-  it('keeps ready files within the viewer programs plus the open manifest components', () => {
-    const files = visibleFiles(ledger, new Set(['pub']), components);
-    expect(files.map((f) => `${f.stream}:${f.scope}`)).toEqual(['spectra:pub', 'manifest:nircam/cosmos']);
+  it('keeps the ready public files and the open file lists, the same for every reader', () => {
+    const files = visibleFiles(ledger, components);
+    expect(files.map((f) => `${f.stream}:${f.scope}`)).toEqual(['spectra:public', 'manifest:nircam/cosmos']);
   });
 
   it('never exposes the storage key', () => {
-    const [f] = visibleFiles(ledger, new Set(['pub']), components);
+    const [f] = visibleFiles(ledger, components);
     expect(Object.keys(f).sort()).toEqual(['rows', 'scope', 'sha256', 'size', 'stream']);
   });
 
   it('opens a component scope only when the release lists it', () => {
-    expect(visibleFiles(ledger, new Set(), ['nirspec'])).toEqual([]);
+    expect(visibleFiles(ledger, ['nirspec']).map((f) => f.scope)).toEqual(['public']);
+  });
+});
+
+describe('the signed-out read', () => {
+  it('a visitor with no account reads through the anonymous client, never the service one', async () => {
+    expect(await releaseViewer(null)).toEqual({ supabase: anonClient, signedIn: false });
+    const supabase = {} as never;
+    expect(await releaseViewer({ supabase } as never)).toEqual({ supabase, signedIn: true });
+  });
+
+  it('leaves what a viewer reads to the policies: whatever their client returns', async () => {
+    const clientWith = (data: unknown) => ({
+      from: () => ({ select: () => ({ eq: () => ({ maybeSingle: async () => ({ data, error: null }) }) }) }),
+    }) as never;
+    expect((await getReadableRelease({ supabase: clientWith({ tag: 'DR-t', state: 'ready' }), signedIn: true }, 'DR-t'))?.state).toBe('ready');
+    expect(await getReadableRelease({ supabase: clientWith(null), signedIn: false }, 'DR-t')).toBeNull();
   });
 });

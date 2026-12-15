@@ -58,6 +58,8 @@ interface Props {
   /** NIRSpec rate only: the exposure's `_mbkg.fits` key and which image to draw. */
   mbkgKey?: string;
   fitsView?: FitsView;
+  /** SCI extensions the detector has (ACS/WFC: 2), stacked bottom to top. */
+  fitsChips?: number;
   imageWidth: number;        // image width in pixels (= exposure NAXIS1)
   imageHeight: number;       // image height in pixels (= exposure NAXIS2)
   initialRegions: MaskRegionsPayload | null;
@@ -161,7 +163,7 @@ function toPayload(polys: SvgPolygon[], h: number): MaskRegionsPayload {
 }
 
 function MaskEditor({
-  pngUrl, fitsKey, mbkgKey, fitsView, imageWidth, imageHeight, initialRegions, onSave,
+  pngUrl, fitsKey, mbkgKey, fitsView, fitsChips, imageWidth, imageHeight, initialRegions, onSave,
   exposureKey, clipboardSource, clipboardLive,
 }: Props) {
   const [polygons, setPolygons] = useState<SvgPolygon[]>(
@@ -764,6 +766,7 @@ function MaskEditor({
               fitsKey={fitsKey}
               mbkgKey={mbkgKey}
               view={fitsView}
+              chips={fitsChips}
               width={imageWidth}
               height={imageHeight}
               stretch={stretch}

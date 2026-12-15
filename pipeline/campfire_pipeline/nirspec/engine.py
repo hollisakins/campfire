@@ -115,7 +115,7 @@ class ReductionEngine:
             write_summary_ecsv,
         )
         from campfire_pipeline.common.version import get_reduction_version
-        version = get_reduction_version(self.config)
+        version = get_reduction_version()
         consensus_config = self.config.get('nirspec', {}).get('redshift_consensus', {})
         obs_dir = Path(obs.workspace_dir)
         summary = generate_observation_summary(obs.name, obs_dir,

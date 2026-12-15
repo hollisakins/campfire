@@ -1,7 +1,6 @@
 """Emission-line catalog publication: ``_lines.fits`` products → ``line_fits``.
 
-The local→cloud half of the emission-line loop
-(docs/design-emission-line-fitting.md §4). ``cfpipe nirspec linefit`` writes
+The local→cloud half of the emission-line loop. ``cfpipe nirspec linefit`` writes
 one ``<base>_lines.fits`` next to each spectrum it fit; this module turns
 those into ``line_fits`` rows (one per spectrum, per-line values in
 the ``lines`` jsonb) and upserts them keyed on the spectrum's catalog id,
@@ -29,7 +28,7 @@ from pathlib import Path
 from campfire_layout import KeyScheme, Scope, storage_key
 
 from campfire.deploy.config import resolve_obs_dir
-from campfire.deploy.generate import generate_lines_json
+from campfire.deploy.generate import generate_lines_json, new_deploy_temp_dir
 from campfire.deploy.r2 import UploadTask, upload_files_parallel
 from campfire.deploy.summary import filter_by_source_ids, get_program_slug, load_summary
 from campfire.deploy.supabase import batch_upsert_line_fits, fetch_spectrum_ids, get_supabase_client
@@ -91,7 +90,7 @@ def confirm_non_release_line_fits(lines_paths, *, dry_run: bool, auto_approve: b
     for v in versions:
         print(f"    - {v}")
     print("  These will be preserved verbatim in line_fits.cfpipe_version.")
-    print("  Prefer fitting with a tagged release (see /pipeline-release).")
+    print("  Prefer fitting with a tagged release (see /release).")
     if not dry_run and not auto_approve:
         resp = input("  Continue? [y/N]: ")
         if resp.lower() != 'y':
@@ -111,18 +110,24 @@ def _hdr_get(hdr, key, cast=None):
 
 
 def build_line_fit_row(product: dict, *, program_slug: str, observation: str) -> dict:
-    """One ``line_fits`` row (minus ``spectrum_id``) from a read product."""
+    """One ``line_fits`` row (minus ``spectrum_id``) from a read product.
+
+    ``target_name`` (the product's TARGETID card) names the spectrum with
+    ``grating`` and the filter; ``line_fits`` does not store it, and
+    :func:`publish_line_fits` drops it once the spectrum is resolved.
+    ``fit_object_name`` is the object the fit's redshift came from (OBJID).
+    """
     _read, lines_payload = _pipeline_io()
     h = product['header']
     return {
-        'target_id': str(h['TARGETID']),
+        'target_name': str(h['TARGETID']),
         'grating': str(h['GRATING']).upper(),
         'program_slug': program_slug,
         'observation': observation,
         'z_used': float(h['ZUSED']),
         'z_source': str(h.get('ZSRC', 'inspected')),
         'z_quality': int(h.get('ZQUAL', 0)),
-        'object_id': _hdr_get(h, 'OBJID', str),
+        'fit_object_name': _hdr_get(h, 'OBJID', str),
         'object_version': _hdr_get(h, 'OBJVER', int),
         'z_fit': _hdr_get(h, 'ZFIT', float),
         'z_fit_err': _hdr_get(h, 'ZFITERR', float),
@@ -183,9 +188,10 @@ def publish_line_fits(sb, obs_name: str, lines_paths, *, program_slug: str,
     if dry_run:
         print(f"  Would upsert {len(rows)} line_fits rows")
         return dict(rows=len(rows), refused_auto=len(refused), missing_spectra=0)
-    # (target_id, grating, filter): the product's FILTER card; a product that
-    # predates it resolves only when the grating is unambiguous for the target
-    keys = [(r['target_id'], r['grating'], r.pop('_filter', None)) for r in rows]
+    # (target_name, grating, filter): the product's FILTER card; a product that
+    # predates it resolves only when the grating is unambiguous for the target.
+    # Neither is a line_fits column: both leave the row here.
+    keys = [(r.pop('target_name'), r['grating'], r.pop('_filter', None)) for r in rows]
     ids = fetch_spectrum_ids(sb, keys)
     keyed, missing = [], []
     for r, key in zip(rows, keys):
@@ -261,7 +267,7 @@ def deploy_lines(obs_name: str, config: dict, *, dry_run: bool = False,
     print(f"Found {len(lines_paths)} line-fit products for {obs_name}")
     if not lines_paths:
         print("Nothing to deploy — run `cfpipe nirspec linefit --obs "
-              f"{obs_name}` (after `campfire pull --obs {obs_name}`) first.")
+              f"{obs_name}` (after `campfire pull spec --obs {obs_name}`) first.")
         return
     if not confirm_non_release_line_fits(lines_paths, dry_run=dry_run, auto_approve=auto_approve):
         return
@@ -276,8 +282,7 @@ def deploy_lines(obs_name: str, config: dict, *, dry_run: bool = False,
 
     sb = get_supabase_client(config)
     if upload:
-        temp_dir = obs_dir / '.deploy_temp'
-        temp_dir.mkdir(exist_ok=True)
+        temp_dir = new_deploy_temp_dir(obs_dir)
         try:
             tasks = lines_upload_tasks(obs_name, lines_paths, temp_dir, allow_auto_z=allow_auto_z)
             uploaded: set[str] = set()

@@ -30,6 +30,7 @@ import nirspecExtendedContent from '@/lib/docs/content/reduction/nirspec/extende
 import nirspecRedshiftsContent from '@/lib/docs/content/reduction/nirspec/redshifts.md';
 import nirspecDescribingContent from '@/lib/docs/content/reduction/nirspec/describing.md';
 import nircamContent from '@/lib/docs/content/reduction/nircam.md';
+import miriContent from '@/lib/docs/content/reduction/miri.md';
 import dataProductsContent from '@/lib/docs/content/data-products/index.md';
 import fitsColumnsContent from '@/lib/docs/content/data-products/fits-columns.md';
 import usageContent from '@/lib/docs/content/usage/index.md';
@@ -58,6 +59,7 @@ const contentMap: Record<string, string> = {
   'reduction/nirspec/redshifts': nirspecRedshiftsContent,
   'reduction/nirspec/describing': nirspecDescribingContent,
   'reduction/nircam': nircamContent,
+  'reduction/miri': miriContent,
   'data-products': dataProductsContent,
   'data-products/fits-columns': fitsColumnsContent,
   'usage': usageContent,

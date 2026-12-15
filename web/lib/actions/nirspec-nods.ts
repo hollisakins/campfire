@@ -1,8 +1,7 @@
 'use server';
 
 import { requireAdmin as requireAdminIdentity } from '@/lib/auth/identity';
-import type { SpectrumExposure, NirspecSourceReview, NirspecStuckShutter } from '@/lib/types';
-import { SHUTTER_KEY_RE, EXPOSURE_ROOT_RE } from '@/lib/nirspec-shutters';
+import type { SpectrumExposure, NirspecSourceReview } from '@/lib/types';
 
 // ---------------------------------------------------------------------------
 // Helpers
@@ -125,123 +124,88 @@ export async function getNirspecSourceReviews(
   }
 }
 
+// The row holds two independent entries (stuck shutters, background overrides), each
+// synced on its own by `campfire config push / pull`. A save writes ONE of them, through
+// the same guarded write the CLI uses (nirspec_review_apply): the caller passes the
+// entry as the page last saw it, and the change lands only if the row still holds
+// that. A page left open across a CLI push (or another reviewer's edit) therefore gets
+// `conflict` back instead of overwriting what it never saw.
+export type StuckExpect = { value: number[]; source: NirspecSourceReview['stuck_source'] } | null;
+export type BkgExpect = { value: Record<string, number[]> } | null;
+export interface SaveReviewResult {
+  ok: boolean;
+  conflict?: boolean;   // the entry changed since the page read it; nothing was written
+  error?: string;
+}
+
+async function applyReviewChange(
+  observation: string,
+  change: {
+    channel: 'stuck' | 'bkg';
+    exposure_root: string;
+    source_id: number;
+    expect: StuckExpect | BkgExpect;
+    set: { value: number[]; source: 'web' } | { value: Record<string, number[]> } | null;
+  },
+): Promise<SaveReviewResult> {
+  try {
+    const supabase = await requireAdmin();
+    const { data, error } = await supabase.rpc('nirspec_review_apply', {
+      p_observation: observation,
+      p_changes: [change],
+    });
+    if (error) return { ok: false, error: error.message };
+    const result = data as { applied?: number; unchanged?: number; refused?: unknown[] } | null;
+    if (result?.refused?.length) return { ok: false, conflict: true };
+    if ((result?.applied ?? 0) + (result?.unchanged ?? 0) !== 1) {
+      return { ok: false, error: 'Save was not confirmed' };
+    }
+    return { ok: true };
+  } catch (err) {
+    return { ok: false, error: err instanceof Error ? err.message : 'Failed to save source review' };
+  }
+}
+
 /**
- * Upsert a source's background overrides by the row's natural key. Only the
- * bkg_overrides column is sent, so the upsert leaves the row's other columns (the
- * legacy stuck_shutters list, notes) as they are. An empty override map is stored
- * as SQL NULL (normalizeBkgOverrides). Stuck shutters live in nirspec_stuck_shutters
- * (setWebStuckShutters).
+ * Save a source's stuck-shutter entry, tagged `web`. An empty list is stored as
+ * `[]`, not NULL: it records "reviewed, none stuck", which the pipeline's
+ * auto-detector respects (it never re-adds a source that has an entry), so
+ * un-flagging a detected shutter here is durable. `expect` is the entry as the
+ * page last saw it (null = none).
+ */
+export async function saveStuckShutters(
+  observation: string,
+  exposureRoot: string,
+  sourceId: number,
+  stuckShutters: number[],
+  expect: StuckExpect,
+): Promise<SaveReviewResult> {
+  return applyReviewChange(observation, {
+    channel: 'stuck',
+    exposure_root: exposureRoot,
+    source_id: sourceId,
+    expect,
+    set: { value: stuckShutters, source: 'web' },
+  });
+}
+
+/**
+ * Save a source's background-override entry (`null` = no overrides; see
+ * normalizeBkgOverrides for the empty-map / empty-list conventions). `expect` is
+ * the entry as the page last saw it (null = none).
  */
 export async function saveBkgOverrides(
   observation: string,
   exposureRoot: string,
   sourceId: number,
   bkgOverrides: Record<string, number[]> | null,
-): Promise<{ review?: NirspecSourceReview; error?: string }> {
-  try {
-    const supabase = await requireAdmin();
-    const { data, error } = await supabase
-      .from('nirspec_source_review')
-      .upsert(
-        {
-          observation,
-          exposure_root: exposureRoot,
-          source_id: sourceId,
-          bkg_overrides: bkgOverrides,
-          updated_at: new Date().toISOString(),
-        },
-        { onConflict: 'observation,exposure_root,source_id' },
-      )
-      .select()
-      .single();
-    if (error) return { error: error.message };
-    return { review: data as NirspecSourceReview };
-  } catch (err) {
-    return { error: err instanceof Error ? err.message : 'Failed to save background overrides' };
-  }
-}
-
-// ---------------------------------------------------------------------------
-// Physical stuck shutters (nirspec_stuck_shutters): one row per (observation,
-// exposure_root, "q<quadrant>r<row>c<column>"). The web writes origin 'web' only;
-// a manual row (pushed from the local TOML) is never changed from here.
-// Reads go through GET /api/admin/nirspec/stuck-shutters.
-// ---------------------------------------------------------------------------
-
-/**
- * Set the web mark of physical shutters of one exposure root: `stuck` true (stuck
- * closed) or false (not stuck: vetoes the pipeline's own call) writes origin
- * 'web' rows; null deletes the web rows. Refuses when any of the shutters has a
- * manual row. Returns the shutters' rows after the write.
- */
-export async function setWebStuckShutters(
-  observation: string,
-  exposureRoot: string,
-  shutters: string[],
-  stuck: boolean | null,
-): Promise<{ rows?: NirspecStuckShutter[]; error?: string }> {
-  try {
-    if (!observation || !EXPOSURE_ROOT_RE.test(exposureRoot)) return { error: 'Invalid exposure root' };
-    const keys = [...new Set(shutters)];
-    if (keys.length === 0 || keys.length > 64 || keys.some((k) => !SHUTTER_KEY_RE.test(k))) {
-      return { error: 'Invalid shutter keys' };
-    }
-    const supabase = await requireAdmin();
-    const { data: current, error: readError } = await supabase
-      .from('nirspec_stuck_shutters')
-      .select('shutter, origin')
-      .eq('observation', observation)
-      .eq('exposure_root', exposureRoot)
-      .in('shutter', keys);
-    if (readError) return { error: readError.message };
-    const manual = (current ?? []).filter((r) => r.origin === 'manual').map((r) => r.shutter);
-    if (manual.length) return { error: `${manual.join(', ')} set locally (manual)` };
-
-    if (stuck === null) {
-      const { error } = await supabase
-        .from('nirspec_stuck_shutters')
-        .delete()
-        .eq('observation', observation)
-        .eq('exposure_root', exposureRoot)
-        .eq('origin', 'web')
-        .in('shutter', keys);
-      if (error) return { error: error.message };
-      return { rows: [] };
-    }
-    // No upsert: a manual row a deploy pushes between the read above and this write
-    // would be overwritten as 'web'. Existing web rows are updated only while still
-    // web, and new rows are inserted, so a row that appeared meanwhile is a conflict.
-    const webKeys = new Set((current ?? []).filter((r) => r.origin === 'web').map((r) => r.shutter));
-    const toUpdate = keys.filter((k) => webKeys.has(k));
-    const toInsert = keys.filter((k) => !webKeys.has(k));
-    const rows: NirspecStuckShutter[] = [];
-    if (toUpdate.length) {
-      const { data, error } = await supabase
-        .from('nirspec_stuck_shutters')
-        .update({ stuck })
-        .eq('observation', observation)
-        .eq('exposure_root', exposureRoot)
-        .eq('origin', 'web')
-        .in('shutter', toUpdate)
-        .select();
-      if (error) return { error: error.message };
-      if ((data ?? []).length < toUpdate.length) return { error: 'Changed meanwhile; reload and try again' };
-      rows.push(...((data ?? []) as NirspecStuckShutter[]));
-    }
-    if (toInsert.length) {
-      const { data, error } = await supabase
-        .from('nirspec_stuck_shutters')
-        .insert(toInsert.map((shutter) => ({
-          observation, exposure_root: exposureRoot, shutter, origin: 'web', stuck,
-        })))
-        .select();
-      if (error) {
-        return { error: error.code === '23505' ? 'Changed meanwhile; reload and try again' : error.message };
-      }
-      rows.push(...((data ?? []) as NirspecStuckShutter[]));
-    }
-    return { rows };
-  } catch (err) {
-    return { error: err instanceof Error ? err.message : 'Failed to save stuck shutters' };
-  }
+  expect: BkgExpect,
+): Promise<SaveReviewResult> {
+  return applyReviewChange(observation, {
+    channel: 'bkg',
+    exposure_root: exposureRoot,
+    source_id: sourceId,
+    expect,
+    set: bkgOverrides ? { value: bkgOverrides } : null,
+  });
 }

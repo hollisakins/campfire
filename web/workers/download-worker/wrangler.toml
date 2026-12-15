@@ -2,8 +2,7 @@ name = "campfire-download"
 main = "src/index.ts"
 compatibility_date = "2025-06-01"
 # Cloudflare account that homes this Worker. Kept here (not a CI secret) because
-# it is not sensitive and is already published in DEPLOYMENT_GUIDE.md and the R2
-# host below; this lets `wrangler deploy` run unattended in CI with only an API
+# it is not sensitive and is already public in the R2 host below; this lets `wrangler deploy` run unattended in CI with only an API
 # token. JWT_SECRET stays a Worker secret and is preserved across deploys.
 account_id = "2d136e3d61aca8a4ae08a2ea760f6d23"
 
@@ -30,7 +29,13 @@ routes = [
 
 # Environment variables (non-secret)
 [vars]
-ALLOWED_ORIGINS = "https://campfire-jwst.org,https://staging.campfire-jwst.org,https://campfire.hollisakins.com,https://campfire-staging.hollisakins.com,http://localhost:3000"
+ALLOWED_ORIGINS = "https://campfire-jwst.org,https://dev.campfire-jwst.org,https://staging.campfire-jwst.org,https://campfire.hollisakins.com,https://campfire-staging.hollisakins.com,http://localhost:3000"
+# The portal that signs a release's public files (GET /public/<key> redirects
+# to its /api/dr/file/<key>).
+PUBLIC_FILE_ORIGIN = "https://campfire-jwst.org"
+# ... and the portal a request on this Worker's alias hostname is sent to
+# (a network may block one domain and not the other).
+PUBLIC_FILE_ORIGIN_ALIASES = "campfire-download.hollisakins.com=https://campfire.hollisakins.com"
 # Object-store hosts the proxy is allowed to fetch (SSRF guard). Both backends
 # are included so the proxy is storage-agnostic: OSN holds migrated FITS, the R2
 # account host serves un-migrated / NIRCam objects. Subdomains match too, so R2

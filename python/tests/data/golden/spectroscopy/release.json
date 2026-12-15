@@ -1,0 +1,129 @@
+{
+  "authors": [
+    {
+      "name": "CAMPFIRE Collaboration"
+    }
+  ],
+  "contents": {
+    "objects": 3,
+    "programs": 3,
+    "spectra": 4
+  },
+  "data_model": "spectroscopy/1",
+  "doi": null,
+  "field": null,
+  "files": {
+    "count": 18,
+    "download_base": "https://download.campfire-jwst.org",
+    "size_bytes": 37733
+  },
+  "format_version": 1,
+  "frozen_at": "2026-12-01T00:00:00Z",
+  "install": "pip install campfire-jwst==2.0.0",
+  "jwst_program_ids": [
+    1345,
+    1871,
+    3073
+  ],
+  "license": "CC-BY-4.0",
+  "license_url": "https://creativecommons.org/licenses/by/4.0/",
+  "name": "NIRSpec release v0.1",
+  "programs": [
+    {
+      "jwst_program_ids": [
+        1871
+      ],
+      "observations": 1,
+      "program_name": "GO 1871",
+      "program_slug": "go_1871",
+      "spectra": 2
+    },
+    {
+      "jwst_program_ids": [
+        3073
+      ],
+      "observations": 1,
+      "program_name": "GO3073",
+      "program_slug": "castellano3073",
+      "spectra": 1
+    },
+    {
+      "jwst_program_ids": [
+        1345
+      ],
+      "observations": 1,
+      "program_name": "CEERS",
+      "program_slug": "ceers",
+      "spectra": 1
+    }
+  ],
+  "published_at": "2026-12-02T00:00:00Z",
+  "scope": "nirspec",
+  "tables": [
+    {
+      "file": "tables/objects.ecsv",
+      "fits": "tables/objects.fits",
+      "fits_sha256": "sha256:a7db8c99e55a056263899bed626deee82cdbb2eaf9cd92b0a4ecb5a49ac3bd56",
+      "rows": 3,
+      "sha256": "sha256:cbc1347162eacd756152d2ba06bc92cf3b952c77d273ae61840ca97621a7dce1"
+    },
+    {
+      "file": "tables/spectra.ecsv",
+      "fits": "tables/spectra.fits",
+      "fits_sha256": "sha256:78c15c5133553924a27f8af403383990b0c9d69b203523a6fd93a63796650d1c",
+      "rows": 4,
+      "sha256": "sha256:725a181590ca4acbe50cb8e5702e65ddbb328e79b75b51a393a0827df29d538c"
+    },
+    {
+      "file": "tables/line_fits.ecsv",
+      "fits": "tables/line_fits.fits",
+      "fits_sha256": "sha256:37c508c6bb01c2b13188594fa5c4c168357ab59e9b0ee7eef8fdbeb390a5ee25",
+      "rows": 3,
+      "sha256": "sha256:fcb9e9f0168a4c84d2dfc4cf11c5f1117bd4dc6cbd882d3e9130aeca3abd9c24"
+    },
+    {
+      "file": "tables/lines.ecsv",
+      "fits": "tables/lines.fits",
+      "fits_sha256": "sha256:7a4c5c623c086af687cea746716ae6dfbd38365579ab281d0395e0d8fb2f2f61",
+      "rows": 40,
+      "sha256": "sha256:36669b149e0a9cf20422f76f39cd7ff500c43f21c601c288881e6a7acbf23316"
+    },
+    {
+      "file": "tables/programs.ecsv",
+      "fits": "tables/programs.fits",
+      "fits_sha256": "sha256:6bd8cd874af0730c3d80971da2b2050e2b32f1e8160b58bc1f6b901284657f36",
+      "rows": 3,
+      "sha256": "sha256:636160870d3e5ff54023a113758906e690ef0e9a278d26fcb2f4ed6ea0a0e1fb"
+    },
+    {
+      "file": "tables/observations.ecsv",
+      "fits": "tables/observations.fits",
+      "fits_sha256": "sha256:89c4d58329826efdf238a374909835ec32a0b79088f2cd361176033db0082e87",
+      "rows": 3,
+      "sha256": "sha256:fddd17f1206d99cb50815b945cf171abc2c6b52822eab50a29a2a3b83a92e78d"
+    },
+    {
+      "file": "tables/pointings.ecsv",
+      "fits": "tables/pointings.fits",
+      "fits_sha256": "sha256:0e2fa18b0472a09c10316b6e8a89a89d147b130f6679972476ffd025517084f2",
+      "rows": 3,
+      "sha256": "sha256:d59293de1bfab6625159f0571aa5532d1e0b98cbcfd5eb4c4e33e8d2544780b8"
+    },
+    {
+      "file": "tables/shutters.ecsv",
+      "fits": "tables/shutters.fits",
+      "fits_sha256": "sha256:e627b59e0d4bf5dfa49720e85f710ed6a50778760e555bec2383c8dc9991151f",
+      "rows": 18,
+      "sha256": "sha256:4883602f8553af141ec93ffdf3a4584d0013d263c3ce22abc65c403cac77a8d5"
+    },
+    {
+      "file": "tables/files.ecsv",
+      "fits": "tables/files.fits",
+      "fits_sha256": "sha256:0bfe052d9de7e9f916df9de9ece2d3c94dfab9758afd6e3141fb6b808e42c725",
+      "rows": 18,
+      "sha256": "sha256:27ea934b48fd13351c790df75764c3b8ee1e1f7799f17425873040aabd231bd3"
+    }
+  ],
+  "tag": "nirspec-v0.1",
+  "version": "v0.1"
+}

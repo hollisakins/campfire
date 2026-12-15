@@ -315,17 +315,19 @@ def test_deploy_json_updates_rows_only_where_the_sidecar_landed(tmp_path):
     for p in (a, b):
         _write_spec_fits(p, opt=[0.2, 1.0, 0.2], fnu_mbkg=[1.0] * 4,
                          header={'MBKGPREF': True, 'MBKGWHY': 'extended', 'NEXP': 3, 'NEXPBKG': 2})
-    rows = [{"target_id": t, "grating": "prism", "has_mbkg_spectrum": False} for t in ("t1", "t2")]
+    from astropy.table import Table
+    rows = [{"target_name": t, "grating": "prism", "filter": "CLEAR", "has_mbkg_spectrum": False}
+            for t in ("t1", "t2")]
     sb = FakePostgrest({"spectra": rows})
-    summary = [{"spec_file": a.name, "object_id": "t1", "grating": "prism"},
-               {"spec_file": b.name, "object_id": "t2", "grating": "prism"}]
+    summary = Table(rows=[{"spec_file": a.name, "target_name": "t1", "grating": "prism"},
+                          {"spec_file": b.name, "target_name": "t2", "grating": "prism"}])
     keys = {a.name: "ka", b.name: "kb"}
     fields_of = {}
     for p in (a, b):
         with fits.open(p) as hdul:
             fields_of[p.name] = mbkg_row_fields(hdul)
     assert update_mbkg_rows(sb, summary, fields_of, keys, uploaded_keys={"ka"}) == 1   # kb failed to upload
-    got = {r["target_id"]: r for r in sb.rows("spectra")}
+    got = {r["target_name"]: r for r in sb.rows("spectra")}
     assert got["t1"]["has_mbkg_spectrum"] is True and got["t1"]["mbkg_reason"] == "extended"
     assert got["t2"]["has_mbkg_spectrum"] is False                                  # kept as it was
 
@@ -466,3 +468,23 @@ def test_lines_upload_tasks_refuse_auto_redshift_fits_unless_allowed(tmp_path, c
 
     tasks = lines_upload_tasks("obs", [inspected, auto], temp, allow_auto_z=True)
     assert len(tasks) == 4 and (temp / "obs_prism_clear_2_lines.json").exists()
+
+
+def test_uncovered_spatial_rows_give_a_zero_profile_without_warning(tmp_path):
+    """resample_spec leaves spatial rows no input pixel lands on all-NaN. They
+    are a zero in the profile, and the median skips them rather than emitting
+    numpy's 'All-NaN slice' RuntimeWarning once per deploy."""
+    import warnings
+
+    sci = np.ones((5, 4))
+    sci[0] = np.nan
+    sci[-1] = np.nan
+    fits_path = tmp_path / "obj_prism_clear_1_spec.fits"
+    _write_spec_fits(fits_path, opt=[0.0, 1.0, 2.0, 1.0, 0.0], sci=sci)
+
+    with warnings.catch_warnings():
+        warnings.simplefilter("error", RuntimeWarning)
+        data = read_spectrum_data(fits_path)
+
+    assert data["profile"][0] == 0.0 and data["profile"][-1] == 0.0
+    assert data["profile"][1:4] == [1.0, 1.0, 1.0]

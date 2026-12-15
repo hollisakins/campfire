@@ -54,7 +54,8 @@ class TestQueryObjects:
         client = Campfire()
         result = client.query_objects(remote=True)
         assert len(result) == 1
-        assert result[0]["object_id"] == "CAMPFIRE-J023629.63-053243.2"
+        assert result[0]["object_name"] == "CAMPFIRE-J023629.63-053243.2"
+        assert result[0]["object_id"] == 1
 
     def test_query_objects_empty(self, mock_api_session):
         mock_api_session.get.return_value = _make_mock_response(
@@ -141,7 +142,8 @@ class TestQuerySpectra:
         client = Campfire()
         result = client.query_spectra(remote=True)
         assert len(result) == 1
-        assert result[0]["spectrum_id"] == "ember_uds_p4_prism_clear_123456"
+        assert result[0]["spectrum_name"] == "ember_uds_p4_prism_clear_123456"
+        assert result[0]["spectrum_id"] == 1
 
     def test_query_spectra_hits_list_endpoint(self, mock_api_session, sample_spectra_response):
         mock_api_session.get.return_value = _make_mock_response(
@@ -199,7 +201,7 @@ class TestSpectrumDataMethods:
         result = client.get_spectrum_data("ember_uds_p4_prism_clear_123456")
         assert "wave" in result
         params = mock_api_session.get.call_args.kwargs.get("params", {})
-        assert params["spectrum_id"] == "ember_uds_p4_prism_clear_123456"
+        assert params == {"spectrum_name": "ember_uds_p4_prism_clear_123456"}
 
     def test_get_spectrum_data_not_found(self, mock_api_session):
         mock_api_session.get.return_value = _make_mock_response(
@@ -219,7 +221,7 @@ class TestSpectrumDataMethods:
 
 
 class TestImagingMethods:
-    def test_get_cutout_object_id_param(self, mock_api_session, tmp_path):
+    def test_get_cutout_object_name_param(self, mock_api_session, tmp_path):
         mock_api_session.get.return_value = _make_mock_response(json_data={})
         mock_api_session.get.return_value.content = b"PNGDATA"
         with patch("campfire.config.resolve_data_dir", return_value=tmp_path), \
@@ -228,9 +230,9 @@ class TestImagingMethods:
             client = Campfire()
             client.get_cutout("CAMPFIRE-J0001+0001", fov=3.0, cache=False)
         params = mock_api_session.get.call_args.kwargs.get("params", {})
-        assert params["object_id"] == "CAMPFIRE-J0001+0001"
+        assert params["object_name"] == "CAMPFIRE-J0001+0001" and "object_id" not in params
 
-    def test_get_shutters_object_id_param(self, mock_api_session, tmp_path):
+    def test_get_shutters_object_name_param(self, mock_api_session, tmp_path):
         mock_api_session.get.return_value = _make_mock_response(
             json_data={"shutters": [], "meta": {}}
         )
@@ -240,7 +242,7 @@ class TestImagingMethods:
             client = Campfire()
             client.get_shutters("CAMPFIRE-J0001+0001", fov=3.0, cache=False)
         params = mock_api_session.get.call_args.kwargs.get("params", {})
-        assert params["object_id"] == "CAMPFIRE-J0001+0001"
+        assert params["object_name"] == "CAMPFIRE-J0001+0001" and "object_id" not in params
 
     def test_get_fits_cutout_params_and_open(self, mock_api_session, tmp_path):
         # The response must be real FITS bytes: the client caches then opens it.

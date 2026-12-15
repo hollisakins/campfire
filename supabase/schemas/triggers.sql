@@ -29,12 +29,12 @@ AS $$
 BEGIN
     IF OLD.redshift_quality IS DISTINCT FROM NEW.redshift_quality THEN
         INSERT INTO flag_audit_log (object_id, user_id, field_name, old_value, new_value)
-        VALUES (NEW.id, auth.uid(), 'redshift_quality', OLD.redshift_quality, NEW.redshift_quality);
+        VALUES (NEW.object_id, auth.uid(), 'redshift_quality', OLD.redshift_quality, NEW.redshift_quality);
     END IF;
     IF OLD.redshift_inspected IS DISTINCT FROM NEW.redshift_inspected THEN
         INSERT INTO flag_audit_log (object_id, user_id, field_name, old_value, new_value)
         VALUES (
-            NEW.id, auth.uid(), 'redshift_inspected',
+            NEW.object_id, auth.uid(), 'redshift_inspected',
             (OLD.redshift_inspected * 1000000)::integer,
             (NEW.redshift_inspected * 1000000)::integer
         );
@@ -78,7 +78,7 @@ AS $$
 BEGIN
     IF OLD.dq_flags IS DISTINCT FROM NEW.dq_flags THEN
         INSERT INTO flag_audit_log (spectrum_id, user_id, field_name, old_value, new_value)
-        VALUES (NEW.id, auth.uid(), 'dq_flags', OLD.dq_flags, NEW.dq_flags);
+        VALUES (NEW.spectrum_id, auth.uid(), 'dq_flags', OLD.dq_flags, NEW.dq_flags);
     END IF;
     RETURN NEW;
 END;
@@ -107,10 +107,10 @@ BEGIN
 
     -- Non-admin users may only touch the inspection set:
     --   redshift_inspected, redshift_quality, last_inspected_at,
-    --   last_inspected_by. version and updated_at are maintained by sibling
+    --   last_inspected_by (stamp_inspector overwrites it and its _uuid). version and updated_at are maintained by sibling
     --   triggers; we explicitly allow them to change so this trigger
     --   doesn't reject writes that went through the legitimate path.
-    IF OLD.object_id IS DISTINCT FROM NEW.object_id
+    IF OLD.object_name IS DISTINCT FROM NEW.object_name
        OR OLD.field IS DISTINCT FROM NEW.field
        OR OLD.ra IS DISTINCT FROM NEW.ra
        OR OLD.dec IS DISTINCT FROM NEW.dec
@@ -126,8 +126,8 @@ BEGIN
        OR OLD.photo_z_err_hi IS DISTINCT FROM NEW.photo_z_err_hi
        OR OLD.has_photometry IS DISTINCT FROM NEW.has_photometry
        OR OLD.redshift_auto IS DISTINCT FROM NEW.redshift_auto
+       OR OLD.redshift_auto_spectrum_id IS DISTINCT FROM NEW.redshift_auto_spectrum_id
        OR OLD.last_data_change_at IS DISTINCT FROM NEW.last_data_change_at
-       OR OLD.staleness_reason IS DISTINCT FROM NEW.staleness_reason
        OR OLD.inspected_used_auto IS DISTINCT FROM NEW.inspected_used_auto
        OR OLD.is_active IS DISTINCT FROM NEW.is_active
        OR OLD.is_public IS DISTINCT FROM NEW.is_public
@@ -203,6 +203,53 @@ END;
 $$;
 
 
+-- 4c. stamp_inspector
+--     objects.last_inspected_by is the inspector's NAME (what the catalog, the
+--     sync stream, the exports and a data release show);
+--     last_inspected_by_uuid is the account, kept for joins and never handed
+--     to a reader. Both are owned here, so no writer has to keep them in step:
+--       - a signed-in user changing an inspection field is the inspector,
+--         whatever the request says (a client may still send its own id in
+--         last_inspected_by; it is overwritten);
+--       - a service-role write (imports, the deploy's carry-over of an
+--         inspection to a rebuilt object) names the account, and the name is
+--         looked up unless the writer supplied one.
+DROP FUNCTION IF EXISTS public.stamp_inspector CASCADE;
+
+CREATE OR REPLACE FUNCTION public.stamp_inspector() RETURNS trigger
+LANGUAGE plpgsql SECURITY DEFINER
+SET search_path = public, pg_temp
+AS $$
+BEGIN
+    IF TG_OP = 'UPDATE' AND auth.uid() IS NOT NULL THEN
+        IF NEW.redshift_inspected IS DISTINCT FROM OLD.redshift_inspected
+           OR NEW.redshift_quality IS DISTINCT FROM OLD.redshift_quality
+           OR NEW.last_inspected_at IS DISTINCT FROM OLD.last_inspected_at
+           OR NEW.last_inspected_by IS DISTINCT FROM OLD.last_inspected_by
+           OR NEW.last_inspected_by_uuid IS DISTINCT FROM OLD.last_inspected_by_uuid THEN
+            NEW.last_inspected_by_uuid := auth.uid();
+            NEW.last_inspected_by := (SELECT COALESCE(p.full_name, p.username)
+                                      FROM user_profiles p WHERE p.user_id = auth.uid());
+        END IF;
+    ELSIF NEW.last_inspected_by_uuid IS NULL THEN
+        IF TG_OP = 'UPDATE' AND OLD.last_inspected_by_uuid IS NOT NULL THEN
+            NEW.last_inspected_by := NULL;
+        END IF;
+    ELSIF TG_OP = 'INSERT' THEN
+        IF NEW.last_inspected_by IS NULL THEN
+            NEW.last_inspected_by := (SELECT COALESCE(p.full_name, p.username)
+                                      FROM user_profiles p WHERE p.user_id = NEW.last_inspected_by_uuid);
+        END IF;
+    ELSIF NEW.last_inspected_by_uuid IS DISTINCT FROM OLD.last_inspected_by_uuid
+          AND NEW.last_inspected_by IS NOT DISTINCT FROM OLD.last_inspected_by THEN
+        NEW.last_inspected_by := (SELECT COALESCE(p.full_name, p.username)
+                                  FROM user_profiles p WHERE p.user_id = NEW.last_inspected_by_uuid);
+    END IF;
+    RETURN NEW;
+END;
+$$;
+
+
 -- 5. bump_spectra_updated_at
 --    Sets spectra.updated_at = NOW() on any UPDATE so incremental sync
 --    (p_updated_since) can pick up per-spectrum changes regardless of
@@ -227,8 +274,8 @@ AS $$
 BEGIN
   NEW.object_id := (SELECT t.object_id
                       FROM public.spectra s
-                      JOIN public.targets t ON t.target_id = s.target_id
-                     WHERE s.id = NEW.spectrum_id
+                      JOIN public.targets t ON t.target_name = s.target_name
+                     WHERE s.spectrum_id = NEW.spectrum_id
                      FOR SHARE OF s, t);
   RETURN NEW;
 END;
@@ -241,7 +288,7 @@ AS $$
 BEGIN
   NEW.object_id := (SELECT m.object_id
                       FROM public.catalog_matches m
-                     WHERE m.id = NEW.match_id
+                     WHERE m.match_id = NEW.match_id
                      FOR SHARE);
   RETURN NEW;
 END;
@@ -253,22 +300,6 @@ LANGUAGE plpgsql
 AS $$
 BEGIN
     NEW.updated_at = NOW();
-    RETURN NEW;
-END;
-$$;
-
-
--- 5a. stamp_nirspec_stuck_shutter
---     nirspec_stuck_shutters bookkeeping: updated_at on every write, and
---     updated_by = the writing user (a service-role write, which carries no
---     auth.uid(), keeps the value it sent).
-CREATE OR REPLACE FUNCTION public.stamp_nirspec_stuck_shutter() RETURNS trigger
-LANGUAGE plpgsql
-SET search_path = ''
-AS $$
-BEGIN
-    NEW.updated_at = NOW();
-    NEW.updated_by = COALESCE(auth.uid(), NEW.updated_by);
     RETURN NEW;
 END;
 $$;
@@ -297,7 +328,7 @@ BEGIN
     IF OLD.grating IS DISTINCT FROM NEW.grating
        OR OLD.fits_path IS DISTINCT FROM NEW.fits_path
        OR OLD.signal_to_noise IS DISTINCT FROM NEW.signal_to_noise
-       OR OLD.target_id IS DISTINCT FROM NEW.target_id
+       OR OLD.target_name IS DISTINCT FROM NEW.target_name
        OR OLD.thumbnail_svg_fnu IS DISTINCT FROM NEW.thumbnail_svg_fnu
        OR OLD.thumbnail_svg_flambda IS DISTINCT FROM NEW.thumbnail_svg_flambda
        OR OLD.file_hash IS DISTINCT FROM NEW.file_hash
@@ -342,12 +373,23 @@ $$;
 --     them, and a client-supplied value is only ever accepted when it already
 --     agrees with the parent:
 --
---       sync_spectra_target_scope            spectra  BEFORE INSERT / UPDATE OF target_id, program_slug, observation
+--       sync_spectra_target_scope            spectra  BEFORE INSERT / UPDATE OF target_name, program_slug, observation
 --       propagate_target_scope_to_spectra    targets  AFTER  UPDATE OF program_slug, observation
---       sync_shutter_publication             shutters BEFORE INSERT / UPDATE OF object_id, has_published_spectrum
+--       sync_line_fit_spectrum_scope         line_fits BEFORE INSERT / UPDATE OF spectrum_id, program_slug, observation
+--       propagate_spectrum_scope_to_line_fits  spectra AFTER UPDATE OF target_name, program_slug, observation
+--       sync_shutter_publication             shutters BEFORE INSERT / UPDATE OF target_name, has_published_spectrum
 --       propagate_target_publication_to_shutters  targets AFTER UPDATE OF has_published_spectrum
 --
---     shutters.object_id is the target_id namespace (both come from the
+--     line_fits.program_slug gates the line filter, the Line S/N columns and
+--     line sync (object_line_values, object_line_columns,
+--     get_line_fits_for_sync). It once came from the deploying machine's
+--     summary ECSV, and a summary written before the jades_inprep -> jades
+--     merge stamped every JADES fit with the retired private slug, hiding
+--     them from non-admins (#730). It now follows the spectrum, and through
+--     it the target, so a program rename cascades targets -> spectra ->
+--     line_fits.
+--
+--     shutters.target_name is the target's name (both come from the
 --     observation's ECSV object_id), so a shutter follows its TARGET's
 --     publication state -- the same gate select_targets_by_access applies --
 --     and one with no targets row stays visible (fail-closed default true),
@@ -376,7 +418,7 @@ BEGIN
     SELECT t.program_slug, t.observation
       INTO NEW.program_slug, NEW.observation
       FROM targets t
-     WHERE t.target_id = NEW.target_id
+     WHERE t.target_name = NEW.target_name
        FOR SHARE;  -- see the concurrency note above
     -- No parent row: both land NULL and the NOT NULL constraints reject the
     -- row (the FK spectra_target_id_fkey would too). No RAISE needed here.
@@ -394,9 +436,44 @@ BEGIN
     UPDATE spectra s
        SET program_slug = NEW.program_slug,
            observation  = NEW.observation
-     WHERE s.target_id = NEW.target_id
+     WHERE s.target_name = NEW.target_name
        AND (s.program_slug IS DISTINCT FROM NEW.program_slug
             OR s.observation IS DISTINCT FROM NEW.observation);
+    RETURN NULL;
+END;
+$$;
+
+DROP FUNCTION IF EXISTS public.sync_line_fit_spectrum_scope CASCADE;
+
+CREATE OR REPLACE FUNCTION public.sync_line_fit_spectrum_scope() RETURNS trigger
+LANGUAGE plpgsql SECURITY DEFINER
+SET search_path = public
+AS $$
+BEGIN
+    SELECT s.program_slug, s.observation
+      INTO NEW.program_slug, NEW.observation
+      FROM spectra s
+     WHERE s.spectrum_id = NEW.spectrum_id
+       FOR SHARE;  -- see the concurrency note above
+    -- No parent spectrum: both land NULL and the NOT NULL constraints reject
+    -- the row (as does the spectrum_id FK).
+    RETURN NEW;
+END;
+$$;
+
+DROP FUNCTION IF EXISTS public.propagate_spectrum_scope_to_line_fits CASCADE;
+
+CREATE OR REPLACE FUNCTION public.propagate_spectrum_scope_to_line_fits() RETURNS trigger
+LANGUAGE plpgsql SECURITY DEFINER
+SET search_path = public
+AS $$
+BEGIN
+    UPDATE line_fits f
+       SET program_slug = NEW.program_slug,
+           observation  = NEW.observation
+     WHERE f.spectrum_id = NEW.spectrum_id
+       AND (f.program_slug IS DISTINCT FROM NEW.program_slug
+            OR f.observation IS DISTINCT FROM NEW.observation);
     RETURN NULL;
 END;
 $$;
@@ -409,7 +486,7 @@ SET search_path = public
 AS $$
 BEGIN
     NEW.has_published_spectrum := COALESCE(
-        (SELECT t.has_published_spectrum FROM targets t WHERE t.target_id = NEW.object_id),
+        (SELECT t.has_published_spectrum FROM targets t WHERE t.target_name = NEW.target_name),
         true);
     RETURN NEW;
 END;
@@ -424,8 +501,24 @@ AS $$
 BEGIN
     UPDATE shutters s
        SET has_published_spectrum = NEW.has_published_spectrum
-     WHERE s.object_id = NEW.target_id
+     WHERE s.target_name = NEW.target_name
        AND s.has_published_spectrum IS DISTINCT FROM NEW.has_published_spectrum;
+    RETURN NULL;
+END;
+$$;
+
+
+-- The pointings table follows observations.pointings. The deploy writes that
+-- column whole, so the observation's rows are replaced whole.
+DROP FUNCTION IF EXISTS public.sync_observation_pointings CASCADE;
+
+CREATE OR REPLACE FUNCTION public.sync_observation_pointings() RETURNS trigger
+LANGUAGE plpgsql SECURITY DEFINER
+SET search_path = public
+AS $$
+BEGIN
+    DELETE FROM pointings WHERE observation = NEW.observation;
+    INSERT INTO pointings SELECT * FROM pointings_from_jsonb(NEW.observation, NEW.pointings);
     RETURN NULL;
 END;
 $$;
@@ -505,6 +598,10 @@ $$;
 
 -- 6. log_list_membership_change
 --    Logs additions and removals from object lists into list_audit_log.
+--    The acting user is auth.uid() for a session. list_members_edit (the API
+--    path) runs as the service role, where auth.uid() is NULL, and names the
+--    user in campfire.list_actor for its transaction instead. A session's own
+--    identity always wins, so the setting cannot reattribute a portal edit.
 DROP FUNCTION IF EXISTS public.log_list_membership_change CASCADE;
 
 CREATE OR REPLACE FUNCTION public.log_list_membership_change() RETURNS trigger
@@ -512,25 +609,69 @@ LANGUAGE plpgsql SECURITY DEFINER
 AS $$
 DECLARE
     v_object_id integer;
+    v_user_id uuid := COALESCE(
+        auth.uid(),
+        NULLIF(current_setting('campfire.list_actor', true), '')::uuid);
 BEGIN
     IF TG_OP = 'INSERT' THEN
         v_object_id := NEW.object_id;
         INSERT INTO list_audit_log (list_id, object_id, user_id, action, ra, dec)
-        VALUES (NEW.list_id, NEW.object_id, auth.uid(), 'add', NEW.ra, NEW.dec);
+        VALUES (NEW.list_id, NEW.object_id, v_user_id, 'add', NEW.ra, NEW.dec);
     ELSIF TG_OP = 'DELETE' THEN
         v_object_id := OLD.object_id;
         INSERT INTO list_audit_log (list_id, object_id, user_id, action, ra, dec)
-        VALUES (OLD.list_id, OLD.object_id, auth.uid(), 'remove', OLD.ra, OLD.dec);
+        VALUES (OLD.list_id, OLD.object_id, v_user_id, 'remove', OLD.ra, OLD.dec);
     END IF;
 
     -- Bump objects.updated_at so incremental sync picks up tag changes
-    UPDATE objects SET updated_at = NOW() WHERE id = v_object_id;
+    UPDATE objects SET updated_at = NOW() WHERE object_id = v_object_id;
 
     IF TG_OP = 'INSERT' THEN
         RETURN NEW;
     ELSIF TG_OP = 'DELETE' THEN
         RETURN OLD;
     END IF;
+    RETURN NULL;
+END;
+$$;
+
+
+-- 7. log_list_member_relink
+--    A coordinate-only member (object_id NULL, left by an objects rebuild that
+--    lost the match) keeps its position on the list. Tagging the object at
+--    that position re-links the row. That is an UPDATE, which the INSERT /
+--    DELETE triggers above never see, but for the user it is an 'add' like
+--    any other: it gets the same audit row and the same objects.updated_at
+--    bump (without the bump no mirror learns of the membership on an
+--    incremental sync).
+--
+--    Only a session's own re-link is a user action:
+--      * relink_list_members_for_field (the objects rebuild) re-links in bulk
+--        by cross-match. Nobody tagged anything, so it is not audited. It runs
+--        in the deploying admin's session by default, so auth.uid() cannot
+--        tell it apart: it sets campfire.system_relink around its UPDATE.
+--        Any other bulk re-link must do the same.
+--      * with no session (service role) there is no user to name; a
+--        service-role writer acting for a user keeps its own audit.
+DROP FUNCTION IF EXISTS public.log_list_member_relink CASCADE;
+
+CREATE OR REPLACE FUNCTION public.log_list_member_relink() RETURNS trigger
+LANGUAGE plpgsql SECURITY DEFINER
+SET search_path = public
+AS $$
+DECLARE
+    v_user_id uuid := auth.uid();
+BEGIN
+    IF v_user_id IS NULL
+       OR current_setting('campfire.system_relink', true) = 'on' THEN
+        RETURN NULL;
+    END IF;
+
+    INSERT INTO list_audit_log (list_id, object_id, user_id, action, ra, dec)
+    VALUES (NEW.list_id, NEW.object_id, v_user_id, 'add', NEW.ra, NEW.dec);
+
+    UPDATE objects SET updated_at = NOW() WHERE object_id = NEW.object_id;
+
     RETURN NULL;
 END;
 $$;
@@ -585,15 +726,24 @@ CREATE TRIGGER pin_redshift_on_signoff_trigger
   BEFORE INSERT OR UPDATE OF redshift_inspected, redshift_quality ON public.objects
   FOR EACH ROW EXECUTE FUNCTION public.pin_redshift_on_signoff();
 
+DROP TRIGGER IF EXISTS stamp_inspector_trigger ON public.objects;
+CREATE TRIGGER stamp_inspector_trigger
+  BEFORE INSERT OR UPDATE ON public.objects
+  FOR EACH ROW EXECUTE FUNCTION public.stamp_inspector();
+
 -- ---------------------------------------------------------------------------
--- Needs-review (docs/design-needs-review.md, data releases P3)
+-- Needs-review
 -- ---------------------------------------------------------------------------
 -- stamp_reviewed_spectra: at every sign-off (any UPDATE that moves
 -- last_inspected_at: the inspect route, "mark as reviewed", admin SQL) record
 -- the published member spectrum ids the inspector saw and clear the badge.
 -- The database computes the set so no client can write a stale one; the
--- column is not in enforce_object_user_update_scope's list, and the trigger
--- is SECURITY DEFINER so a mixed-program object's members are all seen.
+-- column is not in enforce_object_user_update_scope's list. The trigger is
+-- SECURITY DEFINER (it writes a column the user may not), so it narrows the
+-- members itself to the programs the signing-off user can access: the set is
+-- what that inspector could see, never a proprietary spectrum they could not.
+-- A sign-off that leaves members out leaves the object badged for review
+-- (recompute_needs_review compares the set with the published members).
 DROP FUNCTION IF EXISTS public.stamp_reviewed_spectra CASCADE;
 
 CREATE OR REPLACE FUNCTION public.stamp_reviewed_spectra() RETURNS trigger
@@ -604,11 +754,15 @@ BEGIN
     IF NEW.last_inspected_at IS NOT NULL
        AND NEW.last_inspected_at IS DISTINCT FROM OLD.last_inspected_at THEN
         NEW.reviewed_spectrum_ids := COALESCE((
-            SELECT array_agg(s.id ORDER BY s.id)
+            SELECT array_agg(s.spectrum_id ORDER BY s.spectrum_id)
             FROM targets t
-            JOIN spectra s ON s.target_id = t.target_id
-            WHERE t.object_id = NEW.id
+            JOIN spectra s ON s.target_name = t.target_name
+            WHERE t.object_id = NEW.object_id
               AND s.deploy_status = 'published'
+              -- only what the signing-off user could see: the function runs
+              -- as its owner, so the member read is not narrowed by RLS. A
+              -- sign-off with no user (service role) stamps every member.
+              AND (auth.uid() IS NULL OR s.program_slug = ANY (public.accessible_program_slugs()))
         ), '{}'::integer[]);
         NEW.needs_review := false;
     END IF;
@@ -625,7 +779,7 @@ CREATE TRIGGER stamp_reviewed_spectra_trigger
 -- touched objects to recompute_needs_review(). Postgres does not allow a
 -- column list (UPDATE OF ...) on a trigger with transition tables, so each
 -- UPDATE trigger fires on every statement and the function itself narrows to
--- the rows whose relevant columns changed (old vs new joined on id); a
+-- the rows whose relevant columns changed (old vs new joined on the row's key); a
 -- statement that touched none of them costs one small join and no recompute.
 -- One function per table reads the transition tables its events declare (a
 -- transition table the firing event did not declare must not be referenced,
@@ -644,12 +798,12 @@ BEGIN
     IF TG_OP = 'INSERT' THEN
         v_ids := COALESCE(ARRAY(
             SELECT DISTINCT t.object_id FROM new_rows n
-            JOIN targets t ON t.target_id = n.target_id
+            JOIN targets t ON t.target_name = n.target_name
             WHERE t.object_id IS NOT NULL), '{}'::integer[]);
     ELSIF TG_OP = 'DELETE' THEN
         v_ids := COALESCE(ARRAY(
             SELECT DISTINCT t.object_id FROM old_rows o
-            JOIN targets t ON t.target_id = o.target_id
+            JOIN targets t ON t.target_name = o.target_name
             WHERE t.object_id IS NOT NULL), '{}'::integer[]);
     ELSE
         -- Only a publication flip or a re-targeting changes an object's
@@ -658,11 +812,11 @@ BEGIN
         v_ids := COALESCE(ARRAY(
             SELECT DISTINCT t.object_id
             FROM old_rows o
-            JOIN new_rows n ON n.id = o.id
-            JOIN targets t ON t.target_id IN (o.target_id, n.target_id)
+            JOIN new_rows n ON n.spectrum_id = o.spectrum_id
+            JOIN targets t ON t.target_name IN (o.target_name, n.target_name)
             WHERE t.object_id IS NOT NULL
               AND (o.deploy_status IS DISTINCT FROM n.deploy_status
-                   OR o.target_id IS DISTINCT FROM n.target_id)), '{}'::integer[]);
+                   OR o.target_name IS DISTINCT FROM n.target_name)), '{}'::integer[]);
     END IF;
     PERFORM public.recompute_needs_review(v_ids);
     RETURN NULL;
@@ -702,7 +856,7 @@ BEGIN
         v_ids := COALESCE(ARRAY(
             SELECT DISTINCT x.object_id
             FROM old_rows o
-            JOIN new_rows n ON n.id = o.id
+            JOIN new_rows n ON n.target_id = o.target_id
             CROSS JOIN LATERAL (VALUES (o.object_id), (n.object_id)) AS x(object_id)
             WHERE o.object_id IS DISTINCT FROM n.object_id
               AND x.object_id IS NOT NULL), '{}'::integer[]);
@@ -734,9 +888,9 @@ BEGIN
     -- stamp_reviewed_spectra turns into a fresh reviewed set — in the list so
     -- "mark as reviewed" recomputes too), the reviewed set, activity.
     PERFORM public.recompute_needs_review(COALESCE(ARRAY(
-        SELECT n.id
+        SELECT n.object_id
         FROM old_rows o
-        JOIN new_rows n ON n.id = o.id
+        JOIN new_rows n ON n.object_id = o.object_id
         WHERE o.redshift_quality IS DISTINCT FROM n.redshift_quality
            OR o.last_inspected_at IS DISTINCT FROM n.last_inspected_at
            OR o.reviewed_spectrum_ids IS DISTINCT FROM n.reviewed_spectrum_ids
@@ -750,6 +904,175 @@ CREATE TRIGGER recompute_needs_review_objects_update
   AFTER UPDATE ON public.objects
   REFERENCING OLD TABLE AS old_rows NEW TABLE AS new_rows
   FOR EACH STATEMENT EXECUTE FUNCTION public.recompute_needs_review_from_objects();
+
+
+-- ---------------------------------------------------------------------------
+-- Per-program object aggregates (object_program_aggregates)
+-- ---------------------------------------------------------------------------
+-- Statement-level AFTER triggers, the needs-review pattern above: each hands
+-- the objects a statement touched to refresh_object_program_aggregates (a
+-- member changed) or refresh_object_aggregate_mismatches (only the stored
+-- columns changed), narrowing UPDATEs to the rows whose relevant columns
+-- moved. The refreshes write only their own tables, so nothing re-fires.
+DROP FUNCTION IF EXISTS public.refresh_object_program_aggregates_from_targets CASCADE;
+
+CREATE OR REPLACE FUNCTION public.refresh_object_program_aggregates_from_targets() RETURNS trigger
+LANGUAGE plpgsql SECURITY DEFINER
+SET search_path = public
+AS $$
+DECLARE
+    v_ids integer[] := '{}';
+BEGIN
+    IF TG_OP = 'INSERT' THEN
+        v_ids := ARRAY(SELECT DISTINCT n.object_id FROM new_rows n WHERE n.object_id IS NOT NULL);
+    ELSIF TG_OP = 'DELETE' THEN
+        v_ids := ARRAY(SELECT DISTINCT o.object_id FROM old_rows o WHERE o.object_id IS NOT NULL);
+    ELSE
+        -- what a target contributes: its object, program, observation, name
+        -- (the spectra key) and whether it counts as published. The rows
+        -- whose old and new versions differ in those, both versions (so the
+        -- losing and the receiving object), as a set difference: hashed,
+        -- where joining the two transition tables (no statistics) is planned
+        -- as a nested loop that grows with the square of the statement.
+        v_ids := ARRAY(
+            SELECT DISTINCT x.object_id
+            FROM ((SELECT target_id, object_id, program_slug, observation, target_name, has_published_spectrum FROM new_rows
+                   EXCEPT
+                   SELECT target_id, object_id, program_slug, observation, target_name, has_published_spectrum FROM old_rows)
+                  UNION ALL
+                  (SELECT target_id, object_id, program_slug, observation, target_name, has_published_spectrum FROM old_rows
+                   EXCEPT
+                   SELECT target_id, object_id, program_slug, observation, target_name, has_published_spectrum FROM new_rows)) AS x
+            WHERE x.object_id IS NOT NULL);
+        -- targets given an object (from none or another): wait for, then
+        -- block, the spectrum writes of those targets (their trigger read
+        -- the old object, or none), so the refresh below sees them
+        -- (lock_object_aggregate_targets; the assigning RPCs took these
+        -- already, before any write)
+        PERFORM public.lock_object_aggregate_targets(ARRAY(
+            SELECT x.target_name
+            FROM (SELECT target_id, target_name, object_id FROM new_rows WHERE object_id IS NOT NULL
+                  EXCEPT
+                  SELECT target_id, target_name, object_id FROM old_rows) AS x), false);
+    END IF;
+    PERFORM public.refresh_object_program_aggregates(v_ids);
+    RETURN NULL;
+END;
+$$;
+
+DROP TRIGGER IF EXISTS refresh_object_program_aggregates_targets_insert ON public.targets;
+CREATE TRIGGER refresh_object_program_aggregates_targets_insert
+  AFTER INSERT ON public.targets REFERENCING NEW TABLE AS new_rows
+  FOR EACH STATEMENT EXECUTE FUNCTION public.refresh_object_program_aggregates_from_targets();
+
+DROP TRIGGER IF EXISTS refresh_object_program_aggregates_targets_update ON public.targets;
+CREATE TRIGGER refresh_object_program_aggregates_targets_update
+  AFTER UPDATE ON public.targets
+  REFERENCING OLD TABLE AS old_rows NEW TABLE AS new_rows
+  FOR EACH STATEMENT EXECUTE FUNCTION public.refresh_object_program_aggregates_from_targets();
+
+DROP TRIGGER IF EXISTS refresh_object_program_aggregates_targets_delete ON public.targets;
+CREATE TRIGGER refresh_object_program_aggregates_targets_delete
+  AFTER DELETE ON public.targets REFERENCING OLD TABLE AS old_rows
+  FOR EACH STATEMENT EXECUTE FUNCTION public.refresh_object_program_aggregates_from_targets();
+
+DROP FUNCTION IF EXISTS public.refresh_object_program_aggregates_from_spectra CASCADE;
+
+CREATE OR REPLACE FUNCTION public.refresh_object_program_aggregates_from_spectra() RETURNS trigger
+LANGUAGE plpgsql SECURITY DEFINER
+SET search_path = public
+AS $$
+DECLARE
+    v_names text[] := '{}';
+    v_ids integer[] := '{}';
+BEGIN
+    IF TG_OP = 'INSERT' THEN
+        v_names := ARRAY(SELECT DISTINCT n.target_name FROM new_rows n);
+    ELSIF TG_OP = 'DELETE' THEN
+        v_names := ARRAY(SELECT DISTINCT o.target_name FROM old_rows o);
+    ELSE
+        -- what a spectrum contributes: its target, publication state,
+        -- grating, S/N and exposure time; both versions of a changed row, as
+        -- a set difference (see the targets trigger above)
+        v_names := ARRAY(
+            SELECT DISTINCT x.target_name
+            FROM ((SELECT spectrum_id, target_name, deploy_status, grating, signal_to_noise, exposure_time FROM new_rows
+                   EXCEPT
+                   SELECT spectrum_id, target_name, deploy_status, grating, signal_to_noise, exposure_time FROM old_rows)
+                  UNION ALL
+                  (SELECT spectrum_id, target_name, deploy_status, grating, signal_to_noise, exposure_time FROM old_rows
+                   EXCEPT
+                   SELECT spectrum_id, target_name, deploy_status, grating, signal_to_noise, exposure_time FROM new_rows)) AS x);
+    END IF;
+    -- The objects of those targets, read once the target locks are held (a
+    -- statement of its own, so the read sees every assignment of them that
+    -- committed first; one still to come waits for this transaction, then
+    -- refreshes with its spectra): lock_object_aggregate_targets. The
+    -- object locks are then taken once, in ascending order, by the refresh.
+    PERFORM public.lock_object_aggregate_targets(v_names, true);
+    v_ids := ARRAY(
+        SELECT DISTINCT t.object_id FROM unnest(v_names) AS n(target_name)
+        JOIN targets t ON t.target_name = n.target_name
+        WHERE t.object_id IS NOT NULL);
+    PERFORM public.refresh_object_program_aggregates(v_ids);
+    RETURN NULL;
+END;
+$$;
+
+DROP TRIGGER IF EXISTS refresh_object_program_aggregates_spectra_insert ON public.spectra;
+CREATE TRIGGER refresh_object_program_aggregates_spectra_insert
+  AFTER INSERT ON public.spectra REFERENCING NEW TABLE AS new_rows
+  FOR EACH STATEMENT EXECUTE FUNCTION public.refresh_object_program_aggregates_from_spectra();
+
+DROP TRIGGER IF EXISTS refresh_object_program_aggregates_spectra_update ON public.spectra;
+CREATE TRIGGER refresh_object_program_aggregates_spectra_update
+  AFTER UPDATE ON public.spectra
+  REFERENCING OLD TABLE AS old_rows NEW TABLE AS new_rows
+  FOR EACH STATEMENT EXECUTE FUNCTION public.refresh_object_program_aggregates_from_spectra();
+
+DROP TRIGGER IF EXISTS refresh_object_program_aggregates_spectra_delete ON public.spectra;
+CREATE TRIGGER refresh_object_program_aggregates_spectra_delete
+  AFTER DELETE ON public.spectra REFERENCING OLD TABLE AS old_rows
+  FOR EACH STATEMENT EXECUTE FUNCTION public.refresh_object_program_aggregates_from_spectra();
+
+-- The stored side of the fast path: an INSERT, or an UPDATE of a stored
+-- aggregate column (or object_name, which leads search_text), re-decides the
+-- object's mismatch rows. A deleted object's rows go with it (ON DELETE
+-- CASCADE).
+DROP FUNCTION IF EXISTS public.refresh_object_aggregate_mismatches_from_objects CASCADE;
+
+CREATE OR REPLACE FUNCTION public.refresh_object_aggregate_mismatches_from_objects() RETURNS trigger
+LANGUAGE plpgsql SECURITY DEFINER
+SET search_path = public
+AS $$
+BEGIN
+    IF TG_OP = 'INSERT' THEN
+        PERFORM public.refresh_object_aggregate_mismatches(ARRAY(SELECT n.object_id FROM new_rows n));
+    ELSE
+        -- the rows whose new version differs in those columns, as a set
+        -- difference (see the targets trigger above)
+        PERFORM public.refresh_object_aggregate_mismatches(ARRAY(
+            SELECT x.object_id
+            FROM (SELECT object_id, programs, gratings, observations, n_targets, n_spectra,
+                         max_snr, max_exposure_time, search_text, object_name FROM new_rows
+                  EXCEPT
+                  SELECT object_id, programs, gratings, observations, n_targets, n_spectra,
+                         max_snr, max_exposure_time, search_text, object_name FROM old_rows) AS x));
+    END IF;
+    RETURN NULL;
+END;
+$$;
+
+DROP TRIGGER IF EXISTS refresh_object_aggregate_mismatches_objects_insert ON public.objects;
+CREATE TRIGGER refresh_object_aggregate_mismatches_objects_insert
+  AFTER INSERT ON public.objects REFERENCING NEW TABLE AS new_rows
+  FOR EACH STATEMENT EXECUTE FUNCTION public.refresh_object_aggregate_mismatches_from_objects();
+
+DROP TRIGGER IF EXISTS refresh_object_aggregate_mismatches_objects_update ON public.objects;
+CREATE TRIGGER refresh_object_aggregate_mismatches_objects_update
+  AFTER UPDATE ON public.objects
+  REFERENCING OLD TABLE AS old_rows NEW TABLE AS new_rows
+  FOR EACH STATEMENT EXECUTE FUNCTION public.refresh_object_aggregate_mismatches_from_objects();
 
 
 -- Per-spectrum DQ flag changes
@@ -786,11 +1109,6 @@ DROP TRIGGER IF EXISTS sync_photometry_object_trigger ON public.photometry;
 CREATE TRIGGER sync_photometry_object_trigger
   BEFORE INSERT OR UPDATE OF match_id, object_id ON public.photometry
   FOR EACH ROW EXECUTE FUNCTION public.sync_photometry_object();
-
-DROP TRIGGER IF EXISTS stamp_nirspec_stuck_shutter_trigger ON public.nirspec_stuck_shutters;
-CREATE TRIGGER stamp_nirspec_stuck_shutter_trigger
-  BEFORE INSERT OR UPDATE ON public.nirspec_stuck_shutters
-  FOR EACH ROW EXECUTE FUNCTION public.stamp_nirspec_stuck_shutter();
 
 DROP TRIGGER IF EXISTS bump_spectra_updated_at_trigger ON public.spectra;
 CREATE TRIGGER bump_spectra_updated_at_trigger
@@ -874,7 +1192,7 @@ CREATE TRIGGER enforce_spectra_dq_user_update_scope_trigger
 -- spectra.program_slug / observation follow the parent target ...
 DROP TRIGGER IF EXISTS sync_spectra_target_scope_trigger ON public.spectra;
 CREATE TRIGGER sync_spectra_target_scope_trigger
-  BEFORE INSERT OR UPDATE OF target_id, program_slug, observation ON public.spectra
+  BEFORE INSERT OR UPDATE OF target_name, program_slug, observation ON public.spectra
   FOR EACH ROW EXECUTE FUNCTION public.sync_spectra_target_scope();
 
 -- ... and cascade when the target itself moves (never in practice; keeps the
@@ -887,10 +1205,30 @@ CREATE TRIGGER propagate_target_scope_to_spectra_trigger
         OR OLD.observation IS DISTINCT FROM NEW.observation)
   EXECUTE FUNCTION public.propagate_target_scope_to_spectra();
 
+-- line_fits.program_slug / observation follow the parent spectrum (#730) ...
+DROP TRIGGER IF EXISTS sync_line_fit_spectrum_scope_trigger ON public.line_fits;
+CREATE TRIGGER sync_line_fit_spectrum_scope_trigger
+  BEFORE INSERT OR UPDATE OF spectrum_id, program_slug, observation ON public.line_fits
+  FOR EACH ROW EXECUTE FUNCTION public.sync_line_fit_spectrum_scope();
+
+-- ... and cascade when the spectrum's scope moves: cascaded from the target
+-- by propagate_target_scope_to_spectra, or the spectrum moved to another
+-- target. target_name is in the event list because a column-specific trigger
+-- fires on the UPDATE's SET list only, and a `SET target_name` move changes
+-- program_slug / observation inside sync_spectra_target_scope, which an
+-- `UPDATE OF program_slug, observation` trigger never sees.
+DROP TRIGGER IF EXISTS propagate_spectrum_scope_to_line_fits_trigger ON public.spectra;
+CREATE TRIGGER propagate_spectrum_scope_to_line_fits_trigger
+  AFTER UPDATE OF target_name, program_slug, observation ON public.spectra
+  FOR EACH ROW
+  WHEN (OLD.program_slug IS DISTINCT FROM NEW.program_slug
+        OR OLD.observation IS DISTINCT FROM NEW.observation)
+  EXECUTE FUNCTION public.propagate_spectrum_scope_to_line_fits();
+
 -- shutters.has_published_spectrum follows the target on insert ...
 DROP TRIGGER IF EXISTS sync_shutter_publication_trigger ON public.shutters;
 CREATE TRIGGER sync_shutter_publication_trigger
-  BEFORE INSERT OR UPDATE OF object_id, has_published_spectrum ON public.shutters
+  BEFORE INSERT OR UPDATE OF target_name, has_published_spectrum ON public.shutters
   FOR EACH ROW EXECUTE FUNCTION public.sync_shutter_publication();
 
 -- ... and whenever recompute_has_published_spectrum flips the target
@@ -901,6 +1239,22 @@ CREATE TRIGGER propagate_target_publication_to_shutters_trigger
   FOR EACH ROW
   WHEN (OLD.has_published_spectrum IS DISTINCT FROM NEW.has_published_spectrum)
   EXECUTE FUNCTION public.propagate_target_publication_to_shutters();
+
+-- pointings rows follow observations.pointings. An unchanged value rewrites
+-- nothing, so a repeated deploy keeps the rows as they are.
+DROP TRIGGER IF EXISTS sync_observation_pointings_insert ON public.observations;
+CREATE TRIGGER sync_observation_pointings_insert
+  AFTER INSERT ON public.observations
+  FOR EACH ROW
+  WHEN (NEW.pointings IS NOT NULL)
+  EXECUTE FUNCTION public.sync_observation_pointings();
+
+DROP TRIGGER IF EXISTS sync_observation_pointings_update ON public.observations;
+CREATE TRIGGER sync_observation_pointings_update
+  AFTER UPDATE OF pointings ON public.observations
+  FOR EACH ROW
+  WHEN (OLD.pointings IS DISTINCT FROM NEW.pointings)
+  EXECUTE FUNCTION public.sync_observation_pointings();
 
 
 -- List membership audit (unchanged from pre-Phase-D)
@@ -913,6 +1267,16 @@ DROP TRIGGER IF EXISTS track_list_member_delete ON public.object_list_members;
 CREATE TRIGGER track_list_member_delete
   AFTER DELETE ON public.object_list_members
   FOR EACH ROW EXECUTE FUNCTION public.log_list_membership_change();
+
+-- A coordinate-only member re-linked to an object (see log_list_member_relink).
+-- A row moved from one object to another (a merge) or unlinked (ON DELETE SET
+-- NULL) is not an 'add' and does not fire it.
+DROP TRIGGER IF EXISTS track_list_member_relink ON public.object_list_members;
+CREATE TRIGGER track_list_member_relink
+  AFTER UPDATE OF object_id ON public.object_list_members
+  FOR EACH ROW
+  WHEN (OLD.object_id IS NULL AND NEW.object_id IS NOT NULL)
+  EXECUTE FUNCTION public.log_list_member_relink();
 
 
 -- Open self-registration: provision a default-role profile on auth.users
@@ -984,12 +1348,12 @@ $$;
 DROP TRIGGER IF EXISTS journal_sync_deletions_trigger ON public.objects;
 CREATE TRIGGER journal_sync_deletions_trigger
   AFTER DELETE ON public.objects REFERENCING OLD TABLE AS old_rows
-  FOR EACH STATEMENT EXECUTE FUNCTION public.journal_sync_deletions('objects', 'id');
+  FOR EACH STATEMENT EXECUTE FUNCTION public.journal_sync_deletions('objects', 'object_id');
 
 DROP TRIGGER IF EXISTS journal_sync_deletions_trigger ON public.spectra;
 CREATE TRIGGER journal_sync_deletions_trigger
   AFTER DELETE ON public.spectra REFERENCING OLD TABLE AS old_rows
-  FOR EACH STATEMENT EXECUTE FUNCTION public.journal_sync_deletions('spectra', 'id');
+  FOR EACH STATEMENT EXECUTE FUNCTION public.journal_sync_deletions('spectra', 'spectrum_id');
 
 DROP TRIGGER IF EXISTS journal_sync_deletions_trigger ON public.storage_objects;
 CREATE TRIGGER journal_sync_deletions_trigger
@@ -999,7 +1363,7 @@ CREATE TRIGGER journal_sync_deletions_trigger
 DROP TRIGGER IF EXISTS journal_sync_deletions_trigger ON public.catalog_matches;
 CREATE TRIGGER journal_sync_deletions_trigger
   AFTER DELETE ON public.catalog_matches REFERENCING OLD TABLE AS old_rows
-  FOR EACH STATEMENT EXECUTE FUNCTION public.journal_sync_deletions('photometry', 'id');
+  FOR EACH STATEMENT EXECUTE FUNCTION public.journal_sync_deletions('photometry', 'match_id');
 
 DROP TRIGGER IF EXISTS journal_sync_deletions_trigger ON public.line_fits;
 CREATE TRIGGER journal_sync_deletions_trigger
@@ -1016,22 +1380,26 @@ CREATE TRIGGER journal_sync_deletions_trigger
 -- ===========================================================================
 REVOKE ALL ON FUNCTION public.bump_object_version() FROM PUBLIC, anon;
 REVOKE ALL ON FUNCTION public.bump_spectra_updated_at() FROM PUBLIC, anon;
-REVOKE ALL ON FUNCTION public.stamp_nirspec_stuck_shutter() FROM PUBLIC, anon;
 REVOKE ALL ON FUNCTION public.enforce_object_user_update_scope() FROM PUBLIC, anon;
 REVOKE ALL ON FUNCTION public.enforce_profile_role_update_scope() FROM PUBLIC, anon;
 REVOKE ALL ON FUNCTION public.enforce_spectra_dq_user_update_scope() FROM PUBLIC, anon;
 REVOKE ALL ON FUNCTION public.handle_new_user() FROM PUBLIC, anon;
 REVOKE ALL ON FUNCTION public.journal_sync_deletions() FROM PUBLIC, anon;
+REVOKE ALL ON FUNCTION public.log_list_member_relink() FROM PUBLIC, anon;
 REVOKE ALL ON FUNCTION public.log_list_membership_change() FROM PUBLIC, anon;
 REVOKE ALL ON FUNCTION public.log_object_inspection_changes() FROM PUBLIC, anon;
 REVOKE ALL ON FUNCTION public.log_spectrum_dq_changes() FROM PUBLIC, anon;
 REVOKE ALL ON FUNCTION public.pin_redshift_on_signoff() FROM PUBLIC, anon;
 REVOKE ALL ON FUNCTION public.propagate_target_publication_to_shutters() FROM PUBLIC, anon;
+REVOKE ALL ON FUNCTION public.sync_observation_pointings() FROM PUBLIC, anon;
 REVOKE ALL ON FUNCTION public.propagate_target_scope_to_spectra() FROM PUBLIC, anon;
 REVOKE ALL ON FUNCTION public.sync_photometry_object() FROM PUBLIC, anon;
 REVOKE ALL ON FUNCTION public.sync_shutter_publication() FROM PUBLIC, anon;
 REVOKE ALL ON FUNCTION public.sync_spectra_target_scope() FROM PUBLIC, anon;
 REVOKE ALL ON FUNCTION public.sync_line_object() FROM PUBLIC, anon;
+REVOKE ALL ON FUNCTION public.refresh_object_program_aggregates_from_targets() FROM PUBLIC, anon, authenticated;
+REVOKE ALL ON FUNCTION public.refresh_object_program_aggregates_from_spectra() FROM PUBLIC, anon, authenticated;
+REVOKE ALL ON FUNCTION public.refresh_object_aggregate_mismatches_from_objects() FROM PUBLIC, anon, authenticated;
 -- GoTrue inserts auth.users as supabase_auth_admin; the trigger fires without an
 -- EXECUTE check, but keep the grant explicit so the intent is readable.
 GRANT EXECUTE ON FUNCTION public.handle_new_user() TO supabase_auth_admin;
@@ -1145,10 +1513,10 @@ CREATE TRIGGER protect_archive_rows_trigger
 -- is the two-session check.
 --
 -- Spectra: program_slug is itself derived, by sync_spectra_target_scope
--- (BEFORE INSERT / UPDATE OF target_id, program_slug, observation), from the
+-- (BEFORE INSERT / UPDATE OF target_name, program_slug, observation), from the
 -- parent target. An UPDATE OF event matches the statement's SET list, not a
 -- column another BEFORE trigger rewrote, so the is_public trigger lists
--- target_id too and relies on firing AFTER the scope trigger: BEFORE ROW
+-- target_name too and relies on firing AFTER the scope trigger: BEFORE ROW
 -- triggers run in name order and 'sync_spectra_target_scope_trigger' sorts
 -- before 'sync_spectrum_is_public_trigger'. Keep both names.
 
@@ -1163,7 +1531,7 @@ BEGIN
   NEW.is_public := COALESCE(
     (SELECT bool_or(l.is_public)
        FROM (SELECT p.is_public FROM programs p
-              WHERE p.slug = ANY(NEW.programs) FOR SHARE) l),
+              WHERE p.program_slug = ANY(NEW.programs) FOR SHARE) l),
     false);
   RETURN NEW;
 END;
@@ -1176,7 +1544,7 @@ SET search_path = public
 AS $$
 BEGIN
   NEW.is_public := COALESCE(
-    (SELECT p.is_public FROM programs p WHERE p.slug = NEW.program_slug FOR SHARE),
+    (SELECT p.is_public FROM programs p WHERE p.program_slug = NEW.program_slug FOR SHARE),
     false);
   RETURN NEW;
 END;
@@ -1202,14 +1570,14 @@ BEGIN
   -- Only the rows whose value changes are written, so the per-row triggers
   -- on these tables (updated_at bumps, needs_review) see nothing else move.
   UPDATE targets t SET is_public = NEW.is_public
-   WHERE t.program_slug = NEW.slug AND t.is_public IS DISTINCT FROM NEW.is_public;
+   WHERE t.program_slug = NEW.program_slug AND t.is_public IS DISTINCT FROM NEW.is_public;
   UPDATE spectra s SET is_public = NEW.is_public
-   WHERE s.program_slug = NEW.slug AND s.is_public IS DISTINCT FROM NEW.is_public;
+   WHERE s.program_slug = NEW.program_slug AND s.is_public IS DISTINCT FROM NEW.is_public;
   UPDATE objects o SET is_public = v.pub
-    FROM (SELECT o2.id,
-                 EXISTS (SELECT 1 FROM programs p WHERE p.is_public AND p.slug = ANY(o2.programs)) AS pub
-            FROM objects o2 WHERE NEW.slug = ANY(o2.programs)) v
-   WHERE v.id = o.id AND o.is_public IS DISTINCT FROM v.pub;
+    FROM (SELECT o2.object_id,
+                 EXISTS (SELECT 1 FROM programs p WHERE p.is_public AND p.program_slug = ANY(o2.programs)) AS pub
+            FROM objects o2 WHERE NEW.program_slug = ANY(o2.programs)) v
+   WHERE v.object_id = o.object_id AND o.is_public IS DISTINCT FROM v.pub;
   RETURN NULL;
 END;
 $$;
@@ -1226,7 +1594,7 @@ CREATE TRIGGER sync_target_is_public_trigger
 
 DROP TRIGGER IF EXISTS sync_spectrum_is_public_trigger ON public.spectra;
 CREATE TRIGGER sync_spectrum_is_public_trigger
-  BEFORE INSERT OR UPDATE OF target_id, program_slug, is_public ON public.spectra
+  BEFORE INSERT OR UPDATE OF target_name, program_slug, is_public ON public.spectra
   FOR EACH ROW EXECUTE FUNCTION public.sync_row_is_public();
 
 DROP TRIGGER IF EXISTS propagate_program_is_public_trigger ON public.programs;
@@ -1286,9 +1654,9 @@ BEGIN
               o.version, o.redshift_quality, (o.redshift)::double precision,
               NEW.object_version, NEW.z_quality, NEW.z_used)
        FROM spectra s
-       JOIN targets t ON t.target_id = s.target_id
-       JOIN objects o ON o.id = t.object_id
-      WHERE s.id = NEW.spectrum_id
+       JOIN targets t ON t.target_name = s.target_name
+       JOIN objects o ON o.object_id = t.object_id
+      WHERE s.spectrum_id = NEW.spectrum_id
       FOR SHARE OF s, t, o),
     false);
   RETURN NEW;
@@ -1311,18 +1679,18 @@ BEGIN
   -- serialize with an in-flight inspection of any of these objects (see the
   -- concurrency note above); the LEFT JOIN below cannot carry the lock itself
   PERFORM 1 FROM objects o
-    WHERE o.id IN (SELECT t.object_id FROM spectra s JOIN targets t ON t.target_id = s.target_id
-                    WHERE s.id = ANY(p_spectrum_ids))
+    WHERE o.object_id IN (SELECT t.object_id FROM spectra s JOIN targets t ON t.target_name = s.target_name
+                    WHERE s.spectrum_id = ANY(p_spectrum_ids))
     FOR SHARE;
   UPDATE line_fits f SET stale_redshift = v.stale
     FROM (SELECT f2.spectrum_id,
-                 COALESCE(o.id IS NOT NULL AND public.line_fit_stale_redshift(
+                 COALESCE(o.object_id IS NOT NULL AND public.line_fit_stale_redshift(
                    o.version, o.redshift_quality, (o.redshift)::double precision,
                    f2.object_version, f2.z_quality, f2.z_used), false) AS stale
             FROM line_fits f2
-            JOIN spectra s ON s.id = f2.spectrum_id
-            LEFT JOIN targets t ON t.target_id = s.target_id
-            LEFT JOIN objects o ON o.id = t.object_id
+            JOIN spectra s ON s.spectrum_id = f2.spectrum_id
+            LEFT JOIN targets t ON t.target_name = s.target_name
+            LEFT JOIN objects o ON o.object_id = t.object_id
            WHERE f2.spectrum_id = ANY(p_spectrum_ids)) v
    WHERE v.spectrum_id = f.spectrum_id
      AND f.stale_redshift IS DISTINCT FROM v.stale;
@@ -1339,20 +1707,20 @@ AS $$
 BEGIN
   -- statement trigger on every targets UPDATE (a transition table cannot be
   -- combined with UPDATE OF): keep only the rows whose object changed
-  CREATE TEMP TABLE IF NOT EXISTS _moved_targets (target_id text) ON COMMIT DROP;
+  CREATE TEMP TABLE IF NOT EXISTS _moved_targets (target_name text) ON COMMIT DROP;
   TRUNCATE _moved_targets;
   INSERT INTO _moved_targets
-    SELECT n.target_id FROM new_rows n JOIN old_rows o ON o.id = n.id
+    SELECT n.target_name FROM new_rows n JOIN old_rows o ON o.target_id = n.target_id
      WHERE o.object_id IS DISTINCT FROM n.object_id;
   IF NOT EXISTS (SELECT 1 FROM _moved_targets) THEN RETURN NULL; END IF;
   UPDATE lines l SET object_id = t.object_id
     FROM spectra s
-    JOIN _moved_targets m ON m.target_id = s.target_id
-    JOIN targets t ON t.target_id = s.target_id
-   WHERE l.spectrum_id = s.id
+    JOIN _moved_targets m ON m.target_name = s.target_name
+    JOIN targets t ON t.target_name = s.target_name
+   WHERE l.spectrum_id = s.spectrum_id
      AND l.object_id IS DISTINCT FROM t.object_id;
   PERFORM public.recompute_line_fit_stale(ARRAY(
-    SELECT s.id FROM spectra s JOIN _moved_targets m ON m.target_id = s.target_id));
+    SELECT s.spectrum_id FROM spectra s JOIN _moved_targets m ON m.target_name = s.target_name));
   RETURN NULL;
 END;
 $$;
@@ -1368,18 +1736,18 @@ BEGIN
   -- copied link holds FOR SHARE on the row it reads), so a concurrent regroup
   -- of the destination waits for this move or this move waits for it.
   PERFORM 1 FROM targets t
-    WHERE t.target_id IN (SELECT n.target_id FROM new_rows n JOIN old_rows o ON o.id = n.id
-                           WHERE o.target_id IS DISTINCT FROM n.target_id)
+    WHERE t.target_name IN (SELECT n.target_name FROM new_rows n JOIN old_rows o ON o.spectrum_id = n.spectrum_id
+                           WHERE o.target_name IS DISTINCT FROM n.target_name)
     FOR SHARE;
   UPDATE lines l SET object_id = t.object_id
     FROM new_rows n
-    JOIN old_rows o ON o.id = n.id AND o.target_id IS DISTINCT FROM n.target_id
-    JOIN targets t ON t.target_id = n.target_id
-   WHERE l.spectrum_id = n.id
+    JOIN old_rows o ON o.spectrum_id = n.spectrum_id AND o.target_name IS DISTINCT FROM n.target_name
+    JOIN targets t ON t.target_name = n.target_name
+   WHERE l.spectrum_id = n.spectrum_id
      AND l.object_id IS DISTINCT FROM t.object_id;
   PERFORM public.recompute_line_fit_stale(ARRAY(
-    SELECT n.id FROM new_rows n JOIN old_rows o ON o.id = n.id
-     WHERE o.target_id IS DISTINCT FROM n.target_id));
+    SELECT n.spectrum_id FROM new_rows n JOIN old_rows o ON o.spectrum_id = n.spectrum_id
+     WHERE o.target_name IS DISTINCT FROM n.target_name));
   RETURN NULL;
 END;
 $$;
@@ -1394,14 +1762,14 @@ BEGIN
   -- quality or version changed (redshift is generated from the inspected /
   -- auto values and the quality)
   PERFORM public.recompute_line_fit_stale(ARRAY(
-    SELECT s.id
+    SELECT s.spectrum_id
       FROM new_rows n
-      JOIN old_rows o ON o.id = n.id
+      JOIN old_rows o ON o.object_id = n.object_id
        AND (o.version IS DISTINCT FROM n.version
             OR o.redshift_quality IS DISTINCT FROM n.redshift_quality
             OR o.redshift IS DISTINCT FROM n.redshift)
-      JOIN targets t ON t.object_id = n.id
-      JOIN spectra s ON s.target_id = t.target_id));
+      JOIN targets t ON t.object_id = n.object_id
+      JOIN spectra s ON s.target_name = t.target_name));
   RETURN NULL;
 END;
 $$;
@@ -1413,7 +1781,7 @@ SET search_path = public
 AS $$
 BEGIN
   UPDATE photometry b SET object_id = NEW.object_id
-   WHERE b.match_id = NEW.id
+   WHERE b.match_id = NEW.match_id
      AND b.object_id IS DISTINCT FROM NEW.object_id;
   RETURN NULL;
 END;
@@ -1449,3 +1817,35 @@ DROP TRIGGER IF EXISTS relink_photometry_from_matches_trigger ON public.catalog_
 CREATE TRIGGER relink_photometry_from_matches_trigger
   AFTER UPDATE OF object_id ON public.catalog_matches
   FOR EACH ROW EXECUTE FUNCTION public.relink_photometry_from_matches();
+
+
+-- =============================================================================
+-- deployments.instrument
+-- =============================================================================
+-- A field deployment belongs to one imaging instrument. A writer that predates
+-- the column (an older client, the seed) inserts a field row without one; that
+-- row is NIRCam's, as every field deployment was before the HST instruments.
+-- BEFORE INSERT, so deployments_instrument_check sees the filled value.
+CREATE OR REPLACE FUNCTION public.deployments_set_instrument()
+RETURNS trigger
+LANGUAGE plpgsql
+SET search_path = public
+AS $$
+BEGIN
+  IF NEW.field IS NOT NULL AND NEW.instrument IS NULL THEN
+    NEW.instrument := 'nircam';
+  END IF;
+  RETURN NEW;
+END;
+$$;
+
+DROP TRIGGER IF EXISTS deployments_set_instrument_trigger ON public.deployments;
+CREATE TRIGGER deployments_set_instrument_trigger
+  BEFORE INSERT ON public.deployments
+  FOR EACH ROW EXECUTE FUNCTION public.deployments_set_instrument();
+
+-- dr_releases.known_issues mirrors the release's errata (dr_errata_mirror).
+DROP TRIGGER IF EXISTS dr_errata_mirror_trigger ON public.dr_errata;
+CREATE TRIGGER dr_errata_mirror_trigger
+  AFTER INSERT OR UPDATE OR DELETE ON public.dr_errata
+  FOR EACH ROW EXECUTE FUNCTION public.dr_errata_mirror();

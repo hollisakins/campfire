@@ -17,6 +17,9 @@ const OVERRIDES = {
   // Client-rendered program editorial (markdown parser in the bundle); the
   // /docs route moved to a server renderer, this one is the follow-up.
   '/nirspec/metadata/programs/[slug]': 285,
+  // the same page at a release's and a snapshot's address (lib/sources)
+  '/releases/[tag]/browse/metadata/programs/[slug]': 285,
+  '/snapshots/[tag]/metadata/programs/[slug]': 285,
 };
 
 const manifest = JSON.parse(readFileSync(path.join(NEXT_DIR, 'app-build-manifest.json'), 'utf8'));

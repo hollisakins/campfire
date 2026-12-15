@@ -4,7 +4,7 @@
 R2 under a per-field/tile prefix via FitsGL's ``deploy_dataset`` (called as a library),
 and upserts a thin ``fitsgl_datasets`` row the web map reads. That row carries no
 lifecycle column of its own — its public visibility DERIVES from the backing mosaics'
-``nircam_images.deploy_status`` (RLS), so a deploy against still-draft mosaics never
+``mosaics.deploy_status`` (RLS), so a deploy against still-draft mosaics never
 surfaces a public manifest.
 
 Credentials, per Supabase auth mode:
@@ -19,7 +19,7 @@ Credentials, per Supabase auth mode:
 
 Split like ``build.py``: a **pure** layer (prefix / DeployConfig-kwargs / dataset-row /
 source-hash assembly — no fitsgl, no network, unit-testable) and an **orchestration**
-layer (``run_deploy``) that defers the ``import fitsgl`` behind the ``campfire[fitsgl]``
+layer (``run_deploy``) that defers the ``import fitsgl`` behind the ``campfire-jwst[fitsgl]``
 extra.
 """
 
@@ -346,12 +346,9 @@ def _select_dataset_mosaics(field, *, tile, pixel_scale):
     resolution is guarded so a broken/removed fields.toml declaration degrades to "no
     mosaics" rather than a traceback.
     """
-    from campfire.deploy.nircam import _discover_filters, _resolve_nircam_dirs
     from campfire.fitsgl.build import (
-        group_bands, resolve_fiducial_tiles, select_mosaics,
+        group_bands, resolve_fiducial_tiles, select_field_mosaics,
     )
-    dirs = _resolve_nircam_dirs(field)
-    filters = _discover_filters(dirs) if dirs['products'].exists() else []
     if tile is not None:
         tiles = [tile]
     else:
@@ -359,8 +356,9 @@ def _select_dataset_mosaics(field, *, tile, pixel_scale):
             tiles = resolve_fiducial_tiles(field, pixel_scale=pixel_scale)
         except Exception:
             tiles = []
-    mosaics = (select_mosaics(dirs, field, filters, pixel_scale=pixel_scale, tiles=tiles)
-               if filters and tiles else [])
+    # Every imaging instrument's mosaics of the tiles, as `build` selects them.
+    mosaics = (select_field_mosaics(field, pixel_scale=pixel_scale, tiles=tiles)
+               if tiles else [])
     bands = list(group_bands(mosaics, single_tile=(tile is not None)))
     return mosaics, list(tiles), bands
 
@@ -370,13 +368,15 @@ def _select_dataset_mosaics(field, *, tile, pixel_scale):
 # ---------------------------------------------------------------------------
 
 def run_deploy(field, *, config, client, tile=None, pixel_scale='30mas',
-               viewer_origin='*', dry_run=False, out_dir=None):
+               viewer_origin='*', dry_run=False, out_dir=None, set_cors=True):
     """Deploy one built FitsGL dataset to R2 and upsert its ``fitsgl_datasets`` row.
 
     Requires the dataset to have been built (``campfire fitsgl build``) and — to record
     ``source_hashes`` for the deploy-staleness hook — the backing mosaics to be present on
     this machine (the build+deploy-on-one-machine workflow). ``dry_run`` prints FitsGL's
-    upload/delete/purge plan and writes nothing (no row).
+    upload/delete/purge plan and writes nothing (no row). ``set_cors=False`` leaves the
+    bucket's CORS rule as it is: setting it is a bucket-config operation that an
+    object-only token is denied, and the rule only needs setting once per bucket.
     """
     from campfire.fitsgl.build import resolve_fitsgl_dir
 
@@ -426,7 +426,7 @@ def run_deploy(field, *, config, client, tile=None, pixel_scale='30mas',
     try:
         from fitsgl.deploy import CloudflarePurge, DeployConfig, R2Target, deploy_dataset
     except ImportError:
-        click.echo("FitsGL producer not installed. Run: pip install campfire[fitsgl]")
+        click.echo("FitsGL producer not installed. Run: pip install 'campfire-jwst[fitsgl]'")
         sys.exit(1)
 
     deploy_cfg = DeployConfig(**dc_kwargs)
@@ -442,7 +442,7 @@ def run_deploy(field, *, config, client, tile=None, pixel_scale='30mas',
     purger = CloudflarePurge.from_config(deploy_cfg)
 
     result = deploy_dataset(
-        dataset_dir, deploy_cfg, target, purger=purger, dry_run=dry_run,
+        dataset_dir, deploy_cfg, target, purger=purger, dry_run=dry_run, set_cors=set_cors,
         on_progress=lambda msg: click.echo(f"  {msg}"),
     )
 

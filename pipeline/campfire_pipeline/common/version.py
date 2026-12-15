@@ -2,15 +2,13 @@
 
 Resolution order (first that succeeds wins):
 
-1. ``config['pipeline']['version']`` override — escape hatch for ad-hoc
-   tagged runs (e.g. ``"experimental-bkg-tweak"``).
-2. Live ``git describe`` scoped to ``pipeline-v*`` tags, translated into
+1. Live ``git describe`` scoped to ``pipeline-v*`` tags, translated into
    PEP 440. Used during local development from a checkout.
-3. ``campfire_pipeline._version.version`` — written at install time by
+2. ``campfire_pipeline._version.version`` — written at install time by
    setuptools-scm. Used when installed without git metadata available.
-4. ``importlib.metadata.version("campfire-pipeline")`` — last-resort
+3. ``importlib.metadata.version("campfire-pipeline")`` — last-resort
    lookup against installed package metadata.
-5. ``"0.0.0+unknown"`` — sentinel.
+4. ``"0.0.0+unknown"`` — sentinel.
 
 Both the **distance** (``.devN``) and the **dirty flag** are scoped to the
 ``pipeline/`` subtree. ``git describe --long``'s commit count and ``git
@@ -312,19 +310,12 @@ def _resolved_version() -> str:
     return _git_version() or _packaged_version() or "0.0.0+unknown"
 
 
-def get_reduction_version(config: dict | None = None) -> str:
+def get_reduction_version() -> str:
     """Return the pipeline version string to embed in output FITS headers.
 
-    See module docstring for the full resolution order.
-
-    Parameters
-    ----------
-    config : dict, optional
-        Pipeline config. If ``config['pipeline']['version']`` is set,
-        that string is returned verbatim (escape hatch for ad-hoc tagged runs).
+    There is deliberately no override: the string is a function of the code
+    (see module docstring). For products built from an unreleased commit whose
+    changes did not affect them, ``cfpipe {nirspec,nircam} clean-version-string``
+    rewrites the stamped version to a tagged release afterwards.
     """
-    if config is not None:
-        override = (config.get('pipeline') or {}).get('version')
-        if override:
-            return override
     return _resolved_version()

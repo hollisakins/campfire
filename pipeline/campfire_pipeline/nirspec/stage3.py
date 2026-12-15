@@ -60,7 +60,7 @@ def run_stage3(obs, stage_config, config, source_ids='all', n_processes=1,
     stage_config : dict
         Merged stage3 configuration.
     config : dict
-        Full pipeline config (for pipeline.version).
+        Full pipeline config.
     source_ids : list or 'all'
     n_processes, overwrite : int, bool
     data_dir, products_dir : str
@@ -70,7 +70,7 @@ def run_stage3(obs, stage_config, config, source_ids='all', n_processes=1,
     from campfire_pipeline.nirspec.observation import Observation
 
     from campfire_pipeline.common.version import get_reduction_version
-    version = get_reduction_version(config)
+    version = get_reduction_version()
     log(f"Stage 3 config for {obs.name}: {stage_config}")
 
     bkg_subtraction_method = stage_config.get('method', 'nodded')
@@ -100,6 +100,17 @@ def run_stage3(obs, stage_config, config, source_ids='all', n_processes=1,
         files = obs.discover_files(ext='canonical', source_ids=source_ids)
     else:
         raise NotImplementedError
+
+    # A requested source x grating whose exposures are now all nodata never
+    # enters the work list below, so its final (built from data now masked)
+    # would survive --overwrite and be deployed again. Only on an explicit,
+    # overwriting request, and only with nodata markers behind it.
+    if overwrite and source_ids != 'all':
+        from campfire_pipeline.nirspec.nodata import (
+            find_orphaned_finals, remove_orphaned_finals,
+        )
+        remove_orphaned_finals(find_orphaned_finals(
+            obs.workspace_dir, obs.name, source_ids, mode_matches=obs.mode_matches))
 
     if len(files) == 0:
         log(f"No canonical files found for {obs.name}")
@@ -942,7 +953,7 @@ def extract_columns(s2d_sci, s2d_err, s2d_mask, ap_start, ap_stop, wave, pf_file
         warnings.simplefilter('ignore', category=RuntimeWarning)
         collapsed = np.nanmedian(s2d_sci, axis=1)
     cen = (ap_start + ap_stop) / 2
-    profile_opt = optext_profile(collapsed, ap_start, ap_stop, bounded=not is_fixed_slit)
+    profile_opt = optext_profile(collapsed, ap_start, ap_stop, fixed_slit=is_fixed_slit)
     corrupted, n_pos, pos_frac = optext_profile_is_corrupted(collapsed, ap_start, ap_stop)
     if corrupted or all(np.isnan(profile_opt)):
         log(f"Optimal-extraction profile is corrupted for {label} "
@@ -1175,9 +1186,9 @@ def opt_ext_single_source(
     except (KeyError, IndexError):
         pass
 
-    # Fixed-slit exposures have no MSA bars, so the optimal-extraction profile
-    # need not be bounded to the nominal aperture (the bounding exists to avoid
-    # picking up neighbouring shutters across bars in MSA data).
+    # Fixed-slit exposures have no MSA bars: the optimal-extraction profile is
+    # bounded to the target's contiguous light rather than the nominal aperture
+    # (see extraction.optext_profile).
     is_fixed_slit = bool(ph.get('CFFXSLT', False))
 
     primary = fits.PrimaryHDU(header=ph)
@@ -1641,7 +1652,7 @@ def _combined_mbkg(per_eg_spec_files, workspace_dir, product_name, source_id, co
     cen = (ap_start + ap_stop) / 2
     prof = Table()
     prof['ypos'] = np.arange(len(collapsed)) + 0.5
-    prof['opt'] = optext_profile(collapsed, ap_start, ap_stop, bounded=not is_fixed_slit)
+    prof['opt'] = optext_profile(collapsed, ap_start, ap_stop, fixed_slit=is_fixed_slit)
     prof['3px'] = boxcar_profile(cen - 1.5, cen + 1.5, len(collapsed))
     prof['4px'] = boxcar_profile(cen - 2.0, cen + 2.0, len(collapsed))
     prof['5px'] = boxcar_profile(cen - 2.5, cen + 2.5, len(collapsed))
@@ -1761,15 +1772,15 @@ def combine_per_eg_spectra(
     x1d_start = x1d['EXTRACT1D'].header['EXTRYSTR'] - 1
     x1d_stop = x1d['EXTRACT1D'].header['EXTRYSTP']
     cen = (x1d_start + x1d_stop) / 2
-    # Fixed-slit exposures have no MSA bars, so skip the aperture bounding on the
-    # optimal-extraction profile (see opt_ext_single_source).
+    # Fixed-slit exposures have no MSA bars: bound the optimal-extraction profile
+    # to the target's contiguous light (see opt_ext_single_source).
     try:
         _exp = s2d['EXPOSURES'].data
         is_fixed_slit = ('fixed_slit' in _exp.columns.names
                          and bool(np.any(_exp['fixed_slit'])))
     except (KeyError, IndexError):
         is_fixed_slit = False
-    profile_opt = optext_profile(collapsed, x1d_start, x1d_stop, bounded=not is_fixed_slit)
+    profile_opt = optext_profile(collapsed, x1d_start, x1d_stop, fixed_slit=is_fixed_slit)
     corrupted, n_pos, pos_frac = optext_profile_is_corrupted(collapsed, x1d_start, x1d_stop)
     if corrupted or all(np.isnan(profile_opt)):
         log(f"Stacked optimal-extraction profile is corrupted for {product_name} "

@@ -14,8 +14,10 @@ from typing import (
 from ..exceptions import (
     APIError,
     AuthenticationError,
+    ClientTooOld,
     DownloadError,
     NotFoundError,
+    ValidationError,
 )
 from ..flags import (
     DQFlags,
@@ -87,6 +89,12 @@ def _snapshot_params(snapshot: Optional[int]) -> Optional[dict]:
 #: 7.5 s at the 10000 route maximum). 5000 keeps a page under ~5 MB.
 DEFAULT_ITER_PAGE_SIZE = 5000
 
+#: Object names per ``POST /lists/members`` request. The route takes up to 1000;
+#: each member row also bumps its object's ``updated_at`` through a row
+#: trigger, so half that keeps one request well inside the database's
+#: statement timeout.
+TAG_EDIT_BATCH = 500
+
 
 def _resolve_page_size(env_var: str, default: int) -> int:
     """Resolve a sync page size from ``env_var`` (or ``default``), clamped to range."""
@@ -144,7 +152,7 @@ def _build_query_params(
     cone_search: Optional[Tuple[float, float, float]] = None,
     limit: int = 1000,
     offset: int = 0,
-    sort: str = "object_id",
+    sort: str = "object_name",
     sort_dir: str = "asc",
     cursor: Optional[str] = None,
     count: Optional[bool] = None,
@@ -225,6 +233,9 @@ def _build_query_params(
 
 def _handle_response_error(response, context: str = "") -> None:
     """Raise appropriate exception for non-200 responses."""
+    if response.status_code == 426:
+        # APISession raises this itself; kept here for sessions that don't.
+        raise ClientTooOld.from_response(response)
     if response.status_code == 401:
         raise AuthenticationError(
             "Invalid or expired token. Run 'campfire login' to re-authenticate."
@@ -263,7 +274,7 @@ class APIClient:
         tuple of (list[dict], dict)
             (objects_list, pagination_dict)
         """
-        filters.setdefault("sort", "object_id")
+        filters.setdefault("sort", "object_name")
         params = _build_query_params(**filters)
         response = self._session.get("/objects", params=params)
         _handle_response_error(response)
@@ -314,7 +325,7 @@ class APIClient:
         :meth:`get_sync_snapshot`).
         """
         return self._paginate_sync_endpoint(
-            "/sync/objects", "object_id", updated_since, on_page_complete,
+            "/sync/objects", "object_name", updated_since, on_page_complete,
             extra_params=_snapshot_params(snapshot),
         )
 
@@ -329,7 +340,7 @@ class APIClient:
         tuple of (list[dict], dict)
             (spectra_list, pagination_dict)
         """
-        filters.setdefault("sort", "spectrum_id")
+        filters.setdefault("sort", "spectrum_name")
         params = _build_query_params(**filters)
         response = self._session.get("/spectra/list", params=params)
         _handle_response_error(response)
@@ -351,7 +362,7 @@ class APIClient:
     ) -> "SyncStream":
         """Fetch all spectra via the /sync/spectra endpoint."""
         return self._paginate_sync_endpoint(
-            "/sync/spectra", "spectrum_id", updated_since, on_page_complete,
+            "/sync/spectra", "spectrum_name", updated_since, on_page_complete,
             extra_params=_snapshot_params(snapshot),
         )
 
@@ -474,7 +485,7 @@ class APIClient:
 
     def release_files(self, tag: str) -> dict:
         """The record of a data release with the export files the caller may
-        read (``GET /api/v1/dr/<tag>/files``): what ``campfire pull --dr``
+        read (``GET /api/v1/dr/<tag>/files``): what ``campfire pull spec --dr``
         loads and what ``campfire cite`` reads when the release is not pulled."""
         response = self._session.get(f"/dr/{tag}/files", timeout=60)
         _handle_response_error(response, f"release {tag}")
@@ -493,6 +504,56 @@ class APIClient:
             _handle_response_error(response, "identifying files")
             results.extend(response.json().get("results", []))
         return results
+
+    def edit_tag_members(self, tag: str, action: str, object_names: List[str]) -> dict:
+        """Add objects to, or remove them from, one of the caller's own tags
+        (``POST /api/v1/lists/members``). ``action`` is ``"add"`` or
+        ``"remove"``; one request holds at most :data:`TAG_EDIT_BATCH` names.
+
+        Returns ``{"list": {"slug", "name"}, "action", "changed", "unchanged",
+        "conflict", "not_found"}``; the four lists partition the names sent
+        (``conflict``: not tagged, another object at the same position holds
+        the tag). The server refuses a tag the caller does not own, and names
+        one the caller cannot see like an unknown one.
+        """
+        response = self._session.post(
+            "/lists/members",
+            json={"list": tag, "action": action, "object_names": list(object_names)},
+            timeout=60,
+        )
+        if response.status_code == 200:
+            return dict(response.json())
+        try:
+            body = response.json()
+        except ValueError:
+            body = {}
+        code = body.get("code") if isinstance(body, dict) else None
+        if code == "list_not_found":
+            raise NotFoundError(
+                f"No tag {tag!r} that you can see (cf.get_tags() lists them)"
+            )
+        if code == "not_owner":
+            raise ValidationError(
+                f"Tag {tag!r} is not yours: the API edits only tags you own. "
+                f"Edit it in the portal."
+            )
+        if code == "cannot_comment":
+            raise AuthenticationError("This account cannot edit tags")
+        if code == "bad_request":
+            raise ValidationError(body.get("error") or "Invalid tag edit")
+        if response.status_code == 404:
+            # no JSON code: the route itself is missing
+            raise APIError("This server does not support editing tags yet")
+        _handle_response_error(response, f"editing tag {tag}")
+        return {}
+
+    def get_version(self) -> dict:
+        """The server's ``/version`` answer: ``{latest, minimum,
+        enforced_minimum, catalog_model?: {major, minor}}`` (the route needs
+        no sign-in; the session's header is harmless)."""
+        response = self._session.get("/version", timeout=5)
+        _handle_response_error(response, "fetching the server version")
+        return response.json()
 
     def get_storage_budget(self) -> Optional[dict]:
         """Fetch the global storage budget (admin-only). Returns None if forbidden."""
@@ -515,8 +576,8 @@ class APIClient:
         """Keyset-paginate through a /sync/* endpoint.
 
         Walks forward with a cursor on ``cursor_key`` — the endpoint's unique,
-        btree-indexed ordering column (e.g. ``"object_id"``, ``"spectrum_id"``,
-        or ``"id"``). Each page sends the previous page's last value as
+        btree-indexed ordering column (e.g. ``"object_name"``, ``"spectrum_name"``,
+        ``"match_id"`` or ``"id"``). Each page sends the previous page's last value as
         ``after``, so the server seeks the index instead of scanning ``offset``
         rows first: O(log N + limit) per page instead of O(offset + limit). This
         keeps deep ``--full`` sync pages flat as the catalog grows (issue #103).
@@ -593,23 +654,23 @@ class APIClient:
     # ------------------------------------------------------------------
     # Spectrum JSON / redshift fit
     # ------------------------------------------------------------------
-    def get_spectrum_data(self, spectrum_id: str) -> dict:
+    def get_spectrum_data(self, spectrum_name: str) -> dict:
         """Fetch spectrum JSON data for plotting."""
         response = self._session.get(
-            "/spectrum", params={"spectrum_id": spectrum_id}
+            "/spectrum", params={"spectrum_name": spectrum_name}
         )
         _handle_response_error(
-            response, f"No spectrum found for {spectrum_id}"
+            response, f"No spectrum found for {spectrum_name}"
         )
         return response.json()
 
-    def get_redshift_fit_data(self, spectrum_id: str) -> dict:
+    def get_redshift_fit_data(self, spectrum_name: str) -> dict:
         """Fetch redshift fitting results for plotting."""
         response = self._session.get(
-            "/redshift-fit", params={"spectrum_id": spectrum_id}
+            "/redshift-fit", params={"spectrum_name": spectrum_name}
         )
         _handle_response_error(
-            response, f"No redshift fit data found for {spectrum_id}"
+            response, f"No redshift fit data found for {spectrum_name}"
         )
         return response.json()
 
@@ -626,7 +687,7 @@ class APIClient:
 
     def get_cutout(
         self,
-        object_id: str,
+        object_name: str,
         size: Optional[int] = None,
         fov: float = 5.0,
     ) -> bytes:
@@ -634,8 +695,8 @@ class APIClient:
 
         Parameters
         ----------
-        object_id : str
-            Object identifier (IAU name from objects.object_id).
+        object_name : str
+            The object's name (objects.object_name).
         size : int, optional
             Output size in pixels. Defaults to native resolution for the
             requested FOV. Maximum 2048.
@@ -643,13 +704,13 @@ class APIClient:
             Field of view in arcseconds (default 5).
         """
         params: Dict[str, Union[str, int, float]] = {
-            "object_id": object_id,
+            "object_name": object_name,
             "fov": fov,
         }
         if size is not None:
             params["size"] = size
         response = self._session.get("/cutout", params=params, timeout=30)
-        _handle_response_error(response, f"Cutout for {object_id}")
+        _handle_response_error(response, f"Cutout for {object_name}")
         return response.content
 
     def get_fits_cutout(
@@ -787,13 +848,13 @@ class APIClient:
     ) -> "SyncStream":
         """Fetch all photometry records via the /sync/photometry endpoint.
 
-        Keyset cursor is the integer ``id`` (catalog_matches PK). The
+        Keyset cursor is the integer ``match_id`` (catalog_matches PK). The
         endpoint carries no accessible count, so the second return element is
         ``pagination.total`` (the shared paginator's fallback); the internal
         caller ignores it, but it's kept accurate for direct callers.
         """
         return self._paginate_sync_endpoint(
-            "/sync/photometry", "id", updated_since, on_page_complete,
+            "/sync/photometry", "match_id", updated_since, on_page_complete,
             extra_params=_snapshot_params(snapshot),
         )
 
@@ -806,8 +867,7 @@ class APIClient:
         """Fetch all emission-line fits via the /sync/lines endpoint.
 
         One record per spectrum (``spectrum_id`` keyset cursor) with the
-        per-line measurements as a nested ``lines`` dict — see
-        docs/design-emission-line-fitting.md for the record shape.
+        per-line measurements as a nested ``lines`` dict.
 
         A server that predates the endpoint (404) yields an empty catalog
         rather than failing the whole sync: the other four streams are
@@ -868,20 +928,20 @@ class APIClient:
 
     def get_shutters(
         self,
-        object_id: str,
+        object_name: str,
         radius: float = 5.0,
     ) -> dict:
         """Fetch nearby shutter geometry for an object.
 
         Parameters
         ----------
-        object_id : str
-            Object identifier (IAU name). RA/Dec/field are looked up on the server.
+        object_name : str
+            The object's name. RA/Dec/field are looked up on the server.
         radius : float, optional
             Search radius in arcseconds (default 5).
         """
         params: Dict[str, Union[str, float]] = {
-            "object_id": object_id,
+            "object_name": object_name,
             "fov": radius,
         }
         response = self._session.get("/shutters", params=params, timeout=30)

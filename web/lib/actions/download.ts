@@ -1,7 +1,6 @@
 'use server';
 
 import { getSpectra } from './spectra';
-import { requestDrTag } from '@/lib/dr/server';
 import { getAccessContext } from '@/lib/auth/access-context';
 import { getRequestIdentity } from '@/lib/auth/identity';
 import type { SortColumn, SortDirection, ViewMode } from './spectra-types';
@@ -10,37 +9,20 @@ import type { FilterOptions } from './filter-params';
 import { trackDownload } from './download-tracking';
 import { createClient } from '@/lib/supabase/server';
 import { paginateRpcKeyset } from '@/lib/supabase/paginate';
-import { buildFilterParams } from './filter-params';
-import { activeBandsOf, activeLinesOf, measurementColumnParams, needsTreePath, normalizeFilters, rootOf } from '@/lib/catalog-query/legacy';
+import { activeBandsOf, activeLinesOf, distanceReferenceOf, normalizeFilters, rootOf } from '@/lib/catalog-query/legacy';
 import { measurementSort } from './spectra-types';
-import { matchFilterIds } from '@/lib/server/catalog-query';
+import { resolveSelection } from '@/lib/server/catalog-query';
+import { displayParams } from '@/lib/catalog-query/selection';
 import { DQ_FLAGS } from '@/lib/flags';
 import type { FlagDef } from '@/lib/flags';
 import { generateDownloadUrls } from '@/lib/r2';
 import { hmacBase64Url } from '@/lib/server/worker-token';
 import { urlForRequest } from '@/lib/server/request-host';
 import { authorizeKeysInChunks } from '@/lib/server/authorized-keys';
-import { releaseDownloadUrls, resolveReleaseMembers } from '@/lib/server/dr-files';
-import type { SupabaseClient } from '@supabase/supabase-js';
+import { imagingProductTypes } from '@/lib/imaging-instruments';
 
-// Live files are not handed out under a release (P6c-1; the archived copies come in P6c-2).
-/**
- * Presigned urls for `keys` (one per key, aligned): the live keys on their
- * home backends, or — under a release (P6c-2) — the release's archived copies
- * of those members, with keys the release does not hold archived dropped.
- * Returns the kept keys with their urls.
- */
-async function presignForRequest(
-  supabase: SupabaseClient,
-  dr: string | null,
-  keys: string[],
-  opts: { attachment?: boolean } = {},
-): Promise<{ keys: string[]; urls: string[] }> {
-  if (!dr) return { keys, urls: await generateDownloadUrls(keys, PRESIGN_TTL_SECONDS, opts) };
-  const byKey = await releaseDownloadUrls(await resolveReleaseMembers(supabase, dr, keys), PRESIGN_TTL_SECONDS, opts);
-  const kept = keys.filter((k) => byKey.get(k));
-  return { keys: kept, urls: kept.map((k) => byKey.get(k) as string) };
-}
+// The exposure-map FITS of every imaging instrument (`<instrument>_expmap`).
+const EXPMAP_TYPES: string[] = imagingProductTypes('expmap');
 
 const WORKER_URL = process.env.NEXT_PUBLIC_WORKER_DOWNLOAD_URL || 'http://localhost:8787';
 
@@ -90,7 +72,7 @@ function measurementSortValue(row: { line_columns: MeasurementColumns<'snr' | 'f
 }
 
 interface ObjectsCsvRow {
-  object_id: string;
+  object_name: string;
   field: string;
   ra: number;
   dec: number;
@@ -107,7 +89,7 @@ interface ObjectsCsvRow {
   band_snr: number | null;     // S/N in the filtered band; null without a band filter
   line_columns: MeasurementColumns<'snr' | 'flux'> | null;  // the shown lines (phase 3c)
   band_columns: MeasurementColumns<'mag' | 'snr'> | null;   // the shown bands
-  member_target_ids: string;   // semicolon-separated
+  member_target_names: string; // semicolon-separated
   distance: number | null;
   lists: string | null;        // semicolon-separated list slugs
   has_photometry: boolean;
@@ -118,9 +100,9 @@ interface ObjectsCsvRow {
 }
 
 interface SpectraCsvRow {
-  id: number;                  // spectra PK — keyset cursor, not a CSV column
-  spectrum_id: string | null;
-  target_id: string;
+  spectrum_id: number;         // spectra.spectrum_id — keyset cursor, not a CSV column
+  spectrum_name: string | null;
+  target_name: string;
   grating: string;
   filter: string | null;       // the NIRSpec filter (#683)
   field: string;
@@ -158,7 +140,7 @@ interface SpectraCsvRow {
  */
 export async function generateCSV(
   filters: FilterOptions,
-  sortColumn: SortColumn = 'object_id',
+  sortColumn: SortColumn = 'object_name',
   sortDirection: SortDirection = 'asc',
   viewMode: ViewMode = 'objects'
 ): Promise<{ csv: string | null; error: string | null }> {
@@ -179,34 +161,20 @@ export async function generateCSV(
       return { csv: null, error: 'No accessible programs' };
     }
 
-    filters = normalizeFilters(filters, rootOf(viewMode));
-    const rpcParams = buildFilterParams(filters, accessibleProgramSlugs, user.id);
+    const root = rootOf(viewMode);
+    filters = normalizeFilters(filters, root);
+    const selection = await resolveSelection(supabase, root, filters, accessibleProgramSlugs, user.id);
+    if (selection.error) return { csv: null, error: selection.error };
 
-    const includeDistance = filters.coordinate_search !== null;
-    // free conditions (phase 3b): the tree once, its ids to the export RPC
-    const treePath = needsTreePath(filters);
+    // the distance column, as in the table: measured from the position pill
+    // or the first cone condition
+    const includeDistance = distanceReferenceOf(filters, root) !== null;
 
     if (viewMode === 'objects') {
       // Objects mode: one row per sky-object (cross-program grouped position)
-      // Strip target-only params that the objects RPC doesn't accept
-      /* eslint-disable @typescript-eslint/no-unused-vars */
-      const {
-        p_observations: _obs,
-        p_dq_flags_include_any: _dq1, p_dq_flags_include_all: _dq2, p_dq_flags_exclude: _dq3,
-        ...objectsParams
-      } = rpcParams;
-      /* eslint-enable @typescript-eslint/no-unused-vars */
-
-      let treeObjectIds: number[] | null = null;
-      if (treePath) {
-        const matched = await matchFilterIds(supabase, 'objects', filters, accessibleProgramSlugs, user.id);
-        if (matched.error) return { csv: null, error: matched.error };
-        treeObjectIds = matched.ids;
-      }
-
       const { data: rows, error: rpcError } = await paginateRpcKeyset<ObjectsCsvRow>(
-        supabase, 'get_csv_export_objects', { ...objectsParams, ...measurementColumnParams(filters, 'objects'), p_object_ids: treeObjectIds },
-        { cursorParam: 'p_after_object_id', getCursor: r => r.object_id, maxRows: CSV_EXPORT_ROW_LIMIT },
+        supabase, 'get_csv_export_objects', { ...selection.params, ...displayParams(filters, root), p_object_ids: selection.ids },
+        { cursorParam: 'p_after_object_name', getCursor: r => r.object_name, maxRows: CSV_EXPORT_ROW_LIMIT },
       );
 
       if (rpcError) {
@@ -216,19 +184,19 @@ export async function generateCSV(
 
       sortCsvRows(
         rows,
-        includeDistance ? OBJECTS_CSV_SORT.distance : (OBJECTS_CSV_SORT[sortColumn] ?? measurementSortValue(rows[0] ?? { line_columns: null, band_columns: null }, sortColumn) ?? OBJECTS_CSV_SORT.object_id),
+        includeDistance ? OBJECTS_CSV_SORT.distance : (OBJECTS_CSV_SORT[sortColumn] ?? measurementSortValue(rows[0] ?? { line_columns: null, band_columns: null }, sortColumn) ?? OBJECTS_CSV_SORT.object_name),
         includeDistance ? 'asc' : sortDirection,
-        [r => r.object_id],
+        [r => r.object_name],
       );
       // the columns the table shows: every shown line and band (phase 3c)
       const csv = objectsRowsToCsv(rows, includeDistance, activeLinesOf(filters), activeBandsOf(filters));
 
-      const objectIds = rows.map(r => r.object_id);
+      const objectNames = rows.map(r => r.object_name);
       trackDownload({
         userId: user.id,
         downloadType: 'csv',
-        targetIds: objectIds,
-        targetCount: objectIds.length,
+        targetIds: objectNames,
+        targetCount: objectNames.length,
         fileCount: 1,
         filterSnapshot: filters as unknown as Record<string, unknown>,
       });
@@ -236,16 +204,10 @@ export async function generateCSV(
       return { csv, error: null };
     }
 
-    // Spectra mode: one row per spectrum (target_id, grating, filter).
-    let spectrumIds: number[] | null = null;
-    if (treePath) {
-      const matched = await matchFilterIds(supabase, 'spectra', filters, accessibleProgramSlugs, user.id);
-      if (matched.error) return { csv: null, error: matched.error };
-      spectrumIds = matched.ids;
-    }
+    // Spectra mode: one row per spectrum (target_name, grating, filter).
     const { data: rows, error: rpcError } = await paginateRpcKeyset<SpectraCsvRow>(
-      supabase, 'get_csv_export_spectra', { ...rpcParams, ...measurementColumnParams(filters, 'spectra'), p_spectrum_ids: spectrumIds },
-      { cursorParam: 'p_after_id', getCursor: r => r.id, maxRows: CSV_EXPORT_ROW_LIMIT },
+      supabase, 'get_csv_export_spectra', { ...selection.params, ...displayParams(filters, root), p_spectrum_ids: selection.ids },
+      { cursorParam: 'p_after_id', getCursor: r => r.spectrum_id, maxRows: CSV_EXPORT_ROW_LIMIT },
     );
 
     if (rpcError) {
@@ -255,18 +217,18 @@ export async function generateCSV(
 
     sortCsvRows(
       rows,
-      includeDistance ? SPECTRA_CSV_SORT.distance : (SPECTRA_CSV_SORT[sortColumn] ?? measurementSortValue(rows[0] ?? { line_columns: null, band_columns: null }, sortColumn) ?? SPECTRA_CSV_SORT.spectrum_id),
+      includeDistance ? SPECTRA_CSV_SORT.distance : (SPECTRA_CSV_SORT[sortColumn] ?? measurementSortValue(rows[0] ?? { line_columns: null, band_columns: null }, sortColumn) ?? SPECTRA_CSV_SORT.spectrum_name),
       includeDistance ? 'asc' : sortDirection,
-      [r => r.target_id, r => r.grating, r => r.filter ?? ''],
+      [r => r.target_name, r => r.grating, r => r.filter ?? ''],
     );
     const csv = spectraRowsToCsv(rows, includeDistance, activeLinesOf(filters), activeBandsOf(filters));
 
-    const targetIds = [...new Set(rows.map(r => r.target_id))];
+    const targetNames = [...new Set(rows.map(r => r.target_name))];
     trackDownload({
       userId: user.id,
       downloadType: 'csv',
-      targetIds,
-      targetCount: targetIds.length,
+      targetIds: targetNames,
+      targetCount: targetNames.length,
       fileCount: 1,
       filterSnapshot: filters as unknown as Record<string, unknown>,
     });
@@ -290,7 +252,7 @@ type CsvSortValue = string | number | null | undefined;
 // Sortable columns per mode, keyed by SortColumn. Doubles as the whitelist the
 // old SQL ORDER BY enforced: an unknown column falls back to the mode default.
 const OBJECTS_CSV_SORT: Partial<Record<SortColumn, (r: ObjectsCsvRow) => CsvSortValue>> = {
-  object_id: r => r.object_id,
+  object_name: r => r.object_name,
   field: r => r.field,
   ra: r => r.ra,
   dec: r => r.dec,
@@ -308,8 +270,8 @@ const OBJECTS_CSV_SORT: Partial<Record<SortColumn, (r: ObjectsCsvRow) => CsvSort
 };
 
 const SPECTRA_CSV_SORT: Partial<Record<SortColumn, (r: SpectraCsvRow) => CsvSortValue>> = {
-  spectrum_id: r => r.spectrum_id,
-  target_id: r => r.target_id,
+  spectrum_name: r => r.spectrum_name,
+  target_name: r => r.target_name,
   field: r => r.field,
   observation: r => r.observation,
   program_slug: r => r.program_slug,
@@ -371,7 +333,7 @@ function spectraRowsToCsv(rows: SpectraCsvRow[], includeDistance: boolean, shown
   // the objects CSV. The per-spectrum auto-fit redshift is surfaced as
   // redshift_auto.
   const columns = [
-    'target_id',
+    'target_name',
     'grating',
     'filter',
     'field',
@@ -399,7 +361,7 @@ function spectraRowsToCsv(rows: SpectraCsvRow[], includeDistance: boolean, shown
 
   for (const row of rows) {
     const values: (string | number)[] = [
-      escapeCsvValue(row.target_id),
+      escapeCsvValue(row.target_name),
       escapeCsvValue(row.grating),
       escapeCsvValue(row.filter),
       escapeCsvValue(row.field),
@@ -465,7 +427,7 @@ function objectsRowsToCsv(rows: ObjectsCsvRow[], includeDistance: boolean, shown
   const sortedBands = collectSortedBands(rows);
 
   const columns = [
-    'object_id',
+    'object_name',
     'field',
     'ra',
     'dec',
@@ -484,7 +446,7 @@ function objectsRowsToCsv(rows: ObjectsCsvRow[], includeDistance: boolean, shown
     ...shownLines.flatMap((l) => [escapeCsvValue(`snr_${l}`), escapeCsvValue(`flux_${l}`)]),
     ...shownBands.flatMap((b) => [escapeCsvValue(`mag_${b}`), escapeCsvValue(`snr_${b}`)]),
     'max_exposure_time',
-    'member_target_ids',
+    'member_target_names',
     'tags',
     'has_photometry',
     'photo_z',
@@ -501,7 +463,7 @@ function objectsRowsToCsv(rows: ObjectsCsvRow[], includeDistance: boolean, shown
 
   for (const row of rows) {
     const values: (string | number)[] = [
-      escapeCsvValue(row.object_id),
+      escapeCsvValue(row.object_name),
       escapeCsvValue(row.field),
       row.ra.toFixed(8),
       row.dec.toFixed(8),
@@ -521,7 +483,7 @@ function objectsRowsToCsv(rows: ObjectsCsvRow[], includeDistance: boolean, shown
       row.max_snr != null ? row.max_snr.toFixed(2) : '',
       ...measurementCells(row, shownLines, shownBands),
       row.max_exposure_time != null ? row.max_exposure_time.toFixed(0) : '',
-      escapeCsvValue(row.member_target_ids || ''),
+      escapeCsvValue(row.member_target_names || ''),
       escapeCsvValue(row.lists || ''),
       row.has_photometry ? 1 : 0,
       row.photo_z != null ? row.photo_z.toFixed(6) : '',
@@ -599,7 +561,7 @@ export async function generateCsvFilename(viewMode: string = 'objects'): Promise
  */
 export async function generateFitsDownloadUrl(
   filters: FilterOptions,
-  sortColumn: SortColumn = 'object_id',
+  sortColumn: SortColumn = 'object_name',
   sortDirection: SortDirection = 'asc',
   viewMode: ViewMode = 'objects'
 ): Promise<{
@@ -614,10 +576,9 @@ export async function generateFitsDownloadUrl(
 
     // Get user for tracking
     const { user, supabase } = await getRequestIdentity();
-    const dr = await requestDrTag();
 
     let keys: string[];
-    let downloadTargetIds: string[];
+    let downloadTargetNames: string[];
 
     if (viewMode === 'objects') {
       // Objects view: resolve the matching objects with the SAME RPC the table
@@ -645,19 +606,19 @@ export async function generateFitsDownloadUrl(
       // Member targets are already scoped to the caller's accessible programs
       // by the objects RPC; re-reading spectra below runs under the caller's
       // RLS session, so nothing outside their access is ever presigned.
-      const memberTargetIds = [...new Set(
-        result.spectra.flatMap(obj => (obj.member_targets ?? []).map(m => m.target_id))
+      const memberTargetNames = [...new Set(
+        result.spectra.flatMap(obj => (obj.member_targets ?? []).map(m => m.target_name))
       )];
 
       // Chunked so the `.in()` list never overflows the PostgREST request URL.
-      const rows: { fits_path: string; target_id: string }[] = [];
+      const rows: { fits_path: string; target_name: string }[] = [];
       const TARGET_CHUNK = 100;
-      for (let i = 0; i < memberTargetIds.length; i += TARGET_CHUNK) {
+      for (let i = 0; i < memberTargetNames.length; i += TARGET_CHUNK) {
         const { data, error: queryError } = await supabase
-          .from('cat_spectra')
-          .select('fits_path, target_id')
+          .from('spectra')
+          .select('fits_path, target_name')
           .eq('deploy_status', 'published')
-          .in('target_id', memberTargetIds.slice(i, i + TARGET_CHUNK));
+          .in('target_name', memberTargetNames.slice(i, i + TARGET_CHUNK));
         if (queryError) {
           console.error('Error authorizing FITS download:', queryError);
           return { files: null, zipFilename: null, error: 'Failed to authorize download' };
@@ -667,10 +628,10 @@ export async function generateFitsDownloadUrl(
 
       // Deterministic archive order: group files by target.
       rows.sort((a, b) =>
-        a.target_id.localeCompare(b.target_id) || a.fits_path.localeCompare(b.fits_path)
+        a.target_name.localeCompare(b.target_name) || a.fits_path.localeCompare(b.fits_path)
       );
       keys = [...new Set(rows.map(r => r.fits_path))];
-      downloadTargetIds = [...new Set(rows.map(r => r.target_id))];
+      downloadTargetNames = [...new Set(rows.map(r => r.target_name))];
 
       // The UI gate counts objects, but objects fan out to several spectra, so
       // the file total can exceed the limit while the gate stays enabled.
@@ -690,7 +651,7 @@ export async function generateFitsDownloadUrl(
         filters,
         1, // page
         FITS_DOWNLOAD_FILE_LIMIT, // pageSize
-        sortColumn === 'object_id' ? 'target_id' : sortColumn,
+        sortColumn === 'object_name' ? 'target_name' : sortColumn,
         sortDirection,
         'spectra'
       );
@@ -711,23 +672,17 @@ export async function generateFitsDownloadUrl(
       }
 
       keys = result.spectra.flatMap(obj => obj.spectra.map(spec => spec.fits_path));
-      downloadTargetIds = [...new Set(result.spectra.map(s => s.target_id))];
+      downloadTargetNames = [...new Set(result.spectra.map(s => s.target_name))];
     }
 
     if (keys.length === 0) {
       return { files: null, zipFilename: null, error: 'No FITS files found for selected objects' };
     }
 
-    // Presign each key against its home backend (dual-read) — under a release
-    // the archived copies — then HMAC-sign the presigned URL so the proxy only
-    // fetches URLs we authorized.
-    const signed = await presignForRequest(supabase, dr, keys);
-    keys = signed.keys;
-    const urls = signed.urls;
+    // Presign each key against its home backend (dual-read), then HMAC-sign
+    // the presigned URL so the proxy only fetches URLs we authorized.
+    const urls = await generateDownloadUrls(keys, PRESIGN_TTL_SECONDS);
     const filenames = keys.map(k => k.split('/').pop() || k);
-    if (keys.length === 0) {
-      return { files: null, zipFilename: null, error: 'No FITS files found for selected objects' };
-    }
     const worker = await workerBase();
     const files: DownloadFile[] = await Promise.all(
       urls.map(async (signedUrl, i) => {
@@ -747,8 +702,8 @@ export async function generateFitsDownloadUrl(
       trackDownload({
         userId: user.id,
         downloadType: 'fits_zip',
-        targetIds: downloadTargetIds,
-        targetCount: downloadTargetIds.length,
+        targetIds: downloadTargetNames,
+        targetCount: downloadTargetNames.length,
         fileCount: files.length,
         filterSnapshot: filters as unknown as Record<string, unknown>,
       });
@@ -775,7 +730,7 @@ export async function generateFitsDownloadUrl(
  */
 export async function generateObjectFitsDownloadUrls(
   fitsPaths: string[],
-  targetId: string,
+  objectName: string,
 ): Promise<{
   files: DownloadFile[] | null;
   zipFilename: string | null;
@@ -805,22 +760,21 @@ export async function generateObjectFitsDownloadUrls(
     if (!user) {
       return { files: null, zipFilename: null, error: 'Not authenticated' };
     }
-    const dr = await requestDrTag();
 
     // Re-derive the authorized key set under the caller's RLS session. Never
     // presign a client-supplied path the DB won't return for this user. Pull
-    // target_id too so download tracking records the real member targets (a
-    // merged object spans several) rather than the display object id.
+    // target_name too so download tracking records the real member targets (a
+    // merged object spans several) rather than the object's name.
     // Chunked so the `.in()` list never overflows the PostgREST request URL
     // (500 paths in one query is ~32 KB of URL).
-    const rows: { fits_path: string; target_id: string }[] = [];
+    const rows: { fits_path: string; target_name: string }[] = [];
     const { keys: authorized, error: queryError } = await authorizeKeysInChunks(
       fitsPaths,
       'fits_path',
       async (chunk) => {
         const res = await supabase
-          .from('cat_spectra')
-          .select('fits_path, target_id')
+          .from('spectra')
+          .select('fits_path, target_name')
           .in('fits_path', chunk);
         if (res.data) rows.push(...res.data);
         return res;
@@ -832,10 +786,10 @@ export async function generateObjectFitsDownloadUrls(
       return { files: null, zipFilename: null, error: 'Failed to authorize download' };
     }
 
-    // Presign each authorized key against its home backend (dual-read) —
-    // under a release the archived copies — then HMAC-sign the presigned URL
-    // so the proxy only fetches URLs we authorized.
-    const { keys, urls } = await presignForRequest(supabase, dr, authorized);
+    // Presign each authorized key against its home backend (dual-read), then
+    // HMAC-sign the presigned URL so the proxy only fetches URLs we authorized.
+    const keys = authorized;
+    const urls = await generateDownloadUrls(keys, PRESIGN_TTL_SECONDS);
     if (keys.length === 0) {
       return { files: null, zipFilename: null, error: 'No FITS files found or access denied' };
     }
@@ -850,16 +804,16 @@ export async function generateObjectFitsDownloadUrls(
       })
     );
 
-    const zipFilename = `${targetId}_spectra.zip`;
+    const zipFilename = `${objectName}_spectra.zip`;
 
     // Track object-detail bulk download (fire-and-forget). Log the actual member
-    // target ids of the downloaded spectra — a merged object fans out to several.
-    const targetIds = [...new Set(rows.map((r) => r.target_id).filter(Boolean))];
+    // target names of the downloaded spectra — a merged object fans out to several.
+    const targetNames = [...new Set(rows.map((r) => r.target_name).filter(Boolean))];
     trackDownload({
       userId: user.id,
       downloadType: 'fits_object',
-      targetIds: targetIds.length > 0 ? targetIds : [targetId],
-      targetCount: targetIds.length || 1,
+      targetIds: targetNames.length > 0 ? targetNames : [objectName],
+      targetCount: targetNames.length || 1,
       fileCount: files.length,
     });
 
@@ -875,7 +829,7 @@ export async function generateObjectFitsDownloadUrls(
  * keyed by canonical storage key (file_path).
  *
  * Client-supplied keys are never trusted: the authorized set is re-derived
- * server-side by querying `nircam_images` under the caller's RLS session. Because
+ * server-side by querying `mosaics` under the caller's RLS session. Because
  * the table's RLS returns only published mosaics to non-admins (and all rows to
  * admins), the intersection of the requested paths with what the query returns is
  * exactly the set the caller may download — a draft/revoked or forged key simply
@@ -908,12 +862,10 @@ export async function generateNircamMosaicDownloadUrls(
     // whole-field mosaic selection overflows the gateway's URL limit in one
     // query (see authorizeKeysInChunks).
     const supabase = await createClient();
-    const dr = await requestDrTag();
-    // cat_nircam_images: the live table, or the release's frozen mosaics.
     const { keys: authorized, error: queryError } = await authorizeKeysInChunks(
       filePaths,
       'file_path',
-      (chunk) => supabase.from('cat_nircam_images').select('file_path').in('file_path', chunk),
+      (chunk) => supabase.from('mosaics').select('file_path').in('file_path', chunk),
     );
 
     if (queryError) {
@@ -927,10 +879,10 @@ export async function generateNircamMosaicDownloadUrls(
 
     // Presign each authorized key against its home backend (dual-read) with an
     // attachment-filename override (these URLs are browser-NAVIGATED, so the
-    // filename must ride Content-Disposition) — under a release the archived
-    // copies — then HMAC-sign the presigned URL so the proxy only fetches
-    // URLs we authorized.
-    const { keys: authorizedKeys, urls: signed } = await presignForRequest(supabase, dr, authorized, { attachment: true });
+    // filename must ride Content-Disposition), then HMAC-sign the presigned
+    // URL so the proxy only fetches URLs we authorized.
+    const authorizedKeys = authorized;
+    const signed = await generateDownloadUrls(authorizedKeys, PRESIGN_TTL_SECONDS, { attachment: true });
     const urls: Record<string, string> = {};
     const worker = await workerBase();
     await Promise.all(
@@ -948,12 +900,12 @@ export async function generateNircamMosaicDownloadUrls(
 }
 
 /**
- * Authorize NIRCam exposure-map downloads and return ready-to-fetch Worker proxy
+ * Authorize exposure-map downloads (any imaging instrument) and return ready-to-fetch Worker proxy
  * URLs, keyed by canonical storage key.
  *
  * Same trust model as `generateNircamMosaicDownloadUrls`: client-supplied keys are
  * never trusted. The authorized set is re-derived server-side from `storage_objects`
- * (product_type `nircam_expmap`, active) under the caller's RLS session, so
+ * (product_type `<instrument>_expmap`, active) under the caller's RLS session, so
  * `select_storage_objects_by_access` returns only published (or, for admins, all)
  * rows — a draft/revoked or forged key is simply never presigned. Each authorized
  * key is presigned against its home backend (dual-read: OSN or R2) and HMAC-signed
@@ -978,38 +930,25 @@ export async function generateNircamExpmapDownloadUrls(
 
     // Chunked for the same reason as the mosaic path above.
     const supabase = await createClient();
-    const dr = await requestDrTag();
-    let authorizedKeys: string[];
-    let signed: string[];
-    if (dr) {
-      // Under a release the manifest IS the authorization (RLS: a visible
-      // tag's field-level rows), and the bytes are the archived copies.
-      const members = await resolveReleaseMembers(supabase, dr, storageKeys);
-      for (const [k, m] of members) if (m && m.productType !== 'nircam_expmap') members.set(k, null);
-      const byKey = await releaseDownloadUrls(members, PRESIGN_TTL_SECONDS, { attachment: true });
-      authorizedKeys = storageKeys.filter((k) => byKey.get(k));
-      signed = authorizedKeys.map((k) => byKey.get(k) as string);
-    } else {
-      const res = await authorizeKeysInChunks(
-        storageKeys,
-        'storage_key',
-        (chunk) => supabase
-          .from('storage_objects')
-          .select('storage_key')
-          .eq('product_type', 'nircam_expmap')
-          .eq('status', 'active')
-          .in('storage_key', chunk),
-      );
-      if (res.error) {
-        console.error('Error authorizing NIRCam expmap download:', res.error);
-        return { urls: {}, error: 'Failed to authorize download' };
-      }
-      authorizedKeys = res.keys;
-      // Attachment presign: browser-navigated URLs, filename via Content-Disposition.
-      signed = authorizedKeys.length > 0
-        ? await generateDownloadUrls(authorizedKeys, PRESIGN_TTL_SECONDS, { attachment: true })
-        : [];
+    const res = await authorizeKeysInChunks(
+      storageKeys,
+      'storage_key',
+      (chunk) => supabase
+        .from('storage_objects')
+        .select('storage_key')
+        .in('product_type', EXPMAP_TYPES)
+        .eq('status', 'active')
+        .in('storage_key', chunk),
+    );
+    if (res.error) {
+      console.error('Error authorizing NIRCam expmap download:', res.error);
+      return { urls: {}, error: 'Failed to authorize download' };
     }
+    const authorizedKeys = res.keys;
+    // Attachment presign: browser-navigated URLs, filename via Content-Disposition.
+    const signed = authorizedKeys.length > 0
+      ? await generateDownloadUrls(authorizedKeys, PRESIGN_TTL_SECONDS, { attachment: true })
+      : [];
 
     if (authorizedKeys.length === 0) {
       return { urls: {}, error: null };

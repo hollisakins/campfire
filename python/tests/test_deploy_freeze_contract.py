@@ -21,8 +21,8 @@ LEASE_MARKERS = ('_under_scope_lease', '_under_observation_lease', '_confirm_the
 LEASED = {
     '': dcli.deploy_group,                 # the full deploy (deploy_observation / deploy_nircam)
     'json': dcli.json_cmd,
-    'zfit': dcli.zfit,
     'lines': dcli.lines,
+    'shutters': dcli.shutters,              # frozen with a release (dr_shutters); delete + batched inserts
     'photometry': dcli.photometry,
     'publish': dcli._lifecycle_transition,  # --field loops; --obs is one RPC
     'revoke': dcli._lifecycle_transition,
@@ -35,19 +35,20 @@ LEASED = {
 
 EXEMPT = {
     'thumbnails': 'thumbnail products are not release members',
-    'slits': 'slit_regions are not frozen',
-    'shutters': 'shutters are not frozen',
-    'pointings': 'pointings are not frozen',
+    'pointings': 'one atomic request (an update of observations.pointings)',
     'delete-local': 'local files only',
-    'sync-programs': 'config tables, not frozen',
-    'sync-fields': 'config tables, not frozen',
-    'fetch-config': 'read-only',
+    'rename-migrate': 'one atomic request (migrate_renamed_observation)',
+    'sync-programs': 'one atomic upsert per program row; a frozen row is whole',
+    'sync-fields': 'one atomic upsert per field row; a frozen row is whole',
+    'fetch-config': 'retired (answers with its replacement)',
     'tiles': 'map tiles (R2) are not release members',
     'objects': 'group (defaults to reconcile)',
     'nircam': 'group', 'nirspec': 'group',
-    'nircam pull': 'read-only (cloud -> local)', 'nircam pull-masks': 'read-only (cloud -> local)',
+    'nircam pull': 'retired (answers with its replacement)',
+    'nircam pull-masks': 'retired (answers with its replacement)',
     'nirspec pull-redshifts': 'read-only', 'nirspec pull-rate-masks': 'read-only',
-    'nirspec pull-stuck-shutters': 'read-only', 'nirspec pull-bkg-overrides': 'read-only',
+    'nirspec pull-stuck-shutters': 'retired (answers with its replacement)',
+    'nirspec pull-bkg-overrides': 'retired (answers with its replacement)',
 }
 
 KNOWN_GAP: dict = {}

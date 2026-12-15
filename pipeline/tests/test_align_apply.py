@@ -15,7 +15,9 @@ from astropy.coordinates import SkyCoord
 from astropy.io import fits
 from astropy.table import Table
 
-from _align_gwcs import HAVE_PERSISTABLE_WCS, build_canonical, make_persistable_wcs
+from _align_gwcs import (
+    HAVE_PERSISTABLE_WCS, build_canonical, inject_sources, make_persistable_wcs,
+)
 from campfire_pipeline.common import cfp
 from campfire_pipeline.nircam.align.apply import align_exposure_group
 from campfire_pipeline.nircam.association import ExposureMember
@@ -28,14 +30,6 @@ _DETS = ['nrca1', 'nrca2', 'nrca3', 'nrca4', 'nrcb1']
 _COSD = float(np.cos(np.deg2rad(-30.0)))
 _SHAPE = (2048, 1024)
 
-
-def _inject(shape, xy, rng, noise=1.0, fwhm=2.5, amp=400.0):
-    sigma = fwhm / 2.3548
-    img = rng.normal(0.0, noise, shape).astype(float)
-    yy, xx = np.mgrid[0:shape[0], 0:shape[1]]
-    for cx, cy in zip(*xy):
-        img += amp * np.exp(-((xx - cx) ** 2 + (yy - cy) ** 2) / (2 * sigma ** 2))
-    return img
 
 
 def _make_exposure(tmp_path, n_det=2, offset=(2.0, 0.0), per_det_extra=None,
@@ -58,7 +52,7 @@ def _make_exposure(tmp_path, n_det=2, offset=(2.0, 0.0), per_det_extra=None,
         ex, ey = per_det_extra.get(i, (0.0, 0.0))
         off_ra = base_ra + (dx + ex) / 3600.0 / _COSD
         off_dec = -30.0 + (dy + ey) / 3600.0
-        sci = _inject(_SHAPE, (x, y), rng)
+        sci = inject_sources(_SHAPE, (x, y), rng)
         sm = None
         if srcmask:
             sm = np.zeros(_SHAPE, 'uint8')
@@ -80,7 +74,7 @@ def _cfp_algn(path):
 
 def _reload_residual(path, xy, refcat):
     from jwst.datamodels import ImageModel
-    m = ImageModel(path, memmap=False)
+    m = ImageModel(path)
     ra, dec = m.meta.wcs(xy[0], xy[1])
     m.close()
     ref = SkyCoord(refcat['RA'], refcat['DEC'], unit='deg')
@@ -146,7 +140,7 @@ def test_not_aligned_preserves_wcs(tmp_path):
     from jwst.datamodels import ImageModel
     before = {}
     for m in members:
-        mo = ImageModel(m.path, memmap=False)
+        mo = ImageModel(m.path)
         before[m.path] = tuple(float(v) for v in mo.meta.wcs(500.0, 700.0))
         mo.close()
     rng = np.random.default_rng(99)
@@ -156,20 +150,23 @@ def test_not_aligned_preserves_wcs(tmp_path):
     assert sol.status == 'NOT_ALIGNED'
     for m in members:
         assert _cfp_algn(m.path) == 'NOT_ALIGNED'
-        mo = ImageModel(m.path, memmap=False)
+        mo = ImageModel(m.path)
         after = tuple(float(v) for v in mo.meta.wcs(500.0, 700.0))
         mo.close()
         assert np.allclose(after, before[m.path], atol=1e-12)   # WCS untouched
 
 
-def test_not_aligned_clears_scalar_diagnostics(tmp_path):
+def test_not_aligned_stamps_the_rejected_attempt_not_the_earlier_solve(tmp_path):
     """A file re-solved to NOT_ALIGNED must not keep the counts and peak
     contrasts of the earlier SUCCESSFUL solve standing beside the rejection —
-    they would read as provenance for the rejected attempt."""
+    they would read as provenance for the rejected attempt. Every key carries
+    the rejected attempt's own value instead, UNDEF where it measured nothing."""
     from astropy.io import fits
 
     from campfire_pipeline.nircam.align.apply import (ALGN_DIAG_COMMENTS,
-                                                      ALGN_UNDEF)
+                                                      ALGN_UNDEF,
+                                                      _ALGN_DIAG_KEYWORDS,
+                                                      _hdr_num)
     members, refcat, _ = _make_exposure(tmp_path, n_det=2, seed=3)
 
     sol = align_exposure_group(members, refcat, config={})
@@ -183,15 +180,42 @@ def test_not_aligned_clears_scalar_diagnostics(tmp_path):
     rng = np.random.default_rng(99)
     badref = Table({'RA': 80.0 + rng.uniform(-0.05, 0.05, 30),
                     'DEC': -30.0 + rng.uniform(-0.05, 0.05, 30)})
-    assert align_exposure_group(members, badref, config={},
-                                overwrite=True).status == 'NOT_ALIGNED'
+    rejected = align_exposure_group(members, badref, config={}, overwrite=True)
+    assert rejected.status == 'NOT_ALIGNED'
+    expected = {kw: _hdr_num((rejected.diagnostics or {}).get(k))
+                for k, kw in _ALGN_DIAG_KEYWORDS.items()}
+    expected['ALGNNREF'] = _hdr_num(rejected.n_refcat_in_footprint)
+    expected['ALGNNMAT'] = 0
     for m in members:
         hdr = fits.getheader(m.path, 0)
         assert hdr['ALGNSTAL'] is True
-        for key in ALGN_DIAG_COMMENTS:
-            if key == 'ALGNSTAL':
-                continue
+        assert isinstance(hdr['ALGNNDET'], int) and hdr['ALGNNDET'] > 0
+        for key, value in expected.items():
+            assert hdr[key] == value, f'{key} does not describe the rejection'
+        # the first solve's consensus peaks are not carried over: the
+        # rejected attempt never reached a consensus
+        for key in ('ALGNXPK', 'ALGNYPK', 'ALGNHBIN'):
             assert hdr[key] == ALGN_UNDEF, f'{key} kept a stale value'
+
+
+def test_declined_gross_shift_is_recorded_on_the_rejected_header(tmp_path,
+                                                                 monkeypatch):
+    # The failure the gross-shift refinement fixed: one coincidental tight pair
+    # at a 2"-off input WCS, and a correct but unrefined shift declined for
+    # losing it. Forced back here (refinement off) to pin that such a rejection
+    # says so in the header — the gross stage's tight-pair counts survive the
+    # failed coarse pass instead of being blanked to UNDEF.
+    from campfire_pipeline.nircam.align.histmatch import OffsetHistogramMatch
+    monkeypatch.setattr(OffsetHistogramMatch, '_refine_gross_shift',
+                        lambda self, tree, ref_xy, im_xy, gross: gross)
+    members, refcat, _ = _make_exposure(tmp_path, n_det=2, offset=(2.0, 0.0))
+    assert align_exposure_group(members, refcat,
+                                config={}).status == 'NOT_ALIGNED'
+    for m in members:
+        hdr = fits.getheader(m.path, 0)
+        assert hdr['CFP_ALGN'] == 'NOT_ALIGNED'
+        assert hdr['ALGNGTB'] >= 1                       # tight pairs to lose
+        assert hdr['ALGNGKR'] < 0.8                      # ... and lost: declined
 
 
 # --- idempotency / overwrite ------------------------------------------------
@@ -291,7 +315,7 @@ def test_algncat_written_and_matches_the_written_wcs(tmp_path):
             cat = Table(h[ALGNCAT_EXTNAME].data)
         assert len(cat) == by_det[m.detector].n_detected > 0
         assert int(np.count_nonzero(cat['matched'])) == by_det[m.detector].n_matched
-        mo = ImageModel(m.path, memmap=False)
+        mo = ImageModel(m.path)
         ra, dec = mo.meta.wcs(np.asarray(cat['x'], float),
                              np.asarray(cat['y'], float))
         mo.close()
@@ -321,6 +345,33 @@ def test_algn_diag_keywords_all_present(tmp_path):
         assert hdr['ALGNSTAL'] is False
 
 
+def test_algnver_records_the_code_that_solved_or_rejected(tmp_path, monkeypatch):
+    """#566: CMPFRVER is the process phase's version; align, re-run later, records
+    its own in ALGNVER on every outcome — solved, rejected, and a solve that
+    raised — and a re-solve replaces it."""
+    from campfire_pipeline.nircam.align import apply
+    members, refcat, _ = _make_exposure(tmp_path, n_det=2, seed=3)
+
+    assert align_exposure_group(members, refcat, config={
+        '_reduction_version': '9.9.9+solved'}).status == 'SOLVED'
+    assert all(fits.getheader(m.path, 0)['ALGNVER'] == '9.9.9+solved' for m in members)
+
+    rng = np.random.default_rng(99)
+    badref = Table({'RA': 80.0 + rng.uniform(-0.05, 0.05, 30),
+                    'DEC': -30.0 + rng.uniform(-0.05, 0.05, 30)})
+    assert align_exposure_group(members, badref, overwrite=True, config={
+        '_reduction_version': '9.9.9+rejected'}).status == 'NOT_ALIGNED'
+    assert all(fits.getheader(m.path, 0)['ALGNVER'] == '9.9.9+rejected' for m in members)
+
+    def boom(*a, **k):
+        raise RuntimeError('solver blew up')
+    monkeypatch.setattr(apply, 'solve_exposure_group', boom)
+    assert align_exposure_group(members, refcat, overwrite=True, config={
+        '_reduction_version': '9.9.9+raised'}).status == 'NOT_ALIGNED'
+    assert all(fits.getheader(m.path, 0)['ALGNVER'] == '9.9.9+raised' for m in members)
+
+
+@pytest.mark.slow
 def test_algncat_replaced_not_accumulated_on_overwrite(tmp_path):
     from campfire_pipeline.nircam.align.apply import ALGNCAT_EXTNAME
     members, refcat, _ = _make_exposure(tmp_path, n_det=2)
@@ -351,3 +402,112 @@ def test_not_aligned_rerun_marks_algncat_stale(tmp_path):
         with fits.open(m.path) as h:
             assert h[0].header['ALGNSTAL'] is True
             assert ALGNCAT_EXTNAME in h        # kept, but flagged as stale
+
+
+# --- stored detections, and applying a visit-tie map -------------------------
+
+def test_a_resolve_reuses_the_stored_detections(tmp_path, monkeypatch):
+    import campfire_pipeline.nircam.align.apply as apply_mod
+
+    members, refcat, _ = _make_exposure(tmp_path, n_det=1)
+    calls = []
+    real = apply_mod.detect_sources
+    monkeypatch.setattr(apply_mod, 'detect_sources',
+                        lambda *a, **k: (calls.append(1), real(*a, **k))[1])
+    first = align_exposure_group(members, refcat, config={})
+    assert first.status == 'SOLVED' and len(calls) == 1
+    with fits.open(members[0].path) as hdul:
+        assert hdul['ALGNCAT'].header['DETFP']
+        x0 = np.array(hdul['ALGNCAT'].data['x'], dtype=float)
+        wcs0 = fits.getheader(members[0].path, 'SCI')['CRVAL1']
+
+    # same pixels, same settings: no detection, same answer
+    again = align_exposure_group(members, refcat, config={}, overwrite=True)
+    assert again.status == 'SOLVED' and len(calls) == 1
+    with fits.open(members[0].path) as hdul:
+        assert np.array_equal(np.array(hdul['ALGNCAT'].data['x'], dtype=float), x0)
+    assert fits.getheader(members[0].path, 'SCI')['CRVAL1'] == pytest.approx(
+        wcs0, abs=1e-10)
+
+    # a detection setting changed: detect again
+    align_exposure_group(members, refcat, config={'snr_min': 12.0}, overwrite=True)
+    assert len(calls) == 2
+    # the pixels changed (a process step re-ran): detect again
+    with fits.open(members[0].path, mode='update') as hdul:
+        hdul[0].header['CFP_BKG'] = '2026-11-25T00:00:00'
+    align_exposure_group(members, refcat, config={'snr_min': 12.0}, overwrite=True)
+    assert len(calls) == 3
+
+
+def test_apply_tie_map_moves_the_wcs_by_the_map(tmp_path):
+    from campfire_pipeline.nircam.align import tiemap
+    from campfire_pipeline.nircam.align.apply import apply_tie_map
+    from jwst.datamodels import ImageModel
+
+    members, refcat, _ = _make_exposure(tmp_path, n_det=1)
+    align_exposure_group(members, refcat, config={'_refcat_hash': 'old00000'})
+    path = members[0].path
+    with fits.open(path) as hdul:
+        before = Table(hdul['ALGNCAT'].data)
+        bak = hdul['ALGN_BAK'].data.copy()
+    with ImageModel(path) as model:
+        wcs_before = model.meta.wcs
+        xg, yg = np.meshgrid(np.linspace(0, 1023, 5), np.linspace(0, 2047, 5))
+        ra0, dec0 = wcs_before(xg.ravel(), yg.ravel())
+
+    m = dict(ra0=80.0, dec0=-30.0, rac=float(np.mean(ra0)), decc=float(np.mean(dec0)),
+             dx=7.5, dy=-3.25, xx=0.8, xy=-0.4, yx=0.3, yy=-0.6)
+    apply_tie_map(path, m, refcat_hash='new11111')
+
+    want_ra, want_dec = tiemap.apply_to_sky(ra0, dec0, m)
+    with ImageModel(path) as model:
+        ra1, dec1 = model.meta.wcs(xg.ravel(), yg.ravel())
+    err = np.hypot((ra1 - want_ra) * _COSD, dec1 - want_dec) * 3.6e6
+    assert err.max() < 0.01                                    # mas
+    moved = np.hypot((ra1 - ra0) * _COSD, dec1 - dec0) * 3.6e6
+    assert moved.min() > 5.0
+
+    hdr = fits.getheader(path, 0)
+    assert hdr['ALGNTIED'] is True and hdr['ALGNSTAL'] is False
+    assert hdr['CFP_ALGN'].endswith('rc=new11111') and 'old00000' not in hdr['CFP_ALGN']
+    with fits.open(path) as hdul:
+        after = Table(hdul['ALGNCAT'].data)
+        assert np.array_equal(hdul['ALGN_BAK'].data, bak)      # pre-align WCS kept
+        assert [h.name for h in hdul].count('ALGNCAT') == 1
+    # the stored detections are untouched; their sky positions follow the map
+    assert np.array_equal(after['x'], before['x'])
+    tra, tdec = tiemap.apply_to_sky(before['ra'], before['dec'], m)
+    assert np.max(np.hypot((after['ra'] - tra) * _COSD, after['dec'] - tdec)) * 3.6e6 < 0.01
+
+    # the map is recorded, and a second map REPLACES it: the result is the
+    # per-visit fit with the second map, however many ties came before
+    assert tiemap.map_from_header(hdr) == m
+    m2 = dict(m, dx=-1.0, dy=2.0, xx=0.0, yy=0.1)
+    apply_tie_map(path, m2, refcat_hash='new11111')
+    want_ra, want_dec = tiemap.apply_to_sky(ra0, dec0, m2)
+    with ImageModel(path) as model:
+        ra2, dec2 = model.meta.wcs(xg.ravel(), yg.ravel())
+    assert np.max(np.hypot((ra2 - want_ra) * _COSD, dec2 - want_dec)) * 3.6e6 < 0.01
+    # read back for the next tie at the pre-tie positions
+    from campfire_pipeline.nircam.align import tie
+    e = tie.read_exposure(path, snr_min=0.0, untie=True)
+    assert e['tie_map'] == m2
+    k = np.asarray(before['snr']) > 0.0
+    assert np.max(np.hypot((e['ra'] - before['ra'][k]) * _COSD,
+                           e['dec'] - before['dec'][k])) * 3.6e6 < 0.01
+
+    # a fresh solve starts from the pre-align WCS again and clears the flag
+    align_exposure_group(members, refcat, config={}, overwrite=True)
+    assert fits.getheader(path, 0)['ALGNTIED'] is False
+    assert tie.read_exposure(path, snr_min=0.0)['tie_map'] is None
+
+
+def test_detection_fingerprint_follows_diagonal_striping():
+    """The optional diagonal-striping step changes the pixels, so detections
+    stored before it ran are not reused; exposures without it are unaffected."""
+    from campfire_pipeline.nircam.align import apply as apply_mod
+    cfg = {'snr_min': 5.0}
+    base = {'CFP_DET1': 'a', 'CFP_BKG': 'b'}
+    fp = apply_mod._detect_fingerprint(base, cfg)
+    assert fp == apply_mod._detect_fingerprint(dict(base), cfg)
+    assert fp != apply_mod._detect_fingerprint({**base, 'CFP_DIAG': 'c'}, cfg)

@@ -26,19 +26,19 @@ BEGIN;
 -- One published final per DISTINCT target (so flipping one victim's target/
 -- spectrum can never disturb another pick — control and victims are independent).
 CREATE TEMP TABLE _pick AS
-  SELECT storage_key, spectrum_id, target_id,
+  SELECT storage_key, spectrum_name, target_name,
          row_number() OVER (ORDER BY storage_key) AS rn
   FROM (
-    SELECT DISTINCT ON (s.target_id) so.storage_key, so.spectrum_id, s.target_id
+    SELECT DISTINCT ON (s.target_name) so.storage_key, so.spectrum_name, s.target_name
     FROM storage_objects so
-    JOIN spectra s ON s.spectrum_id = so.spectrum_id
-    JOIN targets t ON t.target_id = s.target_id
-    JOIN programs p ON p.slug = t.program_slug
+    JOIN spectra s ON s.spectrum_name = so.spectrum_name
+    JOIN targets t ON t.target_name = s.target_name
+    JOIN programs p ON p.program_slug = t.program_slug
     WHERE so.product_type = 'nirspec_spec'
       AND so.status = 'active'
       AND s.deploy_status = 'published'
       AND p.is_public
-    ORDER BY s.target_id, so.storage_key
+    ORDER BY s.target_name, so.storage_key
   ) d
   ORDER BY storage_key
   LIMIT 4;
@@ -50,21 +50,21 @@ DO $$ BEGIN
   END IF;
 END $$;
 
-CREATE TEMP TABLE _ctrl AS SELECT storage_key, spectrum_id FROM _pick WHERE rn = 1;
-CREATE TEMP TABLE _vic_draft AS SELECT storage_key, spectrum_id, target_id FROM _pick WHERE rn = 2;
-CREATE TEMP TABLE _vic_revoked AS SELECT storage_key, spectrum_id, target_id FROM _pick WHERE rn = 3;
-CREATE TEMP TABLE _vic_xprog AS SELECT storage_key, spectrum_id, target_id FROM _pick WHERE rn = 4;
+CREATE TEMP TABLE _ctrl AS SELECT storage_key, spectrum_name FROM _pick WHERE rn = 1;
+CREATE TEMP TABLE _vic_draft AS SELECT storage_key, spectrum_name, target_name FROM _pick WHERE rn = 2;
+CREATE TEMP TABLE _vic_revoked AS SELECT storage_key, spectrum_name, target_name FROM _pick WHERE rn = 3;
+CREATE TEMP TABLE _vic_xprog AS SELECT storage_key, spectrum_name, target_name FROM _pick WHERE rn = 4;
 
 -- Publish-gate victims: flip their spectra (B1 status).
-UPDATE spectra SET deploy_status = 'draft'   WHERE spectrum_id IN (SELECT spectrum_id FROM _vic_draft);
-UPDATE spectra SET deploy_status = 'revoked' WHERE spectrum_id IN (SELECT spectrum_id FROM _vic_revoked);
+UPDATE spectra SET deploy_status = 'draft'   WHERE spectrum_name IN (SELECT spectrum_name FROM _vic_draft);
+UPDATE spectra SET deploy_status = 'revoked' WHERE spectrum_name IN (SELECT spectrum_name FROM _vic_revoked);
 
 -- Program-gate victim: move its target into a private program the user can't access.
-INSERT INTO programs (slug, program_name, is_public)
+INSERT INTO programs (program_slug, program_name, is_public)
   VALUES ('leak_priv_prog', 'Leak Private Program', false)
-  ON CONFLICT (slug) DO UPDATE SET is_public = false;
+  ON CONFLICT (program_slug) DO UPDATE SET is_public = false;
 UPDATE targets SET program_slug = 'leak_priv_prog'
-  WHERE target_id IN (SELECT target_id FROM _vic_xprog);
+  WHERE target_name IN (SELECT target_name FROM _vic_xprog);
 
 GRANT SELECT ON _ctrl, _vic_draft, _vic_revoked, _vic_xprog TO authenticated, service_role;
 
@@ -120,7 +120,7 @@ DECLARE pubs text[];
         leaked int; shown int;
         keys text[];
 BEGIN
-  pubs := ARRAY(SELECT slug FROM programs WHERE is_public);
+  pubs := ARRAY(SELECT program_slug FROM programs WHERE is_public);
   keys := ARRAY(SELECT storage_key FROM _ctrl
                 UNION ALL SELECT storage_key FROM _vic_draft
                 UNION ALL SELECT storage_key FROM _vic_revoked

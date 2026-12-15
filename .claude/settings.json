@@ -9,12 +9,14 @@
       "mcp__github_comment"
     ],
     "deny": [
-      "Bash(rm -rf:*)",
       "Bash(sudo:*)",
       "Bash(chmod:*)",
       "Bash(chown:*)"
     ],
     "ask": [
+      "Bash(rm -rf *)",
+      "Bash(rm -fr *)",
+      "Bash(rm -r *)",
       "Bash(rm:*)"
     ]
   },

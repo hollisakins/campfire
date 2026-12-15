@@ -184,12 +184,47 @@ def test_rpc_refusal_after_upload_names_the_orphans(tmp_path):
     assert set(s3.objects) == {_key('depth.pdf', DEPTH), _key('nz.png', NZ)} and s3.deletes == []
 
 
-def test_push_refuses_a_published_release_before_uploading(tmp_path):
+def test_push_refuses_a_withdrawn_release_before_uploading(tmp_path):
     d = _page_dir(tmp_path)
     s3 = FakeS3()
-    with pytest.raises(dr_page.PageError, match='is published'):
-        dr_page.push_page(_client('published'), s3, 'b', TAG, d)
+    with pytest.raises(dr_page.PageError, match='is withdrawn'):
+        dr_page.push_page(_client('withdrawn'), s3, 'b', TAG, d)
     assert s3.puts == []
+
+
+def test_a_published_or_retired_release_keeps_an_editable_page(tmp_path):
+    # the data is frozen; the words are not
+    d = _page_dir(tmp_path)
+    for state in ('published', 'retired'):
+        assert dr_page.push_page(_client(state, dr_page_set=_ok), FakeS3(), 'b', TAG, d)['assets'] == 2
+
+
+def test_docs_folder_is_pushed_as_the_releases_own_docs(tmp_path):
+    d = _page_dir(tmp_path, files=())
+    (d / 'docs').mkdir()
+    (d / 'docs' / '02-Files_and columns.md').write_text('Columns.\n', encoding='utf-8')
+    (d / 'docs' / '01-reduction.md').write_text('# NIRCam Pipeline\n\nHow.\n', encoding='utf-8')
+    doc = dr_page.collect_page_dir(d)
+    assert [(x['slug'], x['title']) for x in doc.docs] == [
+        ('reduction', 'NIRCam Pipeline'), ('files-and-columns', 'files-and-columns')]
+    assert doc.assets == []
+
+    sent = {}
+    client = _client(dr_page_set=_ok, dr_docs_set=lambda p: sent.update(p) or {'docs': len(p['p_docs'])})
+    # a page without figures needs no bucket (a draft pushed by `dr release`)
+    out = dr_page.push_page(client, None, None, TAG, d)
+    assert out['docs'] == 2 and [x['slug'] for x in sent['p_docs']] == ['reduction', 'files-and-columns']
+    # no docs/ leaves the release's docs alone
+    plain = _page_dir(tmp_path / 'other', files=()) if (tmp_path / 'other').mkdir() is None else None
+    sent.clear()
+    assert dr_page.push_page(client, None, None, TAG, plain)['docs'] is None and sent == {}
+    # figures do need it
+    with pytest.raises(dr_page.PageError, match='OSN credentials'):
+        dr_page.push_page(client, None, None, TAG, _page_dir(tmp_path / 'figs') if (tmp_path / 'figs').mkdir() is None else None)
+    # only markdown pages under docs/, one slug each
+    (d / 'docs' / 'reduction.md').write_text('again', encoding='utf-8')
+    with pytest.raises(dr_page.PageError, match='slug'):
+        dr_page.collect_page_dir(d)
 
 
 def test_push_refuses_a_freezing_release_and_an_unknown_tag_and_accepts_failed(tmp_path):
@@ -241,10 +276,10 @@ def test_cli_page_push_dry_run_and_show(tmp_path, monkeypatch):
 def test_cli_page_push_checks_the_release_before_the_credentials(tmp_path, monkeypatch):
     d = _page_dir(tmp_path)
     asked = []
-    monkeypatch.setattr(main_cli, '_dr_client', lambda local, what: ({}, _client('published')))
+    monkeypatch.setattr(main_cli, '_dr_client', lambda local, what: ({}, _client('withdrawn')))
     monkeypatch.setattr(main_cli, '_dr_osn_s3', lambda config: asked.append(1) or (None, 'no [r2_osn] block'))
     res = CliRunner().invoke(main_cli.cli, ['dr', 'page', 'push', TAG, str(d)])
-    assert res.exit_code == 2 and 'is published' in res.output and asked == []
+    assert res.exit_code == 2 and 'is withdrawn' in res.output and asked == []
     monkeypatch.setattr(main_cli, '_dr_client', lambda local, what: ({}, _client()))
     res = CliRunner().invoke(main_cli.cli, ['dr', 'page', 'push', TAG, str(d)])
     assert res.exit_code == 2 and 'OSN credentials' in res.output and asked == [1]

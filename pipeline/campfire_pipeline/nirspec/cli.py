@@ -12,6 +12,7 @@ Usage (via unified CLI):
     cfpipe nirspec linefit  --obs ember_uds_p4 [--allow-auto]   # needs `campfire pull` first
     cfpipe nirspec summary  --obs ember_uds_p4
     cfpipe nirspec run      --obs ember_uds_p4 --all
+    cfpipe nirspec run      --obs ember_uds_p4 --all --grating g395m --filter f290lp
     cfpipe nirspec make-templates [--config config.toml]
 
 Multiple observations are processed serially:
@@ -72,6 +73,56 @@ def processing_options(f):
     return f
 
 
+def _parse_names(valid, kind):
+    """Click callback factory: split/lower-case names and check them against *valid*."""
+    def _callback(ctx, param, value):
+        if not value:
+            return None
+        result = []
+        for item in value:
+            for part in item.replace(',', ' ').split():
+                name = part.strip().lower()
+                if name not in valid:
+                    raise click.BadParameter(
+                        f"'{part}' is not a NIRSpec {kind}; choose from {', '.join(valid)}.")
+                if name not in result:
+                    result.append(name)
+        return tuple(result) or None
+    return _callback
+
+
+def mode_options(f):
+    """Decorator that adds --grating / --filter (issue #446)."""
+    from campfire_pipeline.nirspec.constants import FILTERS, GRATING_LIMITS
+    f = click.option('--filter', 'filters', multiple=True, type=str, default=None,
+                     cls=_VariadicOption, callback=_parse_names(FILTERS, 'filter'),
+                     help='Process only exposures with these filters (default: all).')(f)
+    f = click.option('--grating', 'gratings', multiple=True, type=str, default=None,
+                     cls=_VariadicOption, callback=_parse_names(list(GRATING_LIMITS), 'grating'),
+                     help='Process only exposures with these gratings (default: all).')(f)
+    return f
+
+
+def _apply_modes(obs, gratings, filters):
+    """Restrict *obs* to the --grating/--filter selection; fail if it matches nothing.
+
+    The check runs against the settings actually present (raw uncals, rate
+    files, spec products), so `--grating g395h` on a G395M-only observation is
+    an error naming what is there rather than a silent no-op run. When nothing
+    is on disk yet there is nothing to check against and the selection stands.
+    """
+    if not (gratings or filters):
+        return
+    obs.select_modes(gratings=gratings, filters=filters)
+    available = obs.available_modes()
+    if available and not any(obs.mode_matches(g, f) for g, f in available):
+        present = ', '.join(f'{g}/{f}' for g, f in available)
+        raise click.UsageError(
+            f"{obs.name}: {obs.mode_selection_label()} matches no exposure "
+            f"(present: {present}).")
+    log(f"{obs.name}: restricted to {obs.mode_selection_label()}")
+
+
 def _setup(config_path, obs_name):
     """Load config, set up environment, resolve paths, load observation.
 
@@ -84,6 +135,11 @@ def _setup(config_path, obs_name):
     obs = Observation.load(obs_name)
     obs.setup_workspace_directory(paths['data_dir'], paths['products_dir'], overwrite=False)
     return config, obs, paths
+
+
+def _as_list(names):
+    """Click tuple (or None) -> list or None, for the stage APIs."""
+    return list(names) if names else None
 
 
 def _resolve_source_ids(source_ids):
@@ -112,12 +168,14 @@ def main():
 @common_options
 @click.option('--processes', '-p', default=1, type=int)
 @click.option('--overwrite', is_flag=True)
-def stage1(config, obs, processes, overwrite):
+@mode_options
+def stage1(config, obs, processes, overwrite, gratings, filters):
     """Run stage 1: Detector1Pipeline + background subtraction."""
     from campfire_pipeline.nirspec.stage1 import run_stage1
 
     for obs_name in obs:
         cfg, obs_obj, paths = _setup(config, obs_name)
+        _apply_modes(obs_obj, gratings, filters)
         stage_config = get_stage_config('stage1', cfg, obs_obj)
         run_stage1(obs_obj, stage_config, n_processes=processes, overwrite=overwrite)
 
@@ -125,12 +183,14 @@ def stage1(config, obs, processes, overwrite):
 @main.command()
 @common_options
 @processing_options
-def stage2a(config, obs, source_ids, processes, overwrite):
+@mode_options
+def stage2a(config, obs, source_ids, processes, overwrite, gratings, filters):
     """Run stage 2a: WCS assignment + rectification."""
     from campfire_pipeline.nirspec.stage2 import run_stage2a as _run_stage2a
 
     for obs_name in obs:
         cfg, obs_obj, paths = _setup(config, obs_name)
+        _apply_modes(obs_obj, gratings, filters)
         stage_config = get_stage_config('stage2', cfg, obs_obj)
         sids = _resolve_source_ids(source_ids)
         _run_stage2a(obs_obj, stage_config, source_ids=sids, n_processes=processes, overwrite=overwrite, cfg=cfg)
@@ -160,12 +220,14 @@ def master_bkg(config, obs, source_ids, processes, overwrite):
 @main.command()
 @common_options
 @processing_options
-def stage2b(config, obs, source_ids, processes, overwrite):
+@mode_options
+def stage2b(config, obs, source_ids, processes, overwrite, gratings, filters):
     """Run stage 2b: nodded background subtraction."""
     from campfire_pipeline.nirspec.stage2 import run_stage2b as _run_stage2b
 
     for obs_name in obs:
         cfg, obs_obj, paths = _setup(config, obs_name)
+        _apply_modes(obs_obj, gratings, filters)
         stage_config = get_stage_config('stage2', cfg, obs_obj)
         sids = _resolve_source_ids(source_ids)
         _run_stage2b(obs_obj, stage_config, source_ids=sids, n_processes=processes, overwrite=overwrite)
@@ -174,35 +236,49 @@ def stage2b(config, obs, source_ids, processes, overwrite):
 @main.command()
 @common_options
 @processing_options
-def stage3(config, obs, source_ids, processes, overwrite):
+@mode_options
+def stage3(config, obs, source_ids, processes, overwrite, gratings, filters):
     """Run stage 3: Spec3Pipeline + optimal extraction."""
     from campfire_pipeline.nirspec.stage3 import run_stage3
 
     for obs_name in obs:
         cfg, obs_obj, paths = _setup(config, obs_name)
+        _apply_modes(obs_obj, gratings, filters)
         stage_config = get_stage_config('stage3', cfg, obs_obj)
         sids = _resolve_source_ids(source_ids)
         run_stage3(obs_obj, stage_config, cfg, source_ids=sids, n_processes=processes, overwrite=overwrite)
 
 
+def _fit_redshifts(**kwargs):
+    """fit_redshifts, with a template grid that can't be built as a clean CLI error."""
+    from campfire_pipeline.nirspec.redshift_fitting import fit_redshifts
+    from campfire_pipeline.nirspec.templates import TemplateGridError
+    try:
+        return fit_redshifts(**kwargs)
+    except TemplateGridError as e:
+        raise click.ClickException(str(e))
+
+
 @main.command()
 @common_options
 @processing_options
-def zfit(config, obs, source_ids, processes, overwrite):
+@mode_options
+def zfit(config, obs, source_ids, processes, overwrite, gratings, filters):
     """Run redshift fitting."""
-    from campfire_pipeline.nirspec.redshift_fitting import fit_redshifts
-
     for obs_name in obs:
         cfg, obs_obj, paths = _setup(config, obs_name)
+        _apply_modes(obs_obj, gratings, filters)
         sids = _resolve_source_ids(source_ids)
         sids_list = sids if sids != 'all' else None
-        fit_redshifts(
+        _fit_redshifts(
             obs_name=obs_obj.name,
             config=cfg,
             source_ids=sids_list,
             overwrite=overwrite,
             workspace_dir=obs_obj.workspace_dir,
             n_processes=processes,
+            gratings=_as_list(gratings),
+            filters=_as_list(filters),
         )
 
 
@@ -213,13 +289,12 @@ def zfit(config, obs, source_ids, processes, overwrite):
               help='Fall back to the zfit redshift for spectra without a usable '
                    'inspected redshift (QA only; the product is stamped ZSRC=auto '
                    'and `campfire deploy lines` refuses it without --allow-auto-z).')
-@click.option('--grating', 'gratings', multiple=True, cls=_VariadicOption,
-              help='Restrict to these gratings (default: all).')
-def linefit(config, obs, source_ids, processes, overwrite, allow_auto, gratings):
+@mode_options
+def linefit(config, obs, source_ids, processes, overwrite, allow_auto, gratings, filters):
     """Fit emission-line fluxes at the inspected redshift.
 
     Reads reference/nirspec/<obs>/redshifts.toml (materialized by
-    `campfire pull --obs <obs>` from the portal's inspection state) and fits
+    `campfire pull spec --obs <obs>` from the portal's inspection state) and fits
     every *_spec.fits whose object meets [nirspec.line_fitting].min_quality,
     writing <base>_lines.fits (+ a QA PDF). Products whose inputs (redshift,
     quality, spectrum bytes) are unchanged are skipped unless --overwrite.
@@ -246,7 +321,8 @@ def linefit(config, obs, source_ids, processes, overwrite, allow_auto, gratings)
             overwrite=overwrite,
             n_processes=processes,
             allow_auto=allow_auto,
-            gratings=list(gratings) if gratings else None,
+            gratings=_as_list(gratings),
+            filters=_as_list(filters),
         )
         log(f"linefit {obs_name}: {counts['fit']} fit, {counts['skipped_uptodate']} up to date, "
             f"{counts['skipped_no_z']} without a usable redshift, {counts['failed']} failed")
@@ -258,7 +334,8 @@ def linefit(config, obs, source_ids, processes, overwrite, allow_auto, gratings)
               help='Number of parallel processes.')
 @click.option('--overwrite', is_flag=True,
               help='Redo master-background step 1 even where its products are current.')
-def detect_stuck(config, obs, processes, overwrite):
+@mode_options
+def detect_stuck(config, obs, processes, overwrite, gratings, filters):
     """Find stuck-closed shutters: master-background step 1 on the rate files.
 
     Fits every commanded-open shutter's sky in each rate frame (nirspec/shutter_fit.py),
@@ -277,6 +354,7 @@ def detect_stuck(config, obs, processes, overwrite):
 
     for obs_name in obs:
         cfg, obs_obj, paths = _setup(config, obs_name)
+        _apply_modes(obs_obj, gratings, filters)
         stage_config = get_stage_config('stage2', cfg, obs_obj)
         stage_config['detect_stuck_shutters'] = True          # the user asked for the calls
         sids, roots = run_before_stage2a(obs_obj, stage_config, n_processes=processes, overwrite=overwrite)
@@ -417,7 +495,7 @@ def _run_summary(cfg, obs_obj):
     )
 
     from campfire_pipeline.common.version import get_reduction_version
-    version = get_reduction_version(cfg)
+    version = get_reduction_version()
     consensus_config = cfg.get('nirspec', {}).get('redshift_consensus', {})
     obs_dir = Path(obs_obj.workspace_dir)
     summary_table = generate_observation_summary(obs_obj.name, obs_dir,
@@ -458,6 +536,37 @@ def summary(config, obs):
         _run_summary(cfg, obs_obj)
 
 
+@main.command('clean-version-string', hidden=True)
+@common_options
+@click.option('--to', 'to', required=True,
+              help='Release to stamp, e.g. 1.0.4 (must have a pipeline-vX.Y.Z tag).')
+@click.option('--apply', 'apply_', is_flag=True,
+              help='Write the changes. Without it, only report what would change.')
+def clean_version_string(config, obs, to, apply_):
+    """Rewrite +dev/+local CMPFRVER cards to a release, in place (use sparingly).
+
+    For products reduced with an unreleased pipeline whose changes did not
+    affect NIRSpec output. Rewrites spec/lines headers, keeps line fits in sync
+    with their spectra, and regenerates the summary. See
+    ``common/clean_version.py``.
+    """
+    from campfire_pipeline.common.clean_version import clean_nirspec_obs, format_report
+
+    for obs_name in obs:
+        cfg, obs_obj, paths = _setup(config, obs_name)
+        try:
+            rep = clean_nirspec_obs(obs_obj.workspace_dir, to, dry_run=not apply_)
+        except (ValueError, RuntimeError) as e:
+            raise click.ClickException(str(e))
+        for line in format_report(rep, obs_name):
+            click.echo(line)
+        if apply_ and rep.n_changed:
+            click.echo(f"  re-synced {rep.lines_rehashed} line fit(s) to their spectra")
+            _run_summary(cfg, obs_obj)
+        elif not apply_ and rep.n_changed:
+            click.echo("  (dry run; pass --apply to write)")
+
+
 # ---------------------------------------------------------------------------
 # Compound commands
 # ---------------------------------------------------------------------------
@@ -475,13 +584,18 @@ def summary(config, obs):
               help='Fit emission lines at the inspected redshift (not part of --all: '
                    'needs `campfire pull` after inspection).')
 @click.option('--all', 'do_all', is_flag=True, help='Run all reduction stages (not linefit).')
+@mode_options
 def run(config, obs, source_ids, processes, overwrite,
-        do_stage1, do_stage2a, do_stage2b, do_stage3, do_zfit, do_summary, do_linefit, do_all):
-    """Run multiple pipeline stages in sequence."""
+        do_stage1, do_stage2a, do_stage2b, do_stage3, do_zfit, do_summary, do_linefit, do_all,
+        gratings, filters):
+    """Run multiple pipeline stages in sequence.
+
+    --grating / --filter confine every stage to those settings; the summary
+    still covers every product on disk, since deploy reads it whole.
+    """
     from campfire_pipeline.nirspec.stage1 import run_stage1 as _run_stage1
     from campfire_pipeline.nirspec.stage2 import run_stage2a, run_stage2b
     from campfire_pipeline.nirspec.stage3 import run_stage3 as _run_stage3
-    from campfire_pipeline.nirspec.redshift_fitting import fit_redshifts
 
     if do_all:
         do_stage1 = do_stage2a = do_stage2b = do_stage3 = do_zfit = do_summary = True
@@ -491,6 +605,7 @@ def run(config, obs, source_ids, processes, overwrite,
 
     for obs_name in obs:
         cfg, obs_obj, paths = _setup(config, obs_name)
+        _apply_modes(obs_obj, gratings, filters)
         sids = _resolve_source_ids(source_ids)
 
         if do_stage1:
@@ -514,13 +629,15 @@ def run(config, obs, source_ids, processes, overwrite,
 
         if do_zfit:
             sids_list = sids if sids != 'all' else None
-            fit_redshifts(
+            _fit_redshifts(
                 obs_name=obs_obj.name,
                 config=cfg,
                 source_ids=sids_list,
                 overwrite=overwrite,
                 workspace_dir=obs_obj.workspace_dir,
                 n_processes=processes,
+                gratings=_as_list(gratings),
+                filters=_as_list(filters),
             )
             # Re-generate summary with redshift results
             if do_summary:
@@ -530,7 +647,8 @@ def run(config, obs, source_ids, processes, overwrite,
             from campfire_pipeline.nirspec.linefit_stage import run_linefit
             sids_list = sids if sids != 'all' else None
             run_linefit(obs_obj, cfg, source_ids=sids_list, overwrite=overwrite,
-                        n_processes=processes)
+                        n_processes=processes,
+                        gratings=_as_list(gratings), filters=_as_list(filters))
 
 
 # ---------------------------------------------------------------------------
@@ -552,48 +670,40 @@ def crds_compare(config, pathloss):
 
 @main.command('make-templates')
 @click.option('--config', default=None, help='Path to configuration file.')
-def make_templates(config):
-    """Generate continuum template grids from config.
+@click.option('--overwrite', is_flag=True, help='Rebuild grids that are already current.')
+def make_templates(config, overwrite):
+    """Build the redshift fitter's template grids locally.
 
-    Generates sfhz-format (rest-frame, z-binned) templates when
-    format="sfhz" is set in config, or legacy format otherwise.
+    Grids that are missing or stale (built by other code or config) are
+    rebuilt; current ones are kept unless --overwrite is given. Building needs
+    the bagpipes fork with its BPASS stellar grids. zfit doesn't need this:
+    it downloads the published grids it lacks, and builds only those that
+    aren't published.
     """
     import os
-    import numpy as np
-    from campfire_pipeline.nirspec.templates import make_template_grid, make_sfhz_template_grid
+    from campfire_pipeline.nirspec.templates import (
+        TemplateGridError, make_sfhz_template_grid, sfhz_fingerprint, sfhz_grid_spec,
+        template_grid_status)
 
     cfg = load_config(config)
     setup_environment(cfg)
 
     template_grids_config = resolve_template_grid_paths(cfg)
     if not template_grids_config:
-        click.echo("No [template_grids] section found in config")
-        raise SystemExit(1)
+        raise click.ClickException("No [nirspec.template_grids] section found in config")
 
     for name, grid_config in template_grids_config.items():
         output_file = os.path.abspath(grid_config['file'])
-        fmt = grid_config.get('format', 'legacy')
-
-        click.echo(f"\n=== Generating '{name}' template grid (format={fmt}) ===")
-
-        if fmt == 'sfhz':
-            z_bin_edges = grid_config.get('z_bin_edges', None)
-            if z_bin_edges is not None:
-                z_bin_edges = np.array(z_bin_edges, dtype=float)
-            make_sfhz_template_grid(
-                z_min=grid_config.get('z_min', 0),
-                z_max=grid_config.get('z_max', 20),
-                dv=grid_config['dv'],
-                z_bin_edges=z_bin_edges,
-                output_file=output_file,
-            )
-        else:
-            make_template_grid(
-                z_min=grid_config.get('z_min', 0),
-                z_max=grid_config.get('z_max', 20),
-                dv=grid_config['dv'],
-                output_file=output_file,
-            )
+        try:
+            spec = sfhz_grid_spec(grid_config)
+            _, problem = template_grid_status(output_file, sfhz_fingerprint(spec))
+            if problem is None and not overwrite:
+                click.echo(f"'{name}' template grid is current: {output_file}")
+                continue
+            click.echo(f"\n=== Building '{name}' template grid ({problem or 'overwrite'}) ===")
+            make_sfhz_template_grid(**spec, output_file=output_file)
+        except TemplateGridError as e:
+            raise click.ClickException(f"'{name}': {e}")
 
 
 if __name__ == '__main__':

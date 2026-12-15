@@ -4,9 +4,16 @@ import React, { useState } from 'react';
 import { Eye, EyeOff, Download } from 'lucide-react';
 import { TileThumbnail, type TileThumbnailKind } from './TileThumbnail';
 import { generateShutterRegion } from '@/lib/actions/shutter-region';
+import { useCatalogSource } from '@/lib/sources/client';
+import { sourceUrl } from '@/lib/sources/source';
+import { fetchJson } from '@/lib/fetch-json';
+import { formatDs9Region } from '@/lib/utils/shutter-region';
+import type { NearbyShuttersResponse } from '@/app/api/shutters/route';
+import { useAuth } from '@/lib/contexts/AuthContext';
 
 interface TileThumbnailWithToggleProps {
-  targetId: string;
+  /** The object's or target's NAME (see `kind`). */
+  targetName: string;
   kind: TileThumbnailKind;
   size?: number;
   displaySize?: number;
@@ -19,7 +26,7 @@ interface TileThumbnailWithToggleProps {
     ra: number;
     dec: number;
   };
-  /** Map of target_id → hex color for multi-target shutter coloring */
+  /** Map of target name → hex color for multi-target shutter coloring */
   memberColors?: Record<string, string>;
 }
 
@@ -28,7 +35,7 @@ interface TileThumbnailWithToggleProps {
  * Toggle is instant (CSS visibility) — no image refetch needed.
  */
 export const TileThumbnailWithToggle: React.FC<TileThumbnailWithToggleProps> = ({
-  targetId,
+  targetName,
   kind,
   size = 600,
   displaySize = 300,
@@ -39,6 +46,10 @@ export const TileThumbnailWithToggle: React.FC<TileThumbnailWithToggleProps> = (
   linkToMap,
   memberColors,
 }) => {
+  // a release draws its own shutters for anyone; a snapshot's and the live overlay need an account
+  const source = useCatalogSource();
+  const { user } = useAuth();
+  const live = source.kind === 'release' || !!user;
   const [showShutters, setShowShutters] = useState(true);
   const [downloading, setDownloading] = useState(false);
 
@@ -46,7 +57,16 @@ export const TileThumbnailWithToggle: React.FC<TileThumbnailWithToggleProps> = (
     if (downloading) return;
     setDownloading(true);
     try {
-      const result = await generateShutterRegion(targetId, fov);
+      // a release or a snapshot: the region file of its own shutters, formatted here
+      const own = source.kind !== 'live';
+      const path = `/api/shutters?ra=${ra}&dec=${dec}&field=${encodeURIComponent(field)}&fov=${fov}`;
+      const result = own
+        ? await fetchJson<NearbyShuttersResponse>(sourceUrl(source, path))
+            .then((r) => ({
+              text: formatDs9Region(r.shutters, targetName),
+              filename: `${targetName}_shutters.reg`, error: undefined as string | undefined,
+            }))
+        : await generateShutterRegion(targetName, fov);
       if (result.error || !result.text || !result.filename) {
         console.error('Region download failed:', result.error);
         return;
@@ -68,7 +88,7 @@ export const TileThumbnailWithToggle: React.FC<TileThumbnailWithToggleProps> = (
   return (
     <div className="space-y-2">
       <TileThumbnail
-        targetId={targetId}
+        targetName={targetName}
         kind={kind}
         size={size}
         displaySize={displaySize}
@@ -80,6 +100,7 @@ export const TileThumbnailWithToggle: React.FC<TileThumbnailWithToggleProps> = (
         linkToMap={linkToMap}
         memberColors={memberColors}
       />
+      {live && (
       <div className="flex items-center gap-3">
         <button
           onClick={() => setShowShutters((prev) => !prev)}
@@ -102,6 +123,7 @@ export const TileThumbnailWithToggle: React.FC<TileThumbnailWithToggleProps> = (
           {downloading ? 'Preparing...' : '.reg'}
         </button>
       </div>
+      )}
     </div>
   );
 };

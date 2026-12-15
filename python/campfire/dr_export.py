@@ -1,5 +1,5 @@
 """
-Data-release exports (P4b; format in docs/dr-format-v1.md).
+Data-release exports (P4b; format in python/dr-format-v1.md).
 
 ``campfire dr export --tag T`` turns a frozen release into one gzip JSONL file
 per (stream, scope) under ``dr/T/exports/`` on the private OSN data bucket: the
@@ -37,7 +37,7 @@ from typing import Callable, Optional
 
 from .transient import retry_transient
 
-EXPORT_STREAMS = ('objects', 'spectra', 'line_fits', 'photometry', 'manifest')
+EXPORT_STREAMS = ('objects', 'spectra', 'line_fits', 'manifest')
 PAGE = 2000
 
 

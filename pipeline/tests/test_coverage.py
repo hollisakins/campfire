@@ -81,7 +81,7 @@ def test_g140m_and_g235m_geometry_always_takes_the_extended_wavelengthrange(tmp_
     E._GEOMETRY_WR.clear()
     g140 = _rate_header(tmp_path / 'a_nrs2_rate.fits', 'G140M', 'F100LP')
     wr = C.resolve_wavelengthrange(g140)
-    assert wr == str(tmp_path / 'root' / 'cache' / 'extended_jwst_nirspec_wavelengthrange_0008.asdf')
+    assert wr == str(tmp_path / 'root' / 'cache' / 'extended_v2_jwst_nirspec_wavelengthrange_0008.asdf')
     with asdf.open(wr) as af:
         ranges = dict(zip(af['waverange_selector'], af['wavelengthrange']))
     assert list(ranges['F100LP_G140M']) == [9.7e-7, 5.3e-6] and list(ranges['F170LP_G235M']) == [1.66e-6, 5.3e-6]

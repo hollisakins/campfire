@@ -1,8 +1,6 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { getRequestIdentity } from '@/lib/auth/identity';
-import { requestDrTag } from '@/lib/dr/server';
 import { deriveSibling } from '@/lib/layout';
-import { releaseSidecarKey } from '@/lib/server/release-sidecar';
 import { streamSidecar } from '@/lib/server/sidecar-stream';
 
 /** The 1-D sidecar (`<stem>_spec_1d.json`, perf T2-D2 #508): everything the
@@ -67,11 +65,10 @@ export async function GET(request: NextRequest) {
   }
 
   try {
-    // Verify user has access to this file (cat_spectra: live, or the
-    // release's frozen row while one is browsed).
+    // Verify user has access to this file
     const { data: spectrum, error: spectrumError } = await supabase
-      .from('cat_spectra')
-      .select('id')
+      .from('spectra')
+      .select('spectrum_id')
       .eq('fits_path', fitsPath)
       .single();
 
@@ -82,19 +79,10 @@ export async function GET(request: NextRequest) {
       );
     }
 
-    // Under a release the bytes are the release's archived copies (P6c-2):
-    // a member not archived yet is a 404, never the live file.
-    const dr = await requestDrTag();
-    const keyFor = async (kind: 'spectrum_1d_json' | 'spectrum_json' | 'spectrum_mbkg_json') => {
-      const live = deriveSibling(fitsPath, kind);
-      return dr ? releaseSidecarKey(supabase, dr, live) : live;
-    };
-
     if (mbkg) {
-      const keyMbkg = await keyFor('spectrum_mbkg_json');
-      const sidecar = keyMbkg ? await streamSidecar(keyMbkg, CACHE_CONTROL) : null;
-      if (sidecar?.status === 'ok') return sidecar.response;
-      if (sidecar?.status === 'error') {
+      const sidecar = await streamSidecar(deriveSibling(fitsPath, 'spectrum_mbkg_json'), CACHE_CONTROL);
+      if (sidecar.status === 'ok') return sidecar.response;
+      if (sidecar.status === 'error') {
         console.error('Failed to fetch master-background spectrum JSON:', sidecar.upstreamStatus);
         return NextResponse.json({ error: 'Failed to fetch spectrum data' }, { status: 502 });
       }
@@ -102,22 +90,15 @@ export async function GET(request: NextRequest) {
     }
 
     if (oneD) {
-      const key1d = await keyFor('spectrum_1d_json');
-      if (key1d) {
-        const sidecar = await streamSidecar(key1d, CACHE_CONTROL);
-        if (sidecar.status === 'ok') return sidecar.response;
-        if (sidecar.status === 'error') {
-          console.error('Failed to fetch 1-D spectrum JSON:', sidecar.upstreamStatus);
-        }
+      const sidecar = await streamSidecar(deriveSibling(fitsPath, 'spectrum_1d_json'), CACHE_CONTROL);
+      if (sidecar.status === 'ok') return sidecar.response;
+      if (sidecar.status === 'error') {
+        console.error('Failed to fetch 1-D spectrum JSON:', sidecar.upstreamStatus);
       }
       // Missing (pre-#508 deploy): the full JSON is a superset.
     }
 
-    const fullKey = await keyFor('spectrum_json');
-    if (!fullKey) {
-      return NextResponse.json({ error: 'File not found or access denied' }, { status: 404 });
-    }
-    const full = await streamSidecar(fullKey, CACHE_CONTROL);
+    const full = await streamSidecar(deriveSibling(fitsPath, 'spectrum_json'), CACHE_CONTROL);
     if (full.status === 'ok') return full.response;
     console.error('Failed to fetch spectrum JSON:', full.upstreamStatus);
     return NextResponse.json(

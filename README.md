@@ -1,6 +1,6 @@
 # CAMPFIRE
 
-**COSMOS Archive of MultiPle-Field Internal Reductions & Extractions**
+**COSMOS Archive of Multi-Program, multi-Field, multi-Instrument Reductions & Extractions**
 
 CAMPFIRE is a data reduction pipeline and web portal for JWST spectroscopy and imaging. 
 It contains tools for processing raw JWST data (NIRSpec MSA spectroscopy, NIRCam imaging) 
@@ -71,6 +71,19 @@ pick up code changes immediately, and the re-run applies anything else — new
 or changed dependency pins, new extras, `web/package-lock.json` drift. It
 never runs git for you, so pulling (and dealing with local changes) stays in
 your hands.
+
+The pipeline pins its JWST stack exactly (`jwst`, `stcal`, `drizzle`,
+`snowblind`), because another version is another calibration. When a pull
+changes those pins, or you install from a second worktree, the installer shows
+what the environment carries against what the checkout pins and asks:
+
+```bash
+python3 install.py --stack upgrade    # converge the existing env in place
+python3 install.py --stack new-env    # leave it alone; build campfire-jwst3 for this checkout
+```
+
+`--doctor` fails while the environment's stack differs from the pins. The
+choice is saved per checkout, so each worktree remembers its own environment.
 
 ### Pipeline
 

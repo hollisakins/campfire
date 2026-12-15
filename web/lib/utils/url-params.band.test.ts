@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
-import { DEFAULT_FILTERS, buildFilterParams, hasBandFilter } from '@/lib/actions/filter-params';
+import { DEFAULT_FILTERS } from '@/lib/actions/filter-params';
+import { displayParams } from '@/lib/catalog-query/selection';
 import { filtersToURLParams, parseFiltersFromURL } from '@/lib/utils/url-params';
 import { normalizeFilters } from '@/lib/catalog-query/legacy';
 import { OBJECTS_SORT_COLUMNS, SPECTRA_SORT_COLUMNS, isValidSortColumn } from '@/lib/actions/spectra-types';
@@ -13,7 +14,7 @@ describe('photometry band filter', () => {
       band_snr_min: 5,
     };
     // the URL carries the tree (phase 3b): the pill is its exists node
-    const params = filtersToURLParams(filters, 1, 50, 'object_id', 'asc', 'objects');
+    const params = filtersToURLParams(filters, 1, 50, 'object_name', 'asc', 'objects');
     const node = { exists: 'photometry', where: [{ col: 'band', op: 'eq', v: 'f444w' }, { col: 'mag', op: 'lte', v: 27.5 }, { col: 'snr', op: 'gte', v: 5 }] };
     expect(JSON.parse(params.get('q')!)).toEqual(node);
     expect(params.has('band')).toBe(false);
@@ -36,32 +37,27 @@ describe('photometry band filter', () => {
     // windows without a band are nothing
     const orphan = filtersToURLParams(
       { ...DEFAULT_FILTERS, band_mag_max: 27.5, band_snr_min: 5 },
-      1, 50, 'object_id', 'asc', 'objects',
+      1, 50, 'object_name', 'asc', 'objects',
     );
     expect(orphan.has('q')).toBe(false);
   });
 
-  it('sends the RPC parameters only while a band is set', () => {
-    const none = buildFilterParams(DEFAULT_FILTERS, ['ember-uds']);
+  it('sends the display parameters only while a band is set', () => {
+    const none = displayParams(DEFAULT_FILTERS, 'objects');
     expect('p_band' in none).toBe(false);
-    expect(hasBandFilter(DEFAULT_FILTERS)).toBe(false);
 
-    const some = buildFilterParams(
-      { ...DEFAULT_FILTERS, band: 'f444w', band_mag_max: 27.5, band_snr_min: 5 },
-      ['ember-uds'],
-    );
+    const some = displayParams({ ...DEFAULT_FILTERS, band: 'f444w', band_mag_max: 27.5, band_snr_min: 5 }, 'objects');
     expect(some.p_band).toBe('f444w');
     expect(some.p_band_mag_min).toBeNull();
     expect(some.p_band_mag_max).toBe(27.5);
     expect(some.p_band_snr_min).toBe(5);
     expect(some.p_band_snr_max).toBeNull();
-    expect(hasBandFilter({ band: 'f444w' })).toBe(true);
   });
 
   it('treats a blank or whitespace-only band as no filter', () => {
     for (const blank of ['', '   ']) {
       expect(parseFiltersFromURL(new URLSearchParams({ band: blank })).conditions).toEqual([]);
-      expect('p_band' in buildFilterParams({ ...DEFAULT_FILTERS, band: blank }, ['ember-uds'])).toBe(false);
+      expect('p_band' in displayParams({ ...DEFAULT_FILTERS, band: blank }, 'objects')).toBe(false);
     }
   });
 
@@ -69,7 +65,7 @@ describe('photometry band filter', () => {
     // Unlike a line, a band name has no fixed catalog to validate against —
     // it is whatever the field's photometry.toml calls it. An unknown name is
     // sent as-is and simply matches no photometry row.
-    const params = buildFilterParams({ ...DEFAULT_FILTERS, band: 'not_a_band' }, ['ember-uds']);
+    const params = displayParams({ ...DEFAULT_FILTERS, band: 'not_a_band' }, 'objects');
     expect(params.p_band).toBe('not_a_band');
   });
 

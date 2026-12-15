@@ -11,16 +11,16 @@
 --   psql "$DB_URL" -v ON_ERROR_STOP=1 -f supabase/tests/check_admin_dashboard.sql
 BEGIN;
 
-INSERT INTO programs (slug, program_name, is_public) VALUES ('zzz_ad_pub', 'AD pub', true)
-ON CONFLICT (slug) DO NOTHING;
-INSERT INTO observations (name, program_slug, jwst_program_id, field) VALUES
+INSERT INTO programs (program_slug, program_name, is_public) VALUES ('zzz_ad_pub', 'AD pub', true)
+ON CONFLICT (program_slug) DO NOTHING;
+INSERT INTO observations (observation, program_slug, jwst_program_id, field) VALUES
   ('zzz_ad_obs', 'zzz_ad_pub', 9403, 'zzz_ad_field');
-INSERT INTO fields (name, display_name) VALUES ('zzz_ad_field', 'AD field')
-ON CONFLICT (name) DO NOTHING;
+INSERT INTO fields (field, display_name) VALUES ('zzz_ad_field', 'AD field')
+ON CONFLICT (field) DO NOTHING;
 
 -- Objects: two uninspected with a published spectrum, one inspected, one
 -- inactive (never counted), one with no published spectrum (never counted).
-INSERT INTO objects (object_id, field, ra, dec, programs, observations, has_published_spectrum, redshift_quality, is_active) VALUES
+INSERT INTO objects (object_name, field, ra, dec, programs, observations, has_published_spectrum, redshift_quality, is_active) VALUES
   ('ZZZ-AD-1', 'zzz_ad_field', 152.00, 2.0, '{zzz_ad_pub}', '{zzz_ad_obs}', true, 0, true),
   ('ZZZ-AD-2', 'zzz_ad_field', 152.01, 2.0, '{zzz_ad_pub}', '{zzz_ad_obs}', true, 0, true),
   ('ZZZ-AD-3', 'zzz_ad_field', 152.02, 2.0, '{zzz_ad_pub}', '{zzz_ad_obs}', true, 4, true),
@@ -28,7 +28,7 @@ INSERT INTO objects (object_id, field, ra, dec, programs, observations, has_publ
   ('ZZZ-AD-5', 'zzz_ad_field', 152.04, 2.0, '{zzz_ad_pub}', '{zzz_ad_obs}', false, 0, true);
 
 -- NIRCam exposures: three pending (one needing correction), one approved.
-INSERT INTO nircam_exposures (field, filter, detector, filename, stage, review_status, correction) VALUES
+INSERT INTO exposures (field, filter, detector, filename, stage, review_status, correction) VALUES
   ('zzz_ad_field', 'f444w', 'nrca1', 'zzz_ad_1.fits', 'cal', 'pending', 'none'),
   ('zzz_ad_field', 'f444w', 'nrca2', 'zzz_ad_2.fits', 'cal', 'pending', 'needed'),
   ('zzz_ad_field', 'f277w', 'nrca1', 'zzz_ad_3.fits', 'cal', 'pending', 'none'),
@@ -60,11 +60,11 @@ BEGIN
   d := public.get_admin_dashboard();
 
   -- review.nircam against the table
-  SELECT count(*) INTO n FROM nircam_exposures WHERE review_status = 'pending';
+  SELECT count(*) INTO n FROM exposures WHERE review_status = 'pending';
   IF (d #>> '{review,nircam,pending}')::bigint <> n THEN
     RAISE EXCEPTION 'nircam.pending % <> %', d #>> '{review,nircam,pending}', n;
   END IF;
-  SELECT count(*) INTO n FROM nircam_exposures WHERE correction = 'needed';
+  SELECT count(*) INTO n FROM exposures WHERE correction = 'needed';
   IF (d #>> '{review,nircam,needs_correction}')::bigint <> n THEN
     RAISE EXCEPTION 'nircam.needs_correction % <> %', d #>> '{review,nircam,needs_correction}', n;
   END IF;
@@ -72,7 +72,7 @@ BEGIN
   IF (d #> '{review,nircam,top}') <> (
        SELECT COALESCE(jsonb_agg(jsonb_build_object('field', t.field, 'filter', t.filter, 'pending', t.pending)
                                  ORDER BY t.pending DESC, t.field, t.filter), '[]'::jsonb)
-       FROM (SELECT field, filter, count(*) AS pending FROM nircam_exposures
+       FROM (SELECT field, filter, count(*) AS pending FROM exposures
              WHERE review_status = 'pending' GROUP BY field, filter
              ORDER BY count(*) DESC, field, filter LIMIT 4) t) THEN
     RAISE EXCEPTION 'nircam.top disagrees with the table: %', d #> '{review,nircam,top}';

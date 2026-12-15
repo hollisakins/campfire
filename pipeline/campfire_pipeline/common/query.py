@@ -9,7 +9,7 @@ product lists for all calibration levels.
 Usage:
     python query.py --program 6585
     python query.py --program 6585 --dry-run
-    python query.py --program 2561 --exp-type NRS_MSASPEC
+    python query.py --program 2561 --exp-type NRS_MSASPEC   # MSA only
 """
 
 import argparse
@@ -40,6 +40,58 @@ MAST_DOWNLOAD_URL = "https://mast.stsci.edu/api/v0.1/Download/file"
 TAP_MAXREC = 500_000
 
 BACKENDS = ("tap", "search")
+
+# Exposure types downloaded when none is requested. A NIRSpec program can mix
+# MSA and fixed-slit exposures (e.g. a fixed-slit target observed alongside
+# the MSA), and the reduction handles both, so both are fetched by default.
+DEFAULT_EXP_TYPES = {
+    "NIRSPEC": ("NRS_MSASPEC", "NRS_FIXEDSLIT"),
+    "NIRCAM": ("NRC_IMAGE",),
+    "MIRI": ("MIR_IMAGE",),
+}
+
+# MIRI detectors that only ever take spectrograph (MRS) exposures. An imager
+# exposure taken alongside MRS shares its fileset with them, and
+# /list_products gives those files no exp_type of their own, so the product
+# filter tells them apart by the detector in the filename.
+MIRI_MRS_DETECTORS = ("mirifushort", "mirifulong")
+
+
+def _miri_detector_mismatch(filename, requested):
+    """True when a MIRI uncal's detector cannot hold a ``requested`` type."""
+    detector = filename.rsplit("_uncal.fits", 1)[0].rsplit("_", 1)[-1].lower()
+    wants_mrs = [("MRS" in e) for e in requested]
+    if detector in MIRI_MRS_DETECTORS:
+        return not any(wants_mrs)
+    if detector == "mirimage":
+        return all(wants_mrs)
+    return False
+
+
+# Imaging instruments: raw files are partitioned ``<inst>/{PID}/{filter}/``,
+# ``--filters`` applies, and each PID directory carries a ``manifest.ecsv``.
+IMAGING_INSTRUMENTS = ("NIRCAM", "MIRI")
+
+
+def normalize_exp_types(exp_type, instrument=None):
+    """Return the requested exposure types as a tuple of upper-case names.
+
+    ``exp_type`` may be one name, an iterable of names, or ``None``/empty;
+    ``None`` falls back to ``DEFAULT_EXP_TYPES[instrument]`` (or ``()``,
+    meaning no exp_type filtering, when no instrument default exists).
+    Names go into ADQL, so anything but ``[A-Za-z0-9_]`` is rejected.
+    """
+    if not exp_type:
+        return DEFAULT_EXP_TYPES.get((instrument or "").upper(), ())
+    names = [exp_type] if isinstance(exp_type, str) else list(exp_type)
+    out = []
+    for name in names:
+        if not name or not name.replace("_", "").isalnum():
+            raise ValueError(f"invalid exp_type {name!r}")
+        name = name.upper()
+        if name not in out:
+            out.append(name)
+    return tuple(out)
 
 
 class MastTransientError(RuntimeError):
@@ -110,7 +162,7 @@ def _raise_for_status_verbose(resp, context=""):
     )
 
 
-def search_filesets(program_id, instrument="NIRSPEC", exp_type="NRS_MSASPEC",
+def search_filesets(program_id, instrument="NIRSPEC", exp_type=None,
                     obs_ids=None, filters=None, targets=None, radius=None,
                     radius_units=None, token=None):
     """Query MAST for level 1b filesets in a program.
@@ -119,12 +171,15 @@ def search_filesets(program_id, instrument="NIRSPEC", exp_type="NRS_MSASPEC",
 
     Parameters
     ----------
+    exp_type : str or iterable of str, optional
+        Exposure type(s); default ``DEFAULT_EXP_TYPES[instrument]``. Fanned
+        out one search per type, like ``obs_ids``.
     obs_ids : list of int, optional
         Restrict to these observation numbers. Sent server-side as multiple
         equality conditions; an ``in`` operator isn't documented for the JWST
         search API, so we fan out one search per obs and merge.
     filters : list of str, optional
-        Restrict to these filters (NIRCam only). Same fan-out reason.
+        Restrict to these filters (imaging instruments). Same fan-out reason.
     targets : list of str, optional
         Cone-search center(s). Each entry is either a resolvable object name
         (e.g. ``"M1"``) or a ``"RA Dec"`` string in decimal degrees. Sent as
@@ -141,6 +196,7 @@ def search_filesets(program_id, instrument="NIRSPEC", exp_type="NRS_MSASPEC",
     if targets:
         targets = [_normalize_target(t) for t in targets]
 
+    exp_list = list(normalize_exp_types(exp_type, instrument)) or [None]
     obs_list = list(obs_ids) if obs_ids else [None]
     filt_list = list(filters) if filters else [None]
 
@@ -149,7 +205,7 @@ def search_filesets(program_id, instrument="NIRSPEC", exp_type="NRS_MSASPEC",
         "fileSetName", "productLevel", "opticalElements",
         "filter", "exp_type", "date_obs", "duration", "observtn", "exposure",
     ]
-    if instrument == "NIRCAM":
+    if instrument in IMAGING_INSTRUMENTS:
         select_cols += ["targ_ra", "targ_dec", "s_region"]
 
     label_extras = []
@@ -164,59 +220,62 @@ def search_filesets(program_id, instrument="NIRSPEC", exp_type="NRS_MSASPEC",
         r_str = f", r={radius} {units_short}" if radius is not None else ""
         label_extras.append(f"near {'; '.join(targets)}{r_str}")
     extra = (" " + ", ".join(label_extras)) if label_extras else ""
-    print(f"Searching for {instrument} {exp_type} level 1b filesets in program {program_id}{extra}...")
+    exp_label = "/".join(e for e in exp_list if e)
+    print(f"Searching for {instrument} {exp_label} level 1b filesets in program {program_id}{extra}...")
 
     seen = set()
     merged = []
-    for obs_id in obs_list:
-        for filt in filt_list:
-            conditions = [
-                {"program": str(program_id)},
-                {"instrume": instrument},
-                {"exp_type": exp_type},
-                {"productLevel": "1b"},
-            ]
-            if obs_id is not None:
-                conditions.append({"observtn": str(obs_id)})
-            if filt is not None:
-                conditions.append({"filter": filt.upper()})
+    for exp, obs_id, filt in (
+            (e, o, f) for e in exp_list for o in obs_list for f in filt_list):
+        conditions = [
+            {"program": str(program_id)},
+            {"instrume": instrument},
+            {"productLevel": "1b"},
+        ]
+        if exp is not None:
+            conditions.append({"exp_type": exp})
+        if obs_id is not None:
+            conditions.append({"observtn": str(obs_id)})
+        if filt is not None:
+            conditions.append({"filter": filt.upper()})
 
-            payload = {
-                "conditions": conditions,
-                "select_cols": select_cols,
-                "limit": 5000,
-            }
-            if targets:
-                payload["target"] = list(targets)
-                if radius is not None:
-                    payload["radius"] = radius
-                if radius_units is not None:
-                    payload["radius_units"] = radius_units
+        payload = {
+            "conditions": conditions,
+            "select_cols": select_cols,
+            "limit": 5000,
+        }
+        if targets:
+            payload["target"] = list(targets)
+            if radius is not None:
+                payload["radius"] = radius
+            if radius_units is not None:
+                payload["radius_units"] = radius_units
 
-            resp = requests.post(
-                f"{BASE_URL}/search",
-                json=payload,
-                headers=headers,
-            )
-            _raise_for_status_verbose(
-                resp, context=f"searching program {program_id}")
-            data = resp.json()
-            for r in data["results"]:
-                key = r["fileSetName"]
-                if key in seen:
-                    continue
-                seen.add(key)
-                merged.append(r)
-            total = data["totalResults"]
-            if total > len(data["results"]):
-                print(f"  Warning: {total} filesets found but only {len(data['results'])} returned (limit 5000)")
+        resp = requests.post(
+            f"{BASE_URL}/search",
+            json=payload,
+            headers=headers,
+        )
+        _raise_for_status_verbose(
+            resp, context=f"searching program {program_id}")
+        data = resp.json()
+        for r in data["results"]:
+            key = r["fileSetName"]
+            if key in seen:
+                continue
+            seen.add(key)
+            merged.append(r)
+        total = data["totalResults"]
+        if total > len(data["results"]):
+            print(f"  Warning: {total} filesets found but only {len(data['results'])} returned (limit 5000)")
 
     print(f"Found {len(merged)} filesets")
     return merged
 
 
-def _list_products_request(batch, headers, max_retries=5, timeout=120):
-    """GET /list_products for one batch with exponential backoff on 429/5xx,
+def _list_products_request(batch, headers, max_retries=5, timeout=120,
+                           base_url=BASE_URL):
+    """GET ``{base_url}/list_products`` for one batch with exponential backoff on 429/5xx,
     on transient network errors (Timeout, ConnectionError), and on an empty
     ``200`` response for a non-empty batch.
 
@@ -228,7 +287,7 @@ def _list_products_request(batch, headers, max_retries=5, timeout=120):
     for attempt in range(max_retries):
         try:
             resp = requests.get(
-                f"{BASE_URL}/list_products",
+                f"{base_url}/list_products",
                 params={"dataset_ids": ",".join(batch)},
                 headers=headers,
                 timeout=timeout,
@@ -276,8 +335,11 @@ def _list_products_request(batch, headers, max_retries=5, timeout=120):
 
 
 def list_products_batched(filesets, batch_size=25, token=None, workers=4,
-                          max_rounds=3):
+                          max_rounds=3, base_url=BASE_URL):
     """Retrieve product lists for filesets in parallel batches.
+
+    *base_url* is the mission's Search API (JWST by default; the Roman
+    download passes its own).
 
     Returns a flat list of all product dicts across all filesets. Batches
     are dispatched concurrently via a ThreadPoolExecutor; each request
@@ -322,7 +384,8 @@ def list_products_batched(filesets, batch_size=25, token=None, workers=4,
             with concurrent.futures.ThreadPoolExecutor(
                     max_workers=round_workers) as ex:
                 future_to_batch = {
-                    ex.submit(_list_products_request, b, headers): b
+                    ex.submit(_list_products_request, b, headers,
+                              base_url=base_url): b
                     for b in pending
                 }
                 try:
@@ -386,7 +449,7 @@ _TAP_SELECT = (
     "p.posboundsstcs, p.timmin"
 )
 
-_INSTRUMENT_INSNAME = {"NIRCAM": "NIRCAM", "NIRSPEC": "NIRSPEC"}
+_INSTRUMENT_INSNAME = {"NIRCAM": "NIRCAM", "NIRSPEC": "NIRSPEC", "MIRI": "MIRI"}
 
 
 def _tap_query(adql, max_retries=5, timeout=300):
@@ -478,7 +541,7 @@ def _tap_fileset(row, kw):
     }
 
 
-def search_products_tap(program_id, instrument="NIRSPEC", exp_type="NRS_MSASPEC",
+def search_products_tap(program_id, instrument="NIRSPEC", exp_type=None,
                         obs_ids=None):
     """Find a program's uncal (and NIRSpec MSA) files through CAOM TAP.
 
@@ -486,10 +549,10 @@ def search_products_tap(program_id, instrument="NIRSPEC", exp_type="NRS_MSASPEC"
     returns: dicts with ``filename``, ``uri``, ``size`` and ``exp_type``.
     Uncal dicts also carry the detector's raw ``filter`` (NIRCam: the
     effective filter, a pupil-mounted bandpass winning over its wide
-    companion) and a ``_fileset`` dict for the manifest.
+    companion; MIRI: the ``FILTER`` keyword) and a ``_fileset`` dict for the manifest. ``exp_type`` is one
+    or more exposure types (default ``DEFAULT_EXP_TYPES[instrument]``).
     """
-    if exp_type and not exp_type.replace("_", "").isalnum():
-        raise ValueError(f"invalid exp_type {exp_type!r}")
+    exp_types = normalize_exp_types(exp_type, instrument)
     pid = int(program_id)
     prefixes = ([f"jw{pid:05d}{int(o):03d}" for o in obs_ids]
                 if obs_ids else [f"jw{pid:05d}"])
@@ -504,9 +567,10 @@ def search_products_tap(program_id, instrument="NIRSPEC", exp_type="NRS_MSASPEC"
         f"o.insname LIKE '{_INSTRUMENT_INSNAME.get(instrument, instrument)}%'",
         "(" + " OR ".join(file_clauses) + ")",
     ]
-    if exp_type:
+    if exp_types:
         # Coarse server-side cut; the exact match is enforced per row below.
-        where.append(f"o.inskeywords LIKE '%EXP_TYPE={exp_type.upper()}%'")
+        where.append("(" + " OR ".join(
+            f"o.inskeywords LIKE '%EXP_TYPE={e}%'" for e in exp_types) + ")")
     adql = (
         f"SELECT {_TAP_SELECT} FROM dbo.caomobservation o "
         "JOIN dbo.caomplane p ON p.observationtid = o.observationtid "
@@ -515,7 +579,7 @@ def search_products_tap(program_id, instrument="NIRSPEC", exp_type="NRS_MSASPEC"
     )
 
     label = f" obs {','.join(str(o) for o in obs_ids)}" if obs_ids else ""
-    print(f"Querying MAST CAOM (TAP) for {instrument} {exp_type} uncal files "
+    print(f"Querying MAST CAOM (TAP) for {instrument} {'/'.join(exp_types)} uncal files "
           f"in program {program_id}{label}...")
     t0 = time.time()
     rows = _tap_query(adql)
@@ -526,7 +590,6 @@ def search_products_tap(program_id, instrument="NIRSPEC", exp_type="NRS_MSASPEC"
         from campfire_pipeline.nircam.constants import SW_FILTERS, LW_FILTERS
         sw_set, lw_set = set(SW_FILTERS), set(LW_FILTERS)
 
-    requested = exp_type.upper() if exp_type else None
     uncal_files, aux_files = [], []
     seen = set()
     for row in rows:
@@ -535,7 +598,7 @@ def search_products_tap(program_id, instrument="NIRSPEC", exp_type="NRS_MSASPEC"
             continue
         kw = _parse_inskeywords(row.get("inskeywords"))
         row_exp = kw.get("EXP_TYPE", "").upper()
-        if requested and row_exp != requested:
+        if exp_types and row_exp not in exp_types:
             continue
         product = {
             "filename": filename,
@@ -557,6 +620,8 @@ def search_products_tap(program_id, instrument="NIRSPEC", exp_type="NRS_MSASPEC"
         if instrument == "NIRCAM":
             product["filter"] = _effective_filter(
                 kw.get("FILTER"), kw.get("PUPIL"), sw_set, lw_set) or None
+        elif instrument == "MIRI":
+            product["filter"] = (kw.get("FILTER") or "").strip() or None
         product["_fileset"] = _tap_fileset(row, kw)
         uncal_files.append(product)
 
@@ -570,16 +635,18 @@ def filter_products(products, instrument="NIRSPEC", exp_type=None):
 
     For NIRSPEC, also returns deduplicated MSA metadata files.
 
-    When ``exp_type`` is given, uncal products whose own ``exp_type`` is set
-    and doesn't match are dropped. JWST visits can bundle imaging + WFSS
-    exposures into the same MAST fileset, so the search-level fileset
-    condition isn't enough — each product's exp_type has to be checked
-    individually.
+    When ``exp_type`` (one type or several) is given, uncal products whose
+    own ``exp_type`` is set and isn't one of them are dropped. JWST visits
+    can bundle imaging + WFSS exposures into the same MAST fileset, so the
+    search-level fileset condition isn't enough — each product's exp_type
+    has to be checked individually. A MIRI product with no ``exp_type`` is
+    judged by its detector: the MRS detectors of an exposure taken alongside
+    imaging are not imaging.
 
     Returns (uncal_files, aux_files) where each is a list of
     dicts with 'filename', 'uri', and 'size' keys.
     """
-    requested = exp_type.upper() if exp_type else None
+    requested = normalize_exp_types(exp_type) if exp_type else ()
     uncal_files = []
     dropped_by_exp_type = 0
     for p in products:
@@ -587,13 +654,17 @@ def filter_products(products, instrument="NIRSPEC", exp_type=None):
             continue
         if requested:
             p_exp = (p.get("exp_type") or "").upper()
-            if p_exp and p_exp != requested:
+            if p_exp and p_exp not in requested:
+                dropped_by_exp_type += 1
+                continue
+            if (not p_exp and instrument == "MIRI"
+                    and _miri_detector_mismatch(p["filename"], requested)):
                 dropped_by_exp_type += 1
                 continue
         uncal_files.append(p)
     if dropped_by_exp_type:
         print(f"  Dropped {dropped_by_exp_type} uncal product(s) whose "
-              f"exp_type wasn't {requested}")
+              f"exp_type wasn't {'/'.join(requested)}")
 
     aux_files = []
     if instrument == "NIRSPEC":
@@ -634,7 +705,10 @@ def _download_one(file_info, token, pbar, pbar_lock):
     if uri.startswith("mast:"):
         url, params = MAST_DOWNLOAD_URL, {"uri": uri}
     else:
-        url, params = f"{BASE_URL}/retrieve_product", {"product_name": uri}
+        # A mission search's "<fileset>/<filename>" name, retrieved from that
+        # mission's endpoint (the JWST one unless the file names another).
+        url = file_info.get("_retrieve_url") or f"{BASE_URL}/retrieve_product"
+        params = {"product_name": uri}
 
     try:
         resp = requests.get(
@@ -646,14 +720,21 @@ def _download_one(file_info, token, pbar, pbar_lock):
         )
         resp.raise_for_status()
 
+        written = 0
         with open(tmp_path, "wb") as f:
             for chunk in resp.iter_content(chunk_size=1024 * 1024):
                 if not chunk:
                     continue
                 f.write(chunk)
+                written += len(chunk)
                 with pbar_lock:
                     pbar.update(len(chunk))
 
+        # A stream can end early without an error: never let a short file
+        # take the place of a whole one.
+        expected = int(file_info.get("size") or 0)
+        if expected and written != expected:
+            raise OSError(f"truncated: got {written} of {expected} bytes")
         tmp_path.rename(output_path)
         return "downloaded", filename, None
 
@@ -666,7 +747,8 @@ def _download_one(file_info, token, pbar, pbar_lock):
         return "error", filename, str(e)
 
 
-def download_files(files, token=None, workers=4, desc="downloading"):
+def download_files(files, token=None, workers=4, desc="downloading",
+                   failed=None):
     """Download a list of files concurrently with a single aggregate progress bar.
 
     Each file_info must have ``_path`` precomputed (see ``_output_path_for``).
@@ -681,6 +763,9 @@ def download_files(files, token=None, workers=4, desc="downloading"):
         Number of parallel download streams.
     desc : str
         Label shown in the progress bar.
+
+    failed : list or None
+        If given, the file dicts that errored are appended to it.
 
     Returns the number of files that errored.
     """
@@ -702,15 +787,17 @@ def download_files(files, token=None, workers=4, desc="downloading"):
         dynamic_ncols=True,
     ) as pbar:
         with concurrent.futures.ThreadPoolExecutor(max_workers=workers) as ex:
-            futures = [
-                ex.submit(_download_one, f, token, pbar, pbar_lock)
+            futures = {
+                ex.submit(_download_one, f, token, pbar, pbar_lock): f
                 for f in files
-            ]
+            }
             try:
                 for future in concurrent.futures.as_completed(futures):
                     status, name, err = future.result()
                     if status == "error":
                         errors += 1
+                        if failed is not None:
+                            failed.append(futures[future])
                         tqdm.write(f"    ERROR {name}: {err}")
             except KeyboardInterrupt:
                 ex.shutdown(wait=False, cancel_futures=True)
@@ -745,6 +832,7 @@ def _output_path_for(file_info, download_root, instrument):
 
     NIRSpec: ``{download_root}/nirspec/{PID}/{filename}``  (per-PID).
     NIRCam:  ``{download_root}/nircam/{PID}/{filter}/{filename}``.
+    MIRI:    ``{download_root}/miri/{PID}/{filter}/{filename}``.
 
     Issue #213 (PR-2): resolved through the shared layout contract, the single
     authority shared with the reader (``Observation.raw_dir``). For NIRSpec, the
@@ -755,9 +843,10 @@ def _output_path_for(file_info, download_root, instrument):
     filename = file_info["filename"]
     pid = file_info["program_id"]
     root = Path(download_root).parent  # download_root == $CAMPFIRE_ROOT/raw
-    if instrument == "NIRCAM":
+    if instrument in IMAGING_INSTRUMENTS:
         filt = (file_info.get("filter") or "unknown").lower()
-        return raw_path("nircam", Scope(pid=pid, filt=filt), filename, root=root)
+        return raw_path(instrument.lower(), Scope(pid=pid, filt=filt), filename,
+                        root=root)
     return raw_path("nirspec", Scope(data_subdir=pid), filename, root=root)
 
 
@@ -831,8 +920,9 @@ def _detector_token_from_filename(filename):
     return stem.rsplit("_", 1)[-1].lower()
 
 
-def _write_nircam_manifest(download_root, program_id, rows):
-    """Upsert NIRCam manifest rows into ``raw/nircam/{PID}/manifest.ecsv``.
+def _write_manifest(instrument, download_root, program_id, rows):
+    """Upsert manifest rows into ``raw/<instrument>/{PID}/manifest.ecsv``
+    (imaging instruments).
 
     `rows` is a list of dicts (one per uncal file). Existing rows with the same
     `filename` are replaced; new rows are appended; unrelated rows are kept.
@@ -840,7 +930,7 @@ def _write_nircam_manifest(download_root, program_id, rows):
     if not rows:
         return
     from astropy.table import Table, vstack
-    manifest_dir = layout_raw_dir("nircam", Scope(pid=program_id),
+    manifest_dir = layout_raw_dir(instrument.lower(), Scope(pid=program_id),
                                   root=Path(download_root).parent)
     manifest_dir.mkdir(parents=True, exist_ok=True)
     manifest_path = manifest_dir / "manifest.ecsv"
@@ -869,6 +959,7 @@ def _select_via_search(program_id, instrument, exp_type, obs_ids, filters,
 
     Returns ``(uncal_files, aux_files)``, or ``None`` when no fileset matched.
     """
+    exp_type = normalize_exp_types(exp_type, instrument)
     # Step 1: Search for filesets
     filesets = search_filesets(
         program_id, instrument, exp_type,
@@ -935,12 +1026,20 @@ def _select_via_search(program_id, instrument, exp_type, obs_ids, filters,
         if unresolved:
             print(f"  Warning: {unresolved} uncal file(s) had no resolvable "
                   f"filter from opticalElements; using fileset.filter as fallback")
+    elif instrument == "MIRI":
+        # One detector per exposure: the fileset's own filter is the file's.
+        fileset_index = _build_fileset_index(filesets)
+        for f in uncal_files:
+            stem = f["filename"].rsplit("_uncal.fits", 1)[0]
+            fs = fileset_index.get(stem.rsplit("_", 1)[0], {})
+            f["filter"] = fs.get("filter") or None
+            f["_fileset"] = fs
 
     return uncal_files, aux_files
 
 
 def _keep_requested_filters(uncal_files, filters):
-    """Lowercase each NIRCam uncal's filter and drop those not in ``filters``."""
+    """Lowercase each imaging uncal's filter and drop those not in ``filters``."""
     requested = {x.lower() for x in filters} if filters else None
     kept = []
     for f in uncal_files:
@@ -955,17 +1054,18 @@ def _keep_requested_filters(uncal_files, filters):
     return kept
 
 
-def download_jwst_data(program_id, instrument="NIRSPEC", exp_type="NRS_MSASPEC",
+def download_jwst_data(program_id, instrument="NIRSPEC", exp_type=None,
                        download_dir="data", dry_run=False, obs_ids=None,
                        filters=None, targets=None, radius=None,
                        radius_units=None, token=None, workers=4,
-                       backend="tap"):
+                       backend="tap", msa_only=False):
     """Download JWST level 1b data for a program.
 
     Layout:
       NIRSpec → ``{download_dir}/nirspec/{PID}/{filename}``
       NIRCam  → ``{download_dir}/nircam/{PID}/{filter}/{filename}`` plus a
                 ``manifest.ecsv`` per PID directory.
+      MIRI    → ``{download_dir}/miri/{PID}/{filter}/{filename}``, likewise.
 
     Auxiliary metadata files (e.g. NIRSpec MSA metafiles) are downloaded
     first, so reduction can begin while the larger uncal files are still
@@ -976,9 +1076,11 @@ def download_jwst_data(program_id, instrument="NIRSPEC", exp_type="NRS_MSASPEC",
     program_id : int
         JWST program ID.
     instrument : str
-        Instrument name ('NIRSPEC' or 'NIRCAM').
-    exp_type : str
-        Exposure type (e.g. 'NRS_MSASPEC', 'NRC_IMAGE').
+        Instrument name ('NIRSPEC', 'NIRCAM' or 'MIRI').
+    exp_type : str or iterable of str, optional
+        Exposure type(s) (e.g. 'NRS_MSASPEC', 'NRC_IMAGE'). Default
+        ``DEFAULT_EXP_TYPES[instrument]``: NIRSpec MSA and fixed slit, NIRCam
+        imaging.
     download_dir : str
         Base download directory (the ``raw/`` root).
     dry_run : bool
@@ -986,7 +1088,7 @@ def download_jwst_data(program_id, instrument="NIRSPEC", exp_type="NRS_MSASPEC",
     obs_ids : iterable of int, optional
         Restrict to these observation numbers.
     filters : iterable of str, optional
-        Restrict to these filters (NIRCam only).
+        Restrict to these filters (NIRCam and MIRI).
     targets : iterable of str, optional
         Restrict to filesets within a cone of one or more sky positions —
         each entry is either a resolvable object name or a ``"RA Dec"``
@@ -1003,9 +1105,13 @@ def download_jwst_data(program_id, instrument="NIRSPEC", exp_type="NRS_MSASPEC",
         How files are found: ``'tap'`` (default) queries MAST's CAOM catalog
         in one ADQL request; ``'search'`` uses the JWST Search API's
         /search + /list_products, which can take very long under load.
+    msa_only : bool
+        If True, download only the auxiliary MSA metadata files, leaving
+        the uncal files on MAST (NIRSpec only).
     """
     if backend not in BACKENDS:
         raise ValueError(f"backend must be one of {BACKENDS}, got {backend!r}")
+    exp_type = normalize_exp_types(exp_type, instrument)
     if token:
         print("Using MAST API token for authentication.")
     if backend == "tap" and targets:
@@ -1026,10 +1132,17 @@ def download_jwst_data(program_id, instrument="NIRSPEC", exp_type="NRS_MSASPEC",
             return
         uncal_files, aux_files = selected
 
+    if msa_only:
+        # Keep the MSA metafiles, leave the ramps on MAST: the search still
+        # finds both (one query either way); only the download list changes.
+        if uncal_files:
+            print(f"--msa-only: skipping {len(uncal_files)} uncal file(s)")
+        uncal_files = []
+
     pid_str = str(int(program_id))
     for f in uncal_files + aux_files:
         f["program_id"] = pid_str
-    if instrument == "NIRCAM":
+    if instrument in IMAGING_INSTRUMENTS:
         uncal_files = _keep_requested_filters(uncal_files, filters)
 
     # Aux first so reduction can start while uncal files stream in.
@@ -1072,18 +1185,18 @@ def download_jwst_data(program_id, instrument="NIRSPEC", exp_type="NRS_MSASPEC",
             for f in to_skip:
                 rel = f["_path"].relative_to(download_root)
                 print(f"  {str(rel):70s}  {format_size(f['size']):>10s}  (exists)")
-        if instrument == "NIRCAM":
+        if instrument in IMAGING_INSTRUMENTS:
             print(f"\nManifest would be written/updated at: "
-                  f"{download_root / 'nircam' / pid_str / 'manifest.ecsv'}")
+                  f"{download_root / instrument.lower() / pid_str / 'manifest.ecsv'}")
         return
 
     if not to_download:
         print("\nNothing to download — all files already exist.")
         # Even with nothing new, refresh manifest from current selection so
         # filter/s_region info backfills for previously-downloaded files.
-        if instrument == "NIRCAM":
-            _write_nircam_manifest(
-                download_root, pid_str,
+        if instrument in IMAGING_INSTRUMENTS:
+            _write_manifest(
+                instrument, download_root, pid_str,
                 [_manifest_row(f) for f in uncal_files if f["_path"].exists()],
             )
         return
@@ -1114,7 +1227,7 @@ def download_jwst_data(program_id, instrument="NIRSPEC", exp_type="NRS_MSASPEC",
     print(f"Complete: {downloaded} downloaded, {len(to_skip)} skipped, {errors} errors")
 
     # Belt-and-suspenders: read EXP_TYPE from each uncal's FITS header and
-    # delete any whose value disagrees with --exp-type. MAST's per-product
+    # delete any whose value isn't one of the requested exp types. MAST's per-product
     # exp_type is the primary gate (in filter_products); this catches the
     # case where it came back empty or where a stale local file from a
     # previous --exp-type=NRC_WFSS run is now masquerading in the imaging
@@ -1123,10 +1236,10 @@ def download_jwst_data(program_id, instrument="NIRSPEC", exp_type="NRS_MSASPEC",
     if purged:
         uncal_files = [f for f in uncal_files if f["_path"].exists()]
 
-    if instrument == "NIRCAM":
+    if instrument in IMAGING_INSTRUMENTS:
         # Manifest covers everything we know about (downloaded + previously present)
-        _write_nircam_manifest(
-            download_root, pid_str,
+        _write_manifest(
+            instrument, download_root, pid_str,
             [_manifest_row(f) for f in uncal_files if f["_path"].exists()],
         )
 
@@ -1141,7 +1254,7 @@ def _purge_mismatched_uncals(uncal_files, requested_exp_type):
     if not requested_exp_type:
         return 0
     from astropy.io import fits
-    requested = requested_exp_type.upper()
+    requested = normalize_exp_types(requested_exp_type)
     removed = 0
     for f in uncal_files:
         path = f["_path"]
@@ -1151,7 +1264,7 @@ def _purge_mismatched_uncals(uncal_files, requested_exp_type):
             header_exp_type = fits.getval(str(path), 'EXP_TYPE', ext=0)
         except (OSError, KeyError):
             continue
-        if (header_exp_type or "").upper() != requested:
+        if (header_exp_type or "").upper() not in requested:
             try:
                 path.unlink()
             except OSError:
@@ -1159,12 +1272,12 @@ def _purge_mismatched_uncals(uncal_files, requested_exp_type):
             removed += 1
     if removed:
         print(f"  Removed {removed} uncal(s) whose EXP_TYPE header "
-              f"wasn't {requested}")
+              f"wasn't {'/'.join(requested)}")
     return removed
 
 
 def _manifest_row(f):
-    """Build a manifest row dict from a NIRCam uncal file_info."""
+    """Build a manifest row dict from an imaging uncal file_info."""
     from datetime import datetime, timezone
     fs = f.get("_fileset") or {}
     return {
@@ -1184,7 +1297,7 @@ def _manifest_row(f):
     }
 
 
-def download_nirspec_uncal(program_id, download_dir="data", exp_type="NRS_MSASPEC",
+def download_nirspec_uncal(program_id, download_dir="data", exp_type=None,
                            dry_run=False, workers=4):
     """Backwards-compatible wrapper for download_jwst_data()."""
     download_jwst_data(
@@ -1213,7 +1326,9 @@ Examples:
     parser.add_argument("--program", type=int, required=True, help="JWST program ID")
     parser.add_argument("--download-dir", default="data", help="Base directory for downloads (default: data)")
     parser.add_argument("--dry-run", action="store_true", help="List files without downloading")
-    parser.add_argument("--exp-type", default="NRS_MSASPEC", help="NIRSpec exposure type (default: NRS_MSASPEC)")
+    parser.add_argument("--exp-type", action="append", default=None,
+                        help="NIRSpec exposure type; repeat for several "
+                             "(default: NRS_MSASPEC and NRS_FIXEDSLIT)")
     parser.add_argument("-p", "--processes", type=int, default=4, help="Parallel download streams (default: 4)")
 
     args = parser.parse_args()

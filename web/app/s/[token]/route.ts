@@ -3,7 +3,7 @@ import { createClient, createServiceClient } from '@/lib/supabase/server';
 
 // ---------------------------------------------------------------------------
 // GET /s/<token> — exchange a share-link token for a session, then redirect to
-// the shared scope. See docs/design-public-mirror.md §4.3.
+// the shared scope.
 //
 // The token is a PATH SEGMENT that immediately redirects, not a query
 // parameter: it must not linger in the address bar of the pages the visitor
@@ -17,9 +17,9 @@ import { createClient, createServiceClient } from '@/lib/supabase/server';
 export const dynamic = 'force-dynamic';
 
 /** Where a link lands. Observation links open the spectra browser filtered to
- *  the scope; field links open the NIRCam field page. */
+ *  the scope; field links open the imaging field page. */
 function scopeDestination(link: { observation: string | null; field: string | null }): string {
-  if (link.field) return `/nircam/${encodeURIComponent(link.field)}`;
+  if (link.field) return `/imaging/${encodeURIComponent(link.field)}`;
   return `/nirspec?observations=${encodeURIComponent(link.observation ?? '')}`;
 }
 

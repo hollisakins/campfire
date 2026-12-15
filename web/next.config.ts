@@ -24,8 +24,7 @@ const nextConfig: NextConfig = {
     });
     return config;
   },
-  // No CAMPFIRE page is ever indexed by a search engine (design-public-mirror.md
-  // §9). Deliberately a header on EVERY response rather than a robots.txt
+  // No CAMPFIRE page is ever indexed by a search engine. Deliberately a header on EVERY response rather than a robots.txt
   // Disallow: Disallow blocks crawling, and a page that is never crawled is a
   // page whose noindex is never read -- so a URL discovered from an external
   // link can still be indexed bare. That is exactly the accidental-paste case
@@ -51,6 +50,13 @@ const nextConfig: NextConfig = {
         destination: '/nirspec/metadata/programs/:slug',
         permanent: false,
       },
+      // The imaging section was `/nircam` until it took other instruments
+      // (2026-11). Old links, bookmarks and share-link targets keep working;
+      // the query string (`?dr=`, the review filters) travels with them.
+      { source: '/nircam', destination: '/imaging', permanent: true },
+      { source: '/nircam/:path*', destination: '/imaging/:path*', permanent: true },
+      { source: '/admin/nircam', destination: '/admin/imaging', permanent: true },
+      { source: '/admin/nircam/:path*', destination: '/admin/imaging/:path*', permanent: true },
     ];
   },
 };

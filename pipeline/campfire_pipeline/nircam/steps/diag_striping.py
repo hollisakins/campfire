@@ -679,7 +679,7 @@ def diag_striping_step(exposure_file, field, step_config, overwrite=False,
 
     from jwst.datamodels import ImageModel, dqflags
 
-    model = ImageModel(exposure_file, memmap=False)
+    model = ImageModel(exposure_file)
     sci_before = model.data.copy()
     dq_before = model.dq.copy()
     err_before = model.err.copy()
@@ -849,7 +849,7 @@ def diag_striping_step(exposure_file, field, step_config, overwrite=False,
     log(f"diag_striping done: {rootname}")
 
     if do_plot:
-        from campfire_pipeline.nircam.steps._plots import plot_diag_striping
+        from campfire_pipeline.imaging.plots import plot_diag_striping
         diag_pdf = os.path.join(
             os.path.dirname(exposure_file), f'{rootname}_diag_striping.pdf',
         )

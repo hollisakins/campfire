@@ -18,7 +18,7 @@ Example
 
     # Calibrate + stack all PRISM spectra
     prism = obj.spectra[obj.spectra.grating == 'PRISM']
-    stacked = calibrate_and_stack(prism, obj.photometry, object_id=obj.object_id)
+    stacked = calibrate_and_stack(prism, obj.photometry, object_name=obj.object_name)
     stacked.plot()
 """
 
@@ -365,7 +365,7 @@ class CalibrationResult:
         ax_spec.set_ylabel("f_ν (μJy)")
         ax_spec.legend(fontsize=8)
         ax_spec.set_title(
-            f"{self.original.spectrum_id}  {self.original.grating}  —  "
+            f"{self.original.spectrum_name}  {self.original.grating}  —  "
             f"{self.method} calibration"
         )
 
@@ -530,7 +530,7 @@ def calibrate_to_photometry(
         fnu_err=cal_fnu_err,
         header=dict(spec_data.header),
         grating=spec_data.grating,
-        spectrum_id=spec_data.spectrum_id,
+        spectrum_name=spec_data.spectrum_name,
         flam=cal_flam,
         flam_err=cal_flam_err,
         fits_path=spec_data.fits_path,
@@ -767,7 +767,7 @@ def stack_spectra(
     spectra: List[SpectrumData],
     method: str = "weighted_mean",
     wavelength_grid: Optional[np.ndarray] = None,
-    object_id: Optional[str] = None,
+    object_name: Optional[str] = None,
 ) -> SpectrumData:
     """Stack multiple spectra onto a common wavelength grid.
 
@@ -786,10 +786,10 @@ def stack_spectra(
     wavelength_grid : np.ndarray, optional
         Common wavelength grid (microns). Default: grid from the input
         with the most pixels.
-    object_id : str, optional
-        Object identifier for the stacked output's synthetic
-        ``spectrum_id``. If given, the stacked spectrum's ``spectrum_id``
-        is ``'stack:<object_id>:<grating>'``; otherwise it falls back to
+    object_name : str, optional
+        Object name for the stacked output's synthetic ``spectrum_name``.
+        If given, the stacked spectrum's ``spectrum_name`` is
+        ``'stack:<object_name>:<grating>'``; otherwise it falls back to
         ``'stack:<grating>:<n>spectra'``.
 
     Returns
@@ -846,10 +846,10 @@ def stack_spectra(
     header["STACKMTH"] = method
 
     grating = spectra[0].grating
-    if object_id:
-        stacked_id = f"stack:{object_id}:{grating}"
+    if object_name:
+        stacked_name = f"stack:{object_name}:{grating}"
     else:
-        stacked_id = f"stack:{grating}:{n_spec}spectra"
+        stacked_name = f"stack:{grating}:{n_spec}spectra"
 
     # flam/flam_err derive deterministically from fnu via SpectrumData.__post_init__
     # (f_λ = f_ν · c / λ²); resampling fnu once and letting the conversion
@@ -861,7 +861,7 @@ def stack_spectra(
         fnu_err=stacked_err,
         header=header,
         grating=grating,
-        spectrum_id=stacked_id,
+        spectrum_name=stacked_name,
     )
 
 
@@ -976,7 +976,7 @@ class StackResult:
         ax_overlay.set_ylabel("f_ν (μJy)")
         ax_overlay.legend(fontsize=8)
         ax_overlay.set_title(
-            f"{self.spectrum.spectrum_id}  {self.spectrum.grating}  —  "
+            f"{self.spectrum.spectrum_name}  {self.spectrum.grating}  —  "
             f"{self.stacking_method} stack of {len(self.input_spectra)} spectra"
         )
 
@@ -1015,7 +1015,7 @@ def calibrate_and_stack(
     method: str = "chebyshev",
     stacking_method: str = "weighted_mean",
     wavelength_grid: Optional[np.ndarray] = None,
-    object_id: Optional[str] = None,
+    object_name: Optional[str] = None,
     **calibration_kwargs,
 ) -> StackResult:
     """Calibrate multiple spectra to photometry and stack them.
@@ -1037,9 +1037,9 @@ def calibrate_and_stack(
         Passed to :func:`stack_spectra` as ``method``.
     wavelength_grid : np.ndarray, optional
         Common wavelength grid for stacking.
-    object_id : str, optional
+    object_name : str, optional
         Passed through to :func:`stack_spectra` to compose the stacked
-        ``spectrum_id``.
+        ``spectrum_name``.
     **calibration_kwargs
         Additional keyword arguments passed to
         :func:`calibrate_to_photometry` (e.g. ``bands``, ``degree``).
@@ -1086,7 +1086,7 @@ def calibrate_and_stack(
         calibrated_data,
         method=stacking_method,
         wavelength_grid=wavelength_grid,
-        object_id=object_id,
+        object_name=object_name,
     )
 
     return StackResult(

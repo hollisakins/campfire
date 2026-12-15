@@ -1,11 +1,10 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { createServiceClient } from '@/lib/supabase/service';
 import { authenticateApiRequest } from '@/lib/api-auth';
-import { assertBearerReleaseAccess } from '@/lib/server/bearer-release';
+import { rejectReleaseParam } from '@/lib/server/bearer-release';
 import { getAccessiblePrograms, isAdminUser } from '@/lib/api-helpers';
 import { streamSidecar } from '@/lib/server/sidecar-stream';
 import { deriveSibling } from '@/lib/layout';
-import { resolveReleaseMembersAs } from '@/lib/server/dr-files';
 
 // Non-finite values in the deploy-side FITS arrays are serialized as JSON
 // null (see python/campfire/deploy/generate.py); scalars are null when the
@@ -21,23 +20,25 @@ export interface RedshiftFitData {
 }
 
 /**
- * GET /api/v1/redshift-fit?target_id=X&grating=Y
+ * GET /api/v1/redshift-fit?target_name=X&grating=Y
  * GET /api/v1/redshift-fit?path=<fits_path>
  *
  * Fetches the redshift fitting results for a spectrum.
  * Requires API key authentication.
  *
  * Query parameters:
- * - target_id: Target ID to fetch fit for
+ * - target_name: the target's name (targets.target_name). The old parameter
+ *   name `target_id` is accepted, and always read as the name.
  * - grating: Grating type (e.g., PRISM, G395M)
  * - filter: optional NIRSpec filter (e.g., F070LP); needed only when the
  *   target has the grating with two filters (#683)
  * OR
  * - path: Direct FITS path (from query results)
- * - dr: browse a data release (P6c-2): the frozen spectrum's ARCHIVED zfit
- *   copy, or a 404 while the member is not archived; never the live file.
  */
 export async function GET(request: NextRequest) {
+  // Live-only by contract: a `dr` parameter is refused, not ignored.
+  const dr400 = rejectReleaseParam(request.nextUrl.searchParams);
+  if (dr400) return dr400;
   // Validate API key
   const principal = await authenticateApiRequest(request);
   const userId = principal?.userId ?? null;
@@ -50,11 +51,7 @@ export async function GET(request: NextRequest) {
   }
 
   try {
-    // `dr=<tag>`: gated against the caller's own visibility before the
-    // header is forwarded.
-    const release = await assertBearerReleaseAccess(request, principal!);
-    if (release.response) return release.response;
-    const supabase = createServiceClient({ dr: release.tag });
+    const supabase = createServiceClient();
 
     // Get accessible programs for this user
     const accessibleProgramSlugs = await getAccessiblePrograms(userId);
@@ -68,23 +65,23 @@ export async function GET(request: NextRequest) {
 
     // Service-role read bypasses RLS, so gate unpublished spectra here: a
     // non-admin must never receive zfit JSON for an draft/revoked spectrum,
-    // whether resolved by (target_id, grating) or by fits_path. No-op in B1.
+    // whether resolved by (target_name, grating) or by fits_path. No-op in B1.
     const isAdmin = await isAdminUser(userId);
 
     // Parse query parameters
     const searchParams = request.nextUrl.searchParams;
-    const targetId = searchParams.get('target_id');
+    const targetName = searchParams.get('target_name') || searchParams.get('target_id');
     const grating = searchParams.get('grating');
     const filter = searchParams.get('filter');
     let fitsPath = searchParams.get('path');
 
-    // If target_id and grating provided, look up the fits_path
-    if (targetId && grating && !fitsPath) {
+    // If target_name and grating provided, look up the fits_path
+    if (targetName && grating && !fitsPath) {
       // First verify the target exists and user has access
       const { data: targetData, error: targetError } = await supabase
-        .from('cat_targets')
+        .from('targets')
         .select('program_slug')
-        .eq('target_id', targetId)
+        .eq('target_name', targetName)
         .single();
 
       if (targetError || !targetData) {
@@ -103,9 +100,9 @@ export async function GET(request: NextRequest) {
 
       // Look up the spectrum
       let spectrumLookup = supabase
-        .from('cat_spectra')
+        .from('spectra')
         .select('fits_path')
-        .eq('target_id', targetId)
+        .eq('target_name', targetName)
         .eq('grating', grating.toUpperCase());
       if (filter) {
         spectrumLookup = spectrumLookup.eq('filter', filter.toUpperCase());
@@ -117,13 +114,13 @@ export async function GET(request: NextRequest) {
 
       if (spectrumError || !spectrumRows || spectrumRows.length === 0) {
         return NextResponse.json(
-          { error: `No ${grating} spectrum found for ${targetId}` },
+          { error: `No ${grating} spectrum found for ${targetName}` },
           { status: 404 }
         );
       }
       if (spectrumRows.length > 1) {
         return NextResponse.json(
-          { error: `${targetId} has ${grating} with more than one filter: pass filter= or path=` },
+          { error: `${targetName} has ${grating} with more than one filter: pass filter= or path=` },
           { status: 400 }
         );
       }
@@ -133,15 +130,15 @@ export async function GET(request: NextRequest) {
 
     if (!fitsPath) {
       return NextResponse.json(
-        { error: 'Missing required parameters: either (target_id, grating) or path' },
+        { error: 'Missing required parameters: either (target_name, grating) or path' },
         { status: 400 }
       );
     }
 
     // Verify user has access to this file via the spectra table
     let spectrumQuery = supabase
-      .from('cat_spectra')
-      .select('id, target_id, program_slug')
+      .from('spectra')
+      .select('spectrum_id, target_name, program_slug')
       .eq('fits_path', fitsPath);
     if (!isAdmin) {
       spectrumQuery = spectrumQuery.eq('deploy_status', 'published');
@@ -164,20 +161,7 @@ export async function GET(request: NextRequest) {
     }
 
     // Derive the zfit-JSON sibling key via the shared layout contract.
-    // Under a release: the archived copy, or a 404 (P6c-2).
-    let zfitJsonPath: string | null = deriveSibling(fitsPath, 'zfit');
-    if (release.tag) {
-      const members = await resolveReleaseMembersAs(supabase, release.tag, [zfitJsonPath], {
-        accessible: accessibleProgramSlugs, isAdmin,
-      });
-      zfitJsonPath = members.get(zfitJsonPath)?.archiveKey ?? null;
-      if (!zfitJsonPath) {
-        return NextResponse.json(
-          { error: 'Redshift fit data not available for this spectrum' },
-          { status: 404 }
-        );
-      }
-    }
+    const zfitJsonPath = deriveSibling(fitsPath, 'zfit');
 
     // Stream the sidecar through untouched (perf T2-D2, #508).
     const sidecar = await streamSidecar(zfitJsonPath, 'private, max-age=86400, stale-while-revalidate=3600', 'Authorization');

@@ -1,7 +1,7 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { createServiceClient } from '@/lib/supabase/service';
 import { authenticateApiRequest } from '@/lib/api-auth';
-import { assertBearerReleaseAccess } from '@/lib/server/bearer-release';
+import { rejectReleaseParam } from '@/lib/server/bearer-release';
 import { getAccessiblePrograms } from '@/lib/api-helpers';
 
 /**
@@ -12,13 +12,16 @@ import { getAccessiblePrograms } from '@/lib/api-helpers';
  *
  * Response:
  * {
- *   programs: [{ slug, program_name, pi_name, is_public }],
+ *   programs: [{ program_slug, program_name, pi_name, is_public }],
  *   fields: ["COSMOS", "UDS", ...],
  *   gratings: ["PRISM", "G395M", ...],
  *   observations: ["ember_uds_p4", ...]
  * }
  */
 export async function GET(request: NextRequest) {
+  // Live-only by contract: a `dr` parameter is refused, not ignored.
+  const dr400 = rejectReleaseParam(request.nextUrl.searchParams);
+  if (dr400) return dr400;
   // Validate authentication (API key or JWT)
   const principal = await authenticateApiRequest(request);
   const userId = principal?.userId ?? null;
@@ -32,24 +35,10 @@ export async function GET(request: NextRequest) {
 
   try {
     // Create Supabase client with service role
-    // `dr=<tag>`: browse a data release (P6c-2), gated against the caller's
-    // own visibility before the header is forwarded.
-    const release = await assertBearerReleaseAccess(request, principal!);
-    if (release.response) return release.response;
-    const supabase = createServiceClient({ dr: release.tag });
+    const supabase = createServiceClient();
 
-    // Get accessible programs for this user; under a release, only those the
-    // release holds spectra of (`programs` has no frozen counterpart, P6c-2).
-    let accessibleProgramSlugs = await getAccessiblePrograms(userId);
-    if (release.tag) {
-      const { data: held, error: heldError } = await supabase.rpc('cat_program_slugs');
-      if (heldError) {
-        console.error('Error fetching release programs:', heldError);
-        return NextResponse.json({ error: 'Failed to fetch programs' }, { status: 500 });
-      }
-      const inRelease = new Set<string>((held as string[] | null) ?? []);
-      accessibleProgramSlugs = accessibleProgramSlugs.filter((s) => inRelease.has(s));
-    }
+    // Get accessible programs for this user
+    const accessibleProgramSlugs = await getAccessiblePrograms(userId);
 
     if (accessibleProgramSlugs.length === 0) {
       return NextResponse.json({
@@ -61,11 +50,13 @@ export async function GET(request: NextRequest) {
     }
 
     // Fetch programs with full metadata
+    // Retired programs (renamed or removed) are skipped.
     const { data: programs, error: programsError } = await supabase
       .from('programs')
-      .select('slug, program_name, pi_name, is_public')
-      .in('slug', accessibleProgramSlugs)
-      .order('slug');
+      .select('program_slug, program_name, pi_name, is_public')
+      .in('program_slug', accessibleProgramSlugs)
+      .is('retired_at', null)
+      .order('program_slug');
 
     if (programsError) {
       console.error('Error fetching programs:', programsError);
@@ -75,11 +66,10 @@ export async function GET(request: NextRequest) {
       );
     }
 
-    // Fetch fields, observations, and gratings from materialized view
-    // This is much more efficient than querying the spectra table directly
+    // Fields, observations and gratings from the materialized view, its
+    // observations cut to this user's programs (get_filter_options).
     const { data: filterData, error: filterError } = await supabase
-      .from('cat_filter_options')
-      .select('fields, observations, gratings')
+      .rpc('get_filter_options', { p_program_slugs: accessibleProgramSlugs })
       .single();
 
     if (filterError) {

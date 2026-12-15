@@ -1,6 +1,6 @@
 # CAMPFIRE Documentation
 
-Welcome to the CAMPFIRE documentation. CAMPFIRE (the COSMOS Archive of MultiPle-Field Internal Reductions & Extractions) is a platform for accessing and inspecting reduced JWST imaging & spectroscopic data, primarily in the COSMOS field but inclusive of other fields as well. 
+Welcome to the CAMPFIRE documentation. CAMPFIRE (the COSMOS Archive of Multi-Program, multi-Field, multi-Instrument Reductions & Extractions) is a platform for accessing and inspecting reduced JWST imaging & spectroscopic data, primarily in the COSMOS field but inclusive of other fields as well. 
 The CAMPFIRE portal and data products are developed and maintained by [Hollis Akins](mailto:hollis.akins@gmail.com). 
 
 ## Quick Links

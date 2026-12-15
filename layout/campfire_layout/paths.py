@@ -26,6 +26,38 @@ def campfire_root(env: Optional[Mapping[str, str]] = None) -> Path:
     return Path(e.get("CAMPFIRE_ROOT") or (Path.home() / "campfire"))
 
 
+def campfire_scratch(env: Optional[Mapping[str, str]] = None) -> Optional[Path]:
+    """Resolve ``$CAMPFIRE_SCRATCH``, or ``None`` when it is not set.
+
+    A root for working files the pipeline can make again: products registered
+    with ``scratch=True`` and temporary work directories. It is meant for fast
+    storage that may be purged (a cluster's scratch) while ``$CAMPFIRE_ROOT``
+    sits on slow, permanent storage. The layout under it is the same.
+    """
+    e = os.environ if env is None else env
+    value = e.get("CAMPFIRE_SCRATCH")
+    return Path(value) if value else None
+
+
+def base_root(product_type: str, root: Optional[Path] = None) -> Path:
+    """The root a product's local path is under: ``$CAMPFIRE_SCRATCH`` for a
+    ``scratch`` product when it is set, otherwise ``root`` (default
+    ``$CAMPFIRE_ROOT``)."""
+    if products.get(product_type).scratch:
+        scratch = campfire_scratch()
+        if scratch is not None:
+            return scratch
+    return roots(root).campfire_root
+
+
+def scratch_work_dir(env: Optional[Mapping[str, str]] = None) -> Optional[Path]:
+    """``$CAMPFIRE_SCRATCH/tmp``: where steps make their temporary work
+    directories (each removes its own), or ``None`` when ``$CAMPFIRE_SCRATCH``
+    is not set and the step keeps its own default."""
+    scratch = campfire_scratch(env)
+    return None if scratch is None else scratch / "tmp"
+
+
 # Top-level tree segments, keyed by the name the registry uses.
 _TREES = ("raw", "products", "reference", "cache", "tiles", "meta", "cutouts", "dr")
 
@@ -77,33 +109,46 @@ def dir_for(product_type: str, scope: Scope, *, root: Optional[Path] = None) -> 
     spec = products.get(product_type)
     if not spec.mirrored:
         raise LayoutError(f"product '{product_type}' has no local directory (key-only)")
-    return roots(root).campfire_root / PurePosixPath(spec.rel_dir(scope))
+    return base_root(product_type, root) / PurePosixPath(spec.rel_dir(scope))
 
 
 def local_path(product_type: str, scope: Scope, filename: Optional[str] = None,
                *, root: Optional[Path] = None) -> Path:
     """Absolute path of a single product file."""
-    return roots(root).campfire_root / PurePosixPath(local_relpath(product_type, scope, filename))
+    return base_root(product_type, root) / PurePosixPath(local_relpath(product_type, scope, filename))
 
 
 def nircam_work_dir(scope: Scope, *, root: Optional[Path] = None) -> Path:
-    """Local combine working-copy dir: ``products/nircam_work/<field>/<filt>/``.
+    """Local combine work dir: ``products/nircam_work/<field>/<filt>/``.
 
-    The combine phase (bad-pixel, outlier, resample) mutates disposable working
-    copies of the per-exposure FITS here so the canonical ``nircam_exposure``
-    under ``products/nircam/<field>/<filt>/`` stays frozen as the process-phase
-    output.
+    The combine phase (bad-pixel, outlier) keeps one small flag file per
+    exposure here, holding what it adds to the exposure, so the canonical
+    ``nircam_exposure`` under ``products/nircam/<field>/<filt>/`` stays frozen
+    as the process-phase output.
 
     Deliberately *not* a ``PRODUCTS`` entry, for the same reason ``cache_path`` /
     ``raw_dir`` are plain helpers: it is a regenerable, local-only tree that
     carries no storage key, is never deployed (deploy globs
     ``products/nircam/…``, not this sibling ``nircam_work``), and is never
-    reverse-dispatched (:func:`~campfire_layout.bijection.parse_relpath`). The
-    ``<filt>`` leaf mirrors the canonical tree's path tail so the pipeline's
-    ``split('/')[-2]`` filter parse keeps working on a work copy.
+    reverse-dispatched (:func:`~campfire_layout.bijection.parse_relpath`).
     """
+    return imaging_work_dir(Instrument.NIRCAM, scope, root=root)
+
+
+# The imaging instruments: one tree shape (``<inst>/<field>/<filter>/``), one
+# combine work tree, raw files by ``(pid, filter)``.
+_IMAGING = (Instrument.NIRCAM.value, Instrument.MIRI.value,
+            Instrument.ROMANWFI.value)
+
+
+def imaging_work_dir(instrument, scope: Scope, *, root: Optional[Path] = None) -> Path:
+    """Combine work dir of an imaging instrument:
+    ``products/<inst>_work/<field>/<filt>/`` (see :func:`nircam_work_dir`)."""
+    inst = _instrument_value(instrument)
+    if inst not in _IMAGING:
+        raise LayoutError(f"no imaging work tree for instrument '{inst}'")
     scope.require("field", "filt")
-    return roots(root).campfire_root / "products" / "nircam_work" / scope.field / scope.filt
+    return roots(root).campfire_root / "products" / f"{inst}_work" / scope.field / scope.filt
 
 
 # ---------------------------------------------------------------------------
@@ -116,9 +161,9 @@ def reference_dir(instrument, scope: Scope, *, root: Optional[Path] = None) -> P
     if inst == Instrument.NIRSPEC.value:
         scope.require("obs")
         rel = f"reference/nirspec/{scope.obs}"
-    elif inst == Instrument.NIRCAM.value:
+    elif inst in _IMAGING:
         scope.require("field")
-        rel = f"reference/nircam/{scope.field}"
+        rel = f"reference/{inst}/{scope.field}"
     else:
         raise LayoutError(f"unknown instrument '{inst}'")
     return roots(root).campfire_root / PurePosixPath(rel)
@@ -138,7 +183,7 @@ def raw_dir(instrument=None, scope: Optional[Scope] = None, *,
 
     With no instrument: the ``raw/`` root. With an instrument + scope: the
     instrument-partitioned raw dir the pipeline globs and the downloader writes
-    (NIRSpec by ``data_subdir``, NIRCam by ``(pid, filt)``).
+    (NIRSpec by ``data_subdir``, NIRCam and MIRI by ``(pid, filt)``).
     """
     base = roots(root).campfire_root / "raw"
     if instrument is None:
@@ -149,11 +194,11 @@ def raw_dir(instrument=None, scope: Optional[Scope] = None, *,
         if scope.data_subdir is None:
             return base / "nirspec"
         return base / "nirspec" / scope.data_subdir
-    if inst == Instrument.NIRCAM.value:
+    if inst in _IMAGING:
         scope = scope or Scope()
         if scope.pid is None:
-            return base / "nircam"
-        sub = base / "nircam" / scope.pid
+            return base / inst
+        sub = base / inst / scope.pid
         return sub / scope.filt if scope.filt is not None else sub
     raise LayoutError(f"unknown instrument '{inst}'")
 
@@ -199,11 +244,15 @@ def glob_pattern(product_type: str, scope: Scope, suffix: str, *,
 # ---------------------------------------------------------------------------
 
 DR_ROOT = "dr"
-_DR_TAG = re.compile(r"^DR\d{4}\.\d+$")
+# The release tag as the database accepts it (dr_enqueue_freeze): 2-64
+# characters of letters, digits, ``.``, ``_`` and ``-``, starting with a letter
+# or digit. A release is named by its scope and version (``cosmos-v1.3``,
+# ``nirspec-v1.0``); the older ``DR<year>.<n>`` form matches too.
+_DR_TAG = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]{1,63}$")
 
 
 def is_dr_tag(tag: str) -> bool:
-    """``DR<year>.<n>`` (design §4.3)."""
+    """A valid data-release tag (the same pattern the database enforces)."""
     return bool(_DR_TAG.match(tag))
 
 

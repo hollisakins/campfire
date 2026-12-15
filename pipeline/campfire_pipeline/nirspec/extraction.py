@@ -63,28 +63,74 @@ def boxcar_profile(start, end, n_pixels):
     return profile
 
 
-def optext_profile(collapsed, start, end, bounded=True):
+def _in_aperture(n, start, end):
+    """Mask of the ``n`` cross-dispersion pixels inside ``[start, end]``."""
+    x = np.arange(n + 1)
+    return (x[:-1] > start) & (x[1:] <= end)
+
+
+def contiguous_source_mask(collapsed, start, end):
+    """Mask of the target's own contiguous light in a cross-dispersion cut.
+
+    Seeded at the brightest pixel inside the nominal aperture ``[start, end]``
+    (the target's expected position), then moved uphill to the peak it belongs
+    to, the region grows outward one pixel at a time while the next pixel is
+    finite, positive and no brighter than the last: it stops at the first
+    non-positive pixel or local minimum, which is where the target's wings end
+    and a neighbour's light (or a negative nod residual) begins. The nominal
+    aperture is always included, so the region is never narrower than the
+    aperture an MSA source gets.
+    """
+    n = len(collapsed)
+    in_ap = _in_aperture(n, start, end)
+    mask = in_ap.copy()
+    vals = np.where(np.isfinite(collapsed), collapsed, -np.inf)
+    idx = np.flatnonzero(in_ap)
+    if idx.size == 0:
+        return mask
+    seed = int(idx[np.argmax(vals[idx])])
+    if not vals[seed] > 0:
+        return mask
+    # The aperture can sit a pixel or two off the source: climb to the peak the
+    # seed belongs to (climbing never crosses a dip, so never reaches a neighbour).
+    while True:
+        up = [j for j in (seed - 1, seed + 1) if 0 <= j < n and vals[j] > vals[seed]]
+        if not up:
+            break
+        seed = max(up, key=lambda j: vals[j])
+    mask[seed] = True
+    for step in (-1, 1):
+        i = seed
+        while 0 <= i + step < n and 0 < vals[i + step] <= vals[i]:
+            i += step
+            mask[i] = True
+    return mask
+
+
+def optext_profile(collapsed, start, end, fixed_slit=False):
     """Build a normalized cross-dispersion profile for optimal extraction.
 
-    When ``bounded`` is True (the default) the profile is restricted to the
-    nominal extraction aperture ``[start, end]``. This is appropriate for MSA
-    slitlets, where bars separate adjacent shutters and flux outside the
-    aperture belongs to neighbouring sources rather than the target.
+    MSA (the default): the profile is restricted to the nominal extraction
+    aperture ``[start, end]``. Bars separate adjacent shutters, and flux
+    outside the aperture belongs to neighbouring sources rather than the
+    target.
 
-    NIRSpec fixed-slit exposures have no such bars, so the full cross-dispersion
-    cut is a valid spatial profile; pass ``bounded=False`` to use every pixel
-    (``start``/``end`` are then ignored for the profile itself).
+    Fixed slit (``fixed_slit=True``): there are no bars, and the nominal
+    aperture is narrow enough to clip an extended source's wings (#260), but
+    the slit can also hold a brighter neighbour that an unbounded profile
+    would follow instead of the target. The profile is bounded to the
+    target's contiguous light around its expected position
+    (:func:`contiguous_source_mask`).
     """
     with warnings.catch_warnings():
         warnings.simplefilter('ignore', category=RuntimeWarning)
 
-        profile = np.zeros_like(collapsed)
-        if bounded:
-            x = np.arange(len(collapsed)+1)
-            in_ap = (x[:-1] > start) & (x[1:] <= end)
-            profile[in_ap] = collapsed[in_ap]
+        if fixed_slit:
+            keep = contiguous_source_mask(collapsed, start, end)
         else:
-            profile[:] = collapsed
+            keep = _in_aperture(len(collapsed), start, end)
+        profile = np.zeros_like(collapsed)
+        profile[keep] = collapsed[keep]
         profile[profile < 0] = 0
         profile /= np.nansum(profile)
 

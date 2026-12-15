@@ -915,7 +915,7 @@ def photoz_input_files(photoz_config: dict) -> list[str]:
 # ---------------------------------------------------------------------------
 
 def _fetch_field_objects(client: Client, field: str) -> list[dict]:
-    """Fetch id, ra, dec for all objects in a field."""
+    """Fetch object_id (key), object_name, ra, dec for all objects in a field."""
     all_objects = []
     page_size = 1000
     offset = 0
@@ -923,9 +923,9 @@ def _fetch_field_objects(client: Client, field: str) -> list[dict]:
     while True:
         resp = (
             client.table('objects')
-            .select('id, object_id, ra, dec')
+            .select('object_id, object_name, ra, dec')
             .eq('field', field)
-            .order('id')
+            .order('object_id')
             .range(offset, offset + page_size - 1)
             .execute()
         )
@@ -990,7 +990,7 @@ def _reconcile_existing_rows(
         chunk = ids[i:i + BATCH_SIZE]
         resp = (
             client.table('catalog_matches')
-            .select('id, object_id, catalog_name, catalog_id')
+            .select('match_id, object_id, catalog_name, catalog_id')
             .eq('field', field)
             .eq('catalog_name', catalog_name)
             .in_('object_id', chunk)
@@ -1006,11 +1006,11 @@ def _reconcile_existing_rows(
             continue  # current run will upsert this row
         new = key_to_obj.get((r['catalog_name'], r['catalog_id']))
         if new is None:
-            rows_to_delete.append(r['id'])
+            rows_to_delete.append(r['match_id'])
             continue
         new_id, new_ra, new_dec = new
         if new_id != r['object_id']:
-            reroutes.append((r['id'], new_id, new_ra, new_dec))
+            reroutes.append((r['match_id'], new_id, new_ra, new_dec))
         # else: dedup still points to same object but row isn't in upsert_keys.
         # Shouldn't happen in normal flow, but harmless — leave as-is.
 
@@ -1020,12 +1020,12 @@ def _reconcile_existing_rows(
             'ra': new_ra,
             'dec': new_dec,
             'updated_at': now,
-        }).eq('id', row_id).execute()
+        }).eq('match_id', row_id).execute()
 
     n_deleted = 0
     for i in range(0, len(rows_to_delete), BATCH_SIZE):
         chunk = rows_to_delete[i:i + BATCH_SIZE]
-        client.table('catalog_matches').delete().in_('id', chunk).execute()
+        client.table('catalog_matches').delete().in_('match_id', chunk).execute()
         n_deleted += len(chunk)
 
     return n_deleted, len(reroutes)
@@ -1050,10 +1050,10 @@ def _prune_photometry(
     while True:
         resp = (
             client.table('catalog_matches')
-            .select('id, catalog_id')
+            .select('match_id, catalog_id')
             .eq('field', field)
             .eq('catalog_name', catalog_name)
-            .order('id')
+            .order('match_id')
             .range(offset, offset + page_size - 1)
             .execute()
         )
@@ -1062,14 +1062,14 @@ def _prune_photometry(
             break
         for r in rows:
             if r['catalog_id'] not in kept_catalog_ids:
-                to_delete.append(r['id'])
+                to_delete.append(r['match_id'])
         if len(rows) < page_size:
             break
         offset += page_size
 
     for i in range(0, len(to_delete), BATCH_SIZE):
         chunk = to_delete[i:i + BATCH_SIZE]
-        client.table('catalog_matches').delete().in_('id', chunk).execute()
+        client.table('catalog_matches').delete().in_('match_id', chunk).execute()
         total += len(chunk)
     return total
 
@@ -1107,10 +1107,10 @@ def _supersede_other_catalogs(
     while True:
         resp = (
             client.table('catalog_matches')
-            .select('id, catalog_name')
+            .select('match_id, catalog_name')
             .eq('field', field)
             .neq('catalog_name', keep_catalog_name)
-            .order('id')
+            .order('match_id')
             .range(offset, offset + page_size - 1)
             .execute()
         )
@@ -1118,7 +1118,7 @@ def _supersede_other_catalogs(
         if not rows:
             break
         for r in rows:
-            to_delete[r['catalog_name']].append(r['id'])
+            to_delete[r['catalog_name']].append(r['match_id'])
         if len(rows) < page_size:
             break
         offset += page_size
@@ -1128,7 +1128,7 @@ def _supersede_other_catalogs(
         if not dry_run:
             for i in range(0, len(ids), BATCH_SIZE):
                 chunk = ids[i:i + BATCH_SIZE]
-                client.table('catalog_matches').delete().in_('id', chunk).execute()
+                client.table('catalog_matches').delete().in_('match_id', chunk).execute()
         deleted[name] = len(ids)
     return deleted
 
@@ -1248,7 +1248,7 @@ def deploy_field_photometry(
         if restrict_to_object_db_ids is not None:
             n_kept_dry = sum(
                 1 for obj_idx, _, _ in matches
-                if objects[obj_idx]['id'] in restrict_to_object_db_ids
+                if objects[obj_idx]['object_id'] in restrict_to_object_db_ids
             )
             print(f"    Restricted to {n_kept_dry} matches "
                   f"({len(restrict_to_object_db_ids)} changed objects)")
@@ -1312,7 +1312,7 @@ def deploy_field_photometry(
     if restrict_to_object_db_ids is not None:
         kept_matches = [
             m for m in matches
-            if objects[m[0]]['id'] in restrict_to_object_db_ids
+            if objects[m[0]]['object_id'] in restrict_to_object_db_ids
         ]
         print(f"    Restricted to {len(kept_matches)} matches "
               f"for {len(restrict_to_object_db_ids)} changed objects")
@@ -1389,15 +1389,16 @@ def deploy_field_photometry(
                 if sidecar is not None:
                     has_pz = True
                     n_pz += 1
-                    r2_key = storage_key('photometry_pz', Scope(field=field, object_id=obj['object_id']), scheme=KeyScheme.CANONICAL)
-                    local_path = Path(tmpdir) / f"{obj['object_id']}_pz.json"
+                    # the layout's Scope names the object by its name
+                    r2_key = storage_key('photometry_pz', Scope(field=field, object_id=obj['object_name']), scheme=KeyScheme.CANONICAL)
+                    local_path = Path(tmpdir) / f"{obj['object_name']}_pz.json"
                     local_path.write_text(
                         json.dumps(sidecar, separators=(',', ':')),
                     )
                     upload_tasks.append(UploadTask(local_path, r2_key, 'application/json'))
 
         record = {
-            'object_id': obj['id'],
+            'object_id': obj['object_id'],
             'field': field,
             'ra': obj['ra'],
             'dec': obj['dec'],
@@ -1452,7 +1453,7 @@ def deploy_field_photometry(
         cat_id_raw = catalog[id_col][cat_idx] if id_col in catalog.colnames else cat_idx
         cat_id_str = str(cat_id_raw)
         obj = objects[obj_idx]
-        key_to_obj[(catalog_name, cat_id_str)] = (obj['id'], obj['ra'], obj['dec'])
+        key_to_obj[(catalog_name, cat_id_str)] = (obj['object_id'], obj['ra'], obj['dec'])
 
     # Reconcile existing rows owned by restricted objects against the new
     # match set. This catches three cases that pure upsert misses:

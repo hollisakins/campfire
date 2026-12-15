@@ -22,8 +22,8 @@ stcal's ``Resample``), but with each exposure's pixel map computed once:
    root with the data's weight map, combined with the exposure-time (or read-noise)
    weights, ``ERR`` the square root of their sum.
 
-Re-drizzling the crf's own arrays reproduces Spec3's s2d (SCI, ERR, VAR_*, WHT) to the
-bit (``tests/test_nirspec_drizzle_map.py``; p1 check in the design record, section 4).
+Re-drizzling the crf's own arrays reproduces Spec3's s2d: SCI and WHT to the bit, ERR
+and VAR_* to float32 rounding (``tests/test_nirspec_drizzle_map.py``; p1 check in the design record, section 4).
 """
 
 import numpy as np

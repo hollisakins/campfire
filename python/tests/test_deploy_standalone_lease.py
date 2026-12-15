@@ -1,6 +1,7 @@
 """Standalone `deploy json / zfit / lines` run under the observation's deploy
 lease (Codex on #599): a data-release freeze must never snapshot one of them
 half-way, and a freeze in progress refuses them."""
+import click
 import pytest
 
 import campfire.deploy.cli as dcli
@@ -116,7 +117,9 @@ def test_field_lifecycle_flips_under_the_field_lease(patched, monkeypatch):
     monkeypatch.setattr(dcli, 'load_config', lambda path, **kw: {})
     monkeypatch.setattr(dcli, 'get_supabase_client', lambda config: c)
     monkeypatch.setattr(dcli, 'get_user_id_from_token', lambda config: 'user-1')
-    monkeypatch.setattr(dcli, 'get_field_deployment_ids', lambda client, field: [7, 8])
+    asked = []
+    monkeypatch.setattr(dcli, 'get_field_deployment_ids',
+                        lambda client, field, instrument=None: asked.append(instrument) or [7, 8])
     monkeypatch.setattr(dcli, 'set_deployment_status',
                         lambda client, dep, status, actor=None: order.append(f'flip{dep}') or {})
     ctx = type('Ctx', (), {'obj': {}})()
@@ -124,6 +127,20 @@ def test_field_lifecycle_flips_under_the_field_lease(patched, monkeypatch):
                                to_status='published', verb='Publish', field='cosmos')
     assert seen['p_scope_type'] == 'field' and seen['p_scope_key'] == 'cosmos'
     assert order == ['begin', 'flip7', 'flip8', 'claim']
+    # every instrument of the field unless some are named (--instrument); the
+    # lease is the field's either way
+    assert asked == [None]
+    dcli._lifecycle_transition(ctx, None, (), False, False, to_status='published',
+                               verb='Publish', field='cosmos', instruments=('nircam',))
+    assert asked == [None, 'nircam'] and seen['p_scope_key'] == 'cosmos'
+    # an instrument outside the vocabulary is a usage error before any lookup
+    with pytest.raises(click.UsageError):
+        dcli._lifecycle_transition(ctx, None, (), False, False, to_status='revoked',
+                                   verb='Revoke', field='cosmos', instruments=('nope',))
+    with pytest.raises(click.UsageError):
+        dcli._lifecycle_transition(ctx, None, ('obs1',), False, False, to_status='revoked',
+                                   verb='Revoke', instruments=('nircam',))
+    assert asked == [None, 'nircam']
 
 
 def test_field_lifecycle_resolves_deployments_under_the_lease(patched, monkeypatch):
@@ -133,7 +150,7 @@ def test_field_lifecycle_resolves_deployments_under_the_lease(patched, monkeypat
     patched(c)
     calls = []
 
-    def ids(client, field):
+    def ids(client, field, instrument=None):
         calls.append(list(order))
         return [9]
     monkeypatch.setattr(dcli, 'load_config', lambda path, **kw: {})
@@ -222,3 +239,47 @@ def test_multi_obs_deferred_reconcile_holds_the_field_lease(patched, monkeypatch
     assert res.exit_code == 0, (res.output, res.exception)
     assert keys == [('field', 'cosmos')]
     assert order == ['begin', 'reconcile cosmos', 'claim']
+
+
+@pytest.mark.parametrize('verb', ['publish', 'revoke'])
+def test_field_lifecycle_parses_without_obs(patched, monkeypatch, verb):
+    # `deploy publish --field F` once failed at parse time with "Missing option
+    # '--obs'": the lifecycle commands shared the decorator that requires it.
+    from click.testing import CliRunner
+    c, order = _client({'version': 3})
+    patched(c)
+    monkeypatch.setattr(dcli, '_gate_admin', lambda *a, **k: None)
+    monkeypatch.setattr(dcli, 'load_config', lambda path, **kw: {})
+    monkeypatch.setattr(dcli, 'get_supabase_client', lambda config: c)
+    monkeypatch.setattr(dcli, 'get_user_id_from_token', lambda config: 'user-1')
+    monkeypatch.setattr(dcli, 'get_field_deployment_ids', lambda client, field: [7])
+    res = CliRunner().invoke(dcli.deploy_group, [verb, '--field', 'cosmos', '--dry-run'], obj={})
+    assert res.exit_code == 0, (res.output, res.exception)
+    assert 'field cosmos' in res.output and order == []
+
+
+@pytest.mark.parametrize('args', [[], ['--obs', 'o1', '--field', 'cosmos']])
+def test_lifecycle_needs_exactly_one_target(monkeypatch, args):
+    from click.testing import CliRunner
+    monkeypatch.setattr(dcli, '_gate_admin', lambda *a, **k: None)
+    monkeypatch.setattr(dcli, 'load_config', lambda *a, **k: {})
+    res = CliRunner().invoke(dcli.deploy_group, ['publish', *args, '--dry-run'], obj={})
+    assert res.exit_code == 2 and 'exactly one of --obs or --field' in res.output
+
+
+def test_a_model_mismatch_refuses_the_writer_cleanly(patched, capsys):
+    """The database refusing the lease for another catalog model stops the
+    command (exit 1, one message), never the degraded path."""
+    class Mismatch(Exception):
+        code = 'CF426'
+        message = 'catalog_model_mismatch: database 2, client 1'
+        details = '{"server_major": 2, "client_major": 1}'
+    def refuse(params):
+        raise Mismatch(Mismatch.message)
+    c, order = _client(refuse)
+    patched(c)
+    ran = []
+    with pytest.raises(SystemExit) as exc:
+        dcli._under_scope_lease({}, 'field', 'cosmos', False, lambda *a: ran.append(a), 'x')
+    assert exc.value.code == 1 and not ran and order == ['begin']
+    assert 'Error: The CAMPFIRE catalog is now at model 2' in capsys.readouterr().out

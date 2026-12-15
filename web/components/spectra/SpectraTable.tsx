@@ -12,7 +12,7 @@ import {
   ColumnDef,
   VisibilityState,
 } from '@tanstack/react-table';
-import { ArrowUpDown, ArrowUp, ArrowDown, ScanEye, HelpCircle } from 'lucide-react';
+import { ArrowUpDown, ArrowUp, ArrowDown, Download, ScanEye, HelpCircle } from 'lucide-react';
 import { useAuth } from '@/lib/contexts/AuthContext';
 import { SpectrumTarget, QUALITY_LABELS } from '@/lib/types';
 import { TileThumbnail } from './TileThumbnail';
@@ -28,7 +28,11 @@ import { Card } from '@/components/ui/Card';
 import { TablePagination } from '@/components/ui/TablePagination';
 import { formatDistance } from '@/lib/utils/coordinate-parser';
 import { setNavCache } from '@/lib/navigation-cache';
-import { useDrTag } from '@/lib/dr/client';
+import { useCatalogLinks, useCatalogSource, useReadOnly } from '@/lib/sources/client';
+import { hiddenListColumns } from '@/lib/sources/source';
+import { sourceUrl, type CatalogSource } from '@/lib/sources/source';
+import { fetchJson } from '@/lib/fetch-json';
+import { downloadFilesAsZip, type ProxyFile } from '@/lib/utils/zip-download';
 import {
   ColumnVisibilityDropdown,
   useColumnVisibility,
@@ -43,7 +47,7 @@ import type { AdvancedFilterOptions } from './SpectraFilterBar';
 // last to avoid squeezing textual columns when the table is narrow.
 const SPECTRA_MODE_COLUMNS: ColumnDefinition[] = [
   { id: 'rgb_thumbnail', label: 'RGB Image', defaultVisible: true },
-  { id: 'spectrum_id', label: 'Spectrum ID', alwaysVisible: true },
+  { id: 'spectrum_name', label: 'Spectrum ID', alwaysVisible: true },
   { id: 'field', label: 'Field', defaultVisible: true },
   { id: 'ra', label: 'RA', defaultVisible: true },
   { id: 'dec', label: 'Dec', defaultVisible: true },
@@ -60,7 +64,7 @@ const SPECTRA_MODE_COLUMNS: ColumnDefinition[] = [
 
 // Map TanStack Table column IDs to server column names — spectra mode
 const SPECTRA_COLUMN_TO_SERVER: Record<string, SortColumn> = {
-  'spectrum_id': 'spectrum_id',
+  'spectrum_name': 'spectrum_name',
   'field': 'field',
   'observation': 'observation',
   'program': 'program_slug',
@@ -77,7 +81,7 @@ const SPECTRA_COLUMN_TO_SERVER: Record<string, SortColumn> = {
 
 // Column visibility configuration — objects mode (unique sky positions).
 const OBJECTS_COLUMNS: ColumnDefinition[] = [
-  { id: 'target_id', label: 'Object ID', alwaysVisible: true },
+  { id: 'target_name', label: 'Object ID', alwaysVisible: true },
   { id: 'field', label: 'Field', defaultVisible: true },
   { id: 'ra', label: 'RA', defaultVisible: true },
   { id: 'dec', label: 'Dec', defaultVisible: true },
@@ -97,7 +101,7 @@ const OBJECTS_COLUMNS: ColumnDefinition[] = [
 
 // Map TanStack Table column IDs to server column names — objects mode.
 const OBJECTS_COLUMN_TO_SERVER: Record<string, SortColumn> = {
-  'target_id': 'object_id',
+  'target_name': 'object_name',
   'field': 'field',
   'ra': 'ra',
   'dec': 'dec',
@@ -252,6 +256,43 @@ const ViewModeTooltip: React.FC = () => {
   );
 };
 
+/** The FITS of the filtered list of a release or snapshot, zipped in the browser. */
+function SourceFitsButton({ source, params, viewMode }: { source: CatalogSource; params?: URLSearchParams; viewMode: ViewMode }) {
+  const [state, setState] = useState<{ busy: boolean; note: string | null }>({ busy: false, note: null });
+  const run = async () => {
+    if (state.busy) return;
+    setState({ busy: true, note: null });
+    try {
+      const p = new URLSearchParams(params?.toString() ?? '');
+      p.set('view', viewMode);
+      p.delete('page');
+      p.delete('pageSize');
+      const r = await fetchJson<{ files: ProxyFile[] | null; zipFilename: string | null; error?: string }>(
+        sourceUrl(source, `/api/download/list?${p.toString()}`));
+      if (r.error || !r.files) {
+        setState({ busy: false, note: r.error ?? 'Download failed' });
+        return;
+      }
+      const out = await downloadFilesAsZip(r.files, r.zipFilename ?? 'campfire_spectra.zip', (done, n) => setState({ busy: true, note: `${done}/${n}` }));
+      setState({ busy: false, note: out.ok ? (out.failed.length ? `${out.failed.length} failed` : null) : out.error ?? 'Download failed' });
+    } catch (err) {
+      setState({ busy: false, note: err instanceof Error ? err.message : 'Download failed' });
+    }
+  };
+  return (
+    <button
+      type="button"
+      onClick={run}
+      disabled={state.busy}
+      title={state.note ?? undefined}
+      className="inline-flex items-center gap-1.5 px-2.5 py-1.5 text-xs font-medium rounded-lg border border-border text-text-secondary hover:text-text-primary hover:bg-card-hover disabled:opacity-60 transition-colors"
+    >
+      <Download className="w-3.5 h-3.5" />
+      {state.busy ? `FITS ${state.note ?? '…'}` : state.note ? `FITS · ${state.note}` : 'FITS'}
+    </button>
+  );
+}
+
 export const SpectraTable: React.FC<SpectraTableProps> = ({
   spectra,
   total,
@@ -272,23 +313,30 @@ export const SpectraTable: React.FC<SpectraTableProps> = ({
   error = null,
   filters,
   activeLines = EMPTY_KEYS,
-  activeBands = EMPTY_KEYS,
+  activeBands: shownBands = EMPTY_KEYS,
 }) => {
   const { user, userProfile } = useAuth();
   // Release browsing (P6c-1): pins, inspection and bulk downloads are live-only.
-  const drTag = useDrTag();
-  const readOnly = drTag !== null;
+  const readOnly = useReadOnly();
+  const links = useCatalogLinks();
+  const source = useCatalogSource();
   const canInspect = !!(user && userProfile?.can_inspect) && !readOnly;
   const isSpectraMode = viewMode === 'spectra';
   const isObjectsMode = viewMode === 'objects';
+  // a source without photometry shows no band or Photo-z column
+  const photometry = source.capabilities.photometry;
+  const activeBands = photometry ? shownBands : EMPTY_KEYS;
 
   // Column config and server-name mapping depend on view mode (Objects | Spectra).
   const columnConfig = useMemo(
-    () => [
-      ...(isObjectsMode ? OBJECTS_COLUMNS : SPECTRA_MODE_COLUMNS),
-      ...measurementColumnDefs(activeLines, activeBands),
-    ],
-    [isObjectsMode, activeLines, activeBands],
+    () => {
+      const hidden = hiddenListColumns(source.capabilities);
+      return [
+        ...(isObjectsMode ? OBJECTS_COLUMNS : SPECTRA_MODE_COLUMNS).filter((c) => !hidden.includes(c.id)),
+        ...measurementColumnDefs(activeLines, activeBands),
+      ];
+    },
+    [isObjectsMode, activeLines, activeBands, source.capabilities],
   );
   const COLUMN_TO_SERVER_NAME = isObjectsMode ? OBJECTS_COLUMN_TO_SERVER : SPECTRA_COLUMN_TO_SERVER;
 
@@ -418,9 +466,10 @@ export const SpectraTable: React.FC<SpectraTableProps> = ({
         header: () => <span className="sr-only">Pin</span>,
         cell: ({ row }: { row: { original: SpectrumTarget } }) => {
           const o = row.original;
-          const pinId = isObjectsMode ? o.target_id : (o.parent_object_id ?? o.target_id);
-          const route = isObjectsMode || o.parent_object_id ? 'objects' as const : 'targets' as const;
-          return <PinButton pin={{ target_id: pinId, route }} />;
+          // Pins store a NAME (object or target) under the preference key `target_id`.
+          const pinName = isObjectsMode ? o.target_name : (o.parent_object_name ?? o.target_name);
+          const route = isObjectsMode || o.parent_object_name ? 'objects' as const : 'targets' as const;
+          return <PinButton pin={{ target_id: pinName, route }} />;
         },
         enableSorting: false,
       } satisfies ColumnDef<SpectrumTarget>]),
@@ -432,9 +481,11 @@ export const SpectraTable: React.FC<SpectraTableProps> = ({
         header: () => <span className="sr-only">Image</span>,
         cell: ({ row }) => (
           <TileThumbnail
-            targetId={row.original.target_id}
+            targetName={row.original.target_name}
             kind={isObjectsMode ? 'object' : 'target'}
             field={row.original.field}
+            ra={row.original.ra}
+            dec={row.original.dec}
             size={48}
           />
         ),
@@ -442,8 +493,8 @@ export const SpectraTable: React.FC<SpectraTableProps> = ({
       },
       // Objects mode: Object ID column (links to object detail page).
       ...(isObjectsMode ? [{
-        accessorKey: 'target_id' as const,
-        id: 'target_id',
+        accessorKey: 'target_name' as const,
+        id: 'target_name',
         minSize: 260,
         header: ({ column }: { column: { getIsSorted: () => false | 'asc' | 'desc'; toggleSorting: (desc?: boolean) => void } }) => (
           <SortableHeader column={column}>Object ID</SortableHeader>
@@ -452,11 +503,11 @@ export const SpectraTable: React.FC<SpectraTableProps> = ({
           const filterStr = currentFilterParams?.toString() || '';
           return (
             <Link
-              href={`/nirspec/objects/${encodeURIComponent(row.original.target_id)}${filterStr ? `?${filterStr}` : ''}`}
+              href={links.object(row.original.target_name, filterStr)}
               className="text-sm font-mono text-primary hover:underline"
               onClick={() => {
                 const rows = table.getRowModel().rows;
-                const visibleIds = rows.map(r => r.original.target_id);
+                const visibleIds = rows.map(r => r.original.target_name);
                 const pageIndex = table.getState().pagination.pageIndex;
                 const ps = table.getState().pagination.pageSize;
                 setNavCache({
@@ -465,38 +516,38 @@ export const SpectraTable: React.FC<SpectraTableProps> = ({
                   sort: `${sortColumn}_${sortDirection}`,
                   pageStart: pageIndex * ps,
                   total,
-                });
+                }, source.key);
               }}
             >
-              {row.original.target_id}
+              {row.original.target_name}
             </Link>
           );
         },
         sortingFn: 'alphanumeric' as const,
       } satisfies ColumnDef<SpectrumTarget>] : []),
       ...(isSpectraMode ? [{
-        id: 'spectrum_id',
+        id: 'spectrum_name',
         minSize: 320,
-        accessorFn: (row: SpectrumTarget) => row.spectra[0]?.spectrum_id ?? '',
+        accessorFn: (row: SpectrumTarget) => row.spectra[0]?.spectrum_name ?? '',
         header: ({ column }: { column: { getIsSorted: () => false | 'asc' | 'desc'; toggleSorting: (desc?: boolean) => void } }) => (
           <SortableHeader column={column}>Spectrum ID</SortableHeader>
         ),
         cell: ({ row, table }: { row: { original: SpectrumTarget }; table: ReturnType<typeof useReactTable<SpectrumTarget>> }) => {
           const rows = table.getRowModel().rows;
-          const visibleIds = [...new Set(rows.map(r => r.original.target_id))];
+          const visibleIds = [...new Set(rows.map(r => r.original.target_name))];
           const pageIndex = table.getState().pagination.pageIndex;
           const ps = table.getState().pagination.pageSize;
           const filterStr = currentFilterParams?.toString() || '';
-          const spectrumId = row.original.spectra[0]?.spectrum_id ?? row.original.target_id;
+          const spectrumName = row.original.spectra[0]?.spectrum_name ?? row.original.target_name;
           const fitsPath = row.original.spectra[0]?.fits_path;
-          const parentObjectId = row.original.parent_object_id;
+          const parentObjectName = row.original.parent_object_name;
 
-          const linkParams = [filterStr, spectrumId ? `spectrum=${encodeURIComponent(spectrumId)}` : '']
+          const linkParams = [filterStr, spectrumName ? `spectrum=${encodeURIComponent(spectrumName)}` : '']
             .filter(Boolean)
             .join('&');
-          const href = parentObjectId
-            ? `/nirspec/objects/${encodeURIComponent(parentObjectId)}${linkParams ? `?${linkParams}` : ''}`
-            : `/nirspec/targets/${encodeURIComponent(row.original.target_id)}${linkParams ? `?${linkParams}` : ''}`;
+          const href = parentObjectName
+            ? links.object(parentObjectName, linkParams)
+            : `/nirspec/targets/${encodeURIComponent(row.original.target_name)}${linkParams ? `?${linkParams}` : ''}`;
 
           return (
             <Link
@@ -507,11 +558,11 @@ export const SpectraTable: React.FC<SpectraTableProps> = ({
                 sort: `${sortColumn}_${sortDirection}`,
                 pageStart: pageIndex * ps,
                 total,
-              })}
+              }, source.key)}
               className="text-sm font-mono text-primary hover:underline"
               title={fitsPath}
             >
-              {spectrumId}
+              {spectrumName}
             </Link>
           );
         },
@@ -696,7 +747,7 @@ export const SpectraTable: React.FC<SpectraTableProps> = ({
         sortingFn: 'basic' as const,
       } satisfies ColumnDef<SpectrumTarget>] : []),
       // Objects mode: photo_z column
-      ...(isObjectsMode ? [{
+      ...(isObjectsMode && photometry ? [{
         id: 'photo_z',
         minSize: 100,
         accessorFn: (row: SpectrumTarget) => row.photo_z ?? null,
@@ -972,7 +1023,7 @@ export const SpectraTable: React.FC<SpectraTableProps> = ({
     ],
     // readOnly (P6c-1) toggles the pin column; the rest were already omitted upstream
     // eslint-disable-next-line react-hooks/exhaustive-deps
-    [hasCoordinateSearch, currentFilterParams, isSpectraMode, isObjectsMode, activeLines, activeBands, readOnly]
+    [hasCoordinateSearch, currentFilterParams, isSpectraMode, isObjectsMode, activeLines, activeBands, readOnly, links, photometry]
   );
 
   // Convert column visibility state to TanStack Table format.
@@ -1072,10 +1123,10 @@ export const SpectraTable: React.FC<SpectraTableProps> = ({
         <div className="flex items-center gap-1">
           {canInspect && isObjectsMode && spectra.length > 0 && (
             <Link
-              href={`/inspect?start=${encodeURIComponent(spectra[0].target_id)}&${currentFilterParams?.toString() || ''}`}
+              href={`/inspect?start=${encodeURIComponent(spectra[0].target_name)}&${currentFilterParams?.toString() || ''}`}
               onClick={() => {
                 const rows = table.getRowModel().rows;
-                const visibleIds = rows.map(r => r.original.target_id);
+                const visibleIds = rows.map(r => r.original.target_name);
                 const pageIndex = table.getState().pagination.pageIndex;
                 const ps = table.getState().pagination.pageSize;
                 setNavCache({
@@ -1084,7 +1135,7 @@ export const SpectraTable: React.FC<SpectraTableProps> = ({
                   sort: `${sortColumn}_${sortDirection}`,
                   pageStart: pageIndex * ps,
                   total,
-                });
+                }, source.key);
               }}
               className="inline-flex items-center gap-1.5 px-2.5 py-1.5 text-xs font-medium rounded-lg bg-primary hover:bg-primary-hover text-on-primary transition-colors"
               title="Streamlined fullscreen view for rapid quality inspection. Auto-filters to uninspected objects and supports keyboard shortcuts for efficient review."
@@ -1103,6 +1154,24 @@ export const SpectraTable: React.FC<SpectraTableProps> = ({
               loading={loading}
             />
           )}
+          {/* a release or snapshot: the filtered list as CSV (a snapshot's is the reader's own rows) */}
+          {source.api && total > 0 && (
+            <a
+              href={sourceUrl(source, `/api/export?${(() => {
+                const p = new URLSearchParams(currentFilterParams?.toString() ?? '');
+                p.set('view', viewMode);
+                p.delete('page');
+                p.delete('pageSize');
+                return p.toString();
+              })()}`)}
+              download
+              className="inline-flex items-center gap-1.5 px-2.5 py-1.5 text-xs font-medium rounded-lg border border-border text-text-secondary hover:text-text-primary hover:bg-card-hover transition-colors"
+            >
+              <Download className="w-3.5 h-3.5" />
+              CSV
+            </a>
+          )}
+          {source.api && total > 0 && <SourceFitsButton source={source} params={currentFilterParams} viewMode={viewMode} />}
           <ColumnVisibilityDropdown
             columns={availableColumnsForDropdown}
             visibility={columnVisibility}

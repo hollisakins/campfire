@@ -5,6 +5,7 @@ spectra, storage, photometry) concurrently and then applies them to the local
 store serially, plus the ``CAMPFIRE_SYNC_PAGE_SIZE`` override.
 """
 
+import json
 from pathlib import Path
 from unittest.mock import MagicMock
 
@@ -57,7 +58,7 @@ def _make_fake_store():
     # Full sync path: no incremental cursors.
     store.get_max_objects_updated_at.return_value = None
     store.get_max_spectra_updated_at.return_value = None
-    store.get_max_storage_updated_at.return_value = None
+    store.get_storage_sync_cursor.return_value = None
     store.get_max_photometry_updated_at.return_value = None
     store.get_max_line_fits_updated_at.return_value = None
     store.upsert_objects.side_effect = lambda rows: len(rows)
@@ -94,10 +95,10 @@ def _stub_export(monkeypatch):
 # Orchestration
 # ---------------------------------------------------------------------------
 def test_sync_metadata_fetches_all_streams_and_routes_results():
-    objects = [{"object_id": f"O{i}"} for i in range(5)]
-    spectra = [{"spectrum_id": f"S{i}"} for i in range(3)]
+    objects = [{"object_id": i, "object_name": f"O{i}"} for i in range(5)]
+    spectra = [{"spectrum_id": i, "spectrum_name": f"S{i}"} for i in range(3)]
     storage = [{"storage_key": f"k{i}"} for i in range(7)]
-    photometry = [{"id": i} for i in range(2)]
+    photometry = [{"match_id": i} for i in range(2)]
     line_fits = [{"spectrum_id": i} for i in range(4)]
     tags = [{"slug": "t1"}]
 
@@ -145,11 +146,11 @@ def test_sync_metadata_full_passes_no_cursor_to_fetchers():
 
 
 def test_sync_metadata_incremental_threads_cursor_and_skips_purge():
-    api = _make_fake_api([{"object_id": "O1"}], [{"spectrum_id": "S1"}], [], [], [])
+    api = _make_fake_api([{"object_id": 1, "object_name": "O1"}], [{"spectrum_id": 1, "spectrum_name": "S1"}], [], [], [])
     store = _make_fake_store()
     store.get_max_objects_updated_at.return_value = "2026-01-01T00:00:00Z"
     store.get_max_spectra_updated_at.return_value = "2026-01-02T00:00:00Z"
-    store.get_max_storage_updated_at.return_value = "2026-01-03T00:00:00Z"
+    store.get_storage_sync_cursor.return_value = "2026-01-03T00:00:00Z"
     store.get_max_photometry_updated_at.return_value = "2026-01-04T00:00:00Z"
     store.get_max_line_fits_updated_at.return_value = "2026-01-05T00:00:00Z"
     # server_total != local -> needs_full_sync path exercised
@@ -319,21 +320,24 @@ def _canned_session(pages):
 
 def test_paginate_sync_endpoint_keyset_cursor_propagation(monkeypatch):
     """The paginator seeks with ?after=<previous page's last cursor>, never
-    offset, and stops on a short page without an extra round-trip (#103)."""
+    offset, and stops on a short page without an extra round-trip (#103).
+    The objects stream pages on the name (object_name), not the integer key."""
     monkeypatch.setenv("CAMPFIRE_SYNC_PAGE_SIZE", "3")
     pages = [
         {  # page 1: full — carries the counts
-            "data": [{"object_id": "A"}, {"object_id": "B"}, {"object_id": "C"}],
+            "data": [{"object_id": 9, "object_name": "A"}, {"object_id": 3, "object_name": "B"},
+                     {"object_id": 7, "object_name": "C"}],
             "pagination": {"total": 7},
             "total_accessible_count": 42,
         },
         {  # page 2: full
-            "data": [{"object_id": "D"}, {"object_id": "E"}, {"object_id": "F"}],
+            "data": [{"object_id": 1, "object_name": "D"}, {"object_id": 2, "object_name": "E"},
+                     {"object_id": 4, "object_name": "F"}],
             "pagination": {"total": 0},
             "total_accessible_count": 0,
         },
         {  # page 3: short → stop
-            "data": [{"object_id": "G"}],
+            "data": [{"object_id": 5, "object_name": "G"}],
             "pagination": {"total": 0},
             "total_accessible_count": 0,
         },
@@ -344,7 +348,7 @@ def test_paginate_sync_endpoint_keyset_cursor_propagation(monkeypatch):
     items, accessible, deleted = client.fetch_all_objects()
 
     # Every row, in page order; accessible count taken from the first page only.
-    assert [i["object_id"] for i in items] == ["A", "B", "C", "D", "E", "F", "G"]
+    assert [i["object_name"] for i in items] == ["A", "B", "C", "D", "E", "F", "G"]
     assert accessible == 42
     # Short final page stops the walk — three requests, no trailing empty fetch.
     assert len(calls) == 3
@@ -354,7 +358,7 @@ def test_paginate_sync_endpoint_keyset_cursor_propagation(monkeypatch):
     assert "after" not in calls[0]
     assert calls[0]["include_counts"] == "true"
     assert calls[0]["limit"] == 3
-    # Later pages: cursor = previous page's last object_id; counts gated off.
+    # Later pages: cursor = previous page's last object_name; counts gated off.
     assert calls[1]["after"] == "C" and calls[1]["include_counts"] == "false"
     assert calls[2]["after"] == "F" and calls[2]["include_counts"] == "false"
 
@@ -365,7 +369,7 @@ def test_paginate_sync_endpoint_stops_on_empty_after_exact_multiple(monkeypatch)
     monkeypatch.setenv("CAMPFIRE_SYNC_PAGE_SIZE", "2")
     pages = [
         {
-            "data": [{"object_id": "A"}, {"object_id": "B"}],
+            "data": [{"object_id": 2, "object_name": "A"}, {"object_id": 1, "object_name": "B"}],
             "pagination": {"total": 2},
             "total_accessible_count": 2,
         },
@@ -376,25 +380,25 @@ def test_paginate_sync_endpoint_stops_on_empty_after_exact_multiple(monkeypatch)
 
     items, _, _ = client.fetch_all_objects()
 
-    assert [i["object_id"] for i in items] == ["A", "B"]
+    assert [i["object_name"] for i in items] == ["A", "B"]
     assert len(calls) == 2            # exact-full page, then the empty terminator
     assert calls[1]["after"] == "B"   # cursor advanced past the last row
 
 
-def test_fetch_all_photometry_uses_integer_id_cursor(monkeypatch):
+def test_fetch_all_photometry_uses_integer_match_id_cursor(monkeypatch):
     """Photometry now folds into the shared keyset paginator, cursoring on the
-    integer ``id`` field (#103)."""
+    integer ``match_id`` field (#103)."""
     monkeypatch.setenv("CAMPFIRE_SYNC_PAGE_SIZE", "2")
     pages = [
-        {"data": [{"id": 10}, {"id": 20}], "pagination": {"total": 3}},
-        {"data": [{"id": 30}], "pagination": {"total": 0}},
+        {"data": [{"match_id": 10}, {"match_id": 20}], "pagination": {"total": 3}},
+        {"data": [{"match_id": 30}], "pagination": {"total": 0}},
     ]
     session, calls = _canned_session(pages)
     client = APIClient(session=session)
 
     items, total, _ = client.fetch_all_photometry()
 
-    assert [i["id"] for i in items] == [10, 20, 30]
+    assert [i["match_id"] for i in items] == [10, 20, 30]
     # Photometry carries no total_accessible_count field; the paginator falls
     # back to pagination.total instead of reporting a false 0 (Codex review,
     # PR #372).
@@ -409,17 +413,18 @@ def test_fetch_all_photometry_uses_integer_id_cursor(monkeypatch):
 def test_incremental_sync_applies_tombstones():
     """deleted_ids from each stream's first page are deleted locally, after
     the upserts, and reported as purges; no full-sync purge runs."""
-    api = _make_fake_api([{"object_id": "O1"}], [{"spectrum_id": "S1"}], [], [], [])
+    api = _make_fake_api([{"object_id": 1, "object_name": "O1"}], [{"spectrum_id": 1, "spectrum_name": "S1"}],
+                         [], [], [])
     api.fetch_all_objects.side_effect = None
-    api.fetch_all_objects.return_value = SyncStream([{"object_id": "O1"}], 5, [11, 12])
+    api.fetch_all_objects.return_value = SyncStream([{"object_id": 1, "object_name": "O1"}], 5, [11, 12])
     api.fetch_all_spectra.side_effect = None
-    api.fetch_all_spectra.return_value = SyncStream([{"spectrum_id": "S1"}], 9, [21])
+    api.fetch_all_spectra.return_value = SyncStream([{"spectrum_id": 1, "spectrum_name": "S1"}], 9, [21])
     api.fetch_all_storage.side_effect = None
     api.fetch_all_storage.return_value = SyncStream([], 3, [31, 32, 33])
     store = _make_fake_store()
     store.get_max_objects_updated_at.return_value = "2026-01-01T00:00:00Z"
     store.get_max_spectra_updated_at.return_value = "2026-01-01T00:00:00Z"
-    store.get_max_storage_updated_at.return_value = "2026-01-01T00:00:00Z"
+    store.get_storage_sync_cursor.return_value = "2026-01-01T00:00:00Z"
     # local count equals the server's accessible count after the delta
     store._conn.execute.return_value.fetchone.return_value = [5]
 
@@ -447,7 +452,7 @@ def test_full_sync_has_no_tombstones_and_purges_finals_only():
     store.delete_spectra_by_ids.assert_not_called()
     store.delete_storage_objects_by_ids.assert_not_called()
     # The storage purge is scoped to the kinds the sync walked: intermediates
-    # indexed per selection by `pull --intermediate` must survive a catalog sync.
+    # indexed per selection by `pull ... --products exposures` must survive a catalog sync.
     _args, kwargs = store.purge_stale_storage_objects.call_args
     assert kwargs["product_types"] == list(MIRRORED_PRODUCT_TYPES)
     # Rows of kinds the client never downloads are dropped on every sync.
@@ -466,7 +471,7 @@ def test_storage_stream_requests_finals_only():
 
 def test_paginate_sync_endpoint_collects_first_page_tombstones():
     monkeypatch_pages = [
-        {"data": [{"object_id": "A"}], "pagination": {"total": 1},
+        {"data": [{"object_id": 1, "object_name": "A"}], "pagination": {"total": 1},
          "total_accessible_count": 1, "deleted_ids": [7, 8]},
     ]
     session, calls = _canned_session(monkeypatch_pages)
@@ -474,7 +479,7 @@ def test_paginate_sync_endpoint_collects_first_page_tombstones():
 
     items, accessible, deleted = client.fetch_all_objects(updated_since="2026-01-01T00:00:00Z")
 
-    assert [i["object_id"] for i in items] == ["A"]
+    assert [i["object_name"] for i in items] == ["A"]
     assert deleted == [7, 8]
     assert calls[0]["updated_since"] == "2026-01-01T00:00:00Z"
 
@@ -533,16 +538,73 @@ def test_default_page_sizes():
     assert DEFAULT_STORAGE_SYNC_PAGE_SIZE == 10000
 
 
-def test_incremental_storage_cursor_is_finals_only():
-    api = _make_fake_api([], [], [], [], [])
+def test_storage_walk_uses_and_advances_its_own_cursor():
+    """The storage walk resumes from the cursor it recorded and advances it
+    to the newest row it fetched."""
+    storage = [{"storage_key": "a", "updated_at": "2026-01-05T00:00:00+00:00"},
+               {"storage_key": "b", "updated_at": "2026-01-07T00:00:00+00:00"}]
+    api = _make_fake_api([], [], storage, [], [])
     store = _make_fake_store()
     store.get_max_objects_updated_at.return_value = "2026-01-01T00:00:00Z"
+    store.get_storage_sync_cursor.return_value = "2026-01-03T00:00:00Z"
     store._conn.execute.return_value.fetchone.return_value = [0]
 
     sync_metadata(api, store, Path("/tmp/meta"), show_progress=False, full=False)
 
-    store.get_max_storage_updated_at.assert_called_once_with(
-        product_types=list(MIRRORED_PRODUCT_TYPES))
+    assert api.fetch_all_storage.call_args_list[0].kwargs["updated_since"] == "2026-01-03T00:00:00Z"
+    store.set_storage_sync_cursor.assert_called_once_with("2026-01-07T00:00:00+00:00")
+
+
+def test_empty_storage_walk_keeps_its_cursor():
+    api = _make_fake_api([], [], [], [], [])
+    store = _make_fake_store()
+    store.get_max_objects_updated_at.return_value = "2026-01-01T00:00:00Z"
+    store.get_storage_sync_cursor.return_value = "2026-01-03T00:00:00Z"
+    store._conn.execute.return_value.fetchone.return_value = [0]
+
+    sync_metadata(api, store, Path("/tmp/meta"), show_progress=False, full=False)
+
+    store.set_storage_sync_cursor.assert_called_once_with("2026-01-03T00:00:00Z")
+
+
+def test_deploy_written_rows_do_not_skip_other_reducers_rows(tmp_path):
+    """Regression: a deploy from this machine writes its registry rows (fresh
+    server timestamps) into the local mirror. The next incremental sync must
+    still return the rows another reducer registered before that deploy."""
+    from campfire.db.store import LocalStore
+
+    store = LocalStore(tmp_path / "campfire.db")
+    store.set_meta("mirrored_product_types", json.dumps(sorted(MIRRORED_PRODUCT_TYPES)))
+    # The last real sync, on Nov 25.
+    synced = {"storage_key": "spectra/old/old_prism_clear_1_spec.fits", "id": 0,
+              "product_type": "nirspec_spec", "status": "active",
+              "updated_at": "2026-11-25T00:00:00+00:00"}
+    store.upsert_storage_objects([synced])
+    store.set_storage_sync_cursor(synced["updated_at"])
+    # Another reducer deploys on Nov 30; this machine deploys on Dec 2 and
+    # records its own registry rows in the mirror.
+    theirs = {"storage_key": "spectra/theirs/theirs_prism_clear_1_spec.fits", "id": 1,
+              "product_type": "nirspec_spec", "status": "active",
+              "updated_at": "2026-11-30T00:00:00+00:00"}
+    mine = {"storage_key": "spectra/mine/mine_prism_clear_1_spec.fits", "id": 2,
+            "product_type": "nirspec_spec", "status": "active",
+            "updated_at": "2026-12-02T10:00:00+00:00"}
+    store.upsert_storage_objects([mine])
+    api = _make_fake_api([], [], [], [], [])
+
+    def storage_fetch(updated_since=None, on_page_complete=None, product_types=None,
+                      **_kwargs):
+        rows = [r for r in (synced, theirs, mine)
+                if (updated_since is None or r["updated_at"] > updated_since)
+                and (product_types is None or r["product_type"] in product_types)]
+        return SyncStream(rows, len(rows), [])
+    api.fetch_all_storage.side_effect = storage_fetch
+
+    sync_metadata(api, store, tmp_path / "meta", show_progress=False, full=False)
+
+    keys = {r[0] for r in store._conn.execute("SELECT storage_key FROM storage_objects")}
+    assert theirs["storage_key"] in keys
+    assert store.get_storage_sync_cursor() == "2026-12-02T10:00:00+00:00"
 
 
 def test_tombstones_yield_to_rows_refetched_by_the_same_walk():
@@ -552,10 +614,10 @@ def test_tombstones_yield_to_rows_refetched_by_the_same_walk():
     api = _make_fake_api([], [], [], [], [])
     api.fetch_all_objects.side_effect = None
     api.fetch_all_objects.return_value = SyncStream(
-        [{"id": 11, "object_id": "O11"}], 5, [11, 12])
+        [{"object_id": 11, "object_name": "O11"}], 5, [11, 12])
     api.fetch_all_spectra.side_effect = None
     api.fetch_all_spectra.return_value = SyncStream(
-        [{"id": 21, "spectrum_id": "S21"}], 9, [21, 22])
+        [{"spectrum_id": 21, "spectrum_name": "S21"}], 9, [21, 22])
     api.fetch_all_storage.side_effect = None
     api.fetch_all_storage.return_value = SyncStream(
         [{"id": 31, "storage_key": "k31"}], 3, [31])

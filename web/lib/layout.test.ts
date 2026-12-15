@@ -19,6 +19,7 @@ import {
   toLegacyKey,
   keyForParsed,
   archiveKey,
+  archivePool,
   isDrTag,
   observationFromKey,
   PRODUCTS,
@@ -154,6 +155,16 @@ describe('archive keys (P1): read-only, root-preserving', () => {
       expect(keyForParsed(pk)).toBe(c.key);
       expect(toCanonicalKey(c.key)).toBe(c.key);
       expect(archiveKey(pk.productType, pk.scope, pk.filename, `sha256:${c.root_id}`)).toBe(c.key);
+      // the public pool: the same key shape under public/, the same object rules
+      expect(pk.pool).toBe('archive');
+      const pub = `public/${c.key.slice('archive/'.length)}`;
+      const ppk = parseKey(pub);
+      expect([ppk.root, ppk.rootId, ppk.pool]).toEqual(['archive', c.root_id, 'public']);
+      expect(keyForParsed(ppk)).toBe(pub);
+      expect(toCanonicalKey(pub)).toBe(pub);
+      expect(archiveKey(pk.productType, pk.scope, pk.filename, c.root_id, 'public')).toBe(pub);
+      expect(archivePool(pub)).toBe('public');
+      expect(archivePool(c.live_canonical)).toBeNull();
       const livePk = parseRelpath(c.relpath);
       expect(livePk.root).toBe('live');
       expect(keyForParsed(livePk)).toBe(c.live_canonical);

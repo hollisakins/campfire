@@ -15,8 +15,8 @@ ROW = {'tag': TAG, 'state': 'published', 'counts': {'spectra': 3}, 'published_at
 DIFF = {'tag': TAG, 'state': 'ready', 'frozen_at': '2026-10-13T10:00:00+00:00',
         'counts': {'object_renamed': 1, 'spectrum_new': 2, 'some_future_kind': 1},
         'samples': {'object_renamed': [{'object_id': 7, 'name': 'J1', 'frozen': 'J1', 'live': 'J1-b'}],
-                    'spectrum_new': [{'spectrum_id': 'obs_1_prism'}, {'spectrum_id': 'obs_2_prism'}],
-                    'some_future_kind': [{'spectrum_id': 'x'}]}}
+                    'spectrum_new': [{'spectrum_name': 'obs_1_prism'}, {'spectrum_name': 'obs_2_prism'}],
+                    'some_future_kind': [{'spectrum_name': 'x'}]}}
 REFS = [{'tag': TAG, 'state': 'published', 'n_spectra': 4, 'n_members': 16, 'n_unarchived': 0, 'blocks': True},
         {'tag': 'DR-old', 'state': 'withdrawn', 'n_spectra': 4, 'n_members': 16, 'n_unarchived': 0, 'blocks': False}]
 
@@ -70,18 +70,61 @@ def _patch(monkeypatch, client):
     monkeypatch.setattr(dcli, '_gate_admin', lambda config, **k: None)
 
 
+def _patch_publish(monkeypatch, client, state='ready'):
+    """`dr publish` runs the publish sequence (tests/test_dr_deposit.py holds
+    it); here it is its last step alone, the dr_publish RPC."""
+    import sys
+    client.tables['dr_releases'] = [{'tag': TAG, 'state': state, 'page_md': 'The page of the release.'}]
+    monkeypatch.setattr(main_cli, '_dr_osn_s3', lambda config, **kw: ('s3', 'data'))
+
+    def sequence(sb, s3, bucket, tag, *, zenodo, doi, known_issues, community, say, stop_after=None, **_kw):
+        try:
+            return dr.publish_release(sb, tag, doi=doi, known_issues=known_issues)
+        except Exception as e:  # noqa: BLE001
+            say(f"✗ Could not publish {tag}: {e}")
+            sys.exit(1)
+    monkeypatch.setattr(main_cli, '_dr_publish_sequence', sequence)
+
+
 def test_cli_publish_withdraw(monkeypatch):
     c = _client(dr_publish=ROW, dr_withdraw={**ROW, 'state': 'withdrawn', 'withdrawn_at': '2026-10-13T13:00:00+00:00'})
     _patch(monkeypatch, c)
+    _patch_publish(monkeypatch, c)
     res = CliRunner().invoke(main_cli.cli, ['dr', 'publish', TAG, '--doi', '10.5281/zenodo.1', '--yes'])
     assert res.exit_code == 0, res.output
     assert f'{TAG}: published' in res.output
     res = CliRunner().invoke(main_cli.cli, ['dr', 'withdraw', TAG, '--reason', 'calibration', '--yes'])
     assert res.exit_code == 0 and 'withdrawn at' in res.output
     # the prompt defaults to no
-    res = CliRunner().invoke(main_cli.cli, ['dr', 'publish', TAG], input='\n')
+    res = CliRunner().invoke(main_cli.cli, ['dr', 'publish', TAG, '--no-doi'], input='\n')
     assert res.exit_code == 1 and 'Aborted' in res.output
     assert c.rpc_names().count('dr_publish') == 1
+    # a withdrawn release is published again as it is: no new record, no gate
+    c.tables['dr_releases'] = [{'tag': TAG, 'state': 'withdrawn'}]
+    monkeypatch.setattr(main_cli, '_dr_publish_sequence', lambda *a, **k: pytest.fail('ran the sequence'))
+    res = CliRunner().invoke(main_cli.cli, ['dr', 'publish', TAG, '--yes'])
+    assert res.exit_code == 0 and c.rpc_names().count('dr_publish') == 2
+
+
+def test_cli_publish_needs_the_token_or_a_choice(monkeypatch):
+    c = _client(dr_publish=ROW)
+    _patch(monkeypatch, c)
+    _patch_publish(monkeypatch, c)
+    monkeypatch.delenv('CAMPFIRE_ZENODO_TOKEN', raising=False)
+    res = CliRunner().invoke(main_cli.cli, ['dr', 'publish', TAG, '--yes'])
+    assert res.exit_code == 2 and 'CAMPFIRE_ZENODO_TOKEN' in res.output and '--no-doi' in res.output
+    assert 'dr_publish' not in c.rpc_names()
+    for args in (['--no-doi', '--doi', '10.1/x'], ['--no-doi', '--sandbox']):
+        assert CliRunner().invoke(main_cli.cli, ['dr', 'publish', TAG, '--yes', *args]).exit_code == 2
+    # with the token set, the sequence gets the site it deposits to
+    seen = {}
+    monkeypatch.setenv('CAMPFIRE_ZENODO_TOKEN', 'tok-0123456789')
+    monkeypatch.setattr(main_cli, '_dr_publish_sequence',
+                        lambda sb, s3, bucket, tag, *, zenodo, **k: seen.update(zenodo=zenodo) or ROW)
+    res = CliRunner().invoke(main_cli.cli, ['dr', 'publish', TAG, '--yes', '--sandbox'])
+    assert res.exit_code == 0 and seen['zenodo'].sandbox and 'tok-0123456789' not in res.output
+    res = CliRunner().invoke(main_cli.cli, ['dr', 'publish', TAG, '--yes'])
+    assert res.exit_code == 0 and not seen['zenodo'].sandbox
 
 
 def test_cli_json_prompts_stay_off_stdout(monkeypatch):
@@ -89,7 +132,8 @@ def test_cli_json_prompts_stay_off_stdout(monkeypatch):
     import json
     c = _client(dr_publish=ROW, dr_withdraw={**ROW, 'state': 'withdrawn', 'withdrawn_at': '2026-10-13T13:00:00+00:00'})
     _patch(monkeypatch, c)
-    for args in (['publish', TAG], ['withdraw', TAG, '--reason', 'calibration']):
+    _patch_publish(monkeypatch, c)
+    for args in (['publish', TAG, '--no-doi'], ['withdraw', TAG, '--reason', 'calibration']):
         res = CliRunner().invoke(main_cli.cli, ['dr', *args, '--json'], input='y\n')
         assert res.exit_code == 0, res.output
         assert json.loads(res.stdout)['tag'] == TAG and '?' in res.stderr
@@ -98,8 +142,10 @@ def test_cli_json_prompts_stay_off_stdout(monkeypatch):
 def test_cli_publish_refused_is_one_line(monkeypatch):
     def refuse(params):
         raise RuntimeError('release DR is copying (publish needs ready)')
-    _patch(monkeypatch, _client(dr_publish=refuse))
-    res = CliRunner().invoke(main_cli.cli, ['dr', 'publish', TAG, '--yes'])
+    c = _client(dr_publish=refuse)
+    _patch(monkeypatch, c)
+    _patch_publish(monkeypatch, c)
+    res = CliRunner().invoke(main_cli.cli, ['dr', 'publish', TAG, '--yes', '--no-doi'])
     assert res.exit_code == 1 and 'publish needs ready' in res.output
 
 
@@ -126,12 +172,14 @@ def _remove_env(monkeypatch, client):
     monkeypatch.setattr(rm, 'get_supabase_client', lambda cfg: client)
     monkeypatch.setattr(rm, 'get_user_id_from_token', lambda cfg: 'user-1')
     monkeypatch.setattr(rm, '_fetch_observation',
-                        lambda sb, o: {'name': o, 'field': 'f', 'program_slug': 'p', 'latest_deployment_id': 1})
-    monkeypatch.setattr(rm, '_fetch_targets', lambda sb, o: [{'target_id': 't1', 'id': 1}])
-    monkeypatch.setattr(rm, '_count_spectra', lambda sb, ids: 3)
-    monkeypatch.setattr(rm, '_count_by_obs', lambda sb, t, o: 0)
+                        lambda sb, o: {'observation': o, 'field': 'f', 'program_slug': 'p', 'latest_deployment_id': 1})
+    monkeypatch.setattr(rm, '_fetch_targets', lambda sb, o: [{'target_name': 't1', 'target_id': 1}])
+    monkeypatch.setattr(rm, '_count_spectra', lambda sb, names: 3)
+    monkeypatch.setattr(rm, '_count_shutters', lambda sb, o: 0)
     monkeypatch.setattr(rm, '_count_comments', lambda sb, ids: 0)
-    monkeypatch.setattr(rm, '_is_inspected', lambda t: False)
+    monkeypatch.setattr(rm, '_fetch_inspected', lambda sb, o: [])
+    monkeypatch.setattr(rm, '_count_live_objects', lambda sb, o: 0)
+    monkeypatch.setattr(rm, '_delete_live_objects', lambda sb, cfg, o, check=lambda step: None: 0)
     def fake_delete(sb, obs, ids, check=lambda step: None):
         # two batches, each guarded like the real helper
         for step in ('spectra batch 1', 'targets batch 1'):
@@ -331,14 +379,32 @@ def test_remove_reports_an_indeterminate_claim(monkeypatch):
     assert deleted
 
 
-def test_remove_inspection_refusal_raises(monkeypatch):
-    # Codex on #602: the inspected-targets refusal is a refusal too
+def test_remove_inspection_refusal_raises(monkeypatch, capsys):
+    # Codex on #602: the inspected-spectra refusal is a refusal too
     rm, deleted = _remove_env(monkeypatch, _client(dr_observation_references=[], heartbeat_deploy_scope=True,
                                                    claim_deploy_scope={'claimed': True, 'conflict': False}))
-    monkeypatch.setattr(rm, '_is_inspected', lambda t: True)
-    with pytest.raises(rm.RemovalRefused, match='user inspection data'):
+    monkeypatch.setattr(rm, '_fetch_inspected',
+                        lambda sb, o: [{'spectrum_name': 'obs1_prism_clear_1',
+                                        'why': 'reviewed at the last inspection'}])
+    with pytest.raises(rm.RemovalRefused, match=r'obs1: 1 spectrum inspected or DQ-flagged'):
         rm.remove_observation('obs1', {}, supabase_only=True, auto_approve=True, skip_rebuild=True)
+    assert 'REFUSED: 1 spectrum of this observation was inspected or carries DQ flags.' in capsys.readouterr().out
     assert not deleted
+    monkeypatch.setattr(rm, '_fetch_inspected',
+                        lambda sb, o: [{'spectrum_name': f'obs1_prism_clear_{i}', 'why': 'dq_flags=0x1'}
+                                       for i in (1, 2)])
+    with pytest.raises(rm.RemovalRefused, match=r'obs1: 2 spectra inspected or DQ-flagged'):
+        rm.remove_observation('obs1', {}, supabase_only=True, auto_approve=True, skip_rebuild=True)
+    assert 'REFUSED: 2 spectra of this observation were inspected or carry DQ flags.' in capsys.readouterr().out
+
+
+def test_remove_inspection_refusal_yields_to_force(monkeypatch):
+    rm, deleted = _remove_env(monkeypatch, _client(dr_observation_references=[], heartbeat_deploy_scope=True,
+                                                   claim_deploy_scope={'claimed': True, 'conflict': False}))
+    monkeypatch.setattr(rm, '_fetch_inspected',
+                        lambda sb, o: [{'spectrum_name': 'obs1_prism_clear_1', 'why': 'dq_flags=0x4'}])
+    rm.remove_observation('obs1', {}, force=True, supabase_only=True, auto_approve=True, skip_rebuild=True)
+    assert deleted
 
 
 def test_remove_rechecks_the_lease_before_reconciling(monkeypatch):
@@ -363,7 +429,7 @@ def test_reconcile_calls_before_write_at_its_write_points(monkeypatch):
     calls = []
     monkeypatch.setattr(rc, 'fetch_field_targets', lambda c, f: [])
     monkeypatch.setattr(rc, 'fetch_existing_objects',
-                        lambda c, f: ([{'id': 1, 'is_active': True}, {'id': 2, 'is_active': True}], {}, None))
+                        lambda c, f: ([{'object_id': 1, 'is_active': True}, {'object_id': 2, 'is_active': True}], {}, None))
 
     class Q:
         def update(self, *a, **k):
@@ -384,9 +450,9 @@ def test_reconcile_checks_before_apply_and_before_the_redshift_recompute(monkeyp
     # Codex on #602: the redshift recompute is a field-wide write as well
     import campfire.deploy.reconcile as rc
     calls = []
-    monkeypatch.setattr(rc, 'fetch_field_targets', lambda c, f: [{'target_id': 't1'}])
+    monkeypatch.setattr(rc, 'fetch_field_targets', lambda c, f: [{'target_name': 't1'}])
     monkeypatch.setattr(rc, 'fetch_existing_objects', lambda c, f: ([], {}, None))
-    monkeypatch.setattr(rc, 'fetch_spectra_metadata', lambda c, ids: {})
+    monkeypatch.setattr(rc, 'fetch_spectra_metadata', lambda c, names: {})
     monkeypatch.setattr(rc, 'cluster_targets', lambda t, r: [[0]])
     monkeypatch.setattr(rc, 'classify', lambda **k: object())
     monkeypatch.setattr(rc, 'print_summary', lambda *a, **k: None)
@@ -443,7 +509,7 @@ def test_interactive_remove_refuses_when_the_observation_changed(monkeypatch):
     c, order = _ordered_client([{**REFS[1]}])
     rm, deleted = _remove_env(monkeypatch, c)
     counts = iter([3, 5])        # a deploy added spectra while the prompt waited
-    monkeypatch.setattr(rm, '_count_spectra', lambda sb, ids: next(counts))
+    monkeypatch.setattr(rm, '_count_spectra', lambda sb, names: next(counts))
     monkeypatch.setattr('builtins.input', lambda prompt: 'y')
     with pytest.raises(rm.RemovalRefused, match='changed between the confirmation'):
         rm.remove_observation('obs1', {}, supabase_only=True, auto_approve=False, skip_rebuild=True)
@@ -454,7 +520,7 @@ def test_interactive_remove_refuses_a_same_size_redeploy(monkeypatch):
     # Codex on #602: equal counts, different targets / deployment
     c, order = _ordered_client([{**REFS[1]}])
     rm, deleted = _remove_env(monkeypatch, c)
-    targets = iter([[{'target_id': 't1', 'id': 1}], [{'target_id': 't9', 'id': 9}]])
+    targets = iter([[{'target_name': 't1', 'target_id': 1}], [{'target_name': 't9', 'target_id': 9}]])
     monkeypatch.setattr(rm, '_fetch_targets', lambda sb, o: next(targets))
     monkeypatch.setattr('builtins.input', lambda prompt: 'y')
     with pytest.raises(rm.RemovalRefused, match='its targets'):
@@ -546,8 +612,10 @@ def test_a_failed_version_read_refuses_with_that_reason(monkeypatch, capsys):
 
 def test_publish_warns_when_live_moved_on(monkeypatch):
     diff = {'counts': {'spectrum_gone': 3, 'spectrum_unpublished': 0, 'spectrum_science_changed': 1}}
-    _patch(monkeypatch, _client(dr_diff=diff, dr_publish=ROW))
-    res = CliRunner().invoke(main_cli.cli, ['dr', 'publish', TAG, '--yes'])
+    c = _client(dr_diff=diff, dr_publish=ROW)
+    _patch(monkeypatch, c)
+    _patch_publish(monkeypatch, c)
+    res = CliRunner().invoke(main_cli.cli, ['dr', 'publish', TAG, '--yes', '--no-doi'])
     assert res.exit_code == 0, res.output
     assert 'Live has moved on since' in res.output and '3 spectrum gone' in res.output
 
@@ -555,7 +623,7 @@ def test_publish_warns_when_live_moved_on(monkeypatch):
 def test_format_diff_names_a_file_hash_comparison():
     diff = {'tag': TAG, 'state': 'ready', 'counts': {'spectrum_science_changed': 1},
             'samples': {'spectrum_science_changed': [
-                {'spectrum_id': 'obs_1_prism', 'frozen': 'sha256:a', 'live': 'sha256:b', 'compared': 'file_hash'}]}}
+                {'spectrum_name': 'obs_1_prism', 'frozen': 'sha256:a', 'live': 'sha256:b', 'compared': 'file_hash'}]}}
     assert 'obs_1_prism: sha256:a → sha256:b (file hash)' in dr.format_diff(diff)
 
 

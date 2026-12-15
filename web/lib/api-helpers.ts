@@ -1,4 +1,5 @@
 import type { SupabaseClient } from '@supabase/supabase-js';
+import type { Database } from '@/lib/supabase/database.types';
 import { isFilterableLine } from '@/lib/linelist';
 import { getAccessContext, type LinkScope } from '@/lib/auth/access-context';
 
@@ -30,7 +31,7 @@ export function parseIntCSV(value: string | null): number[] | null {
  * fails closed (owned and public lists only).
  */
 export async function resolveListIds(
-  supabase: SupabaseClient,
+  supabase: SupabaseClient<Database>,
   slugs: string[] | null,
   viewerId: string,
 ): Promise<number[] | null> {
@@ -72,7 +73,7 @@ export type { LinkScope } from '@/lib/auth/access-context';
  * The API layer's mirror of the SQL helpers (is_link_account() + link_*()):
  * routes that authorize through service-role queries instead of RLS must
  * consult this, or a link session/bearer JWT walks straight past the RLS
- * narrowing (docs/design-public-mirror.md §5). An inactive (revoked or
+ * narrowing. An inactive (revoked or
  * expired) link resolves to active: false, which callers must treat as
  * "sees nothing" — never as "ordinary user". Fail-closed: a profile lookup
  * failure counts as a link account with no scope. Memoized (see isAdminUser).
@@ -207,6 +208,17 @@ export function parseTreeParam(searchParams: URLSearchParams): { tree: Record<st
     return { tree: null, error: 'q must be a JSON object: a predicate tree' };
   }
   return { tree: parsed as Record<string, unknown> };
+}
+
+/**
+ * The position the `distance` column and sort measure from: `ra` / `dec`
+ * (with or without `radius`; the cone that selects is in the tree). Only the
+ * tree wrappers take it, which never filter by it.
+ */
+export function distanceReference(searchParams: URLSearchParams): { p_coord_ra?: number; p_coord_dec?: number } {
+  const ra = parseFloat(searchParams.get('ra') ?? '');
+  const dec = parseFloat(searchParams.get('dec') ?? '');
+  return Number.isFinite(ra) && Number.isFinite(dec) ? { p_coord_ra: ra, p_coord_dec: dec } : {};
 }
 
 /** The 400 body for a tree the database refused (SQLSTATE 22023), or null. */

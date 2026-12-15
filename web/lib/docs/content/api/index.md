@@ -13,17 +13,13 @@ The CLI and Python client are siblings — same install, same credentials, same 
 ## Install
 
 ```bash
-pip install \
-  "campfire-layout @ git+https://github.com/hollisakins/campfire.git#subdirectory=layout" \
-  "campfire @ git+https://github.com/hollisakins/campfire.git#subdirectory=python/"
+pip install campfire-jwst
 ```
 
-The base install covers the CLI, the Python client, NIRCam cutouts, calibration, and stacking. Optional extras add to the `campfire` requirement:
+The base install covers the CLI, the Python client, NIRCam cutouts, calibration, and stacking. Optional extras:
 
 ```bash
-pip install \
-  "campfire-layout @ git+https://github.com/hollisakins/campfire.git#subdirectory=layout" \
-  "campfire[all] @ git+https://github.com/hollisakins/campfire.git#subdirectory=python/"
+pip install "campfire-jwst[all]"
 ```
 
 - `[plotting]` — interactive Plotly figures
@@ -35,10 +31,10 @@ pip install \
 ```bash
 campfire login                    # browser-based OAuth
 campfire sync                     # pulls full catalog (metadata only, ~seconds)
-campfire download --obs ember_uds_p4   # bulk-fetch a selection's FITS (--program / --field / --all also work)
+campfire pull spec --obs ember_uds_p4   # bulk-fetch a selection's FITS (--program / --field / --all also work)
 ```
 
-`campfire download` (alias `campfire pull`) grabs FITS in bulk up front; the `Campfire` client below also downloads lazily on first access, so the bulk step is optional. See the [CLI Reference](/docs/api/cli#downloading-fits-files) for every filter and option.
+`campfire pull spec` / `campfire pull im` (alias `campfire download`) grabs FITS in bulk up front; the `Campfire` client below also downloads lazily on first access, so the bulk step is optional. See the [CLI Reference](/docs/api/cli#downloading-files) for every filter and option.
 
 ```python
 from campfire import Campfire
@@ -52,7 +48,7 @@ print(obj)
 #   Photometry(25 bands, UNICORN EGS v0.98)
 
 obj.spectra[0].plot()              # quick-look matplotlib
-cf.plot_cutout(obj.object_id)      # NIRCam RGB + shutter overlay
+cf.plot_cutout(obj.object_name)    # NIRCam RGB + shutter overlay
 ```
 
 Walk through it step-by-step in [Getting Started](/docs/api/getting-started), or jump to the [Recipes](/docs/api/recipes) for end-to-end task examples.

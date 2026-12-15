@@ -9,7 +9,6 @@ Each public function follows the same pattern:
   5. Upsert to Supabase
 """
 
-import json
 import re
 import shutil
 import sys
@@ -24,20 +23,26 @@ from campfire.deploy.discover import (
     discover_mbkg_files,
     discover_shutters_ecsv,
     discover_spectrum_exposures,
-    discover_slits_json,
     load_pointings_ecsv,
     load_shutters_ecsv,
-    load_slits_json,
 )
 from campfire.deploy.generate import (
     MBKG_ROW_DEFAULTS,
+    new_deploy_temp_dir,
     generate_spectrum_products,
     generate_thumbnails_from_fits,
     read_mbkg_row_fields,
     generate_zfit_json,
 )
 from campfire_layout import KeyScheme, Scope, storage_key
-from campfire.deploy.lines import get_lines_paths, line_fit_versions, lines_upload_tasks, publish_line_fits
+from campfire.deploy.lines import (
+    get_lines_paths, line_fit_versions, lines_upload_tasks, publish_line_fits,
+    split_auto_line_fits,
+)
+from campfire.deploy.deploy_plan import (
+    FileGroup, NirspecDeployPlan, format_bytes, path_size, render_nirspec_plan,
+)
+from campfire.deploy.nirspec_flags import deployment_snapshot
 from campfire.deploy.r2 import UploadTask, upload_files_parallel
 from campfire.deploy.supabase import (
     batch_upsert_objects,
@@ -45,21 +50,19 @@ from campfire.deploy.supabase import (
     check_existing_objects,
     deploy_event_metadata,
     deploy_shutters as db_deploy_shutters,
-    deploy_slits as db_deploy_slits,
-    fetch_deployment_config,
     ScopeLease,
     get_lifecycle_status,
     get_supabase_client,
     get_user_id_from_token,
     insert_deployment,
     log_deploy_event,
+    mark_deployment_completed,
     recompute_target_aggregates,
     refresh_filter_options,
     refresh_programs_overview,
     refresh_observations_overview,
     update_latest_deployment,
     update_observation_pointings,
-    update_spectra_zfit_scalars,
     upsert_observation,
     upsert_programs,
 )
@@ -72,7 +75,6 @@ from campfire.deploy.summary import (
     get_spec_paths,
     get_spectra_records,
     get_unique_objects,
-    get_zfit_scalar_updates,
     get_zfit_paths,
     load_summary,
     spectrum_key,
@@ -88,37 +90,6 @@ def _load_config_snapshot(obs_dir: Path, obs_name: str) -> dict | None:
     try:
         import tomllib
         with open(config_path, 'rb') as f:
-            return tomllib.load(f)
-    except Exception:
-        return None
-
-
-def _load_stuck_shutters(reference_obs_dir: Path, obs_name: str | None = None,
-                         obs_dir: Path | None = None) -> dict | None:
-    """The stuck closed shutter list for the ``deployments.stuck_shutters`` snapshot,
-    if the TOML exists.
-
-    Issue #212 (PR-4): the reducer-decision TOML lives at
-    ``reference/nirspec/<obs>/stuck_closed_shutters.toml``. The snapshot is the
-    resolved physical list in the TOML's own shape
-    (``nirspec_flags.stuck_snapshot``: ``{root: {"shutters": {"q2r195c64": {origin,
-    stuck, ...}}}}``, legacy entries mapped through the metafiles), so it records
-    what the reduction applied and the provenance the ``# hand|web|auto`` comments
-    carried; without the pipeline package (or on a parse failure of that path) it
-    falls back to the raw file.
-    """
-    shutters_path = reference_obs_dir / "stuck_closed_shutters.toml"
-    if not shutters_path.exists():
-        return None
-    if obs_name:
-        try:
-            from campfire.deploy.nirspec_flags import stuck_snapshot
-            return stuck_snapshot(shutters_path, obs_name, obs_dir)
-        except Exception as e:  # noqa: BLE001 - the snapshot is provenance, never a deploy blocker
-            print(f"  stuck-shutter snapshot: resolving failed ({type(e).__name__}: {e}); storing the raw file")
-    try:
-        import tomllib
-        with open(shutters_path, 'rb') as f:
             return tomllib.load(f)
     except Exception:
         return None
@@ -171,20 +142,20 @@ def _collect_crds_contexts(spectra) -> list[str]:
 
 
 def _count_published_spectra(sb, spectra: list[dict]) -> int:
-    """How many of these spectra (``(target_id, grating, filter)``) are currently 'published'.
+    """How many of these spectra (``(target_name, grating, filter)``) are currently 'published'.
 
     Used by the `--in-prep` guard so a re-draft never silently hides live data.
-    PostgREST can't filter on tuples, so over-fetch by target_id and match the
+    PostgREST can't filter on tuples, so over-fetch by target name and match the
     keys Python-side (spectra per target are few).
     """
     wanted = {spectrum_key(s) for s in spectra}
-    target_ids = sorted({k[0] for k in wanted})
+    target_names = sorted({k[0] for k in wanted})
     published = 0
-    for i in range(0, len(target_ids), 200):
-        batch = target_ids[i:i + 200]
+    for i in range(0, len(target_names), 200):
+        batch = target_names[i:i + 200]
         resp = (sb.table('spectra')
-                .select('target_id, grating, filter, deploy_status')
-                .in_('target_id', batch)
+                .select('target_name, grating, filter, deploy_status')
+                .in_('target_name', batch)
                 .eq('deploy_status', 'published')
                 .execute())
         for row in resp.data or []:
@@ -271,15 +242,15 @@ def _deploy_intermediates_only(
     if program_slug:
         validate_program_slug(program_slug, programs_config, obs_name)
 
-    # The intermediates deployment row FKs observations(name), whose own
-    # program_slug is NOT NULL with an FK to programs(slug). Without a program we
+    # The intermediates deployment row FKs observations(observation), whose own
+    # program_slug is NOT NULL with an FK to programs(program_slug). Without a program we
     # cannot create that FK target, so insert_deployment would crash *after* the R2
     # uploads and registry writes have already happened — orphaning cloud objects
     # with no deployment record. Fail fast before doing any work (#237).
     if not program_slug:
         print(f"ERROR: observation '{obs_name}' has no program defined in "
               f"observations.toml. A program is required to record the deployment "
-              f"(observations.program_slug → programs.slug). Add a 'program' entry "
+              f"(observations.program_slug → programs.program_slug). Add a 'program' entry "
               f"for this observation and retry.")
         sys.exit(1)
 
@@ -315,7 +286,7 @@ def _deploy_intermediates_only(
     user_id = get_user_id_from_token(config)
     jwst_program_id = _jwst_pid_from_obs_cfg(obs_cfg)
 
-    # The deployment row FKs observations(name); ensure program + observation exist.
+    # The deployment row FKs observations(observation); ensure program + observation exist.
     # program_slug is guaranteed non-empty by the fail-fast guard above (#237).
     print("Upserting program + observation...")
     upsert_programs(sb, [program_slug], programs_config)
@@ -428,6 +399,11 @@ def _deploy_intermediates_only(
             sb, build_spectrum_exposure_records(exposure_files, observation=obs_name, scope=scope))
         print(f"Upserted {n_grid} spectrum-exposure grid rows")
 
+    # Completion marker: every write of this deploy has landed. A failed upload
+    # leaves it NULL — the deploy told the operator to re-run, it did not finish.
+    if not failed:
+        mark_deployment_completed(sb, deployment_id)
+
     claim = lease.claim()
     if claim.get('conflict'):
         print(f"⚠  CONCURRENT DEPLOY DETECTED for {obs_name}: another deploy advanced "
@@ -437,6 +413,252 @@ def _deploy_intermediates_only(
           f"+ {len(rate_files)} detector rate files (draft — no finals yet). "
           f"Finish stage3 + re-deploy to publish.")
     return {'field': field, 'needs_reconcile': False}
+
+
+def _build_nirspec_plan(
+    obs_name: str,
+    obs_dir: Path,
+    summary,
+    temp_dir: Path,
+    *,
+    supabase_only: bool,
+    force_overwrite: bool,
+    include_shutters: bool,
+    include_photometry: bool,
+    skip_astrometry: bool,
+    source_ids: list[int] | None,
+    draft: bool,
+    defer_rebuild: bool,
+    build_sidecars: bool = True,
+) -> NirspecDeployPlan:
+    """The local half of an observation's deploy plan.
+
+    Discovers every product, generates the sidecars that get uploaded (the
+    spectrum JSON pair, the zfit and line-fit JSON) into *temp_dir*, embeds
+    the SVG thumbnails in the spectra records, and loads the pointings and
+    shutters. Touches no network: the remote half is :func:`_check_plan_remote`.
+
+    With ``build_sidecars=False`` (a dry run) the spectrum JSON pair, the zfit
+    JSON and the thumbnails are not generated: reading every final is most of
+    a dry run's time, and the files would be deleted unused. Their groups carry
+    a count of the files the deploy will build (``FileGroup.pending``) and stay
+    out of the registry check; the finals they derive from are still checked.
+    """
+    field = get_field(summary)
+    program_slug = get_program_slug(summary)
+    targets = get_unique_objects(summary)
+    spectra = get_spectra_records(summary, obs_name)
+    spec_paths = get_spec_paths(summary, obs_dir)
+    zfit_paths = get_zfit_paths(summary, obs_dir)
+    lines_paths = get_lines_paths(summary, obs_dir)
+    scope = Scope(obs=obs_name)
+
+    def task(path: Path, kind: str, content_type: str) -> UploadTask:
+        return UploadTask(path, storage_key(kind, scope, path.name, scheme=KeyScheme.CANONICAL),
+                          content_type)
+
+    # One read per final yields every derivative: the spectrum JSON, its 1-D
+    # sidecar and the master-background spectrum's (uploaded), and the fields
+    # the spectra rows take from the file (SVG thumbnails, master-background
+    # columns; made on --supabase-only too).
+    finals: list[UploadTask] = []
+    sidecars: list[UploadTask] = []
+    thumb_map: dict[str, dict] = {}
+    for spec_path in (tqdm(spec_paths, desc="Generating spectrum JSON", unit="file")
+                      if build_sidecars else spec_paths):
+        if supabase_only:
+            if build_sidecars:
+                try:
+                    thumb_map[spec_path.name] = {
+                        **generate_thumbnails_from_fits(spec_path),
+                        **read_mbkg_row_fields(spec_path),
+                    }
+                except Exception as e:
+                    print(f"  Warning: {spec_path.name}: {e}")
+            continue
+        finals.append(task(spec_path, 'nirspec_spec', 'application/fits'))
+        if not build_sidecars:
+            continue
+        json_path, json_1d_path, json_mbkg_path, row_fields = generate_spectrum_products(spec_path, temp_dir)
+        thumb_map[spec_path.name] = row_fields
+        sidecars.append(task(json_path, 'spectrum_json', 'application/json'))
+        sidecars.append(task(json_1d_path, 'spectrum_1d_json', 'application/json'))
+        if json_mbkg_path is not None:
+            sidecars.append(task(json_mbkg_path, 'spectrum_mbkg_json', 'application/json'))
+    # A record whose file was not read (a dry run, or a failed read on --supabase-only)
+    # carries none of the file's row fields, so its row keeps the values an earlier
+    # deploy stored; batch_upsert_spectra sends records with different columns in
+    # separate batches.
+    for rec in spectra:
+        fits_name = rec['fits_path'].split('/')[-1]
+        if fits_name in thumb_map:
+            rec.update(MBKG_ROW_DEFAULTS)
+            rec.update(thumb_map[fits_name])
+
+    file_groups: list[FileGroup] = []
+    exposure_files: list = []
+    rate_files: list = []
+    if not supabase_only:
+        zfits = ([task(generate_zfit_json(p, temp_dir), 'zfit', 'application/json')
+                  for p in zfit_paths] if build_sidecars else [])
+        line_tasks = lines_upload_tasks(obs_name, lines_paths, temp_dir)
+        # Canonical spectrum-exposures (epic #210, B5) go up on every deploy,
+        # narrowed to --source-ids. Detector rate files (P1) are per detector,
+        # not per source, so they are never narrowed.
+        exposure_files = discover_spectrum_exposures(obs_dir)
+        if source_ids:
+            exposure_files = _filter_exposures_by_source_ids(exposure_files, source_ids)
+        rate_files = discover_rate_files(obs_dir)
+        mbkg_files = discover_mbkg_files(obs_dir)
+        file_groups = [
+            FileGroup('Final spectra (FITS)', finals),
+            FileGroup('Spectrum JSON (full + 1-D)', sidecars,
+                      pending=0 if build_sidecars else 2 * len(finals)),
+            FileGroup('Redshift fits (zfit JSON)', zfits,
+                      pending=0 if build_sidecars else len(zfit_paths)),
+            FileGroup('Line fits (FITS + JSON)', line_tasks),
+            FileGroup('Spectrum-exposure intermediates',
+                      [task(p, 'nirspec_spectrum_exposure', 'application/fits')
+                       for p in exposure_files]),
+            FileGroup('Detector rate files',
+                      [task(p, 'nirspec_rate', 'application/fits') for p in rate_files]),
+            FileGroup('Master backgrounds',
+                      [task(p, 'nirspec_mbkg', 'application/fits') for p in mbkg_files]),
+        ]
+
+    pointings_path = discover_pointings_ecsv(obs_dir, obs_name)
+    shutters = None
+    astrometry = ''
+    if include_shutters:
+        shutters_path = discover_shutters_ecsv(obs_dir, obs_name)
+        if shutters_path:
+            shutters = load_shutters_ecsv(shutters_path)
+            if skip_astrometry:
+                astrometry = 'raw MSA positions (--skip-astrometry)'
+            elif resolve_imaging_config() is None:
+                astrometry = 'raw MSA positions (no imaging.toml)'
+            else:
+                astrometry = "positions corrected to the field's reference catalog"
+
+    if not include_photometry:
+        photometry = 'skipped (--no-photometry)'
+    else:
+        from campfire.deploy.config import resolve_photometry_config
+        if resolve_photometry_config(None) is None:
+            photometry = 'skipped (no photometry.toml)'
+        else:
+            photometry = 'cross-match the objects the reconcile changes'
+
+    warnings: list[str] = []
+    non_release = _collect_non_release_versions(
+        summary, spectra, extra_versions=line_fit_versions(lines_paths))
+    if non_release:
+        warnings.append(
+            "Non-release pipeline version: " + ', '.join(non_release) + "\n"
+            "Kept verbatim in spectra.cfpipe_version / line_fits.cfpipe_version;\n"
+            "prefer deploying from a tagged release (see /release).")
+    crds = _collect_crds_contexts(spectra)
+    if len(crds) > 1:
+        warnings.append(
+            "Mixed CRDS contexts: " + ', '.join(crds) + "\n"
+            "Spectra reduced against different pmaps are not calibration-homogeneous;\n"
+            "prefer re-reducing the whole observation against one.")
+    if force_overwrite:
+        warnings.append("--force-overwrite: inspection data on existing targets will be RESET")
+
+    n_line_fits = len(split_auto_line_fits(lines_paths)[0]) if lines_paths else 0
+
+    return NirspecDeployPlan(
+        obs_name=obs_name,
+        field=field,
+        program_slug=program_slug,
+        targets=targets,
+        spectra=spectra,
+        file_groups=file_groups,
+        cfpipe_version=summary.meta.get('cfpipe_version'),
+        crds_context=crds[0] if len(crds) == 1 else summary.meta.get('crds_context'),
+        pointings=load_pointings_ecsv(pointings_path) if pointings_path else None,
+        shutters=shutters,
+        shutters_skipped=not include_shutters,
+        astrometry=astrometry,
+        n_line_fits=n_line_fits,
+        n_rate_rows=len(rate_files),
+        n_grid_rows=len(exposure_files),
+        photometry=photometry,
+        supabase_only=supabase_only,
+        force_overwrite=force_overwrite,
+        draft=draft,
+        defer_rebuild=defer_rebuild,
+        warnings=warnings,
+        lines_paths=lines_paths,
+        exposure_files=exposure_files,
+        rate_files=rate_files,
+    )
+
+
+def _check_plan_remote(sb, plan: NirspecDeployPlan, store, *, progress: bool = True,
+                       prune: bool = True) -> None:
+    """The remote half of the plan, read-only: which targets already exist,
+    which files the cloud registry already holds, and (for --draft) how many
+    published spectra the deploy would take back to draft.
+
+    ``plan_remote_push`` runs without its wcs_hash backfill here, so a dry run
+    writes nothing to the server (it refreshes the local mirror's cache only,
+    as ``campfire push --dry-run`` does).
+
+    ``prune`` (off for a ``--source-ids`` deploy, whose summary is a subset)
+    also plans the targets, spectra and files the new summary no longer has
+    (``deploy/prune.py``).
+    """
+    plan.existing_targets = len(check_existing_objects(sb, [t['target_name'] for t in plan.targets]))
+    if plan.draft:
+        plan.n_published_redraft = _count_published_spectra(sb, plan.spectra)
+        if plan.n_published_redraft:
+            plan.warnings.append(
+                f"--draft hides {plan.n_published_redraft:,} currently-PUBLISHED spectrum "
+                f"row(s) until they are re-published")
+    if not plan.supabase_only:
+        from campfire.deploy.push import plan_remote_push
+        plan.push, _ = plan_remote_push(sb, store, plan.upload_tasks, backend='osn',
+                                        progress=progress)
+    if prune:
+        from campfire.deploy.prune import plan_prune
+        plan.prune = plan_prune(sb, plan.obs_name, plan.targets, plan.spectra)
+        if plan.prune.refused:
+            plan.warnings.append("Prune refused: " + plan.prune.refused)
+        if plan.prune.kept:
+            shown = ', '.join(plan.prune.kept[:5]) + (' ...' if len(plan.prune.kept) > 5 else '')
+            plan.warnings.append(
+                f"{len(plan.prune.kept):,} target(s)/spectra not in this reduction are KEPT: they "
+                f"carry comments, DQ flags or flag history ({shown}).\n"
+                "Move that state with `deploy rename-migrate`, or clear it with `deploy remove`.")
+
+
+def _finish_nirspec_deployment(sb, deployment_id, push_plan, *, draft: bool,
+                               failed: int) -> None:
+    """The last writes of a NIRSpec finals deploy: re-point, then completion.
+
+    Re-points unchanged dedup-skipped objects at this deployment, only on a
+    PUBLISHED deploy, so deployment-gated intermediates ride the current
+    deployment's visibility. Uploaded objects were already registered with this
+    deployment_id as batches landed (registration_flusher). On --draft,
+    unchanged objects stay on their prior (possibly published) deployment:
+    staging must not take live data dark.
+
+    Then stamps ``deployments.completed_at``. The row was opened up front, so
+    until this lands a crashed deploy is indistinguishable from a finished one.
+    A failed upload leaves it NULL: the deploy asked for a re-run, it did not
+    finish.
+    """
+    if not deployment_id:
+        return
+    if push_plan is not None and not draft:
+        skipped = {t.r2_key for t in push_plan.unchanged}
+        if skipped:
+            from campfire.deploy.registry import set_active_deployment
+            set_active_deployment(sb, sorted(skipped), deployment_id)
+    if not failed:
+        mark_deployment_completed(sb, deployment_id)
 
 
 def deploy_observation(
@@ -455,7 +677,13 @@ def deploy_observation(
     draft: bool = False,
     steal_lease: bool = False,
 ) -> dict:
-    """Full deployment: ECSV -> generate content -> R2 upload -> Supabase upsert.
+    """Full deployment of one NIRSpec observation: plan, confirm, execute.
+
+    The plan (:class:`~campfire.deploy.deploy_plan.NirspecDeployPlan`) is
+    built first, from the summary ECSV and the products on disk plus a
+    read-only check against the database and the storage registry, and
+    printed. ``dry_run`` stops there; otherwise one confirmation (skipped by
+    *auto_approve*) and the plan is executed as printed.
 
     *steal_lease* (data releases P1) takes the deploy lease over from a live
     deploy of the same observation instead of refusing (``--steal-lease``).
@@ -471,9 +699,8 @@ def deploy_observation(
     to the target database; checked up front via ``get_lifecycle_status`` so the
     deploy aborts cleanly rather than silently shipping unguarded drafts.
 
-    Returns a dict with ``field`` and ``needs_reconcile`` (always True
-    for completed deploys; the no-op return at the dry-run / nothing-
-    to-do branch above sets it False).
+    Returns a dict with ``field`` and ``needs_reconcile`` (True for a completed
+    deploy; False for a dry run or an aborted one).
     """
     obs_dir = resolve_obs_dir(obs_name)
     summary = load_summary(obs_dir, obs_name, required=False)
@@ -501,132 +728,19 @@ def deploy_observation(
         print(format_stale_summary(obs_name, stale))
         sys.exit(1)
 
-    field = get_field(summary)
-    program_slug = get_program_slug(summary)
-
     # Validate the program slug resolves to a known program before doing any
     # work (including dry runs). A slug/name mix-up in observations.toml is
     # otherwise baked into the ECSV and only surfaces downstream as a cryptic
     # Supabase RLS error.
+    field = get_field(summary)
     programs_config = load_programs()
-    validate_program_slug(program_slug, programs_config, obs_name)
+    validate_program_slug(get_program_slug(summary), programs_config, obs_name)
 
-    objects = get_unique_objects(summary)
-    spectra = get_spectra_records(summary, obs_name)
-    spec_paths = get_spec_paths(summary, obs_dir)
-    zfit_paths = get_zfit_paths(summary, obs_dir)
-    lines_paths = get_lines_paths(summary, obs_dir)
-
-    # Get JWST PID from first row (all rows share the same PID per observation)
-    jwst_program_id = int(summary['program_id'][0]) if len(summary) > 0 else 0
-
-    print(f"Observation: {obs_name}")
-    print(f"  Field: {field}")
-    print(f"  Program: {program_slug}")
-    print(f"  Objects: {len(objects)}")
-    print(f"  Spectra: {len(spectra)}")
-    print(f"  Zfit files: {len(zfit_paths)}")
-    print(f"  Line-fit files: {len(lines_paths)}")
-
-    # Warn if any spectrum was reduced with a non-release pipeline version.
-    # The dev/override string is preserved verbatim in spectra.cfpipe_version
-    # for downstream traceability — this prompt exists so deployers consciously
-    # choose to ship unreleased data, not to block it.
-    non_release_versions = _collect_non_release_versions(
-        summary, spectra, extra_versions=line_fit_versions(lines_paths))
-    if non_release_versions:
-        print()
-        print("WARNING: non-release pipeline version detected")
-        print("  cfpipe_version strings present in this deployment (spectra and line fits):")
-        for v in non_release_versions:
-            print(f"    - {v}")
-        print("  These will be preserved verbatim in spectra.cfpipe_version /")
-        print("  line_fits.cfpipe_version.")
-        print("  Prefer deploying from a tagged release (see /pipeline-release).")
-        if not dry_run and not auto_approve:
-            resp = input("  Continue? [y/N]: ")
-            if resp.lower() != 'y':
-                print("Aborted.")
-                return {'field': field, 'needs_reconcile': False}
-
-    # Warn if this observation mixes CRDS contexts. A single observation should
-    # share one calibration context; >1 means part of the sample was reduced
-    # against a different CRDS pmap, which can silently bias a stacked measurement.
-    crds_contexts = _collect_crds_contexts(spectra)
-    if len(crds_contexts) > 1:
-        print()
-        print("WARNING: this observation mixes CRDS contexts")
-        for c in crds_contexts:
-            print(f"    - {c}")
-        print("  Spectra reduced against different CRDS pmaps are not calibration-")
-        print("  homogeneous; prefer re-reducing the whole observation against one.")
-        if not dry_run and not auto_approve:
-            resp = input("  Continue? [y/N]: ")
-            if resp.lower() != 'y':
-                print("Aborted.")
-                return {'field': field, 'needs_reconcile': False}
-
-    # RGB/SED static cutouts are fully deprecated: superseded by the on-the-fly
-    # /api/v1/cutout API, never registered, not served anywhere. Deploy no
-    # longer generates or uploads them (legacy R2 remnants retire with A2).
-    print()
-
-    # --- Dry run ---
-    if dry_run:
-        print("=== DRY RUN ===")
-        if force_overwrite:
-            print("!! FORCE OVERWRITE: inspection data will be reset")
-        if not supabase_only:
-            print(f"Would upload to OSN (NIRSpec, canonical keys):")
-            print(f"  {len(spec_paths)} FITS files")
-            print(f"  {len(spec_paths)} spectrum JSON files")
-            if zfit_paths:
-                print(f"  {len(zfit_paths)} zfit JSON files")
-        print(f"Would upsert to Supabase:")
-        print(f"  Program: {program_slug}")
-        print(f"  {len(objects)} object(s)")
-        print(f"  {len(spectra)} spectrum record(s)")
-        if include_shutters:
-            ecsv_path = discover_shutters_ecsv(obs_dir, obs_name)
-            if ecsv_path:
-                shutters_data = load_shutters_ecsv(ecsv_path)
-                print(f"  {len(shutters_data)} shutter record(s)")
-            else:
-                print("  No shutters ECSV found, would skip")
-        else:
-            print("  Shutters: skipped (--no-shutters)")
-        pointings_path = discover_pointings_ecsv(obs_dir, obs_name)
-        if pointings_path:
-            pointings_data = load_pointings_ecsv(pointings_path)
-            print(f"  {len(pointings_data)} pointing(s)")
-        else:
-            print("  No pointings ECSV found, would skip")
-        if include_photometry:
-            from campfire.deploy.config import resolve_photometry_config
-            phot_path = resolve_photometry_config(None)
-            if phot_path is not None:
-                print(f"  Photometry: would deploy for changed objects after reconcile (count TBD)")
-            else:
-                print("  Photometry: no photometry.toml found, would skip")
-        else:
-            print("  Photometry: skipped (--no-photometry)")
-        if not force_overwrite:
-            print("  (existing objects: pipeline fields only, inspection data preserved)")
-        print()
-        print("Sample object IDs:")
-        for obj in objects[:5]:
-            print(f"  - {obj['object_id']}")
-        if len(objects) > 5:
-            print(f"  ... and {len(objects) - 5} more")
-        return {'field': field, 'needs_reconcile': False}
-
-    # --- Live deployment ---
     sb = get_supabase_client(config)
 
-    # B2 capability gate: `--in-prep` requires the B1 (#217) lifecycle to be live
-    # on the TARGET database, or the drafts would not actually be hidden. Check the
-    # marker up front and abort cleanly if absent (or if the RPC itself is missing,
-    # i.e. this deploy code is newer than the DB).
+    # B2 capability gate: `--draft` requires the B1 (#217) lifecycle to be live
+    # on the TARGET database, or the drafts would not actually be hidden. A
+    # read, so a dry run checks it too.
     if draft:
         cap = get_lifecycle_status(sb)
         if not cap.get('enabled'):
@@ -638,69 +752,76 @@ def deploy_observation(
                 print(f"  {cap['error']}")
             print("  Deploy the B1 migration first, or omit --draft to publish directly.")
             sys.exit(1)
-        print("Deploying as draft (admin-only until published).")
 
-    # B4 multi-reducer safety + the deploy lease (data releases P1) are taken
-    # after the interactive gates below, once the program/observation rows
-    # exist — see ScopeLease.begin() past the upserts.
+    temp_dir = new_deploy_temp_dir(obs_dir)
+    try:
+        plan = _build_nirspec_plan(
+            obs_name, obs_dir, summary, temp_dir,
+            supabase_only=supabase_only, force_overwrite=force_overwrite,
+            include_shutters=include_shutters, include_photometry=include_photometry,
+            skip_astrometry=skip_astrometry, source_ids=source_ids, draft=draft,
+            defer_rebuild=defer_rebuild, build_sidecars=not dry_run)
+        store = None
+        if not supabase_only:
+            from campfire.deploy.push import open_reducer_store
+            store = open_reducer_store()
+        _check_plan_remote(sb, plan, store, prune=not source_ids)
 
-    # Check for existing targets and confirm
-    target_ids = [o['object_id'] for o in objects]
-    existing = check_existing_objects(sb, target_ids)
-    if existing:
-        print(f"Found {len(existing)} existing objects")
-        if force_overwrite:
-            print("  FORCE OVERWRITE: inspection data will be RESET!")
-            if not auto_approve:
-                resp = input("  Are you sure? [y/N]: ")
-                if resp.lower() != 'y':
-                    print("Aborted.")
-                    return
-        else:
-            print("  (inspection data preserved)")
-            if not auto_approve:
-                resp = input("  Update pipeline data for existing objects? [y/N]: ")
-                if resp.lower() != 'y':
-                    print("Aborted.")
-                    return
-
-    # B2: a draft deploy forces deploy_status='draft' on every spectrum it
-    # writes — the whole observation lands as an admin-only draft. Confirm the
-    # re-drafting of currently-PUBLISHED rows HERE, with the other interactive
-    # gates, so every prompt happens before the deployment row exists and any
-    # bytes move. A single spectra row per (target,grating) can't hold a live +
-    # draft version at once, so this is "take the observation back to draft".
-    if draft:
-        already_published = _count_published_spectra(sb, spectra)
-        if already_published and not auto_approve:
-            print(f"WARNING: --draft will hide {already_published} currently-PUBLISHED "
-                  f"spectrum row(s) until you re-publish them.")
-            resp = input("  Take these back to draft? [y/N]: ")
-            if resp.lower() != 'y':
+        print()
+        print(render_nirspec_plan(plan, dry_run=dry_run))
+        print()
+        if dry_run:
+            return {'field': field, 'needs_reconcile': False}
+        # The one interactive gate: every prompt happens before the deployment
+        # row exists and before any byte moves or the lease is taken.
+        if not auto_approve:
+            resp = input("Proceed? [y/N]: ")
+            if resp.strip().lower() != 'y':
                 print("Aborted.")
                 return {'field': field, 'needs_reconcile': False}
-        for rec in spectra:
+        return _execute_nirspec_plan(
+            plan, sb, store, config, summary, obs_dir, programs_config,
+            source_ids=source_ids, skip_astrometry=skip_astrometry,
+            steal_lease=steal_lease)
+    finally:
+        if temp_dir.exists():
+            shutil.rmtree(temp_dir)
+
+
+def _execute_nirspec_plan(
+    plan: NirspecDeployPlan,
+    sb,
+    store,
+    config: dict,
+    summary,
+    obs_dir: Path,
+    programs_config: dict,
+    *,
+    source_ids: list[int] | None,
+    skip_astrometry: bool,
+    steal_lease: bool,
+) -> dict:
+    """Carry out a confirmed plan. Output is one short block per phase:
+    deployment, upload, catalog, objects, then the closing summary."""
+    obs_name, field = plan.obs_name, plan.field
+    if plan.draft:
+        # A draft deploy lands the whole observation admin-only: one spectra row
+        # per (target, grating) cannot hold a live and a draft version at once.
+        for rec in plan.spectra:
             rec['deploy_status'] = 'draft'
-    print()
 
-    # Upsert program
-    print("Upserting program...")
-    upsert_programs(sb, [program_slug], programs_config)
-
-    # Upsert observation record with definition from observations.toml
+    # Program + observation rows first: the lease and the deployment reference them.
+    upsert_programs(sb, [plan.program_slug], programs_config, quiet=True)
     obs_config = load_observations().get(obs_name, {})
     file_globs_raw = obs_config.get('files', [])
     file_globs = [file_globs_raw] if isinstance(file_globs_raw, str) else list(file_globs_raw)
-    obs_gratings = obs_config.get('gratings', [])
-    obs_data_subdir = obs_config.get('data_subdir')
     upsert_observation(
-        sb, obs_name, program_slug, jwst_program_id, field,
-        file_globs=file_globs if file_globs else None,
-        gratings=obs_gratings if obs_gratings else None,
-        data_subdir=obs_data_subdir,
+        sb, obs_name, plan.program_slug, int(summary['program_id'][0]), field,
+        file_globs=file_globs or None,
+        gratings=obs_config.get('gratings') or None,
+        data_subdir=obs_config.get('data_subdir'),
         config_section=obs_config or None,
     )
-    print()
 
     # Deploy lease (data releases P1): from here until the finalize CAS this
     # deploy is visible in deploy_scope_state (`campfire dr status`). Refuses
@@ -714,11 +835,27 @@ def deploy_observation(
     lease = ScopeLease(sb, 'observation', obs_name, actor=user_id, steal=steal_lease)
     lease.begin()
 
-    # Record the deployment UP FRONT (parity with deploy_nircam): it is the
-    # provenance anchor and the visibility gate this deploy's registered
-    # objects hang off — the flusher tags rows with it as uploads land, instead
-    # of a post-hoc re-point. n_new_targets isn't known yet (it comes from the
-    # objects upsert), so it's backfilled onto this row in the catalog phase.
+    # The plan's registry check ran before the prompt and outside the lease;
+    # re-run it under the lease so the upload set (and the expected hashes the
+    # retain gate checks) is what the cloud holds now. Cheap: files the first
+    # pass confirmed take the local mirror's stat fast path. This pass also
+    # writes the legacy wcs_hash backfill a dry run must not.
+    push_plan = None
+    if not plan.supabase_only:
+        from campfire.deploy.push import plan_remote_push
+        push_plan, _ = plan_remote_push(sb, store, plan.upload_tasks, backend='osn',
+                                        progress=False, apply_backfill=True)
+        if plan.push is not None and (
+                len(push_plan.to_upload), len(push_plan.unchanged)) != (
+                len(plan.push.to_upload), len(plan.push.unchanged)):
+            print(f"Note: the cloud registry changed since the plan was made; "
+                  f"now {push_plan.summary()}")
+
+    # The deployment row is opened before any upload, not after: it is the
+    # provenance anchor every registered object hangs off, and the flusher tags
+    # rows with it as each batch lands (so an interrupted deploy resumes with
+    # its uploads already attached). It is finalized (latest_deployment_id, the
+    # audit event) only once the deploy completes.
     deployment_id = insert_deployment(
         sb,
         observation=obs_name,
@@ -727,392 +864,275 @@ def deploy_observation(
         jwst_version=summary.meta.get('jwst_version'),
         crds_context=summary.meta.get('crds_context'),
         config_snapshot=_load_config_snapshot(obs_dir, obs_name),
-        stuck_shutters=_load_stuck_shutters(resolve_reference_obs_dir(obs_name), obs_name, obs_dir),
+        # What this reduction used (stuck list + tags, background overrides),
+        # frozen on the deployment row; the live lists are synced below.
+        **deployment_snapshot(resolve_reference_obs_dir(obs_name)),
         # Real reduction time (earliest CMPFRTIM across products), not the
         # summary-build wall-clock — so re-running `summary` on unchanged
         # pixels no longer advances reduced_at.
         reduced_at=summary.meta.get('reduced_at'),
-        n_targets=len(objects),
-        n_spectra=len(spectra),
-        n_new_targets=0,
-        force_overwrite=force_overwrite,
+        n_targets=len(plan.targets),
+        n_spectra=len(plan.spectra),
+        n_new_targets=plan.n_new_targets or 0,
+        force_overwrite=plan.force_overwrite,
         source_ids_filter=source_ids,
-        supabase_only=supabase_only,
-        status='draft' if draft else 'published',
+        supabase_only=plan.supabase_only,
+        status='draft' if plan.draft else 'published',
     )
+    status_word = 'draft, admin-only' if plan.draft else 'published'
     if deployment_id:
-        print(f"Deployment #{deployment_id} recorded "
-              f"({'draft — admin-only' if draft else 'published'})")
+        print(f"Deployment #{deployment_id} opened ({status_word})")
 
-    # Generate content and upload
-    temp_dir = obs_dir / '.deploy_temp'
-    temp_dir.mkdir(exist_ok=True)
-
-    try:
-        upload_tasks: list[UploadTask] = []
-        uploaded_keys: set[str] = set()  # r2_keys that actually landed (for the registry)
-        rate_files: list = []  # populated in the not-supabase_only block; drives P2 triage upsert
-        exposure_files: list = []  # canonical spectrum-exposures; drives the P4 nods grid
-        push_plan = None  # set in the not-supabase_only block; drives the unchanged re-point
-        # Initialized here so a --supabase-only deploy (which skips the upload
-        # block entirely) can still evaluate the audit-event metadata below —
-        # previously a latent NameError on that path.
-        total_tasks, success, failed = 0, 0, 0
-        scope = Scope(obs=obs_name)
-
-        # One pass per final generates BOTH derivatives from a single FITS read:
-        # the spectrum JSON (uploaded) and the spectra-row fields read from the
-        # file (SVG thumbnails, master-background columns) — previously two
-        # stages, each re-opening every final. The row fields are needed even on
-        # --supabase-only (the rows still update).
-        print("Generating content...")
-        row_fields_map: dict[str, dict] = {}
-        for spec_path in tqdm(spec_paths, desc="Processing", unit="file"):
-            if supabase_only:
-                try:
-                    row_fields_map[spec_path.name] = {
-                        **generate_thumbnails_from_fits(spec_path),
-                        **read_mbkg_row_fields(spec_path),
-                    }
-                except Exception as e:
-                    print(f"  Warning: {spec_path.name}: {e}")
-                continue
-            # FITS file + JSON derivatives + row fields (single read)
-            upload_tasks.append(UploadTask(spec_path, storage_key('nirspec_spec', scope, spec_path.name, scheme=KeyScheme.CANONICAL), 'application/fits'))
-            json_path, json_1d_path, json_mbkg_path, row_fields = generate_spectrum_products(spec_path, temp_dir)
-            row_fields_map[spec_path.name] = row_fields
-            upload_tasks.append(UploadTask(json_path, storage_key('spectrum_json', scope, json_path.name, scheme=KeyScheme.CANONICAL), 'application/json'))
-            upload_tasks.append(UploadTask(json_1d_path, storage_key('spectrum_1d_json', scope, json_1d_path.name, scheme=KeyScheme.CANONICAL), 'application/json'))
-            if json_mbkg_path is not None:
-                upload_tasks.append(UploadTask(json_mbkg_path, storage_key('spectrum_mbkg_json', scope, json_mbkg_path.name, scheme=KeyScheme.CANONICAL), 'application/json'))
-
-        # Enrich spectra records with the file's row fields before the catalog upsert.
-        # A record whose file could not be read (--supabase-only) carries none of them,
-        # so its row keeps the values an earlier deploy stored; batch_upsert_spectra
-        # sends records with different columns in separate batches.
-        for rec in spectra:
-            fits_name = rec['fits_path'].split('/')[-1]
-            if fits_name in row_fields_map:
-                rec.update(MBKG_ROW_DEFAULTS)
-                rec.update(row_fields_map[fits_name])
-
-        # NIRSpec science products are homed on OSN under CANONICAL keys
-        # (epic #210 / #216 — deploy → OSN).
-        if not supabase_only:
-            # Zfit JSONs
-            for zfit_path in zfit_paths:
-                zfit_json = generate_zfit_json(zfit_path, temp_dir)
-                upload_tasks.append(UploadTask(zfit_json, storage_key('zfit', scope, zfit_json.name, scheme=KeyScheme.CANONICAL), 'application/json'))
-
-            # Emission-line fit products (cfpipe nirspec linefit); the catalog
-            # rows are upserted after the spectra below.
-            upload_tasks.extend(lines_upload_tasks(obs_name, lines_paths, temp_dir))
-            if lines_paths:
-                print(f"  + {len(lines_paths)} emission-line fit products (+ _lines.json sidecars)")
-
-            # Canonical spectrum-exposure intermediates (epic #210, B5): uploaded on
-            # EVERY deploy (cloud-as-source-of-truth + delete-local→restore), filtered
-            # to the deployed source_ids when --source-ids is set. Registered as
-            # product_type='nirspec_spectrum_exposure' with a per-exposure exposure_ref.
-            exposure_files = discover_spectrum_exposures(obs_dir)
-            if source_ids:
-                exposure_files = _filter_exposures_by_source_ids(exposure_files, source_ids)
-            for exp_path in exposure_files:
-                upload_tasks.append(UploadTask(
-                    exp_path, storage_key('nirspec_spectrum_exposure', scope, exp_path.name, scheme=KeyScheme.CANONICAL),
-                    'application/fits'))
-            if exposure_files:
-                print(f"  + {len(exposure_files)} canonical spectrum-exposure intermediates")
-
-            # Detector rate-file intermediates (P1, design §3.1). SOURCE-INDEPENDENT:
-            # uploaded on every deploy regardless of --source-ids (rate-level masks are
-            # per-detector, not per-source), so we deliberately do NOT run these
-            # through _filter_exposures_by_source_ids. Registered
-            # product_type='nirspec_rate' with a per-(exposure,detector) exposure_ref;
-            # uploaded uncompressed (the web SCI decoder rejects fpack ZIMAGE).
-            rate_files = discover_rate_files(obs_dir)
-            for rate_path in rate_files:
-                upload_tasks.append(UploadTask(
-                    rate_path, storage_key('nirspec_rate', scope, rate_path.name, scheme=KeyScheme.CANONICAL),
-                    'application/fits'))
-            if rate_files:
-                print(f"  + {len(rate_files)} detector rate files")
-            # The master background of each rate file (<root>_<nrsN>_mbkg.fits, end of
-            # stage 2a): per-detector like the rate file, so never source-filtered.
-            mbkg_files = discover_mbkg_files(obs_dir)
-            for mbkg_path in mbkg_files:
-                upload_tasks.append(UploadTask(
-                    mbkg_path, storage_key('nirspec_mbkg', scope, mbkg_path.name, scheme=KeyScheme.CANONICAL),
-                    'application/fits'))
-            if mbkg_files:
-                print(f"  + {len(mbkg_files)} master backgrounds")
-
-            # Push plan (storage unification): dedup the OSN-bound products
-            # against the server registry — pipeline-written FITS that a prior
-            # `campfire push` (or deploy) already landed skip entirely, and the
-            # local mirror's stat fast path means unchanged files are skipped
-            # without re-reading them. Registration is durable per batch, so an
-            # interrupted deploy resumes at file granularity.
-            from campfire.deploy.push import (
-                open_reducer_store, plan_remote_push, registration_flusher,
-            )
-            store = open_reducer_store()
-            push_plan, _server_rows = plan_remote_push(
-                sb, store, upload_tasks, backend='osn')
-            print(f"Plan: {push_plan.summary()}")
-            # Uploaded objects register directly against this deploy's
-            # deployment row (recorded up front); only the unchanged
-            # dedup-skipped ones need the post-hoc re-point below.
-            flusher = registration_flusher(
-                sb, store, push_plan, backend='osn', deployment_id=deployment_id,
-                uploaded_by=user_id,
-                cfpipe_version=summary.meta.get('cfpipe_version'),
-                heartbeat=lease.heartbeat)
-
-            total_tasks = len(upload_tasks)
-            print(f"Uploading {len(push_plan.to_upload)} of {len(upload_tasks)} "
-                  f"NIRSpec file(s) → OSN "
-                  f"({len(push_plan.unchanged)} unchanged skipped)...")
+    # ---- Upload -------------------------------------------------------------
+    success, failed = 0, 0
+    up_bytes = 0
+    if push_plan is not None:
+        from campfire.deploy.push import registration_flusher
+        flusher = registration_flusher(
+            sb, store, push_plan, backend='osn', deployment_id=deployment_id,
+            uploaded_by=user_id,
+            cfpipe_version=summary.meta.get('cfpipe_version'),
+            heartbeat=lease.heartbeat)
+        if push_plan.to_upload:
+            up_bytes = sum(path_size(t.local_path) for t in push_plan.to_upload)
+            print(f"\nUploading {len(push_plan.to_upload):,} file(s), "
+                  f"{format_bytes(up_bytes)} → OSN")
             success, failed, failed_msgs = upload_files_parallel(
-                config, push_plan.to_upload, desc="OSN uploads",
-                succeeded_out=uploaded_keys, backend='osn', on_success=flusher.add,
+                config, push_plan.to_upload, desc="OSN upload",
+                backend='osn', on_success=flusher.add,
             )
             flusher.flush()
             if failed_msgs:
-                print(f"\n  {failed} uploads failed:")
+                print(f"  {failed} upload(s) failed:")
                 for msg in failed_msgs[:10]:
                     print(f"    - {msg}")
                 if len(failed_msgs) > 10:
                     print(f"    ... and {len(failed_msgs) - 10} more")
-            # `success` counts only the files that were actually transferred;
-            # unchanged files were never candidates, so they are reported as
-            # skipped — not as failures.
-            print(f"Uploaded {success}"
-                  + (f", failed {failed}" if failed else "")
-                  + f" ({len(push_plan.unchanged)} unchanged skipped)")
-            print()
-
-        # Supabase upserts
-        print("Upserting objects...")
-        n_obj, new_object_ids, _n_quality_reset = batch_upsert_objects(sb, objects, field, force_overwrite)
-        print(f"  {n_obj} objects")
-        # Backfill the deployment row's new-target count — the row is recorded
-        # up front (parity with deploy_nircam), before this number exists.
-        if deployment_id and new_object_ids:
-            sb.table('deployments').update(
-                {'n_new_targets': len(new_object_ids)}
-            ).eq('id', deployment_id).execute()
-
-        print("Upserting spectra...")
-        n_spec, changed_hashes = batch_upsert_spectra(sb, spectra)
-        print(f"  {n_spec} spectra ({len(changed_hashes)} with hash changes)")
-
-        # Emission-line catalog rows (line_fits) for whichever spectra
-        # carry a _lines.fits product. Inspected-redshift fits only; fits made
-        # at the auto redshift are refused here (campfire deploy lines
-        # --allow-auto-z is the explicit path).
-        if lines_paths:
-            print("Upserting line fits...")
-            publish_line_fits(sb, obs_name, lines_paths, program_slug=program_slug)
-
-        # Recompute aggregate columns (max_snr, max_exposure_time) in bulk
-        target_ids = [o['object_id'] for o in objects]
-        n_agg = recompute_target_aggregates(sb, target_ids)
-        print(f"  Recomputed aggregates for {n_agg} targets")
-
-        # Review-surface rows — catalog upserts like the ones above (they feed
-        # the admin review views), published here in the catalog phase rather
-        # than trailing the deployment record (historical P2/P4 placement).
-        # Rate-mask triage rows: split-ownership upsert so a re-deploy
-        # refreshes render columns without clobbering web review state.
-        if rate_files:
-            from campfire.deploy.rate_exposures import (
-                build_rate_exposure_records, upsert_rate_exposures,
-            )
-            n_rate = upsert_rate_exposures(
-                sb, build_rate_exposure_records(rate_files, observation=obs_name, scope=scope))
-            print(f"  Upserted {n_rate} rate-exposure triage rows")
-        # Local review config (background overrides, hand/web stuck shutters) is
-        # pushed to nirspec_source_review so a later pull can never lose it.
-        from campfire.deploy.nirspec_flags import push_review_flags
-        push_review_flags(sb, obs_name)
-        # Nods-renderer grid rows: one per (obs, exposure_root, nod, detector,
-        # source); exposure_files is already source-filtered (grid is per-source).
-        if exposure_files:
-            from campfire.deploy.spectrum_grid import (
-                build_spectrum_exposure_records, upsert_spectrum_exposures,
-            )
-            n_grid = upsert_spectrum_exposures(
-                sb, build_spectrum_exposure_records(exposure_files, observation=obs_name, scope=scope))
-            print(f"  Upserted {n_grid} spectrum-exposure grid rows")
-
-        # Phase C: incremental object reconciliation. Preserves inspection
-        # state on existing objects, inserts only when new clusters appear,
-        # soft-deletes orphans (is_active=false), and aborts hard if a
-        # split/merge is detected (operator must resolve interactively via
-        # `campfire deploy objects reconcile`). `propagate_crossmatches` is
-        # gone — its job is now done by object-level inspection ownership.
-        # `defer_rebuild` defers reconciliation to the multi-obs caller so
-        # the same field isn't reconciled N times for N observations.
-        if defer_rebuild:
-            print(f"\nDeferred objects reconciliation (--defer-rebuild set)")
         else:
-            from campfire.deploy.reconcile import reconcile_field_objects
-            print("\nReconciling objects...")
-            n_clusters, _stats, changed_ids = reconcile_field_objects(
-                sb, field,
-                changed_hashes=changed_hashes,
-                abort_on_split_merge=True,
+            print("\nNothing to upload: the cloud already holds every file")
+
+    # ---- Catalog ------------------------------------------------------------
+    print("\nWriting catalog...")
+    n_obj, new_target_names, _n_quality_reset = batch_upsert_objects(
+        sb, plan.targets, field, plan.force_overwrite)
+    if deployment_id and len(new_target_names) != (plan.n_new_targets or 0):
+        sb.table('deployments').update(
+            {'n_new_targets': len(new_target_names)}).eq('id', deployment_id).execute()
+    n_spec, changed_hashes = batch_upsert_spectra(sb, plan.spectra)
+    print(f"  {n_obj:,} targets ({len(new_target_names):,} new), "
+          f"{n_spec:,} spectra ({len(changed_hashes):,} with new content)")
+
+    # Emission-line catalog rows for the spectra that carry a _lines.fits
+    # product. Inspected-redshift fits only; fits made at the auto redshift are
+    # refused here (campfire deploy lines --allow-auto-z is the explicit path).
+    if plan.lines_paths:
+        publish_line_fits(sb, obs_name, plan.lines_paths, program_slug=plan.program_slug)
+
+    # Prune what this reduction no longer has (deploy/prune.py). Re-planned here,
+    # under the lease and after the new catalog landed, so it acts on what the
+    # database holds now rather than on the pre-prompt read.
+    if plan.prune is not None:
+        from campfire.deploy.prune import apply_prune, plan_prune
+        prune_plan = plan_prune(sb, obs_name, plan.targets, plan.spectra)
+        pruned = apply_prune(sb, config, obs_name, prune_plan,
+                             delete_files=not plan.supabase_only)
+        if any(pruned.values()):
+            print(f"  pruned (not in this reduction): {pruned['targets']:,} targets, "
+                  f"{pruned['spectra']:,} spectra, {pruned['files']:,} files, "
+                  f"{pruned['grid']:,} grid rows")
+        if pruned['files_held']:
+            print(f"  {pruned['files_held']:,} pruned file(s) left in place: a data release still "
+                  f"needs them (or its state could not be read); a later deploy removes them")
+        if prune_plan.refused:
+            print(f"  ! prune refused: {prune_plan.refused}")
+
+    # After the prune: a surviving target that lost a grating must not keep the
+    # max S/N / exposure time of the deleted spectrum.
+    recompute_target_aggregates(sb, [t['target_name'] for t in plan.targets])
+
+    parts = []
+    if plan.pointings is not None:
+        update_observation_pointings(sb, obs_name, plan.pointings)
+        parts.append(f"{len(plan.pointings):,} MSA pointings")
+    n_shutters = 0
+    if plan.shutters is not None:
+        astrometry_note = plan.astrometry
+        if not skip_astrometry:
+            imaging_path = resolve_imaging_config()
+            if imaging_path is not None:
+                import tomllib
+                from campfire.deploy.astrometry import correct_shutter_positions
+                with open(imaging_path, 'rb') as f:
+                    imaging_config = tomllib.load(f)
+                n_corrected, n_matches = correct_shutter_positions(
+                    plan.shutters, obs_dir, obs_name, field, imaging_config)
+                astrometry_note = (
+                    f"{n_corrected:,} positions corrected ({n_matches:,} catalog matches)"
+                    if n_corrected else 'raw MSA positions (astrometry fit skipped)')
+        n_shutters = db_deploy_shutters(sb, obs_name, plan.shutters)
+        parts.append(f"{n_shutters:,} MSA shutters, {astrometry_note}")
+    if parts:
+        print(f"  {', '.join(parts)}")
+
+    # Review-surface rows (they feed the admin review views). Split-ownership
+    # upserts, so a re-deploy refreshes render columns without clobbering web
+    # review state.
+    review = []
+    if plan.rate_files:
+        from campfire.deploy.rate_exposures import (
+            build_rate_exposure_records, upsert_rate_exposures,
+        )
+        n_rate = upsert_rate_exposures(sb, build_rate_exposure_records(
+            plan.rate_files, observation=obs_name, scope=Scope(obs=obs_name)))
+        review.append(f"{n_rate:,} rate-mask triage")
+    if plan.exposure_files:
+        from campfire.deploy.spectrum_grid import (
+            build_spectrum_exposure_records, upsert_spectrum_exposures,
+        )
+        n_grid = upsert_spectrum_exposures(sb, build_spectrum_exposure_records(
+            plan.exposure_files, observation=obs_name, scope=Scope(obs=obs_name)))
+        review.append(f"{n_grid:,} exposure grid")
+    # The stuck-shutter / background-override lists this reduction used go to the
+    # cloud (nirspec_source_review) with the deploy, under the config plane's
+    # three-way rule: additions and edits are sent; an entry the cloud changed, and
+    # any removal, is left for an explicit `campfire config push / pull`.
+    flag_notes = []
+    try:
+        from campfire.deploy.nirspec_flags import push_on_deploy
+        flags = push_on_deploy(sb, obs_name, config)
+        if flags['pushed']:
+            review.append(f"{flags['pushed']:,} stuck-shutter / bkg-override "
+                          f"entr{'y' if flags['pushed'] == 1 else 'ies'} pushed")
+        flag_notes = flags['lines']
+    except Exception as e:   # never fail a deploy over the lists
+        flag_notes = [f"  ! stuck-shutter / bkg-override lists not synced: {e}",
+                      f"    run `campfire config push --obs {obs_name}`"]
+    if review:
+        print(f"  review rows: {', '.join(review)}")
+    if flag_notes:
+        print("  stuck-shutter / bkg-override lists differ from the cloud:")
+        for line in flag_notes:
+            print(line)
+
+    # ---- Objects ------------------------------------------------------------
+    # Incremental object reconciliation: preserves inspection state on existing
+    # objects, inserts only when new clusters appear, soft-deletes orphans, and
+    # aborts hard on a split/merge (resolve with `campfire deploy objects
+    # reconcile`). Deferred to the multi-obs caller under --defer-rebuild so a
+    # field is not reconciled once per observation.
+    objects_line = None
+    caches_ok = True
+    if plan.defer_rebuild:
+        print(f"\nObjects: field {field} is reconciled once, after the last observation")
+    else:
+        from campfire.deploy.reconcile import reconcile_field_objects
+        print(f"\nReconciling objects in field {field}...")
+        n_clusters, rstats, changed_ids = reconcile_field_objects(
+            sb, field, changed_hashes=changed_hashes, abort_on_split_merge=True,
+            verbose=False)
+        counts = [f"{rstats.get('updated', 0):,} updated",
+                  f"{rstats.get('inserted', 0):,} new"]
+        for key, word in (('revived', 'revived'), ('soft_deleted', 'orphaned')):
+            if rstats.get(key):
+                counts.append(f"{rstats[key]:,} {word}")
+        objects_line = f"{', '.join(counts)} (of {n_clusters:,} in {field})"
+        print(f"  {objects_line}")
+        if rstats.get('redshift_auto_set'):
+            print(f"  redshift_auto recomputed for {rstats['redshift_auto_set']:,}")
+
+        # Photometry for the objects the reconcile touched; silent when the
+        # field has no photometry config or nothing changed.
+        if plan.photometry.startswith('cross-match') and changed_ids:
+            from campfire.deploy.config import resolve_photometry_config
+            from campfire.deploy.photometry import deploy_field_photometry
+            print(f"\nDeploying photometry for {len(changed_ids)} changed objects...")
+            deploy_field_photometry(
+                sb, field, resolve_photometry_config(None), config,
+                restrict_to_object_db_ids=changed_ids,
             )
-            print(f"  {n_clusters} clusters")
 
-            # Photometry: cross-match the field's catalog and upsert rows
-            # for objects touched by reconcile. Skipped silently if no
-            # photometry config exists for the field, or the change set is
-            # empty (early-exit inside deploy_field_photometry).
-            if include_photometry and changed_ids:
-                from campfire.deploy.config import resolve_photometry_config
-                from campfire.deploy.photometry import deploy_field_photometry
-                phot_path = resolve_photometry_config(None)
-                if phot_path is not None:
-                    print(f"\nDeploying photometry for {len(changed_ids)} "
-                          f"changed objects...")
-                    deploy_field_photometry(
-                        sb, field, phot_path, config,
-                        restrict_to_object_db_ids=changed_ids,
-                    )
+        # AFTER the photometry upsert, not before: mv_filter_options carries
+        # photometry_bands, so a refresh that runs first publishes a band list
+        # that predates the rows just written.
+        caches_ok &= refresh_filter_options(sb, quiet=True)
+        caches_ok &= refresh_programs_overview(sb, quiet=True)
 
-            # AFTER the photometry upsert, not before: mv_filter_options now
-            # carries photometry_bands, so a refresh that runs first publishes
-            # a band list that predates the rows just written and a newly
-            # deployed band stays out of the portal's picker until some later
-            # refresh (the nightly backstop). Everything else this refresh
-            # covers is already written by here too.
-            print()
-            refresh_filter_options(sb)
-            refresh_programs_overview(sb)
+    # ---- Finalize -----------------------------------------------------------
+    if deployment_id:
+        update_latest_deployment(sb, obs_name, deployment_id)
+        # B2: record the deploy in the lifecycle audit log. `success`/`failed`
+        # are the actual upload tallies; `affected_count` stays the spectra
+        # count for continuity.
+        log_deploy_event(
+            sb,
+            action='upload',
+            actor=user_id,
+            deployment_id=deployment_id,
+            observation=obs_name,
+            affected_count=len(plan.spectra),
+            metadata=deploy_event_metadata(
+                'nirspec', observation=obs_name, planned=len(plan.upload_tasks),
+                succeeded=success, failed=failed, items=len(plan.spectra),
+                draft=plan.draft, n_objects=len(plan.targets)),
+        )
 
-        # Deploy pointings (JSONB on observations)
-        pointings_ecsv = discover_pointings_ecsv(obs_dir, obs_name)
-        if pointings_ecsv:
-            pointings_data = load_pointings_ecsv(pointings_ecsv)
-            update_observation_pointings(sb, obs_name, pointings_data)
-            print(f"\nDeployed {len(pointings_data)} pointing(s) for {obs_name}")
-        else:
-            print(f"\nNo pointings ECSV found for {obs_name}, skipping pointings deployment")
+    # Observation overview snapshot (perf T1-5 / #501): after the observation
+    # row (pointings), targets/spectra and the deployment record are final.
+    # Batch deploys refresh once at the end instead.
+    if not plan.defer_rebuild:
+        caches_ok &= refresh_observations_overview(sb, quiet=True)
+        if caches_ok:
+            print("  portal caches refreshed")
 
-        # Deploy shutters
-        n_shutters = 0
-        if include_shutters:
-            ecsv_path = discover_shutters_ecsv(obs_dir, obs_name)
-            if ecsv_path:
-                shutters_data = load_shutters_ecsv(ecsv_path)
-                n_src = len(set(r['object_id'] for r in shutters_data))
-                print(f"\nDeploying shutters ({len(shutters_data)} records, {n_src} sources)...")
+    # Re-point unchanged dedup-skipped objects at this deployment — only on a
+    # PUBLISHED deploy, so deployment-gated intermediates ride the current
+    # deployment's visibility. Uploaded objects were already registered with
+    # this deployment_id as batches landed. On --draft, unchanged objects stay
+    # on their prior (possibly published) deployment — staging must not take
+    # live data dark.
+    #
+    # Then the completion marker (deployments.completed_at), the last write of
+    # the deploy: skipped when an upload failed, since the deploy asks for a re-run.
+    _finish_nirspec_deployment(sb, deployment_id, push_plan,
+                               draft=plan.draft, failed=failed)
 
-                if not skip_astrometry:
-                    import tomllib
-                    from campfire.deploy.astrometry import correct_shutter_positions
-
-                    imaging_path = resolve_imaging_config()
-                    if imaging_path is None:
-                        print("  No imaging.toml found, skipping astrometry correction")
-                    else:
-                        with open(imaging_path, 'rb') as f:
-                            imaging_config = tomllib.load(f)
-                        n_corrected, n_matches = correct_shutter_positions(
-                            shutters_data, obs_dir, obs_name, field, imaging_config,
-                        )
-                        if n_corrected:
-                            print(f"  Astrometry: corrected {n_corrected} shutters "
-                                  f"({n_matches} catalog cross-matches)")
-
-                n_shutters = db_deploy_shutters(sb, obs_name, shutters_data)
-                print(f"  Deployed {n_shutters} shutter records")
-            else:
-                print(f"\nNo shutters ECSV found for {obs_name}, skipping shutter deployment")
-
-        # --- Record phase: the deployment row was inserted up front (parity
-        # with deploy_nircam); finalize it now that outcomes are known.
-        if deployment_id:
-            update_latest_deployment(sb, obs_name, deployment_id)
-            # B2: record the deploy in the lifecycle audit log (normalized
-            # envelope, Phase 3). `success`/`failed` are the actual OSN+R2 upload
-            # tallies; `affected_count` stays the spectra count for continuity.
-            log_deploy_event(
-                sb,
-                action='upload',
-                actor=user_id,
-                deployment_id=deployment_id,
-                observation=obs_name,
-                affected_count=len(spectra),
-                metadata=deploy_event_metadata(
-                    'nirspec', observation=obs_name, planned=total_tasks,
-                    succeeded=success, failed=failed, items=len(spectra),
-                    draft=draft, n_objects=len(objects)),
-            )
-
-        # Observation overview snapshot (perf T1-5 / #501): after the
-        # observation row (pointings), targets/spectra and the deployment
-        # record are all final. Batch deploys refresh once at the end instead.
-        if not defer_rebuild:
-            refresh_observations_overview(sb)
-
-        # Re-point unchanged dedup-skipped objects at this deployment — only on
-        # a PUBLISHED deploy, so deployment-gated intermediates ride the current
-        # deployment's visibility. Uploaded objects were already registered with
-        # this deployment_id as batches landed (registration_flusher). On
-        # --draft, unchanged objects stay on their prior (possibly published)
-        # deployment — staging must not take live data dark.
-        if deployment_id and push_plan is not None and not draft:
-            skipped = {t.r2_key for t in push_plan.unchanged}
-            if skipped:
-                from campfire.deploy.registry import set_active_deployment
-                n_att = set_active_deployment(sb, sorted(skipped), deployment_id)
-                if n_att:
-                    print(f"Re-pointed {n_att} unchanged storage object(s) to "
-                          f"deployment #{deployment_id}")
-
-        # B4 multi-reducer safety: compare-and-set the scope version. A conflict
-        # means another reducer deployed this same observation while we were
-        # running — surface it so the operator can re-check (the writes are
-        # idempotent by key, but a concurrent re-reduction may have interleaved).
-        claim = lease.claim()
-        if claim.get('conflict'):
-            print()
-            print(f"⚠  CONCURRENT DEPLOY DETECTED for {obs_name}: another deploy "
-                  f"advanced this observation (version {lease.version_at_start} -> "
-                  f"{claim.get('current')}) while this one was running.")
-            print("   Both deploys' writes are present; re-check the result and "
-                  "re-deploy if a re-reduction was clobbered.")
-
-        # Closing summary — the wall of stage output above scrolls away; the
-        # last block states what actually happened, in one place.
-        extras = []
-        if zfit_paths:
-            extras.append(f"{len(zfit_paths)} zfit")
-        if n_shutters:
-            extras.append(f"{n_shutters} shutters")
+    # B4 multi-reducer safety: compare-and-set the scope version. A conflict
+    # means another reducer deployed this same observation while we were
+    # running — surface it so the operator can re-check (the writes are
+    # idempotent by key, but a concurrent re-reduction may have interleaved).
+    claim = lease.claim()
+    if claim.get('conflict'):
         print()
-        print(f"Deploy complete: {obs_name}")
-        if deployment_id:
-            print(f"  deployment:  #{deployment_id} ({'draft — admin-only' if draft else 'published'})")
-        print(f"  catalog:     {len(spectra)} spectra, {len(objects)} objects"
-              + (f"  (+ {', '.join(extras)})" if extras else ""))
-        if supabase_only:
-            print("  files:       none (--supabase-only)")
-        elif push_plan is not None:
-            print(f"  files:       {success} uploaded, "
-                  f"{len(push_plan.unchanged)} unchanged skipped"
-                  + (f", {failed} FAILED — re-run to retry" if failed else ""))
+        print(f"⚠  CONCURRENT DEPLOY DETECTED for {obs_name}: another deploy "
+              f"advanced this observation (version {lease.version_at_start} -> "
+              f"{claim.get('current')}) while this one was running.")
+        print("   Both deploys' writes are present; re-check the result and "
+              "re-deploy if a re-reduction was clobbered.")
 
-        # Phase C: any successful deploy potentially affected member spectra
-        # or membership; the deferred multi-obs path always wants to reconcile.
-        return {'field': field, 'needs_reconcile': True}
+    # Closing summary: the stage output above scrolls away; this block states
+    # what actually happened, in one place.
+    print()
+    print(f"Deploy complete: {obs_name}"
+          + (f" → deployment #{deployment_id} ({status_word})" if deployment_id else ''))
+    if plan.supabase_only:
+        print("  files:    none (--supabase-only)")
+    elif push_plan is not None:
+        print(f"  files:    {success:,} uploaded ({format_bytes(up_bytes)}), "
+              f"{len(push_plan.unchanged):,} already in the cloud"
+              + (f", {failed:,} FAILED (re-run to retry)" if failed else ''))
+    catalog = [f"{len(plan.targets):,} targets ({len(new_target_names):,} new)",
+               f"{len(plan.spectra):,} spectra"]
+    if plan.pointings is not None:
+        catalog.append(f"{len(plan.pointings):,} pointings")
+    if n_shutters:
+        catalog.append(f"{n_shutters:,} shutters")
+    print(f"  catalog:  {', '.join(catalog)}")
+    if objects_line:
+        print(f"  objects:  {objects_line}")
 
-    finally:
-        if temp_dir.exists():
-            shutil.rmtree(temp_dir)
+    # Any completed deploy potentially affected member spectra or membership;
+    # the deferred multi-obs path always wants to reconcile.
+    return {'field': field, 'needs_reconcile': True}
 
 
 # ---------------------------------------------------------------------------
@@ -1149,8 +1169,7 @@ def deploy_json(
             print(f"  ... and {len(spec_paths) - 5} more")
         return
 
-    temp_dir = obs_dir / '.deploy_temp'
-    temp_dir.mkdir(exist_ok=True)
+    temp_dir = new_deploy_temp_dir(obs_dir)
 
     try:
         print("Generating JSON files...")
@@ -1216,122 +1235,15 @@ def update_mbkg_rows(sb, summary, fields_of, mbkg_key_of, uploaded_keys) -> int:
         row = row_of.get(name)
         if row is None or (key is not None and key not in uploaded_keys):
             continue
+        # the spectrum is (target_name, grating, filter), as in deploy_thumbnails
+        filt = summary_row_filter(summary, row)
+        if not filt:
+            raise ValueError(f'{name}: no NIRSpec filter in the summary or the file name')
         sb.table('spectra').update(fields).eq(
-            'target_id', row['object_id']).eq('grating', row['grating']).execute()
+            'target_name', row['target_name']).eq('grating', row['grating']).eq(
+            'filter', filt).execute()
         n += 1
     return n
-
-
-def deploy_zfit(
-    obs_name: str,
-    config: dict,
-    *,
-    dry_run: bool = False,
-    force_overwrite: bool = False,
-    source_ids: list[int] | None = None,
-    auto_approve: bool = False,
-) -> None:
-    """Deploy zfit JSON files and update redshift_auto."""
-    obs_dir = resolve_obs_dir(obs_name)
-    summary = load_summary(obs_dir, obs_name)
-
-    if source_ids:
-        summary = filter_by_source_ids(summary, source_ids)
-
-    zfit_paths = get_zfit_paths(summary, obs_dir)
-    objects = get_unique_objects(summary)
-    field = get_field(summary)
-
-    print(f"Found {len(zfit_paths)} zfit files for {len(objects)} objects")
-
-    if not zfit_paths:
-        print("No zfit files to deploy.")
-        return
-
-    if dry_run:
-        print("=== DRY RUN ===")
-        if force_overwrite:
-            print("!! FORCE OVERWRITE: inspection data will be reset")
-        print(f"Would upload {len(zfit_paths)} zfit JSON files")
-        print(f"Would update redshift_auto for {len(objects)} objects")
-        return
-
-    # Confirm the destructive part before anything lands: once the sidecars
-    # are uploaded and the spectra scalars rewritten, "Aborted" would be a
-    # lie (the fit is already live; only the object reset would be skipped).
-    sb = get_supabase_client(config)
-    if force_overwrite:
-        existing = check_existing_objects(sb, [o['object_id'] for o in objects])
-        if existing and not auto_approve:
-            print(f"  {len(existing)} objects exist. FORCE OVERWRITE will reset inspection data!")
-            resp = input("  Are you sure? [y/N]: ")
-            if resp.lower() != 'y':
-                print("Aborted.")
-                return
-
-    # Upload zfit JSONs
-    temp_dir = obs_dir / '.deploy_temp'
-    temp_dir.mkdir(exist_ok=True)
-
-    try:
-        print("Generating zfit JSON files...")
-        scope = Scope(obs=obs_name)
-        tasks = []
-        zfit_results_by_key: dict[str, tuple[str, dict]] = {}
-        for path in zfit_paths:
-            json_path = generate_zfit_json(path, temp_dir)
-            key = storage_key('zfit', scope, json_path.name, scheme=KeyScheme.CANONICAL)
-            tasks.append(UploadTask(json_path, key, 'application/json'))
-            with open(json_path) as f:
-                zfit_results_by_key[key] = (path.name, json.load(f))
-
-        print("Uploading to OSN...")
-        uploaded_keys: set[str] = set()
-        success, failed, failed_msgs = upload_files_parallel(
-            config, tasks, desc="Zfit JSON", succeeded_out=uploaded_keys, backend='osn')
-
-        if failed_msgs:
-            print(f"\n  {failed} failed:")
-            for msg in failed_msgs[:5]:
-                print(f"    - {msg}")
-
-        print(f"Uploaded {success}/{len(zfit_paths)} zfit JSON files")
-
-        # Refresh registry rows for the re-uploaded canonical objects so the served
-        # OSN bytes and the recorded sha256 stay consistent (epic #210 / #216).
-        # Must run before `finally` removes temp_dir (build_registry_rows hashes the
-        # local files). deployment_id stays NULL (content-only refresh).
-        if uploaded_keys:
-            from campfire.deploy.registry import build_registry_rows, upsert_storage_objects
-            reg_rows = build_registry_rows(tasks, backend='osn', succeeded_keys=uploaded_keys)
-            n_reg = upsert_storage_objects(sb, reg_rows)
-            print(f"Registered {n_reg} storage objects")
-    finally:
-        if temp_dir.exists():
-            shutil.rmtree(temp_dir)
-
-    # Update redshift_auto in Supabase.
-    # Keep the row-backed fit values in lockstep with the exact JSON artifacts
-    # that landed. RedshiftFitSummary trusts these columns when present, so a
-    # standalone re-fit must replace them too. Failed uploads are deliberately
-    # excluded: their old artifact and old scalar row remain a coherent pair.
-    uploaded_results = {
-        filename: result
-        for key, (filename, result) in zfit_results_by_key.items()
-        if key in uploaded_keys
-    }
-    scalar_updates = get_zfit_scalar_updates(summary, uploaded_results)
-    n_scalars = update_spectra_zfit_scalars(sb, scalar_updates)
-    print(f"  Updated zfit scalars for {n_scalars} spectra")
-
-    print("Updating objects...")
-    n, _, _ = batch_upsert_objects(sb, objects, field, force_overwrite)
-    print(f"  Updated {n} objects")
-
-    refresh_filter_options(sb)
-    refresh_programs_overview(sb)
-    refresh_observations_overview(sb)
-    print(f"Deployed {len(zfit_paths)} zfit files, updated {n} objects")
 
 
 def deploy_thumbnails(
@@ -1371,7 +1283,7 @@ def deploy_thumbnails(
         try:
             thumbs = generate_thumbnails_from_fits(spec_path)
 
-            # The summary row for this file names the spectrum: (target_id,
+            # The summary row for this file names the spectrum: (target_name,
             # grating, filter), the filter from the file name
             # ({obs_name}_{grating}_{filter}_{source_id}_spec.fits) when the
             # summary predates the column.
@@ -1381,7 +1293,7 @@ def deploy_thumbnails(
                     if not filt:
                         raise ValueError('no NIRSpec filter in the summary or the file name')
                     sb.table('spectra').update(thumbs).eq(
-                        'target_id', row['object_id']
+                        'target_name', row['target_name']
                     ).eq('grating', row['grating']).eq(
                         'filter', filt
                     ).execute()
@@ -1398,37 +1310,6 @@ def deploy_thumbnails(
             print(f"    ... and {len(errors) - 5} more")
 
     print(f"Updated thumbnails for {updated}/{len(spec_paths)} spectra")
-
-
-def deploy_slits(
-    obs_name: str,
-    config: dict,
-    *,
-    dry_run: bool = False,
-) -> None:
-    """Deploy slit geometry data to Supabase."""
-    obs_dir = resolve_obs_dir(obs_name)
-    slits_path = discover_slits_json(obs_dir, obs_name)
-
-    if not slits_path:
-        print(f"Error: Slit file not found: {obs_dir / f'{obs_name}_slits.json'}")
-        print(f"Generate it first with: cfpipe nirspec slits --obs {obs_name}")
-        return
-
-    slits_data = load_slits_json(slits_path)
-    print(f"Found {len(slits_data)} slit records")
-
-    if dry_run:
-        print("=== DRY RUN ===")
-        print(f"Would delete existing slit_regions for '{obs_name}'")
-        print(f"Would insert {len(slits_data)} rows")
-        return
-
-    sb = get_supabase_client(config)
-
-    print("Deploying slits...")
-    n = db_deploy_slits(sb, obs_name, slits_data)
-    print(f"Deployed {n} slit records for {obs_name}")
 
 
 def deploy_shutters(
@@ -1448,7 +1329,7 @@ def deploy_shutters(
         return
 
     shutters_data = load_shutters_ecsv(ecsv_path)
-    n_sources = len(set(r['object_id'] for r in shutters_data))
+    n_sources = len(set(r['target_name'] for r in shutters_data))
     print(f"Found {len(shutters_data)} shutter records ({n_sources} sources)")
 
     # Astrometric correction: align MSA coordinates to imaging reference frame
@@ -1524,98 +1405,3 @@ def deploy_pointings(
         print(f"  Run 'campfire deploy --obs {obs_name}' first to create the row.")
         return
     print(f"Deployed {len(pointings_data)} pointing(s) for {obs_name}")
-
-
-def fetch_config(
-    obs_name: str,
-    config: dict,
-    output_dir: Path | None = None,
-) -> None:
-    """
-    Reconstitute reduction config files from the database.
-
-    Fetches the latest deployment for the observation and writes:
-    - {obs}_config.toml from deployments.config_snapshot
-    - {obs}_stuck_closed_shutters.toml from deployments.stuck_shutters
-      (place at reference/nirspec/<obs>/stuck_closed_shutters.toml to re-reduce)
-    - observations.toml fragment from observations metadata
-
-    Parameters
-    ----------
-    obs_name : str
-        Observation name
-    config : dict
-        Deploy config (for Supabase credentials)
-    output_dir : Path, optional
-        Output directory (default: current directory)
-    """
-    import toml
-
-    sb = get_supabase_client(config)
-    result = fetch_deployment_config(sb, obs_name)
-
-    if result is None:
-        print(f"Error: Observation '{obs_name}' not found or has no deployment record.")
-        return
-
-    obs_data = result['observation']
-    dep_data = result['deployment']
-    out = output_dir or Path('.')
-    out.mkdir(parents=True, exist_ok=True)
-
-    files_written = []
-
-    # 1. Pipeline config snapshot
-    if dep_data.get('config_snapshot'):
-        config_path = out / f"{obs_name}_config.toml"
-        with open(config_path, 'w') as f:
-            toml.dump(dep_data['config_snapshot'], f)
-        files_written.append(config_path)
-
-    # 2. Stuck shutters. Issue #212 (PR-4): the pipeline reads this from
-    # reference/nirspec/<obs>/stuck_closed_shutters.toml; reconstitute under that
-    # bare basename (obs-prefixed here so a flat output dir stays unambiguous).
-    # Written in the stuck_list format ([<root>.shutters] inline tables; legacy
-    # ``sid = [ordinals]`` entries kept as they were snapshotted).
-    if dep_data.get('stuck_shutters'):
-        shutters_path = out / f"{obs_name}_stuck_closed_shutters.toml"
-        try:
-            from campfire.deploy.nirspec_flags import stuck_snapshot_to_toml
-            text = stuck_snapshot_to_toml(dep_data['stuck_shutters'], obs_name)
-        except ImportError:
-            text = toml.dumps(dep_data['stuck_shutters'])
-        with open(shutters_path, 'w') as f:
-            f.write(text)
-        files_written.append(shutters_path)
-
-    # 3. Observations.toml fragment
-    obs_fragment = {obs_name: {}}
-    if obs_data.get('field'):
-        obs_fragment[obs_name]['field'] = obs_data['field']
-    if obs_data.get('program_slug'):
-        obs_fragment[obs_name]['program'] = obs_data['program_slug']
-    if obs_data.get('data_subdir'):
-        obs_fragment[obs_name]['data_subdir'] = obs_data['data_subdir']
-    if obs_data.get('file_globs'):
-        globs = obs_data['file_globs']
-        obs_fragment[obs_name]['files'] = globs[0] if len(globs) == 1 else globs
-    if obs_data.get('gratings'):
-        obs_fragment[obs_name]['gratings'] = obs_data['gratings']
-
-    obs_path = out / 'observations.toml'
-    with open(obs_path, 'w') as f:
-        toml.dump(obs_fragment, f)
-    files_written.append(obs_path)
-
-    # Summary
-    print(f"Fetched config for '{obs_name}':")
-    for p in files_written:
-        print(f"  {p}")
-
-    print(f"\nDeployment #{dep_data.get('id')}:")
-    print(f"  Deployed by: {dep_data.get('deployed_by', 'unknown')}")
-    print(f"  Deployed at: {dep_data.get('deployed_at', 'unknown')}")
-    print(f"  Reduced at:  {dep_data.get('reduced_at', 'unknown')}")
-    print(f"  cfpipe:      {dep_data.get('cfpipe_version', 'unknown')}")
-    print(f"  jwst:        {dep_data.get('jwst_version', 'unknown')}")
-    print(f"  CRDS:        {dep_data.get('crds_context', 'unknown')}")

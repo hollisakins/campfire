@@ -5,13 +5,16 @@ import Link from 'next/link';
 import { useNearbyShuttersQuery } from '@/lib/hooks/useNearbyShuttersQuery';
 import { computeShutterRects, type ShutterGeometry } from '@/lib/utils/shutter-overlay';
 import { useAssetVersion } from '@/lib/contexts/AssetVersionContext';
+import { useAuth } from '@/lib/contexts/AuthContext';
+import { useCatalogSource } from '@/lib/sources/client';
 
-/** Which catalog `targetId` names. Target and object ids are looked up in
+/** Which catalog `targetName` names. Target and object names are looked up in
  *  different tables and are not guaranteed disjoint, so the caller must say. */
 export type TileThumbnailKind = 'object' | 'target';
 
 interface TileThumbnailProps {
-  targetId: string;
+  /** The object's or target's NAME (see `kind`). */
+  targetName: string;
   kind: TileThumbnailKind;
   size?: number;
   /** CSS display size in px. Defaults to `size`. Use a smaller value than `size` for higher-resolution rendering. */
@@ -27,7 +30,7 @@ interface TileThumbnailProps {
     ra: number;
     dec: number;
   };
-  /** Map of target_id → hex color for multi-target shutter coloring (object detail page) */
+  /** Map of target name → hex color for multi-target shutter coloring (object detail page) */
   memberColors?: Record<string, string>;
   className?: string;
 }
@@ -40,7 +43,7 @@ const NO_SHUTTERS: ShutterGeometry[] = [];
  * SVG overlay with vector shutter rectangles.
  */
 export const TileThumbnail: React.FC<TileThumbnailProps> = ({
-  targetId,
+  targetName,
   kind,
   size = 48,
   displaySize,
@@ -54,6 +57,14 @@ export const TileThumbnail: React.FC<TileThumbnailProps> = ({
   className,
 }) => {
   const cssSize = displaySize ?? size;
+  // The live catalog names the cutout by its row, which needs an account. A
+  // release or snapshot asks for the position, which the public map answers
+  // for anyone.
+  const { user, loading: authLoading } = useAuth();
+  const source = useCatalogSource();
+  const byPosition = source.kind !== 'live' && ra !== undefined && dec !== undefined && field !== undefined;
+  // A release's overlay is its own shutters (public); the live one needs an account.
+  const overlay = source.kind === 'release' || !!user;
   const [isLoading, setIsLoading] = useState(true);
   const [hasError, setHasError] = useState(false);
 
@@ -61,7 +72,9 @@ export const TileThumbnail: React.FC<TileThumbnailProps> = ({
   // `v` is the field's imaging asset version: the response is browser-cached
   // for a week, so a re-deployed field must change the URL (#497).
   const assetVersion = useAssetVersion(field);
-  const src = `/api/tile-thumbnail?target_id=${encodeURIComponent(targetId)}&kind=${kind}&size=${size}&fov=${fov}`
+  const src = (byPosition
+    ? `/api/tile-thumbnail?field=${encodeURIComponent(field!)}&ra=${ra}&dec=${dec}&size=${size}&fov=${fov}`
+    : `/api/tile-thumbnail?${kind}_name=${encodeURIComponent(targetName)}&size=${size}&fov=${fov}`)
     + (assetVersion ? `&v=${assetVersion}` : '');
 
   // Shutter geometry, keyed on the coordinates (not on color/visibility
@@ -70,19 +83,23 @@ export const TileThumbnail: React.FC<TileThumbnailProps> = ({
   // geometry that only changes on a deployment.
   const hasCoordinates = ra !== undefined && dec !== undefined && field !== undefined;
   const shuttersQuery = useNearbyShuttersQuery({
-    field, ra, dec, fov, version: assetVersion, enabled: hasCoordinates,
+    // fetched only where the overlay is drawn (the list's thumbnails have none)
+    field, ra, dec, fov, version: assetVersion, enabled: hasCoordinates && shutters && overlay,
   });
   const rawShutters = (hasCoordinates && (shuttersQuery.data?.shutters as ShutterGeometry[] | undefined)) || NO_SHUTTERS;
 
   // Recompute colored rects when geometry OR colors change (no refetch)
   const shutterRects = useMemo(
     () => rawShutters.length > 0 && ra != null && dec != null
-      ? computeShutterRects(rawShutters, ra, dec, fov, cssSize, targetId, memberColors)
+      ? computeShutterRects(rawShutters, ra, dec, fov, cssSize, targetName, memberColors)
       : [],
-    [rawShutters, ra, dec, fov, cssSize, targetId, memberColors],
+    [rawShutters, ra, dec, fov, cssSize, targetName, memberColors],
   );
 
-  if (hasError) {
+  if (authLoading && !byPosition) {
+    return <div className={`bg-surface-2 rounded animate-pulse ${className || ''}`} style={{ width: cssSize, height: cssSize }} />;
+  }
+  if (hasError || (!user && !byPosition)) {
     const placeholder = (
       <div
         className={`bg-surface-2 rounded flex items-center justify-center ${className || ''}`}
@@ -93,7 +110,7 @@ export const TileThumbnail: React.FC<TileThumbnailProps> = ({
     );
     return linkToMap ? (
       <Link
-        href={`/map?field=${encodeURIComponent(linkToMap.field)}&ra=${linkToMap.ra}&dec=${linkToMap.dec}&z=8&highlight=${encodeURIComponent(targetId)}`}
+        href={`/map?field=${encodeURIComponent(linkToMap.field)}&ra=${linkToMap.ra}&dec=${linkToMap.dec}&z=8&highlight=${encodeURIComponent(targetName)}`}
         title="View on map"
       >
         {placeholder}
@@ -117,7 +134,7 @@ export const TileThumbnail: React.FC<TileThumbnailProps> = ({
       {/* eslint-disable-next-line @next/next/no-img-element */}
       <img
         src={src}
-        alt={`Tile cutout for ${targetId}`}
+        alt={`Tile cutout for ${targetName}`}
         width={cssSize}
         height={cssSize}
         loading="lazy"
@@ -161,7 +178,7 @@ export const TileThumbnail: React.FC<TileThumbnailProps> = ({
   if (linkToMap) {
     return (
       <Link
-        href={`/map?field=${encodeURIComponent(linkToMap.field)}&ra=${linkToMap.ra}&dec=${linkToMap.dec}&z=8&highlight=${encodeURIComponent(targetId)}`}
+        href={`/map?field=${encodeURIComponent(linkToMap.field)}&ra=${linkToMap.ra}&dec=${linkToMap.dec}&z=8&highlight=${encodeURIComponent(targetName)}`}
         className="block"
         title="View on map"
       >

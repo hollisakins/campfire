@@ -4,7 +4,7 @@ import React, { useEffect, useState } from 'react';
 import { MessageSquare } from 'lucide-react';
 import { createClient } from '@/lib/supabase/client';
 import { useAuth } from '@/lib/contexts/AuthContext';
-import type { CommentWithUser } from '@/lib/types';
+import type { Comment, CommentWithUser } from '@/lib/types';
 
 interface CommentsPreviewProps {
   objectDbId: number;
@@ -48,7 +48,7 @@ export const CommentsPreview: React.FC<CommentsPreviewProps> = ({ objectDbId, me
         if (objectRes.error) throw objectRes.error;
         if (targetRes.error) throw targetRes.error;
 
-        const merged = [...(objectRes.data ?? []), ...(targetRes.data ?? [])]
+        const merged = ([...(objectRes.data ?? []), ...(targetRes.data ?? [])] as Comment[])
           .sort((a, b) => new Date(b.created_at).getTime() - new Date(a.created_at).getTime())
           .slice(0, 2);
 
@@ -67,7 +67,7 @@ export const CommentsPreview: React.FC<CommentsPreviewProps> = ({ objectDbId, me
           merged.map(comment => ({
             ...comment,
             user_profile: profilesData?.find(p => p.user_id === comment.user_id) || null,
-          }))
+          })) as unknown as CommentWithUser[]
         );
       } catch (error) {
         console.warn('[CommentsPreview] Failed to fetch comments:', error);
