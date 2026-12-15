@@ -13,6 +13,7 @@ import pytest
 from astropy.io import fits
 from astropy.table import Table
 
+from campfire_pipeline.imaging.align import run as align_run
 from campfire_pipeline.nircam import flags, orchestrate
 from campfire_pipeline.nircam.align import tie as tie_mod
 from campfire_pipeline.nircam.field import Field
@@ -110,9 +111,9 @@ def stages(monkeypatch):
     def fake_tie(field, align_cfg, filt, refcat_path, n, force=False):
         log.append(('tie', filt, os.path.basename(refcat_path), force))
 
-    monkeypatch.setattr(orchestrate, '_run_align', fake_align)
-    monkeypatch.setattr(orchestrate, '_tie_filter', fake_tie)
-    monkeypatch.setattr(orchestrate, '_scan_status', lambda *a, **k: None)
+    monkeypatch.setattr(align_run, '_run_align', fake_align)
+    monkeypatch.setattr(align_run, '_tie_filter', fake_tie)
+    monkeypatch.setattr(align_run, '_scan_status', lambda *a, **k: None)
     return SimpleNamespace(log=log, solved=solved)
 
 
@@ -205,9 +206,9 @@ def tie_env(tmp_path, monkeypatch):
     def apply(path, wcs_map, refcat_hash):
         env.applied.append((os.path.basename(path), wcs_map['dx'], refcat_hash))
 
-    monkeypatch.setattr(orchestrate, '_read_tie_exposures', read)
+    monkeypatch.setattr(align_run, '_read_tie_exposures', read)
     monkeypatch.setattr(tie_mod, 'tie_field', fake_tie_field)
-    monkeypatch.setattr(orchestrate, '_apply_tie_worker', apply)
+    monkeypatch.setattr(align_run, '_apply_tie_worker', apply)
     import campfire_pipeline.nircam.refcat.io as refio
     monkeypatch.setattr(refio, 'read_refcat', lambda path: Table())
     return env
@@ -279,7 +280,7 @@ def test_the_tie_is_redone_only_when_what_it_depends_on_changed(tie_env):
 def test_an_interrupted_tie_leaves_no_record(tie_env, monkeypatch):
     def boom(path, wcs_map, refcat_hash):
         raise RuntimeError('disk full')
-    monkeypatch.setattr(orchestrate, '_apply_tie_worker', boom)
+    monkeypatch.setattr(align_run, '_apply_tie_worker', boom)
     with pytest.raises(RuntimeError):
         _tie(tie_env)
     assert not os.path.exists(orchestrate.tie_state_path(tie_env.field, 'f444w'))

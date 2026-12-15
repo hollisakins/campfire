@@ -12,11 +12,11 @@ Three phases, as for NIRCam:
   ``bkg`` cannot be undone, so the process phase reprocesses the whole filter
   from its uncal files (:func:`_reprocess_stale_masks`), and ``superbg`` and
   the combine refuse a filter in that state (:class:`MaskChangedError`).
-* **align** and **combine**: NIRCam's own (``nircam.orchestrate.run_align`` /
-  ``run_combine``), which only need a field and its config. They read
-  ``[miri.<step>]`` because the config getter follows ``field.instrument``,
-  and run one filter at a time so that each takes settings scaled to its PSF.
-  ``spike_mask`` and ``bad_pixel`` are NIRCam's and stay off.
+* **align** and **combine**: the shared ones (``imaging/align/run.py``,
+  ``imaging/orchestrate.py::run_combine``), which only need a field and its
+  config. They read ``[miri.<step>]`` because the config getter follows
+  ``field.instrument``, and run one filter at a time so that each takes
+  settings scaled to its PSF.
 """
 
 import functools
@@ -27,8 +27,8 @@ from campfire_pipeline.common import cfp
 from campfire_pipeline.common.io import log
 from campfire_pipeline.config import get_nircam_step_config as get_step_config
 from campfire_pipeline.imaging import orchestrate as _shared
+from campfire_pipeline.imaging.align import run as _align
 from campfire_pipeline.miri.instrument import INSTRUMENT
-from campfire_pipeline.nircam import orchestrate as _nircam
 from campfire_pipeline.imaging.status import StepStatus
 
 # carries the run's config hashes into the worker processes (common/cfp.py)
@@ -112,7 +112,7 @@ def run_align(field, config, filters=None, n_processes=1, overwrite=False,
     filters = list(filters) if filters else list(field.filters)
     plan = borrow_plan(field, config)
     for filt in [f for f in filters if f.lower() not in plan]:
-        _nircam.run_align(_field_for_filter(field, config, filt), config,
+        _align.run_align(_field_for_filter(field, config, filt), config,
                           filters=[filt], n_processes=n_processes,
                           overwrite=overwrite, **kwargs)
     borrowers = [f for f in filters if f.lower() in plan]

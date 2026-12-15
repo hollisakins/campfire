@@ -28,6 +28,12 @@ published to PyPI when that PR merges.
 ## Unreleased
 
 ### Infrastructure
+- **The JWST align phase is in `imaging/align/run.py`.** Part of the second
+  step of the imaging restructure; no output changes. `run_align`, the
+  per-visit fit and the tie between visits move out of
+  `nircam/orchestrate.py` (which keeps the names). MIRI no longer imports
+  NIRCam's orchestrator; MIRI and Roman now import NIRCam only for the
+  command-line helpers.
 - **One combine phase for every imaging instrument.** Second part of the
   second step of the imaging restructure. `run_combine`, the run of a single
   step, and the `apply_mask`, `outlier` and `resample` runners (with the

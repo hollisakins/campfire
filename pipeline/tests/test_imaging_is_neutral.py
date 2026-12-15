@@ -49,17 +49,15 @@ def test_common_imports_no_instrument_package_but_the_known_one():
     assert _instrument_imports('common') - _KNOWN == set()
 
 
-# What MIRI and Roman still take from NIRCam: the JWST align phase (MIRI),
-# and the command-line helpers. Both go when each instrument is one
-# description run by shared code; nothing may be added here.
+# What MIRI and Roman still take from NIRCam: the command-line helpers, which
+# go when the commands are built from the descriptions. Nothing may be added.
 _STILL_FROM_NIRCAM = {
     ('miri/cli.py', 'campfire_pipeline.nircam.cli'),
-    ('miri/orchestrate.py', 'campfire_pipeline.nircam.orchestrate'),
     ('roman/cli.py', 'campfire_pipeline.nircam.cli'),
 }
 
 
-def test_miri_and_roman_import_nircam_only_for_the_runners_and_the_cli():
+def test_miri_and_roman_import_nircam_only_for_the_cli():
     found = {(rel, name) for package in ('miri', 'roman')
              for rel, name in _instrument_imports(package)
              if name.split('.')[1] == 'nircam' and name.count('.') == 2}
