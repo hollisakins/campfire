@@ -9,15 +9,16 @@ DQ bit meanings, WCS representation or units.
 
 One ``Chip`` is one detector chip of one exposure: one Roman WFI detector file.
 
-NIRCam and MIRI do not come through here. Their canonical files are JWST
-datamodels and the shared code reads them as such, as it always has. A file
+NIRCam and MIRI come through here for the outlier pass only
+(``imaging/jwstchip.py``). Their canonical files are JWST datamodels, and the
+mosaic drizzle and the align code read them as such. A file
 says which route it takes in its primary header: ``CFINSTR`` names an
 instrument registered in :data:`ADAPTERS`, and a file without it is a JWST
 datamodel (:func:`adapter_for`). The shared align and combine code is written
 against file paths, so the two entry points are path-based:
 
 * :func:`open_chips` turns a list of paths into chips for the drizzle and the
-  outlier pass (``None`` for JWST files);
+  outlier pass (``None`` for JWST files, unless asked for with ``jwst=True``);
 * :func:`model_io` returns the class the align, mask and preview code opens an
   exposure with, and the function that refreshes its FITS WCS keywords:
   ``jwst.datamodels.ImageModel`` and ``update_fits_wcsinfo`` for a JWST file,
@@ -146,10 +147,11 @@ def adapter_for(path):
     return importlib.import_module(module)
 
 
-def open_chips(paths, flags_dir=None, good_bits='~DO_NOT_USE'):
+def open_chips(paths, flags_dir=None, good_bits='~DO_NOT_USE', jwst=False):
     """Chips for canonical files *paths*, or ``None`` when they are JWST
-    datamodel files. The first file decides: the inputs of one drizzle or one
-    outlier pass are one instrument's.
+    datamodel files and *jwst* is not set; with it they are
+    ``imaging/jwstchip.JwstChip``. The first file decides: the inputs of one
+    drizzle or one outlier pass are one instrument's.
 
     With ``flags_dir`` a chip is read as the combine sees the exposure
     (``imaging/flags.py``): its good-pixel mask without the masked, bad-pixel
@@ -161,7 +163,9 @@ def open_chips(paths, flags_dir=None, good_bits='~DO_NOT_USE'):
         return None
     adapter = adapter_for(paths[0])
     if adapter is None:
-        return None
+        if not jwst:
+            return None
+        from campfire_pipeline.imaging import jwstchip as adapter
     return [adapter.open_chip(p, flags_dir=flags_dir, good_bits=good_bits)
             for p in paths]
 

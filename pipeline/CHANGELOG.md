@@ -116,6 +116,14 @@ published to PyPI when that PR merges.
   found.
 
 ### Infrastructure
+- **A detector adapter for NIRCam and MIRI files, for the outlier pass.**
+  First part of step 6 of the imaging restructure; nothing uses it yet, so no
+  output changes. `imaging/jwstchip.py::JwstChip` hands a JWST datamodel file
+  to the shared outlier code as the drizzle's JWST route reads it: the same
+  pixels, sky mapping and weights (tested against
+  `_prepare_drizzle_input`), with the combine's flags and the flag file's
+  astrometric correction. `open_chips(..., jwst=True)` returns it; without
+  the argument a JWST file still takes the datamodel route.
 - **The phase and per-step commands are built once, for every imaging
   instrument.** Closes the second step of the imaging restructure; no
   output changes. `imaging/cli.py::add_commands` makes `process`, `align`,
