@@ -17,6 +17,13 @@ pip install campfire-jwst==X.Y.Z
 
 ## Unreleased
 
+- **Deploy: a redeploy prunes stale targets that were only inspected.** The
+  prune step counted the target-level `redshift_quality` / `redshift_inspected`
+  rows in the flag history (left from before inspection moved to objects) as
+  user state, so a target the new reduction dropped (e.g. all shutters stuck
+  closed) stayed live with its old spectrum if anyone had ever inspected it.
+  Comments, DQ flags and other flag history still keep a row.
+
 - **Reducers: `fields.toml` is version 2** (with `campfire-pipeline`'s change
   of the same name). The deploy commands, `campfire config` and
   `campfire fitsgl build` read a file that opens with `config_version = 2`:
