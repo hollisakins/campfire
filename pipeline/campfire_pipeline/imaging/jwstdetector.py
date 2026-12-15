@@ -1,9 +1,9 @@
 """The exposure adapter of a JWST datamodel file (NIRCam, MIRI).
 
 ``imaging/exposure.py`` defines what the shared mosaic code needs of one
-detector of one exposure (:class:`~campfire_pipeline.imaging.exposure.Chip`).
+detector of one exposure (:class:`~campfire_pipeline.imaging.exposure.Detector`).
 A calibrated NIRCam or MIRI exposure is one such detector, in a JWST
-``ImageModel`` file. :class:`JwstChip` hands it over:
+``ImageModel`` file. :class:`JwstDetector` hands it over:
 
 * **sci**: ``SCI`` as it is, MJy/sr, background-subtracted by the ``bkg``
   step.
@@ -16,7 +16,7 @@ A calibrated NIRCam or MIRI exposure is one such detector, in a JWST
   the correction of its flag file when there is one.
 
 It is used by the outlier pass and the mosaic drizzle
-(``open_chips(..., jwst=True)``).
+(``open_detectors(..., jwst=True)``).
 """
 
 import os
@@ -28,7 +28,7 @@ from astropy.io import fits
 
 
 @dataclass
-class JwstChip:
+class JwstDetector:
     """One calibrated exposure of one JWST detector, read-only."""
 
     path: str
@@ -47,7 +47,7 @@ class JwstChip:
     flags_dir: Optional[str] = None
     good_bits: str = '~DO_NOT_USE'
     #: The step planes of the flag file applied on read (default: all); see
-    #: ``roman/exposure.RomanChip.flag_planes``.
+    #: ``roman/exposure.RomanDetector.flag_planes``.
     flag_planes: Optional[tuple] = None
     _wcs: object = field(default=None, repr=False)
     _range: Optional[tuple] = field(default=None, repr=False)
@@ -82,7 +82,7 @@ class JwstChip:
         from stdatamodels.jwst.datamodels import ImageModel
 
         from campfire_pipeline.imaging import flags
-        from campfire_pipeline.imaging.exposure import ChipArrays
+        from campfire_pipeline.imaging.exposure import DetectorArrays
 
         self._load_wcs()
         with ImageModel(self.path) as model:
@@ -101,7 +101,7 @@ class JwstChip:
             (x0, x1), (y0, y1) = self._range
             y, x = np.indices(sci.shape)
             good &= (x >= x0) & (x <= x1) & (y >= y0) & (y <= y1)
-        return ChipArrays(sci=sci, var_rnoise=var_rnoise,
+        return DetectorArrays(sci=sci, var_rnoise=var_rnoise,
                           var_poisson=var_poisson, var_flat=var_flat,
                           good=good)
 
@@ -114,8 +114,8 @@ class JwstChip:
                             else np.nan)}
 
 
-def open_chip(path, flags_dir=None, good_bits='~DO_NOT_USE'):
-    """The :class:`JwstChip` of a canonical file (headers only; the arrays and
+def open_detector(path, flags_dir=None, good_bits='~DO_NOT_USE'):
+    """The :class:`JwstDetector` of a canonical file (headers only; the arrays and
     the WCS are read when asked for)."""
     with fits.open(path, memmap=False) as hdul:
         p = hdul[0].header
@@ -124,7 +124,7 @@ def open_chip(path, flags_dir=None, good_bits='~DO_NOT_USE'):
         exptime = float(p['EFFEXPTM'])
         xposure = s.get('XPOSURE')
         mid = p.get('EXPMID')
-        return JwstChip(
+        return JwstDetector(
             path=str(path), key=root,
             filter=str(p.get('FILTER', '')).lower(),
             detector=str(p.get('DETECTOR', '')).lower(),

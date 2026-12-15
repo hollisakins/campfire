@@ -43,8 +43,8 @@ shared code asks ``imaging/exposure.py`` for:
   ``meta.wcsinfo.instance``, ``save``, ``close``, ``extra_fits``. With
   :func:`update_fits_wcsinfo` it lets ``nircam/align`` solve and write a
   Roman exposure exactly as it does a NIRCam one.
-* :class:`RomanChip` (``open_chip``), the read-only
-  :class:`~campfire_pipeline.imaging.exposure.Chip` the drizzle and the
+* :class:`RomanDetector` (``open_detector``), the read-only
+  :class:`~campfire_pipeline.imaging.exposure.Detector` the drizzle and the
   outlier pass read.
 """
 
@@ -407,9 +407,9 @@ def _flag_map(names):
 
 
 @dataclass
-class RomanChip:
+class RomanDetector:
     """One detector of one exposure, read-only
-    (:class:`~campfire_pipeline.imaging.exposure.Chip`)."""
+    (:class:`~campfire_pipeline.imaging.exposure.Detector`)."""
 
     path: str
     key: str
@@ -456,7 +456,7 @@ class RomanChip:
         return self._load_wcs()(x, y, with_bounding_box=False)
 
     def load(self):
-        from campfire_pipeline.imaging.exposure import ChipArrays
+        from campfire_pipeline.imaging.exposure import DetectorArrays
 
         with fits.open(self.path, memmap=False) as hdul:
             sci = np.asarray(hdul['SCI'].data, dtype=np.float32)
@@ -474,7 +474,7 @@ class RomanChip:
                 planes=(flags.PLANES if self.flag_planes is None
                         else self.flag_planes))
         good = good_pixels(dq, self.good_bits) & np.isfinite(sci)
-        return ChipArrays(sci=sci, var_rnoise=var_rnoise,
+        return DetectorArrays(sci=sci, var_rnoise=var_rnoise,
                           var_poisson=var_poisson, var_flat=var_flat,
                           good=good)
 
@@ -542,8 +542,8 @@ def _mid_mjd(header):
     return (float(start) + float(end)) / 2
 
 
-def open_chip(path, flags_dir=None, good_bits='~DO_NOT_USE'):
-    """The :class:`RomanChip` of a canonical file (headers only; the arrays
+def open_detector(path, flags_dir=None, good_bits='~DO_NOT_USE'):
+    """The :class:`RomanDetector` of a canonical file (headers only; the arrays
     and the WCS are read when asked for)."""
     with fits.open(path, memmap=False) as hdul:
         p = hdul[0].header
@@ -555,7 +555,7 @@ def open_chip(path, flags_dir=None, good_bits='~DO_NOT_USE'):
         pixar_a2 = s.get('PIXAR_A2')
         if pixar_a2 is None:
             pixar_a2 = float(s['PIXAR_SR']) * _ARCSEC2_PER_SR
-        return RomanChip(
+        return RomanDetector(
             path=str(path), key=root,
             filter=str(p.get('FILTER', '')).lower(),
             detector=str(p.get('DETECTOR', '')).lower(),

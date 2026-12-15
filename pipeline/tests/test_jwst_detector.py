@@ -1,4 +1,4 @@
-"""The exposure adapter of a JWST datamodel file (``imaging/jwstchip.py``).
+"""The exposure adapter of a JWST datamodel file (``imaging/jwstdetector.py``).
 
 It has to hand the outlier pass and the drizzle what the file holds as a
 datamodel: the same pixels, weights and sky mapping.
@@ -77,11 +77,11 @@ def exposure(tmp_path):
 def test_the_headers_give_what_the_datamodel_does(exposure):
     from jwst.datamodels import ImageModel
 
-    from campfire_pipeline.imaging.exposure import is_chip, open_chips
+    from campfire_pipeline.imaging.exposure import is_detector, open_detectors
 
-    assert open_chips([exposure]) is None             # the drizzle's route
-    chip, = open_chips([exposure], jwst=True)
-    assert is_chip(chip)
+    assert open_detectors([exposure]) is None             # the drizzle's route
+    chip, = open_detectors([exposure], jwst=True)
+    assert is_detector(chip)
     with ImageModel(exposure) as m:
         assert chip.exptime == pytest.approx(m.meta.exposure.exposure_time)
         assert chip.xposure == pytest.approx(
@@ -102,9 +102,9 @@ def test_the_headers_give_what_the_datamodel_does(exposure):
 
 
 def test_good_pixels(exposure):
-    from campfire_pipeline.imaging.exposure import open_chips
+    from campfire_pipeline.imaging.exposure import open_detectors
 
-    chip, = open_chips([exposure], jwst=True)
+    chip, = open_detectors([exposure], jwst=True)
     good = chip.load().good
     assert not good[5, 7]                              # not finite
     assert not good[10, 11]                            # DO_NOT_USE
@@ -115,7 +115,7 @@ def test_good_pixels(exposure):
 
 def test_the_flag_file_is_applied_plane_by_plane(exposure, tmp_path):
     from campfire_pipeline.imaging import flags
-    from campfire_pipeline.imaging.exposure import open_chips
+    from campfire_pipeline.imaging.exposure import open_detectors
 
     work = str(tmp_path / 'work')
     flags.ensure(work, exposure)
@@ -123,7 +123,7 @@ def test_the_flag_file_is_applied_plane_by_plane(exposure, tmp_path):
     out[30, 31] = 1
     flags.write_plane(work, exposure, 'OUT', out, 'test')
 
-    chip, = open_chips([exposure], flags_dir=work, jwst=True)
+    chip, = open_detectors([exposure], flags_dir=work, jwst=True)
     assert not chip.load().good[30, 31]
     chip.flag_planes = tuple(p for p in flags.PLANES if p != 'OUT')
     assert chip.load().good[30, 31]                    # as the outlier pass reads
@@ -136,15 +136,15 @@ def test_the_drizzle_input_follows_the_datamodel(exposure, rotation):
     from stdatamodels.jwst.datamodels import ImageModel
 
     from campfire_pipeline.imaging.drizzle import (
-        _build_output_wcs, _prepare_chip_input)
-    from campfire_pipeline.imaging.exposure import open_chips
+        _build_output_wcs, _prepare_detector_input)
+    from campfire_pipeline.imaging.exposure import open_detectors
     from campfire_pipeline.imaging.grid import TileGrid
 
     crpix, shape = (99.5, 99.5), (200, 200)
     grid = TileGrid(crval=_CRVAL, crpix=crpix, shape=shape, rotation=rotation,
                     pixel_scale=0.03)
-    chip, = open_chips([exposure], jwst=True)
-    mine = _prepare_chip_input(chip, grid, grid.array_shape,
+    chip, = open_detectors([exposure], jwst=True)
+    mine = _prepare_detector_input(chip, grid, grid.array_shape,
                                weight_type='ivm')
     with ImageModel(exposure) as model:
         data = np.array(model.data, 'f4')
@@ -181,7 +181,7 @@ def test_the_outlier_pass_takes_jwst_chips(tmp_path):
     """Four dithered exposures of blank sky, one with a hit: the shared pass
     (``imaging/outlier.py``) finds it through the adapter."""
     from campfire_pipeline.imaging import flags, outlier
-    from campfire_pipeline.imaging.exposure import open_chips
+    from campfire_pipeline.imaging.exposure import open_detectors
 
     work = str(tmp_path / 'work')
     shifts = [(0.0, 0.0), (3.4, 1.7), (-2.6, 4.3), (5.2, -3.1)]
@@ -192,13 +192,13 @@ def test_the_outlier_pass_takes_jwst_chips(tmp_path):
                             seed=10 + n, shift=shift,
                             hit=(20, 30) if n == 0 else None))
         flags.ensure(work, paths[-1])
-    chips = open_chips(paths, flags_dir=work, jwst=True)
+    chips = open_detectors(paths, flags_dir=work, jwst=True)
     for chip in chips:
         chip.flag_planes = tuple(p for p in flags.PLANES if p != 'OUT')
     from campfire_pipeline.imaging.grid import TileGrid
     grid = TileGrid(crval=_CRVAL, crpix=(0.0, 0.0), shape=(1, 1),
                     rotation=0.0, pixel_scale=_SCALE)
-    outlier.flag_chips_block(chips, paths, work, grid, snr=(5.0, 4.0),
+    outlier.flag_detectors_block(chips, paths, work, grid, snr=(5.0, 4.0),
                              scale=(1.2, 0.7))
 
     found = flags.read_plane(work, paths[0], 'OUT') > 0

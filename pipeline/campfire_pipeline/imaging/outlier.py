@@ -5,9 +5,9 @@ Given chips of one filter, aligned to one frame, find the pixels of each
 that disagree with the stack of the chips it is compared with: cosmic rays
 the ramp fit did not reject, residual trails, persistence that moves with
 the dither. It is written against
-:class:`~campfire_pipeline.imaging.exposure.Chip` and needs no instrument's
+:class:`~campfire_pipeline.imaging.exposure.Detector` and needs no instrument's
 file layout; NIRCam and MIRI exposures are read through
-``imaging/jwstchip.py``. The driver is ``steps/outlier.py``.
+``imaging/jwstdetector.py``. The driver is ``steps/outlier.py``.
 
 1. **Single drizzles.** Each chip is drizzled by itself onto a window of a
    north-up grid at the detector's scale, holding it whole (the drizzle is
@@ -50,7 +50,7 @@ be said. Stars that moved between the chips compared are left alone
 over the wings the test left (``grow``;
 ``steps/outlier.py:grow_outlier_regions``), on each chip after its test.
 
-:func:`flag_chips_block` runs these steps on a window of the grid covering
+:func:`flag_detectors_block` runs these steps on a window of the grid covering
 only the chips to flag. A survey cannot be one grid (a Roman projection
 region is 105,000 pixels across at this scale), and what a block of it
 finds must not depend on how it was cut into blocks: every chip is drizzled
@@ -497,9 +497,9 @@ def _test_chip(chip, grid, out_shape, median, count, *, snr, scale,
     from scipy.ndimage import binary_erosion
     from stcal.outlier_detection.utils import flag_resampled_crs
 
-    from campfire_pipeline.imaging.drizzle import _prepare_chip_input
+    from campfire_pipeline.imaging.drizzle import _prepare_detector_input
 
-    prep = _prepare_chip_input(chip, grid, out_shape, weight_type='ivm')
+    prep = _prepare_detector_input(chip, grid, out_shape, weight_type='ivm')
     good, var_bg, coefficient, factor = _noise_terms(prep)
     in_shape = prep['in_shape']
     ny, nx = out_shape
@@ -630,12 +630,12 @@ def _drizzle_single_window(chip, grid, path, pixfrac, kernel, maskpt):
     from drizzle.resample import Drizzle
 
     from campfire_pipeline.imaging.drizzle import (
-        _add_image_kwargs, _prepare_chip_input,
+        _add_image_kwargs, _prepare_detector_input,
     )
 
     window = chip_window(chip, grid)
     x0, y0, nx, ny = window
-    prep = _prepare_chip_input(chip, grid.window(x0, y0, nx, ny), (ny, nx),
+    prep = _prepare_detector_input(chip, grid.window(x0, y0, nx, ny), (ny, nx),
                                weight_type='ivm')
     if prep is None:
         raise RuntimeError(f'outlier: {chip.key} missed its own window')
@@ -657,7 +657,7 @@ def _drizzle_single_window(chip, grid, path, pixfrac, kernel, maskpt):
 class SingleStore:
     """The single drizzles of one job, kept between its passes.
 
-    A pass of :func:`flag_chips_block` drizzles every chip of its stack, and
+    A pass of :func:`flag_detectors_block` drizzles every chip of its stack, and
     a chip near the edge of a pass is in the stacks of its neighbours too.
     Its single drizzle depends on the chip and the region's grid only
     (:func:`_drizzle_single_window`), so the passes of a job can share it:
@@ -732,7 +732,7 @@ def _record_block(chip, mask, stats, flags_dir, cards, plot=False):
     return changed
 
 
-def flag_chips_block(chips, target_files, flags_dir, grid, *, snr, scale,
+def flag_detectors_block(chips, target_files, flags_dir, grid, *, snr, scale,
                      cards=None, pixfrac=1.0, kernel='square', maskpt=_MASKPT,
                      minmed_nsigma=(4.0, 3.0), minmed_max_n=3,
                      min_contributors=2, block=1024, processes=1,
@@ -760,7 +760,7 @@ def flag_chips_block(chips, target_files, flags_dir, grid, *, snr, scale,
     chips = list(chips)
     keys = [c.key for c in chips]
     if len(set(keys)) != len(keys):
-        raise ValueError('flag_chips_block: chip keys must be unique')
+        raise ValueError('flag_detectors_block: chip keys must be unique')
     wanted = set(target_files)
     targets = [c for c in chips if c.path in wanted]
     if not targets:

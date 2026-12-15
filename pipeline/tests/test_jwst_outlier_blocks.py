@@ -15,7 +15,7 @@ from astropy.io import fits
 import pytest
 
 from _align_gwcs import HAVE_PERSISTABLE_WCS
-from test_jwst_chip import _CRVAL, _NAME, _write
+from test_jwst_detector import _CRVAL, _NAME, _write
 
 pytestmark = pytest.mark.skipif(
     not HAVE_PERSISTABLE_WCS, reason="needs jwst + gwcs for a persistable WCS")
@@ -59,10 +59,10 @@ def _exposures(tmp_path, visit='043001', shifts=SHIFTS, seed=10, hit=HIT):
 
 
 def _sregions(paths):
-    from campfire_pipeline.imaging.exposure import open_chips
+    from campfire_pipeline.imaging.exposure import open_detectors
 
     out = []
-    for chip in open_chips(paths, jwst=True):
+    for chip in open_detectors(paths, jwst=True):
         ny, nx = chip.shape
         ra, dec = chip.pixel_to_world(np.array([0, nx - 1, nx - 1, 0.]),
                                       np.array([0, 0, ny - 1, ny - 1.]))
@@ -287,12 +287,12 @@ def _stars(pm_mas_yr):
 
 
 def test_star_protection_is_gated_on_motion(tmp_path):
-    from campfire_pipeline.imaging.exposure import open_chips
+    from campfire_pipeline.imaging.exposure import open_detectors
     from campfire_pipeline.imaging.outlier import (protection_mask,
                                                    star_protection)
 
     paths = _exposures(tmp_path, shifts=SHIFTS[:2], hit=None)
-    chips = open_chips(paths, jwst=True)
+    chips = open_detectors(paths, jwst=True)
     native = float(np.sqrt(chips[0].pixel_area_arcsec2))
     start = chips[0].mid_mjd
     years = {chips[0].key: start, chips[1].key: start + 3 * 365.25}
@@ -325,21 +325,21 @@ def test_the_pass_leaves_a_protected_star_alone(tmp_path, monkeypatch):
     """A hit inside the circle of a star that moved is not flagged; the
     catalog is part of what the flags were derived from."""
     from campfire_pipeline.imaging import flags
-    from campfire_pipeline.imaging import jwstchip
+    from campfire_pipeline.imaging import jwstdetector
     from campfire_pipeline.imaging.steps import outlier as step
 
     field = _Field(tmp_path)
     work = field.filter_dir('f444w', work=True)
     paths = _exposures(tmp_path, shifts=SHIFTS[:3], hit=(24, 32))
     # the last exposure three years on: the star at the center has moved
-    opened = jwstchip.open_chip
+    opened = jwstdetector.open_detector
 
     def dated(path, *args, **kwargs):
         chip = opened(path, *args, **kwargs)
         if path == paths[-1]:
             chip.mid_mjd += 3 * 365.25
         return chip
-    monkeypatch.setattr(jwstchip, 'open_chip', dated)
+    monkeypatch.setattr(jwstdetector, 'open_detector', dated)
 
     run = lambda **kw: step.outlier_block_campfire(
         paths, paths, _sregions(paths), field, CFG, grid=_grid(), **kw)
@@ -363,8 +363,8 @@ def test_growth_does_not_reach_into_a_protected_star(tmp_path, monkeypatch):
     from astropy.table import Table
 
     from campfire_pipeline.imaging import flags
-    from campfire_pipeline.imaging import jwstchip
-    from campfire_pipeline.imaging.exposure import open_chips
+    from campfire_pipeline.imaging import jwstdetector
+    from campfire_pipeline.imaging.exposure import open_detectors
     from campfire_pipeline.imaging.steps import outlier as step
 
     field = _Field(tmp_path)
@@ -378,19 +378,19 @@ def test_growth_does_not_reach_into_a_protected_star(tmp_path, monkeypatch):
                                      0.0).astype('f4')
     flags.ensure(work, paths[0])
     # a star in the wings, five pixels from the glint, that has moved
-    chip = open_chips(paths[:1], jwst=True)[0]
+    chip = open_detectors(paths[:1], jwst=True)[0]
     ra, dec = chip.pixel_to_world(np.array([37.0]), np.array([24.0]))
     stars = Table({'RA': [float(ra[0])], 'DEC': [float(dec[0])],
                    'pmra': [0.0], 'pmdec': [100.0],
                    'ref_epoch': [2000.0 + (chip.mid_mjd - 51544.5) / 365.25]})
-    opened = jwstchip.open_chip
+    opened = jwstdetector.open_detector
 
     def dated(path, *args, **kwargs):
         c = opened(path, *args, **kwargs)
         if path == paths[-1]:
             c.mid_mjd += 3 * 365.25
         return c
-    monkeypatch.setattr(jwstchip, 'open_chip', dated)
+    monkeypatch.setattr(jwstdetector, 'open_detector', dated)
 
     cfg = dict(CFG, grow_large_regions=True, grow_min_area=20,
                grow_edge_buffer=0, grow_deblend=False, protect_radius=0.1)

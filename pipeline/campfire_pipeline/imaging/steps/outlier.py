@@ -2,7 +2,7 @@
 outlier: the combine's outlier step, for every imaging instrument.
 
 :func:`outlier_block_campfire` flags the exposures of one filter with the
-block pass (``imaging/outlier.py:flag_chips_block``), on a north-up grid at
+block pass (``imaging/outlier.py:flag_detectors_block``), on a north-up grid at
 the detector's scale: a field's own (``Field.outlier_grid``), or on the
 Roman sky map each projection region's.
 
@@ -395,10 +395,10 @@ def _group_protection(group, group_files, wanted, stars, step_config,
     exposures *wanted* of it (``imaging/outlier.py:star_protection``). The
     whole group says where and when a star was seen, so an exposure's
     circles do not depend on the block it is flagged in."""
-    from campfire_pipeline.imaging.exposure import open_chips
+    from campfire_pipeline.imaging.exposure import open_detectors
     from campfire_pipeline.imaging.outlier import star_protection
 
-    chips = open_chips(group_files, flags_dir=flags_dir, jwst=True)
+    chips = open_detectors(group_files, flags_dir=flags_dir, jwst=True)
     undated = [c.key for c in chips if getattr(c, 'mid_mjd', None) is None]
     if undated:
         log(f"outlier: no exposure date for {len(undated)} exposure(s) of "
@@ -534,7 +534,7 @@ def outlier_block_campfire(target_files, filter_files, sregions, field,
                            grid=None, stars=None, stars_hash=None,
                            epoch=None):
     """Outlier detection in blocks of a grid at the detector's scale
-    (``imaging/outlier.py:flag_chips_block``): *grid*, the field's own, or
+    (``imaging/outlier.py:flag_detectors_block``): *grid*, the field's own, or
     without one the grid of each projection region.
 
     ``target_files`` are the exposures to bring up to date, ``filter_files``
@@ -556,8 +556,8 @@ def outlier_block_campfire(target_files, filter_files, sregions, field,
     from collections import defaultdict
 
     from campfire_pipeline.imaging import skycells
-    from campfire_pipeline.imaging.exposure import open_chips
-    from campfire_pipeline.imaging.outlier import flag_chips_block
+    from campfire_pipeline.imaging.exposure import open_detectors
+    from campfire_pipeline.imaging.outlier import flag_detectors_block
 
     if not target_files:
         return []
@@ -622,14 +622,14 @@ def outlier_block_campfire(target_files, filter_files, sregions, field,
             log(f"Outlier (campfire, block {n}/{len(passes)}) on "
                 f"{compare} {program}, region {region}: {len(targets)} "
                 f"exposures to flag, {len(material)} in the stack")
-            chips = open_chips(
+            chips = open_detectors(
                 material, flags_dir=flags_dir,
                 good_bits=step_config.get('good_bits', '~DO_NOT_USE'),
                 jwst=True)
             for chip in chips:
                 # without its own earlier outlier flags: see imaging/outlier.py
                 chip.flag_planes = tuple(p for p in flags.PLANES if p != 'OUT')
-            flag_chips_block(
+            flag_detectors_block(
                 chips, targets, flags_dir,
                 outlier_grid(region, grid), snr=snr, scale=scale,
                 **({'maskpt': float(step_config['maskpt'])}

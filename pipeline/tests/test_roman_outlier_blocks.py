@@ -9,7 +9,7 @@ import numpy as np
 import pytest
 
 from campfire_pipeline.imaging import flags, outlier, skycells
-from campfire_pipeline.imaging.exposure import open_chips
+from campfire_pipeline.imaging.exposure import open_detectors
 from campfire_pipeline.nircam.steps import outlier as step
 
 from test_roman import tan_gwcs, write_exposure
@@ -44,7 +44,7 @@ RIGHT = [(-60, 1.5), (-62.4, -2.1), (-58.2, 3.3)]
 def _chips(paths, flags_dir):
     for p in paths:
         flags.ensure(flags_dir, p)
-    chips = open_chips(sorted(paths), flags_dir=flags_dir)
+    chips = open_detectors(sorted(paths), flags_dir=flags_dir)
     for c in chips:
         c.flag_planes = ('BPIX',)
     return chips
@@ -74,15 +74,15 @@ def test_flags_do_not_depend_on_the_pass(tmp_path):
     kw = dict(snr=SNR, scale=SCALE)
 
     one = str(tmp_path / 'one')
-    got = outlier.flag_chips_block(_chips(paths, one), paths, one, grid, **kw)
+    got = outlier.flag_detectors_block(_chips(paths, one), paths, one, grid, **kw)
     assert set(got) == set(paths)
     ray = flags.read_plane(one, sorted(paths)[1], 'OUT')
     assert ray[40, 50] != 0 and (ray != 0).sum() < 30
 
     two = str(tmp_path / 'two')
     chips = _chips(paths, two)
-    outlier.flag_chips_block(chips, right, two, grid, **kw)
-    outlier.flag_chips_block(chips, left, two, grid, **kw)
+    outlier.flag_detectors_block(chips, right, two, grid, **kw)
+    outlier.flag_detectors_block(chips, left, two, grid, **kw)
     for a, b in zip(_planes(one, paths), _planes(two, paths)):
         assert np.array_equal(a, b)
 
@@ -92,11 +92,11 @@ def test_flagging_again_changes_nothing(tmp_path):
     work = str(tmp_path / 'work')
     grid = skycells.region_grid(REGION, binning=2)
     chips = _chips(paths, work)
-    first = outlier.flag_chips_block(chips, paths, work, grid, snr=SNR,
+    first = outlier.flag_detectors_block(chips, paths, work, grid, snr=SNR,
                                      scale=SCALE)
     assert all(changed for _, changed in first.values())
     ids = [flags.identity(work, p) for p in paths]
-    again = outlier.flag_chips_block(chips, paths, work, grid, snr=SNR,
+    again = outlier.flag_detectors_block(chips, paths, work, grid, snr=SNR,
                                      scale=SCALE,
                                      cards={paths[0]: {'OUTSET': 'x'}})
     assert not any(changed for _, changed in again.values())
@@ -107,7 +107,7 @@ def test_flagging_again_changes_nothing(tmp_path):
     stale = plane.copy()
     stale[5, 5] = 5
     flags.write_plane(work, paths[0], 'OUT', stale, 'old')
-    outlier.flag_chips_block(chips, paths, work, grid, snr=SNR, scale=SCALE)
+    outlier.flag_detectors_block(chips, paths, work, grid, snr=SNR, scale=SCALE)
     assert np.array_equal(flags.read_plane(work, paths[0], 'OUT'), plane)
 
 
@@ -123,7 +123,7 @@ class _Field:
 
 def _sregions(paths):
     out = []
-    for c in open_chips(paths):
+    for c in open_detectors(paths):
         ra, dec = c.pixel_to_world(np.array([0, 95, 95, 0.]),
                                    np.array([0, 0, 95, 95.]))
         out.append('POLYGON ICRS ' + ' '.join(
@@ -184,19 +184,19 @@ def test_passes_share_single_drizzles_and_flag_the_same(tmp_path, monkeypatch):
 
     apart = str(tmp_path / 'apart')
     chips = _chips(paths, apart)
-    outlier.flag_chips_block(chips, right, apart, grid, **kw)
-    outlier.flag_chips_block(chips, left, apart, grid, **kw)
+    outlier.flag_detectors_block(chips, right, apart, grid, **kw)
+    outlier.flag_detectors_block(chips, left, apart, grid, **kw)
     assert len(made) == 12
 
     del made[:]
     shared = str(tmp_path / 'shared')
     chips = _chips(paths, shared)
     store = outlier.SingleStore(str(tmp_path))
-    outlier.flag_chips_block(chips, right, shared, grid, store=store,
+    outlier.flag_detectors_block(chips, right, shared, grid, store=store,
                              scope=REGION, keep=left, **kw)
     # the pass kept what the next one needs, and nothing else
     assert len(os.listdir(store.directory)) == 3
-    outlier.flag_chips_block(chips, left, shared, grid, store=store,
+    outlier.flag_detectors_block(chips, left, shared, grid, store=store,
                              scope=REGION, **kw)
     assert sorted(made) == sorted(paths + right) and store.reused == 3
     assert os.listdir(store.directory) == []
@@ -222,15 +222,15 @@ def test_a_star_that_moved_is_left_alone(tmp_path, monkeypatch):
     for p in paths:
         flags.ensure(work, p)
     # the star sits on the ray; the last exposure is three years later
-    first = open_chips(paths[:1])[0]
+    first = open_detectors(paths[:1])[0]
     ra, dec = first.pixel_to_world(np.array([50.0]), np.array([40.0]))
-    opened = roman_exposure.open_chip
+    opened = roman_exposure.open_detector
 
     def dated(path, *args, **kwargs):
         chip = opened(path, *args, **kwargs)
         chip.mid_mjd = 61000.0 + (3 * 365.25 if path == paths[-1] else 0.0)
         return chip
-    monkeypatch.setattr(roman_exposure, 'open_chip', dated)
+    monkeypatch.setattr(roman_exposure, 'open_detector', dated)
     year = 2000.0 + (61000.0 - 51544.5) / 365.25
     stars = Table({'RA': [float(ra[0])], 'DEC': [float(dec[0])],
                    'pmra': [0.0], 'pmdec': [100.0], 'ref_epoch': [year]})

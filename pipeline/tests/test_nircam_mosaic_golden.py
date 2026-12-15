@@ -4,7 +4,7 @@ Four small synthetic exposures (real ``ImageModel`` FITS with a persisted
 JWST-structured gwcs, compact sources, noise and cosmic rays) go through the
 two steps every production field runs in the combine phase:
 
-1. ``flag_chips_block`` — the outlier pass (``imaging/outlier.py``), on a
+1. ``flag_detectors_block`` — the outlier pass (``imaging/outlier.py``), on a
    north-up grid at the detector's scale;
 2. ``drizzle_tile`` — the campfire-native tile drizzle.
 
@@ -139,7 +139,7 @@ def _run(workdir):
 
     from campfire_pipeline.nircam.drizzle import drizzle_tile
     from campfire_pipeline.imaging import flags, outlier
-    from campfire_pipeline.imaging.exposure import open_chips
+    from campfire_pipeline.imaging.exposure import open_detectors
     from campfire_pipeline.imaging.grid import TileGrid
 
     rng = np.random.default_rng(20261111)
@@ -159,12 +159,12 @@ def _run(workdir):
     work = os.path.join(workdir, 'work')
     for f in files:
         flags.ensure(work, f)
-    chips = open_chips(files, flags_dir=work, jwst=True)
+    chips = open_detectors(files, flags_dir=work, jwst=True)
     for chip in chips:
         chip.flag_planes = ('BPIX',)
     grid = TileGrid(crval=(80.0, -30.0), crpix=(0.0, 0.0), shape=(1, 1),
                     rotation=0.0, pixel_scale=_IN_SCALE)
-    outlier.flag_chips_block(chips, files, work, grid, snr=(3.0, 2.0),
+    outlier.flag_detectors_block(chips, files, work, grid, snr=(3.0, 2.0),
                              scale=(1.2, 0.7))
 
     i2d = os.path.join(workdir, 'mosaic_nircam_f200w_golden_30mas_T_i2d.fits')

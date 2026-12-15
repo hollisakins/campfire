@@ -132,7 +132,7 @@ def _output_bbox_in_tile(pixmap, out_shape, pad=4):
     """Return ``(sly, slx)`` bbox of input footprint in output frame, or None.
 
     Considers only input pixels that map *inside* the output frame (the pixmap
-    is finite and continuous everywhere — see ``_prepare_chip_input`` —
+    is finite and continuous everywhere — see ``_prepare_detector_input`` —
     so an in-frame test, not an ``isfinite`` test, is what identifies the
     overlapping footprint). Pads by ``pad`` pixels on each side to cover the
     kernel halo, then clips to the tile bounds. Returns ``None`` if the input
@@ -459,8 +459,8 @@ def _sanitize_variance(var_rnoise, var_poisson, var_flat, weight):
     return var_total, var_weight
 
 
-def _prepare_chip_input(chip, grid, out_shape, *, weight_type):
-    """Read one :class:`~campfire_pipeline.imaging.exposure.Chip` and prepare
+def _prepare_detector_input(chip, grid, out_shape, *, weight_type):
+    """Read one :class:`~campfire_pipeline.imaging.exposure.Detector` and prepare
     the arrays the drizzle needs of it on a
     :class:`~campfire_pipeline.imaging.grid.TileGrid`: every instrument's one
     way into the drizzle.
@@ -472,12 +472,12 @@ def _prepare_chip_input(chip, grid, out_shape, *, weight_type):
     The pixel map goes through ``chip.pixel_to_world`` and the grid's FITS
     WCS, and is finite everywhere: masking is carried by the weight, never by
     NaNs in the map (the drizzle derives a pixel's footprint from its
-    neighbours' entries). The weight comes from :func:`exposure.chip_weight`
+    neighbours' entries). The weight comes from :func:`exposure.detector_weight`
     (zero where the pixel is not good or its variance is unusable); the whole
     frame is handed over; and the combine flags (``flags_dir``) were applied
-    when the chip was opened (:func:`exposure.open_chips`).
+    when the chip was opened (:func:`exposure.open_detectors`).
     """
-    from campfire_pipeline.imaging.exposure import chip_weight
+    from campfire_pipeline.imaging.exposure import detector_weight
 
     # The chip's outline first: a chip that misses the tile costs neither a
     # read nor a full pixel map.
@@ -511,7 +511,7 @@ def _prepare_chip_input(chip, grid, out_shape, *, weight_type):
     sly, slx = bbox
 
     exptime = float(chip.exptime)
-    weight = chip_weight(arrays, weight_type, exptime=exptime)
+    weight = detector_weight(arrays, weight_type, exptime=exptime)
     var_total, var_weight = _sanitize_variance(
         np.asarray(arrays.var_rnoise, dtype=np.float32),
         np.asarray(arrays.var_poisson, dtype=np.float32),
@@ -534,7 +534,7 @@ def _prepare_chip_input(chip, grid, out_shape, *, weight_type):
 
 
 def _add_image_kwargs(prep, pixfrac):
-    """Common kwargs for `Drizzle.add_image` from a `_prepare_chip_input` dict."""
+    """Common kwargs for `Drizzle.add_image` from a `_prepare_detector_input` dict."""
     return dict(
         exptime=prep['exptime'],
         pixmap=prep['pixmap'],
@@ -568,7 +568,7 @@ def drizzle_tile(
     """Drizzle ``crf_files`` into a single i2d at ``output_path``.
 
     ``flags_dir``: the combine flag files of the inputs (see
-    ``exposure.open_chips``); ``None`` drizzles the files as they are.
+    ``exposure.open_detectors``); ``None`` drizzles the files as they are.
 
     Persistent accumulators across all inputs:
     - ``outsci`` / ``outwht`` / ``outctx`` — SCI pass (Drizzle sees data,
@@ -596,16 +596,16 @@ def drizzle_tile(
 
     log(f"  campfire drizzle: {n_inputs} inputs into {nx}x{ny} tile")
 
-    # Every instrument's files are read as Chip objects (``imaging/
+    # Every instrument's files are read as Detector objects (``imaging/
     # exposure.py``) and mapped onto the tile's plain FITS grid. What differs
     # is how the result is written: a mosaic of JWST datamodel files (NIRCam,
     # MIRI; ``jwst``) is a JWST i2d with the inputs' headers blended, whose
     # WCS is the gwcs ``stcal`` builds from the same tile numbers (the same
     # grid: ``tests/test_tile_grid_matches_stcal.py``).
-    from campfire_pipeline.imaging.exposure import adapter_for, open_chips
+    from campfire_pipeline.imaging.exposure import adapter_for, open_detectors
     from campfire_pipeline.imaging.grid import TileGrid
     jwst = bool(crf_files) and adapter_for(crf_files[0]) is None
-    chips = open_chips(crf_files, flags_dir=flags_dir, good_bits=good_bits,
+    chips = open_detectors(crf_files, flags_dir=flags_dir, good_bits=good_bits,
                        jwst=True)
     grid = TileGrid(crval=tuple(crval), crpix=tuple(crpix), shape=(nx, ny),
                     rotation=rotation, pixel_scale=pixel_scale)
@@ -681,7 +681,7 @@ def drizzle_tile(
     used_chips = []
     for i, crf_file in enumerate(crf_files, start=1):
         basename = os.path.basename(crf_file)
-        prep = _prepare_chip_input(chips[i - 1], grid, out_shape,
+        prep = _prepare_detector_input(chips[i - 1], grid, out_shape,
                                    weight_type=weight_type)
         if prep is None:
             skipped += 1
