@@ -236,10 +236,10 @@ def test_include_unaligned_keeps_the_maps_when_align_is_enabled_globally(env):
 
 
 def test_a_tie_with_nothing_to_tie_removes_the_previous_maps(env, monkeypatch):
-    from campfire_pipeline.nircam import orchestrate as nircam_orch
+    from campfire_pipeline.imaging import orchestrate as shared
     _tie(env)
     assert env.field.tie_maps('f087')
-    monkeypatch.setattr(nircam_orch, '_read_tie_exposures',
+    monkeypatch.setattr(shared, 'read_tie_exposures',
                         lambda paths, snr_min, n: [])
     _tie(env)
     assert env.field.tie_maps('f087') == {}
@@ -247,15 +247,15 @@ def test_a_tie_with_nothing_to_tie_removes_the_previous_maps(env, monkeypatch):
 
 
 def test_an_exposure_with_no_source_above_snr_min_is_left_out(env, monkeypatch):
-    from campfire_pipeline.nircam import orchestrate as nircam_orch
-    real = nircam_orch._read_tie_exposures
+    from campfire_pipeline.imaging import orchestrate as shared
+    real = shared.read_tie_exposures
 
     def none_bright(paths, snr_min, n):
         out = real(paths, snr_min, n)
         return [(p, {k: (v[:0] if VISITS[1] in p and hasattr(v, '__len__')
                          and not isinstance(v, str) else v)
                      for k, v in e.items()}) for p, e in out]
-    monkeypatch.setattr(nircam_orch, '_read_tie_exposures', none_bright)
+    monkeypatch.setattr(shared, 'read_tie_exposures', none_bright)
     _tie(env)
     maps = env.field.tie_maps('f087')
     assert len(maps) == 2 and all(VISITS[0] in n for n in maps)

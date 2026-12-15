@@ -297,8 +297,8 @@ def _key(path, refcat_hash, cfg):
 
 
 def _refcat_hash(path):
-    from campfire_pipeline.nircam import orchestrate as _nircam
-    return _nircam._refcat_hash(path)
+    from campfire_pipeline.imaging import orchestrate as _shared
+    return _shared.refcat_hash(path)
 
 
 def _fit_worker(path, refcat_path, cfg):
@@ -472,7 +472,7 @@ def run_align(field, config, filters, n_processes=1, overwrite=False):
     """The align phase of a Roman field: per detector (:func:`align_filter`),
     or the tie between visits with ``[romanwfi.align] method = "tie"``."""
     from campfire_pipeline.config import get_nircam_step_config
-    from campfire_pipeline.nircam import orchestrate as _nircam
+    from campfire_pipeline.imaging import orchestrate as _shared
     from campfire_pipeline.roman import tie
 
     align_cfg = get_nircam_step_config('align', config, field)
