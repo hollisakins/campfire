@@ -646,6 +646,9 @@ def _test_chip(chip, grid, out_shape, median, count, *, snr, scale,
         stats['n_large'], stats['n_grown'], stats['grown'] = _grow(
             prep['data'], mask, good, grow)
         if stats['grown'] is not None:
+            if protect is not None:      # a protected star is not grown over
+                stats['grown'] &= ~protect
+                stats['n_grown'] = int(stats['grown'].sum())
             mask |= stats['grown']
     return mask, stats
 

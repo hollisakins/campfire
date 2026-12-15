@@ -206,3 +206,59 @@ def test_passes_share_single_drizzles_and_flag_the_same(tmp_path, monkeypatch):
     assert not os.path.exists(store.directory)
     for a, b in zip(_planes(apart, paths), _planes(shared, paths)):
         assert np.array_equal(a, b)
+
+
+def test_a_star_that_moved_is_left_alone(tmp_path, monkeypatch):
+    """Star protection on Roman exposures, through the block driver: a ray
+    inside the circle of a catalog star that moved between the exposures is
+    not flagged, and the catalog is part of what the flags came from."""
+    from astropy.table import Table
+
+    from campfire_pipeline.roman import exposure as roman_exposure
+
+    field = _Field(tmp_path)
+    work = field.filter_dir('f087', work=True)
+    paths = sorted(_exposures(tmp_path / 'f087', LEFT, ray=(0, 40, 50)))
+    for p in paths:
+        flags.ensure(work, p)
+    # the star sits on the ray; the last exposure is three years later
+    first = open_chips(paths[:1])[0]
+    ra, dec = first.pixel_to_world(np.array([50.0]), np.array([40.0]))
+    opened = roman_exposure.open_chip
+
+    def dated(path, *args, **kwargs):
+        chip = opened(path, *args, **kwargs)
+        chip.mid_mjd = 61000.0 + (3 * 365.25 if path == paths[-1] else 0.0)
+        return chip
+    monkeypatch.setattr(roman_exposure, 'open_chip', dated)
+    year = 2000.0 + (61000.0 - 51544.5) / 365.25
+    stars = Table({'RA': [float(ra[0])], 'DEC': [float(dec[0])],
+                   'pmra': [0.0], 'pmdec': [100.0], 'ref_epoch': [year]})
+
+    run = lambda **kw: step.outlier_block_campfire(
+        paths, paths, _sregions(paths), field, CFG, **kw)
+    assert run() == paths
+    assert flags.read_plane(work, paths[0], 'OUT')[40, 50] > 0
+    assert run(stars=stars, stars_hash='aaaa') == paths
+    assert flags.read_plane(work, paths[0], 'OUT')[40, 50] == 0
+    assert run(stars=stars, stars_hash='aaaa') == []
+    still = dict(CFG, protect_stars=False)
+    assert step.outlier_block_campfire(
+        paths, paths, _sregions(paths), field, still,
+        stars=stars, stars_hash='aaaa') == paths
+    assert flags.read_plane(work, paths[0], 'OUT')[40, 50] > 0
+
+
+def test_a_roman_field_names_its_align_catalog(tmp_path):
+    from campfire_pipeline.roman.field import RomanField
+
+    field = RomanField.__new__(RomanField)
+    field.name, field.refcat_dir = 'a3128', str(tmp_path)
+    with pytest.raises(FileNotFoundError):
+        field.align_catalog({})
+    default = tmp_path / 'a3128_gaia_dr4.ecsv'
+    default.write_text('')
+    assert field.align_catalog({}) == str(default)
+    named = tmp_path / 'mine.ecsv'
+    named.write_text('')
+    assert field.align_catalog({'reference': 'mine.ecsv'}) == str(named)

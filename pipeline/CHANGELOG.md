@@ -55,9 +55,11 @@ published to PyPI when that PR merges.
   within days protect nothing; `protect_stars = false` turns it off. Both
   values were measured on HST, not on NIRCam, MIRI or Roman, and the rule
   protects a star's core, not its diffraction spikes. The catalog and the
-  two values enter an exposure's `OUTSET` digest. NIRCam and MIRI only, and
-  only with `scope = "block"`: a Roman field's catalog is not read here, so
-  Roman is unchanged.
+  two values enter an exposure's `OUTSET` digest. For every instrument
+  on the block pass: **Roman WFI is protected too**, from the field's own
+  catalog (`RomanField.align_catalog`), so a Roman star that moved that far
+  within its program keeps the core pixels the pass used to flag. NIRCam
+  and MIRI only with `scope = "block"`.
 
 ### Algorithm
 

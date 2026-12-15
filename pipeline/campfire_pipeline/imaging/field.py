@@ -787,6 +787,13 @@ class Field:
                         shape=(1, 1), rotation=0.0,
                         pixel_scale=float(self.native_pixel_scale(filter_name)))
 
+    def align_catalog(self, align_cfg):
+        """Path of the catalog the field is aligned to, from its align
+        config (``align/run.py:_resolve_align_refcat``). Raises when the
+        config names none, or one that is not on disk."""
+        from campfire_pipeline.imaging.align.run import _resolve_align_refcat
+        return _resolve_align_refcat(align_cfg, self.refcat_dir)
+
     def get_exposure_files(self, filter_name, skip=None, with_step=None,
                            status=None, work=False, tiles=None, epoch=None):
         """Get canonical per-exposure files from the filter's flat dir.

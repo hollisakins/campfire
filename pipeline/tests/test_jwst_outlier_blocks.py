@@ -353,3 +353,49 @@ def test_the_pass_leaves_a_protected_star_alone(tmp_path, monkeypatch):
         paths, paths, _sregions(paths), field, off, grid=_grid(),
         stars=_stars(100.0), stars_hash='bbbb') == paths
     assert flags.read_plane(work, paths[0], 'OUT')[24, 32] > 0
+
+
+def test_growth_does_not_reach_into_a_protected_star(tmp_path, monkeypatch):
+    from astropy.io import fits
+    from astropy.table import Table
+
+    from campfire_pipeline.imaging import flags
+    from campfire_pipeline.imaging import jwstchip
+    from campfire_pipeline.imaging.exposure import open_chips
+    from campfire_pipeline.imaging.steps import outlier as step
+
+    field = _Field(tmp_path)
+    work = field.filter_dir('f444w', work=True)
+    paths = _exposures(tmp_path, shifts=SHIFTS[:3], hit=None)
+    yy, xx = np.mgrid[:48, :64]
+    r = np.hypot(yy - 24, xx - 32)
+    with fits.open(paths[0], mode='update') as hdul:  # a glint and its wings
+        hdul['SCI'].data += np.where(r < 3.5, 60.0, 0.0).astype('f4')
+        hdul['SCI'].data += np.where((r >= 3.5) & (r < 6.5), 2.5,
+                                     0.0).astype('f4')
+    flags.ensure(work, paths[0])
+    # a star in the wings, five pixels from the glint, that has moved
+    chip = open_chips(paths[:1], jwst=True)[0]
+    ra, dec = chip.pixel_to_world(np.array([37.0]), np.array([24.0]))
+    stars = Table({'RA': [float(ra[0])], 'DEC': [float(dec[0])],
+                   'pmra': [0.0], 'pmdec': [100.0],
+                   'ref_epoch': [2000.0 + (chip.mid_mjd - 51544.5) / 365.25]})
+    opened = jwstchip.open_chip
+
+    def dated(path, *args, **kwargs):
+        c = opened(path, *args, **kwargs)
+        if path == paths[-1]:
+            c.mid_mjd += 3 * 365.25
+        return c
+    monkeypatch.setattr(jwstchip, 'open_chip', dated)
+
+    cfg = dict(CFG, grow_large_regions=True, grow_min_area=20,
+               grow_edge_buffer=0, grow_deblend=False, protect_radius=0.1)
+    step.outlier_block_campfire(paths, paths, _sregions(paths), field, cfg,
+                                grid=_grid(), stars=stars, stars_hash='a')
+    out = flags.read_plane(work, paths[0], 'OUT') > 0
+    star = np.hypot(yy - 24, xx - 37) <= 0.1 / np.sqrt(chip.pixel_area_arcsec2)
+    wings = (r >= 3.5) & (r < 6.5)
+    assert star.sum() >= 5 and (star & wings).sum() == star.sum()
+    assert not out[star].any()                       # left alone
+    assert out[wings & ~star].mean() > 0.9           # the rest is grown

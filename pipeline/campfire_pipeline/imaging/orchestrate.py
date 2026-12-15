@@ -641,19 +641,17 @@ def spike_fuse(field, config):
 
 def _protection_catalog(field, config, outlier_cfg):
     """``(catalog, its hash)`` for the outlier pass's star protection: the
-    catalog the field is aligned to (``align/run.py:_resolve_align_refcat``).
-    ``(None, None)`` when protection is off or the field's align config names
-    no catalog file that exists, and then no star is protected."""
+    catalog the field is aligned to (``Field.align_catalog``). ``(None,
+    None)`` when protection is off or the field has no such catalog on disk,
+    and then no star is protected."""
     if not outlier_cfg.get('protect_stars', True):
         return None, None
-    from campfire_pipeline.imaging.align.run import _resolve_align_refcat
     from campfire_pipeline.imaging.refcat.io import read_refcat
     try:
-        path = _resolve_align_refcat(get_step_config('align', config, field),
-                                     field.refcat_dir)
+        path = field.align_catalog(get_step_config('align', config, field))
     except (ValueError, FileNotFoundError, KeyError, TypeError):
-        log("outlier: the field's align config names no catalog on disk; no "
-            "star is protected")
+        log("outlier: the field has no align catalog on disk; no star is "
+            "protected")
         return None, None
     return read_refcat(path), refcat_hash(path)
 

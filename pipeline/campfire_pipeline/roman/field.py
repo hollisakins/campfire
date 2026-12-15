@@ -312,6 +312,14 @@ class RomanField(Field):
         # the pass stacks on the sky map's projection regions
         return None
 
+    def align_catalog(self, align_cfg):
+        # the field's own catalog, which has a default name (roman/refcat.py)
+        from campfire_pipeline.roman import refcat
+        path = refcat.catalog_path(self, align_cfg)
+        if not os.path.exists(path):
+            raise FileNotFoundError(path)
+        return path
+
     def canonical_path(self, exposure):
         from campfire_pipeline.roman.disk_index import SUFFIX
         return self.exposure_path(exposure.name + SUFFIX)
