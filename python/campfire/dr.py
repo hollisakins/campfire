@@ -713,6 +713,21 @@ def _tile_on_plane(tile: dict, tangent_point, rotation) -> dict:
             'rotation': float(rotation or 0)}
 
 
+def _rule_resolved(grid: dict) -> dict:
+    """A grid by rule as the pipeline resolves it (``imaging/gridrule.py``):
+    the default rotation filled in, and ``naxis`` and ``overlap`` as pairs,
+    so two spellings of one rule compare equal."""
+    def pair(value):
+        return list(value) if isinstance(value, (list, tuple)) else [value, value]
+    out = {k: v for k, v in grid.items() if not isinstance(v, dict)}
+    out['rotation'] = float(grid.get('rotation') or 0)
+    out['tangent_point'] = [float(x) for x in grid.get('tangent_point') or []] or None
+    for key in ('naxis', 'overlap'):
+        if key in grid:
+            out[key] = pair(grid[key])
+    return out
+
+
 def tiling_of(config) -> dict:
     """The part of a field's config that defines its pixel grids: every tile,
     with the tangent point and rotation it is drizzled on. A change here means
@@ -725,7 +740,7 @@ def tiling_of(config) -> dict:
     in grids is not a change. The Roman sky map's own cells are fixed by the
     region, which is kept as ``region``. A grid of one tile given directly is
     that tile, named as the grid. A grid by rule has no tile tables: what
-    defines its pixels is the rule, kept whole under ``grid:<name>``.
+    defines its pixels is the rule, kept as resolved under ``grid:<name>``.
     """
     if not isinstance(config, dict):
         return {}
@@ -738,8 +753,7 @@ def tiling_of(config) -> dict:
             if 'skymap' in grid and grid.get('region'):
                 out['region'] = grid['region']
             if 'scheme' in grid:
-                out[f'grid:{gname}'] = {
-                    k: v for k, v in grid.items() if not isinstance(v, dict)}
+                out[f'grid:{gname}'] = _rule_resolved(grid)
                 continue
             tiles = grid.get('tiles')
             if not isinstance(tiles, dict) and _is_tile_table(grid):

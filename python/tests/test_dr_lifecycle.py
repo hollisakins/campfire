@@ -633,7 +633,13 @@ def test_a_grid_by_rule_is_part_of_the_tiling():
     rule = {'scheme': 1, 'tangent_point': [150.1, 2.2], 'pixel_scale': '30mas',
             'naxis': [20000, 20000], 'overlap': 400}
     a = {'tiling': {'cos': rule}, 'nircam': {'filters': ['f444w']}}
-    assert D.tiling_of(a) == {'grid:cos': rule}
+    assert D.tiling_of(a) == {'grid:cos': {
+        **rule, 'rotation': 0.0, 'overlap': [400, 400]}}
+    # another spelling of the same rule is the same tiling
+    spelled = {**rule, 'rotation': 0, 'overlap': [400, 400],
+               'tangent_point': (150.1, 2.2)}
+    assert D.tiling_of({'tiling': {'cos': spelled}}) == D.tiling_of(a)
+    assert D.tiling_of(a) != D.tiling_of({'tiling': {'cos': {**rule, 'rotation': 5}}})
     assert D.tiling_of(a) == D.tiling_of({**a, 'nircam': {'filters': ['f200w']}})
     assert D.tiling_of(a) != D.tiling_of({'tiling': {'cos': {**rule, 'overlap': 800}}})
 
