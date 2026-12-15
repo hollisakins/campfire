@@ -36,6 +36,26 @@ published to PyPI when that PR merges.
   flux. With CRDS parameters the frames match the archive's.
 
 ### Algorithm
+- **The mosaic background's trough correction no longer spikes at
+  low-weight pixels** (`imaging/bkgsub.py`, NIRCam, MIRI and Roman with
+  `bg_guard`). The correction is found on the noise-equalized residual and was
+  converted back to flux with each pixel's own noise, `s/√WHT`; at drizzle
+  slivers (WHT 1e-14 to 1e-7) that is orders of magnitude above the
+  neighbours', and a trough became single-pixel spikes in the background map,
+  up to 1e5 MJy/sr (about 1,000 pixels per COSMOS F2100W tile, 12,000 in
+  A2744 F444W). It now converts with `1/⟨1/σ⟩` over the same kernel and
+  weights the trough was measured with. On a COSMOS F2100W tile every spike is
+  gone and the other pixels move by at most 0.2σ. Tiles change on recombine.
+- **MIRI exposure masks reach the super-background and background fits**
+  (`miri/orchestrate.py`, `miri/steps/superbg.py`, `miri/steps/bkg.py`).
+  `apply_mask` (an exposure's `.reg` in `reference/miri/<field>/masks/<filter>/`
+  rasterized into `CFMASK`) moves from the combine to the process phase, after
+  `edge`, and `superbg` and `bkg` fit with the mask as DO_NOT_USE, in memory,
+  as the combine does: a masked artifact enters no donor's template, where it
+  printed a negative copy into the other exposures of its pool. A `.reg` added
+  or edited after `superbg` ran makes the next `process` reprocess the
+  filter from its uncal files; `superbg` and the combine refuse the filter
+  until then.
 - **MIRI alignment detects sources on pixels flagged SATURATED**
   (`imaging/align/detect.py`); it masks only DO_NOT_USE, as for Roman. A
   ramp that saturates partway keeps a rate fitted from the groups before.

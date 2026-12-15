@@ -29,7 +29,8 @@ drizzle's ``ivm`` weights read ``VAR_RNOISE`` alone, and the read noise's share
 of the total varies about 3x between MIRI readouts (A2744 F770W: sky rms 12-35x
 sqrt(VAR_RNOISE) by visit), which mis-weighted visits against each other and
 let the mosaic background over-mask the visits it underweighted the noise of.
-Writes ``SRCMASK`` and stamps ``CFP_BKG``.
+Pixels under the exposure's user mask (``CFMASK``) are left out of every fit,
+as in ``superbg``. Writes ``SRCMASK`` and stamps ``CFP_BKG``.
 """
 
 import os
@@ -146,8 +147,10 @@ def bkg_step(exposure_file, field, step_config, overwrite=False, status=None,
         filt = str(model.meta.instrument.filter).lower()
         subarray = model.meta.subarray.name
         var_total = model.var_rnoise + model.var_poisson + model.var_flat
+        # the user mask (CFMASK) is left out of the fit, not written to DQ
+        fit_dq = masks.with_user_mask(exposure_file, model.dq)
         correction, srcmask, good, factor, level = reduce_frame(
-            sci0, model.err, model.dq, var_total, filt, subarray,
+            sci0, model.err, fit_dq, var_total, filt, subarray,
             step_config, components_out=components_out)
 
         out = sci0 - correction

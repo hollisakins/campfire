@@ -2,9 +2,16 @@
 
 Three phases, as for NIRCam:
 
-* **process** (here): ``detector1 -> image2 -> edge -> superbg -> bkg ->
-  preview`` on the canonical per-exposure files. ``superbg`` is an ensemble
-  step over all of a filter's exposures; the rest are per exposure.
+* **process** (here): ``detector1 -> image2 -> edge -> apply_mask -> superbg
+  -> bkg -> preview`` on the canonical per-exposure files. ``superbg`` is an
+  ensemble step over all of a filter's exposures; the rest are per exposure.
+  ``apply_mask`` is NIRCam's (the ``.reg`` of an exposure rasterized into
+  ``CFMASK``), run here rather than at combine because ``superbg`` and ``bkg``
+  leave masked pixels out of their fits. A ``.reg`` added or edited after
+  ``superbg`` ran changes the templates of every exposure in its pools, and
+  ``bkg`` cannot be undone, so the process phase reprocesses the whole filter
+  from its uncal files (:func:`_reprocess_stale_masks`), and ``superbg`` and
+  the combine refuse a filter in that state (:class:`MaskChangedError`).
 * **align** and **combine**: NIRCam's own (``nircam.orchestrate.run_align`` /
   ``run_combine``), which only need a field and its config. They read
   ``[miri.<step>]`` because the config getter follows ``field.instrument``,
@@ -183,8 +190,16 @@ def _field_for_filter(field, config, filt):
 
 def run_combine(field, config, filters=None, **kwargs):
     """NIRCam's combine phase, one filter at a time with that filter's
-    resample settings."""
-    for filt in (list(filters) if filters else list(field.filters)):
+    resample settings. A filter whose user masks changed after ``superbg``
+    is refused (:class:`MaskChangedError`): the combine would mask the
+    mosaic, but the templates and backgrounds would not know of it."""
+    filters = list(filters) if filters else list(field.filters)
+    status = _scan_status(field, filters)
+    for filt in filters:
+        stale = _stale_masks(field, filt, status)
+        if stale:
+            raise MaskChangedError(_mask_changed_message(filt, stale))
+    for filt in filters:
         _nircam.run_combine(_field_for_filter(field, config, filt), config,
                             filters=[filt], **kwargs)
 
@@ -192,12 +207,12 @@ PROCESS_STEPS = [
     ('detector1', 'CFP_DET1'),
     ('image2',    'CFP_IMG2'),
     ('edge',      'CFP_EDGE'),
+    ('apply_mask', 'CFP_MASK'),
     ('superbg',   'CFP_SBKG'),
     ('bkg',       'CFP_BKG'),
     ('preview',   'CFP_PREV'),
 ]
 COMBINE_STEPS = [
-    ('apply_mask', 'CFP_MASK'),
     ('outlier',    'CFP_OUT'),
     ('resample',   None),
 ]
@@ -291,6 +306,104 @@ def _with_auxiliary(runner):
     return run
 
 
+class MaskChangedError(RuntimeError):
+    """A user mask (``.reg``) of a filter changed after ``superbg`` ran on it:
+    the filter must be processed again before ``superbg`` or the combine."""
+
+
+def _mask_groups(field, filtname):
+    """``[(field, exposures)]`` of *filtname*: the field's own, then its
+    auxiliary exposures (each kind finds its ``.reg`` in its own field's
+    ``mask_dir``)."""
+    groups = [(field, field.get_exposure_files(filtname))]
+    aux = field.auxiliary_field()
+    if aux is not None:
+        groups.append((aux, aux.get_exposure_files(filtname)))
+    return groups
+
+
+def _stale_masks(field, filtname, status):
+    """``[(path, reason)]``: exposures of *filtname* that ``superbg`` has run
+    on and whose ``.reg`` no longer matches their ``CFMASK``. An exposure with
+    neither a stamp nor a ``.reg`` has no mask to miss."""
+    from campfire_pipeline.nircam.steps.apply_masks import (
+        mask_staleness, reg_file_for, reg_hash)
+    out = []
+    for fld, exposures in _mask_groups(field, filtname):
+        for f in exposures:
+            if not status.has(f, 'CFP_SBKG'):
+                continue
+            reg = reg_file_for(f, fld.mask_dir)
+            stamp = cfp.step_value(f, 'CFP_MASK')
+            if stamp is None and reg_hash(reg) is None:
+                continue
+            reason = mask_staleness(stamp, reg)
+            if reason is not None:
+                out.append((f, reason))
+    return out
+
+
+def _mask_changed_message(filtname, stale):
+    names = ', '.join(os.path.basename(f).removesuffix('.fits')
+                      for f, _ in stale[:5])
+    more = f' and {len(stale) - 5} more' if len(stale) > 5 else ''
+    return (f"{filtname}: the user mask of {len(stale)} exposure(s) changed "
+            f"after superbg ran ({names}{more}). Their pools' templates and "
+            f"bkg must be rebuilt: run `cfpipe miri process` for this "
+            f"filter, which reprocesses it from the uncal files.")
+
+
+def _reprocess_stale_masks(field, filters, status):
+    """Queue every exposure of a filter with a changed mask for reprocessing.
+
+    The whole filter, own and auxiliary exposures: an exposure's template
+    depends on its pool, and ``bkg`` has already run on the frames. As for a
+    config change (``nircam.orchestrate._reprocess_mismatched``), each
+    exposure is forgotten in the status cache, so detector1 regenerates it
+    from its uncal file; one without an uncal on disk is left as it is, and
+    ``superbg`` then refuses the filter.
+    """
+    for filt in filters:
+        stale = _stale_masks(field, filt, status)
+        if not stale:
+            continue
+        log(f"apply_mask: {len(stale)} exposure(s) of {filt} have a mask "
+            f"that changed after superbg ran; reprocessing the filter from "
+            f"its uncal files:")
+        for f, reason in stale:
+            log(f"  {os.path.basename(f).removesuffix('.fits')}: {reason}")
+        n_missing = 0
+        for fld, exposures in _mask_groups(field, filt):
+            roots = _nircam._uncal_roots(fld, filt)
+            for f in exposures:
+                if os.path.basename(f).removesuffix('.fits') in roots:
+                    status.forget(f)
+                else:
+                    n_missing += 1
+        if n_missing:
+            log(f"WARNING apply_mask: {n_missing} exposure(s) of {filt} have "
+                f"no uncal file on disk and cannot be reprocessed")
+
+
+def _run_apply_mask(field, config, filtname, n_processes, overwrite, status,
+                    tiles=None):
+    """NIRCam's ``apply_mask`` on the exposures whose ``CFMASK`` does not
+    match their ``.reg`` (a stale one on an exposure past ``superbg`` has
+    already been queued for reprocessing by :func:`_reprocess_stale_masks`)."""
+    exposures = field.get_exposure_files(filtname, tiles=tiles)
+    if not exposures:
+        return
+    pending = _nircam._filter_pending_masks(exposures, field, overwrite)
+    if not pending:
+        return
+    from campfire_pipeline.nircam.steps.apply_masks import apply_masks_step
+    cfg = get_step_config('apply_mask', config, field)
+    log(f"apply_mask: dispatching {len(pending)} exposures for {filtname}")
+    dispatch(apply_masks_step, sorted(pending), n_processes=n_processes,
+             field=field, step_config=cfg, overwrite=overwrite, status=status)
+    status.mark_all(pending, 'CFP_MASK')
+
+
 def _run_superbg(field, config, filtname, n_processes, overwrite, status,
                  tiles=None):
     """Ensemble over the whole filter. ``tiles`` is ignored: an exposure's
@@ -318,6 +431,9 @@ def _run_superbg(field, config, filtname, n_processes, overwrite, status,
         hold += _nircam._held_exposures(aux, auxiliary, status,
                                         overwrite=overwrite)
     held = set(hold)
+    stale = _stale_masks(field, filtname, status)
+    if stale:
+        raise MaskChangedError(_mask_changed_message(filtname, stale))
     if not overwrite and all(status.has(f, 'CFP_SBKG') for f in exposures
                              if f not in held):
         log(f"superbg: CFP_SBKG already set on all {len(exposures)} exposures "
@@ -344,6 +460,7 @@ _RUNNERS = {
         functools.partial(_run_per_exposure, 'image2')),
     'edge':      _with_auxiliary(
         functools.partial(_run_per_exposure, 'edge')),
+    'apply_mask': _with_auxiliary(_run_apply_mask),
     'superbg':   _run_superbg,
     'bkg':       functools.partial(_run_per_exposure, 'bkg'),
     'preview':   functools.partial(_run_per_exposure, 'preview'),
@@ -367,6 +484,7 @@ def run_process(field, config, filters=None, n_processes=1, overwrite=False,
         if field.auxiliary_field() is not None:
             _nircam._reprocess_mismatched(field.auxiliary_field(), filters,
                                           status, expected)
+    _reprocess_stale_masks(field, filters, status)
     prefetch_process_references(field, filters, status=status,
                                 overwrite=overwrite)
     if field.auxiliary_field() is not None:
