@@ -21,9 +21,9 @@ from campfire_pipeline.common import cfp as cfp_mod
 from campfire_pipeline.common.cli import VariadicOption, resolve_tiles
 from campfire_pipeline.common.io import log
 from campfire_pipeline.config import load_config, setup_environment
-from campfire_pipeline.nircam.cli import (
-    _run_checked, common_options, config_check_options, epoch_option,
-    processing_options, tile_option,
+from campfire_pipeline.imaging.cli import (
+    common_options, config_check_options, epoch_option, processing_options,
+    run_checked as _run_checked, tile_option,
 )
 from campfire_pipeline.roman.field import RomanField
 from campfire_pipeline.roman.orchestrate import (

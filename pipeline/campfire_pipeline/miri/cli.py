@@ -21,13 +21,13 @@ from campfire_pipeline.common import cfp as cfp_mod
 from campfire_pipeline.common.cli import VariadicOption, resolve_tiles
 from campfire_pipeline.common.io import log
 from campfire_pipeline.config import load_config, setup_environment
+from campfire_pipeline.imaging.cli import (
+    common_options, config_check_options, epoch_option, processing_options,
+    run_checked as _run_checked, tile_option,
+)
 from campfire_pipeline.miri.field import MiriField
 from campfire_pipeline.miri.orchestrate import (
     CFP_STEPS, STEP_NAMES, run_align, run_combine, run_process, run_step,
-)
-from campfire_pipeline.nircam.cli import (
-    _run_checked, common_options, config_check_options, epoch_option,
-    processing_options, tile_option,
 )
 
 # Steps that cannot be re-run on their own output: image2 would calibrate

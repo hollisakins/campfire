@@ -49,16 +49,8 @@ def test_common_imports_no_instrument_package_but_the_known_one():
     assert _instrument_imports('common') - _KNOWN == set()
 
 
-# What MIRI and Roman still take from NIRCam: the command-line helpers, which
-# go when the commands are built from the descriptions. Nothing may be added.
-_STILL_FROM_NIRCAM = {
-    ('miri/cli.py', 'campfire_pipeline.nircam.cli'),
-    ('roman/cli.py', 'campfire_pipeline.nircam.cli'),
-}
-
-
-def test_miri_and_roman_import_nircam_only_for_the_cli():
+def test_miri_and_roman_import_nothing_of_nircam():
     found = {(rel, name) for package in ('miri', 'roman')
              for rel, name in _instrument_imports(package)
-             if name.split('.')[1] == 'nircam' and name.count('.') == 2}
-    assert found == _STILL_FROM_NIRCAM
+             if name.split('.')[1] == 'nircam'}
+    assert found == set()

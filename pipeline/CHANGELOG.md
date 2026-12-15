@@ -28,6 +28,12 @@ published to PyPI when that PR merges.
 ## Unreleased
 
 ### Infrastructure
+- **MIRI and Roman import nothing from NIRCam.** Part of the second step of
+  the imaging restructure; no output or command changes. The command-line
+  options every imaging command takes (`--field`, `--filters`, `--tiles`,
+  `--epoch`, the config-check overrides) move from `nircam/cli.py` to
+  `imaging/cli.py`. A test now holds that neither `miri/` nor `roman/`
+  imports `nircam/`.
 - **The JWST align phase is in `imaging/align/run.py`.** Part of the second
   step of the imaging restructure; no output changes. `run_align`, the
   per-visit fit and the tie between visits move out of
