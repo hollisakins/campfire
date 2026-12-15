@@ -32,17 +32,17 @@ def processing_options(f):
 def tile_option(f):
     """``--tiles``: runtime tile selection.
 
-    A runtime parameter, not a config key. On ``process``/``align``/``combine``
-    it pre-filters the exposure set to dithers overlapping the named tile(s)
-    (gated on the ``S_REGION`` footprint), so a single tile can be reduced
-    without processing the whole field; on ``resample`` it additionally scopes
-    which mosaics are drizzled. Default: all exposures, and the tiles of
-    the field's default grid.
+    A runtime parameter, not a config key, of the combine phase and its
+    steps: it chooses which mosaics are built and which exposures the
+    combine's steps work on (those overlapping the named tiles, by their
+    ``S_REGION`` footprint). It never changes what an exposure is compared
+    with, and it is not an option of ``process`` or ``align``, whose steps
+    work on the whole selection. Default: the tiles of the field's default
+    grid.
     """
     return click.option('--tiles', multiple=True, default=None,
                         cls=VariadicOption,
-                        help='Tile name(s) to scope the run to '
-                             "(default: all exposures; the default "
+                        help='Tile name(s) to build (default: the default '
                              "grid's tiles).")(f)
 
 
@@ -249,12 +249,10 @@ def add_commands(group, ns, *, steps, commands=('process', 'align', 'combine',
         return (cfg, field_obj, ns._filters(filters, field_obj),
                 resolve_tiles(field_obj, tiles, grid))
 
-    def process(config, field, filters, processes, overwrite, tiles):
-        cfg, field_obj, filter_list, tile_list = resolved(
-            config, field, filters, tiles)
+    def process(config, field, filters, processes, overwrite):
+        cfg, field_obj, filter_list, _ = resolved(config, field, filters)
         ns.run_process(field_obj, cfg, filters=filter_list,
-                       n_processes=processes, overwrite=overwrite,
-                       tiles=tile_list)
+                       n_processes=processes, overwrite=overwrite)
 
     def align(config, field, filters, processes, overwrite):
         cfg, field_obj, filter_list, _ = resolved(config, field, filters)
@@ -284,12 +282,14 @@ def add_commands(group, ns, *, steps, commands=('process', 'align', 'combine',
         cfg, field_obj, filter_list, tile_list = resolved(
             config, field, filters, tiles, grid)
         if do_process:
+            if tiles or grid:
+                log('process: --tiles and --grid do not apply to the process '
+                    'phase; processing the whole field')
             ns.run_process(field_obj, cfg, filters=filter_list,
-                           n_processes=processes, overwrite=overwrite,
-                           tiles=tile_list)
+                           n_processes=processes, overwrite=overwrite)
         if do_align or (do_all and (all_aligns is None
                                     or all_aligns(field_obj, cfg))):
-            if tile_list:
+            if tiles or grid:
                 log('align: --tiles and --grid do not apply to the align phase; '
                     'aligning the whole field')
             ns.run_align(field_obj, cfg, filters=filter_list,
@@ -308,7 +308,8 @@ def add_commands(group, ns, *, steps, commands=('process', 'align', 'combine',
              'combine (default: quarantine them).')
     phases = [
         click.option('--process', 'do_process', is_flag=True,
-                     help='Run the process phase.'),
+                     help='Run the process phase (always over the whole '
+                          'field: --tiles does not apply).'),
         click.option('--align', 'do_align', is_flag=True,
                      help='Run the align phase (always over the whole field: '
                           '--tiles does not apply).'),
@@ -321,8 +322,7 @@ def add_commands(group, ns, *, steps, commands=('process', 'align', 'combine',
     # Decorators are applied innermost first, so each list is the reverse of
     # the order the options are shown in.
     made = {
-        'process': (process, [tile_option, processing_options,
-                              common_options]),
+        'process': (process, [processing_options, common_options]),
         'align': (align, [processing_options, common_options]),
         'combine': (combine, [config_check_options, include_unaligned,
                               epoch_option, grid_option, tile_option,
@@ -337,14 +337,19 @@ def add_commands(group, ns, *, steps, commands=('process', 'align', 'combine',
             fn = option(fn)
         group.add_command(click.command(name=name, help=help[name])(fn))
 
+    # --tiles is an option of the combine's steps only
+    from importlib import import_module
+    combine_steps = {s.name for s in import_module(
+        ns.__name__.rsplit('.', 1)[0] + '.instrument').INSTRUMENT.combine}
     for step in steps:
         if step != 'align':
-            group.add_command(_step_command(ns, step, help.get(
-                step, f"Run the {step} step.")))
+            group.add_command(_step_command(
+                ns, step, help.get(step, f"Run the {step} step."),
+                tiles_apply=step in combine_steps))
 
 
-def _step_command(ns, step, help):
-    def cmd(config, field, filters, processes, overwrite, tiles, epoch,
+def _step_command(ns, step, help, tiles_apply=True):
+    def cmd(config, field, filters, processes, overwrite, epoch, tiles=None,
             grid=None, **checks):
         cfg, field_obj = ns._setup(config, field)
         run_checked(ns.run_step, step, field_obj, cfg,
@@ -352,7 +357,9 @@ def _step_command(ns, step, help):
                     n_processes=processes, overwrite=overwrite,
                     tiles=resolve_tiles(field_obj, tiles, grid), epoch=epoch,
                     **checks)
-    options = [epoch_option, tile_option, processing_options, common_options]
+    options = [epoch_option, processing_options, common_options]
+    if tiles_apply:
+        options.insert(1, tile_option)
     if step == 'resample':
         # a standalone resample writes mosaic manifests, so it takes the
         # combine's config check and its overrides; it also builds mosaics,

@@ -112,6 +112,21 @@ def _clear_alias(outdir, name):
         os.remove(manifest_path)
 
 
+def _same_outlier_flags(paths, epoch_flags, base_flags):
+    """Whether each exposure's outlier flags for an epoch were derived from
+    what the full field's were: the same digest of the exposures it was
+    compared with (``OUTSET``) under the same config."""
+    from campfire_pipeline.common import cfp
+    from campfire_pipeline.imaging import flags as _flags
+    cards = (_flags.SET_CARD, cfp.hash_key('CFP_OUT'))
+    for path in paths:
+        own = _flags.read_header(epoch_flags, path) or {}
+        full = _flags.read_header(base_flags, path) or {}
+        if any(own.get(card) != full.get(card) for card in cards):
+            return False
+    return True
+
+
 def _write_alias(outdir, name, full_name, epoch, epoch_def=None):
     """Point epoch mosaic ``name`` at the full-field mosaic ``full_name``.
 
@@ -259,7 +274,8 @@ def resample_step(filtname, exposure_files, field, step_config,
     # tile joins the record below, once it is known to have exposures.
     tilingrecord.check(field, tiles, add=False)
 
-    flags_dir = field.filter_dir(filtname, work=True)
+    from campfire_pipeline.imaging import flags as _flags
+    flags_dir = _flags.for_epoch(field.filter_dir(filtname, work=True), epoch)
 
     default_scale = (pixel_scale, pixel_scale_str)
     # Sky cells of an instrument read through an exposure adapter (Roman WFI)
@@ -343,9 +359,19 @@ def resample_step(filtname, exposure_files, field, step_config,
             full_inputs = (load_manifest(full_manifest) or {}).get('inputs', [])
             same_names = ({i['filename'] for i in full_inputs}
                           == {os.path.basename(f) for f in selected})
+            # ... and the epoch's outlier flags must be the full field's:
+            # derived from the same exposures (an exposure of the tile can
+            # be compared with one outside it that the epoch leaves out)
+            base_flags = field.filter_dir(filtname, work=True)
+            if same_names and not _same_outlier_flags(
+                    selected, flags_dir, base_flags):
+                log(f"  epoch {epoch} has every {tile} exposure, with "
+                    f"outlier flags of its own; drizzling it")
+                same_names = False
             if same_names:
+                # against the full field's own flags, which it was made with
                 stale, _ = check_inputs_changed(
-                    full_manifest, selected, flags_dir=flags_dir)
+                    full_manifest, selected, flags_dir=base_flags)
                 stale = stale or check_config_changed(
                     full_manifest, {'resample': step_config}, pixel_scale_str)
                 if stale or not has_mosaic(full_name):

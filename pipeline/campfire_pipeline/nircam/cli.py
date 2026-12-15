@@ -149,12 +149,7 @@ def clean_version_string(config, field, filters, to, apply_):
 
 
 add_commands(main, sys.modules[__name__], steps=STEP_NAMES, help={
-    'process': """Run the per-exposure process phase (detector1 → preview).
-
-    ``--tiles`` restricts the phase to exposures overlapping the named tile(s)
-    (detector1 gates on the uncal S_REGION footprint), so a single tile can be
-    reduced without processing the whole field.
-    """,
+    'process': "Run the per-exposure process phase (detector1 → preview).",
     'align': """Run the align phase: after process, before combine.
 
     One filter at a
@@ -176,7 +171,7 @@ add_commands(main, sys.modules[__name__], steps=STEP_NAMES, help={
     Three phases, in that order: process (per-exposure calibration), align
     (each filter's visits fitted to the catalog and tied
     to each other) and combine. ``--all`` runs all three. ``--tiles`` applies
-    to process and combine; align always works on the whole field. ``--epoch``
+    to combine; process and align always work on the whole field. ``--epoch``
     applies only to the combine phase (process and align produce the shared
     canonical exposures every epoch draws from).
     """,

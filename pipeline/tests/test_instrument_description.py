@@ -116,11 +116,11 @@ def test_a_combine_brings_the_flags_up_to_date_before_its_first_flag_step(
 
 
 @pytest.mark.parametrize('name,step,calls', [
-    ('nircam', 'apply_mask', [('apply_mask', ['tiles'])]),
-    ('nircam', 'bad_pixel', [('PREPARE', True), ('bad_pixel', ['tiles'])]),
-    ('nircam', 'outlier', [('PREPARE', False), ('outlier', ['tiles'])]),
-    ('miri', 'outlier', [('PREPARE', False), ('outlier', ['tiles'])]),
-    ('romanwfi', 'outlier', [('PREPARE', False), ('outlier', ['tiles'])]),
+    ('nircam', 'apply_mask', [('apply_mask', ['epoch', 'tiles'])]),
+    ('nircam', 'bad_pixel', [('PREPARE', True), ('bad_pixel', ['epoch', 'tiles'])]),
+    ('nircam', 'outlier', [('PREPARE', False), ('outlier', ['epoch', 'tiles'])]),
+    ('miri', 'outlier', [('PREPARE', False), ('outlier', ['epoch', 'tiles'])]),
+    ('romanwfi', 'outlier', [('PREPARE', False), ('outlier', ['epoch', 'tiles'])]),
     ('romanwfi', 'resample', [('PREPARE', False),
                               ('resample', ['epoch', 'flags', 'tiles'])]),
 ])

@@ -28,6 +28,38 @@ published to PyPI when that PR merges.
 ## Unreleased
 
 ### Calibration
+
+- **One outlier pass for every instrument; NIRCam and MIRI outlier flags
+  change.** NIRCam and MIRI now run the block pass Roman runs
+  (`imaging/outlier.py`): each exposure drizzled once onto a north-up grid
+  at the detector's scale, a median, and a test against the noise expected
+  at the median's value, scaled to the scatter measured on the exposure. The
+  per-visit and per-filter passes, `scope`, `cross_program_overlap` and the
+  per-visit outlier manifests are gone (a config that still sets `scope` to
+  anything but `"block"`, or `cross_program_overlap`, is refused with what
+  to set instead). `compare` says what an exposure is compared with:
+  `"observation"` by default for NIRCam and MIRI, `"program"` for Roman.
+  The first `combine` after this flags every NIRCam and MIRI exposure again
+  and rebuilds the mosaics whose flags changed. Measured on RXCJ2211
+  against the per-visit pass: 0.06% of pixels flagged where it flagged
+  0.25% (F444W; two thirds of those were below the model); the same pixels
+  at 8 sigma and above off sources; 76% (F444W) and 85% (F200W) of the 5
+  to 8 sigma ones where it found 97% and 88%; none in the cores of bright
+  stars; and a region `grow_large_regions` grew in production (25 pixels,
+  grown by 498) is flagged in pieces too small to grow. Pixels within
+  about three pixels of the outer edge of a stack are not tested.
+- **Outlier flags belong to a selection: an epoch has its own.**
+  `combine --epoch <name>` (and `outlier --epoch`) flags the epoch's
+  exposures against each other only, so a source that varies between
+  epochs is not rejected, and writes those flags to
+  `<rootname>_flags_<epoch>.fits` beside the exposure's flag file; the
+  epoch's mosaics are drizzled with them. The full field's flags are no
+  longer overwritten by an epoch run, nor an epoch's by a full one.
+- **`--tiles` and `--grid` no longer change outlier flags.** They choose
+  which exposures are flagged and which mosaics are built; an exposure is
+  compared with every overlapping exposure of the selection whatever the
+  run builds, so an exposure at a tile's edge gets the same flags
+  whichever tiles are named.
 - **Extended wavelength coverage for G140M and G235M is on by default**
   (`[nirspec.stage2].extend_g140m_g235m = true`, was `false`). G140M/F070LP,
   G140M/F100LP and G235M/F170LP spectra are extracted past their nominal red
@@ -50,8 +82,43 @@ published to PyPI when that PR merges.
   sums overstated. The step's config hash changes, so exposures take the
   bkg step again. `[nircam.bkg.variance] model = "scale"` keeps the factor.
   MIRI and Roman are unchanged.
+- **The block outlier pass counts `snr` in measured sigma.** Part of step 6
+  of the imaging restructure. The background noise the test compares
+  against is each exposure's stated background variance scaled to the
+  pixel-to-pixel scatter measured on the exposure
+  (`imaging/outlier.py:noise_scale`), so `snr` means the same for every
+  instrument. On NIRCam the stated read-noise variance ran 12% (F444W) and
+  22% (F200W) above the scatter on RXCJ2211, and the pass flagged half as
+  many pixels as it does now. **Roman WFI outlier flags change**: every
+  exposure is flagged again at the next combine. NIRCam and MIRI are
+  unchanged unless `scope = "block"` is set. The block pass also takes
+  `grow_large_regions` (and its `grow_*` settings) and `plot`, as the
+  per-visit pass does; `CFP_OUT` records what was grown.
+- **The block outlier pass protects stars that moved.** Brought from the
+  HST work. A star of the catalog the field is aligned to is not flagged
+  inside `protect_radius` (0.4 arcsec) of its position on each exposure's
+  date, when its proper motion carries it `protect_min_motion` (0.15 native
+  pixel) or more between the first and last exposure of its comparison
+  group that contain it. The motion is the only gate, so exposures taken
+  within days protect nothing; `protect_stars = false` turns it off. Both
+  values were measured on HST, not on NIRCam, MIRI or Roman, and the rule
+  protects a star's core, not its diffraction spikes. The catalog and the
+  two values enter an exposure's `OUTSET` digest. For every instrument
+  on the block pass: **Roman WFI is protected too**, from the field's own
+  catalog (`RomanField.align_catalog`), so a Roman star that moved that far
+  within its program keeps the core pixels the pass used to flag. NIRCam
+  and MIRI only with `scope = "block"`.
 
 ### Algorithm
+
+- **`--tiles` is an option of the combine only.** `process` and the
+  per-step commands of the process phase (`detector1`, `bkg`, ...) no
+  longer take `--tiles`, for NIRCam, MIRI and Roman, and `run --process
+  --tiles` processes the whole field and builds the named tiles: the
+  ensemble steps of the process phase (persistence, the super-background)
+  work on the whole selection, so a run narrowed to a tile gave them a
+  partial one. To process part of a field, narrow `files` or `--filters`
+  (Roman: `--part`).
 
 - **`fields.toml` is version 2 (breaking).** The file opens with
   `config_version = 2`. A field's tiles are in named grids under
@@ -132,6 +199,23 @@ published to PyPI when that PR merges.
   found.
 
 ### Infrastructure
+- **The block outlier pass runs on NIRCam and MIRI, on request.** Part of
+  step 6 of the imaging restructure; the default is unchanged, so no output
+  changes. With `[<instrument>.outlier] scope = "block"` the pass Roman uses
+  stacks on one north-up grid of the field at the detector's pixel scale
+  (`Field.outlier_grid`; 31 and 63 mas for NIRCam, 110 mas for MIRI), each
+  exposure drizzled once. `compare = "all" | "program" | "observation" |
+  "visit"` says what an exposure is compared with; without it
+  `cross_program_overlap` decides as before. Roman's pass and flags are
+  unchanged.
+- **A detector adapter for NIRCam and MIRI files, for the outlier pass.**
+  First part of step 6 of the imaging restructure; nothing uses it yet, so no
+  output changes. `imaging/jwstchip.py::JwstChip` hands a JWST datamodel file
+  to the shared outlier code as the drizzle's JWST route reads it: the same
+  pixels, sky mapping and weights (tested against
+  `_prepare_drizzle_input`), with the combine's flags and the flag file's
+  astrometric correction. `open_chips(..., jwst=True)` returns it; without
+  the argument a JWST file still takes the datamodel route.
 - **The phase and per-step commands are built once, for every imaging
   instrument.** Closes the second step of the imaging restructure; no
   output changes. `imaging/cli.py::add_commands` makes `process`, `align`,
