@@ -198,7 +198,8 @@ main.add_command(refcat_group)
 @main.command()
 @common_options
 @click.option('--tiles', multiple=True, default=None, cls=VariadicOption,
-              help='Tile name(s) to render (default: all tiles in field).')
+              help="Tile name(s) to render (default: the default grid's "
+                   "tiles).")
 @click.option('--pixel-scale', default=None,
               help='Pixel scale label (e.g. "30mas"). '
                    'Defaults to [nircam.resample].pixel_scale.')

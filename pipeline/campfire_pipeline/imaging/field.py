@@ -1162,14 +1162,22 @@ class Field:
         )
 
     def fiducial_tile_set(self, pixel_scale='30mas'):
-        """The tiles of the field's default grid, in the order declared: the
+        """The tiles of the field's default grid (:meth:`grid_tiles`): the
         set a field composite is made of (FitsGL) and a reference catalog is
         extracted on. They share one tangent plane by construction, so they
-        co-grid. ``[]`` for a default grid with no tiles of its own (a grid
-        on the Roman sky map) and for a field built without a fields file."""
+        co-grid. ``[]`` for a default grid with no tiles to list (a grid on
+        the Roman sky map, a grid by rule nothing is built on yet) and for a
+        field built without a fields file."""
         if not self.default_grid:
             return []
-        return list(self.grids[self.default_grid]['tiles'])
+        return self.grid_tiles()
+
+    def grid_tiles(self, grid=None):
+        """The tiles of *grid* (the default grid when ``None``) that a run
+        builds when none are named (``tilingrecord.grid_tiles``): declared
+        tiles, or for a grid by rule the tiles built before."""
+        from campfire_pipeline.imaging import tilingrecord
+        return tilingrecord.grid_tiles(self, grid)
 
     def grid_of(self, tile_name):
         """The name of the grid *tile_name* belongs to, or ``None``."""

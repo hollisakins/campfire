@@ -612,7 +612,7 @@ def _build_fingerprint(paths, absolute_hash, tie_cfg, build_cfg,
 def _reference_tiles(field):
     """The tiles the reference catalog is extracted on: the field's fiducial
     set (tiles sharing one tangent point and rotation that span the field),
-    else every tile."""
+    else every tile (a field with no grids)."""
     fiducial = field.fiducial_tile_set()
     return list(fiducial) if fiducial else list(field.tiles.keys())
 

@@ -848,8 +848,8 @@ def get_stale_tiles(field, filtname, stage_config, tiles=None, epoch=None):
     stage_config : dict
         Stage-3 configuration dict.
     tiles : str, list of str, or None
-        Tile name(s) to probe. ``None`` (the default) checks every tile in
-        the field.
+        Tile name(s) to probe. ``None`` (the default) checks the tiles of
+        the field's default grid (``tilingrecord.grid_tiles``).
     epoch : str, optional
         Probe the named epoch's mosaics (subset inputs + epoch-labelled
         manifest name), matching what ``resample --epoch`` builds. ``None``
@@ -874,7 +874,8 @@ def get_stale_tiles(field, filtname, stage_config, tiles=None, epoch=None):
             pixel_scale = f'{int(pixel_scale * 1000)}mas'
 
     if tiles is None:
-        tiles = list(field.tiles.keys())
+        from campfire_pipeline.imaging import tilingrecord
+        tiles = tilingrecord.grid_tiles(field)
     elif isinstance(tiles, str):
         tiles = [tiles]
 

@@ -95,6 +95,43 @@ def recorded_tiles(field, grid):
     return list(load(field)['grids'].get(grid, {}).get('tiles', {}))
 
 
+def grid_tiles(field, grid=None):
+    """The tiles of *grid* (the default grid when ``None``) that a run
+    builds when none are named: the ones ``fields.toml`` declares, and for a
+    grid by rule the ones the record holds, which are those built before.
+    Every declared tile for a field with no grids. ``ValueError`` for a grid
+    the field does not have."""
+    grids = getattr(field, 'grids', None)
+    if not grids:
+        return list(field.tiles.keys())
+    name = grid or field.default_grid
+    if name not in grids:
+        raise ValueError(
+            f"Field '{field.name}' has no grid '{name}'. Its grids: "
+            f"{', '.join(grids)}.")
+    if grids[name].get('kind') != 'rule':
+        return list(grids[name]['tiles'])
+    if getattr(field, 'campfire_root', None) is None:
+        return []
+    return recorded_tiles(field, name)
+
+
+def no_tiles_message(field, grid=None):
+    """Why :func:`grid_tiles` is empty and what to do, for an error."""
+    name = grid or field.default_grid
+    g = field.grids[name]
+    if g.get('kind') == 'rule':
+        return (f"Grid '{name}' of field '{field.name}' is made by rule and "
+                f"none of its tiles has been built: name the ones to build "
+                f"with --tiles (e.g. {g['rule'].central_tile}, or a block "
+                f"{name}x49-51y49-51).")
+    if g.get('kind') == 'skymap':
+        return (f"Grid '{name}' of field '{field.name}' is on the Roman sky "
+                f"map: name the cells to build with --tiles (e.g. x68y60, "
+                f"or a block x66-70y58-62).")
+    return f"Grid '{name}' of field '{field.name}' has no tiles."
+
+
 def _grid_key(field, tile):
     """The record's grid name for *tile*: its grid, or for a sky cell the
     field's grid on that region, else the region's name."""

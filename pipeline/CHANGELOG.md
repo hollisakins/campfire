@@ -61,6 +61,15 @@ published to PyPI when that PR merges.
   what was recorded, the run stops before anything is built: the tile's name
   would otherwise come to mean other pixels. An edit to a grid by list in
   `fields.toml` is followed and reported. No mosaic changes.
+- **`combine` builds the default grid; `--grid` builds another.** With no
+  tile named, `combine`, `run`, `resample`, `check` and `rgb` act on the tiles
+  of the field's default grid, where they used to take every tile the field
+  declares. `--grid <grid>` (on `combine`, `run` and `resample`) stands for
+  another grid's tiles and scopes the run as `--tiles` with those names does.
+  A grid by rule has the tiles built on it before, so its first tiles are
+  named with `--tiles`. **Command change** for a field with more than one
+  grid (COSMOS `primer`): its other grids are built with `--grid` or
+  `--tiles`. No mosaic changes.
 
 ### Infrastructure
 - **The phase and per-step commands are built once, for every imaging
