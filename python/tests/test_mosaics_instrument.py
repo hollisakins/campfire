@@ -199,7 +199,8 @@ def test_a_field_push_covers_every_instrument_on_the_machine(monkeypatch):
 def test_field_mosaic_tiles_are_every_instruments(monkeypatch, tmp_path, second_instrument):
     from campfire.deploy import push as push_mod
     monkeypatch.setenv('CAMPFIRE_ROOT', str(tmp_path))
-    monkeypatch.setattr(nc, 'scope_mosaics_to_fields_toml', lambda mosaics, field: mosaics)
+    monkeypatch.setattr(nc, 'scope_mosaics_to_fields_toml',
+                        lambda mosaics, field, instrument: mosaics)
     _mosaic_on_disk(tmp_path, 'nircam', 'cosmos', 'f444w', 'A1')
     _mosaic_on_disk(tmp_path, second_instrument, 'cosmos', 'f770w', 'B2')
     assert push_mod.field_mosaic_tiles('cosmos') == {'A1', 'B2'}

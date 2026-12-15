@@ -1,11 +1,8 @@
 """MIRI view of a field in ``fields.toml``.
 
-A field is one table: it owns the tangent point and the tiles, which every
-instrument drizzles onto. MIRI's exposures and step overrides live in its
-sub-table::
-
-    [goodss]
-    tangent_point = [53.16, -27.78]
+A field's ``tiling`` holds the grids and tiles every instrument drizzles onto
+(``imaging/fieldsfile.py``). MIRI's exposures and step overrides live in its
+own table::
 
     [goodss.miri]
     filters = ["f770w", "f2100w"]
@@ -16,12 +13,14 @@ sub-table::
     [goodss.miri.superbg]       # per-field step override
     min_pool = 8
 
-    [goodss.t1.60mas]           # a tile, shared with NIRCam
+    [goodss.tiling.main]        # a grid, shared with NIRCam
+    tangent_point = [53.16, -27.78]
+    [goodss.tiling.main.tiles.t1.60mas]
     crpix = [...]
     naxis = [...]
 
-:class:`MiriField` is the NIRCam :class:`~campfire_pipeline.nircam.field.Field`
-reading that sub-table and resolving MIRI's directories; file selection, flag
+:class:`MiriField` is the shared :class:`~campfire_pipeline.imaging.field.Field`
+reading that table and resolving MIRI's directories; file selection, flag
 files, epochs and tile geometry are inherited. It aligns to the field's
 reference catalog in the NIRCam ``astrom_cats`` directory, so both instruments
 share one catalog.
@@ -56,7 +55,7 @@ from typing import ClassVar, List, Optional
 
 from campfire_layout import Scope, dir_for
 
-from campfire_pipeline.nircam.field import (
+from campfire_pipeline.imaging.field import (
     Field, _expand_braces, _extract_pid)
 
 KNOWN_STEPS = frozenset({
@@ -78,12 +77,11 @@ class MiriField(Field):
 
     @classmethod
     def load(cls, name, fields_file=None):
-        import toml
         from campfire_pipeline.config import resolve_fields_file
+        from campfire_pipeline.imaging import fieldsfile
 
         obj = super().load(name, fields_file=fields_file)
-        with open(resolve_fields_file(fields_file)) as f:
-            table = toml.load(f)[name]['miri']
+        table = fieldsfile.read(resolve_fields_file(fields_file))[name]['miri']
         raw = table.get('auxiliary', [])
         if isinstance(raw, str):
             raw = [raw]
@@ -124,19 +122,6 @@ class MiriField(Field):
             return os.path.join(super().filter_dir(filter_name, work=True),
                                 'auxiliary')
         return super().filter_dir(filter_name, work=work)
-
-    @classmethod
-    def _instrument_table(cls, name, fc):
-        table = fc.get('miri')
-        if not isinstance(table, dict):
-            raise ValueError(
-                f"Field '{name}' has no [{name}.miri] table in fields.toml "
-                f"(it needs `filters` and `files`).")
-        for key in ('filters', 'files'):
-            if key not in table:
-                raise ValueError(
-                    f"Field '{name}': [{name}.miri] is missing `{key}`.")
-        return table
 
     def _setup_reference_dirs(self, scope, campfire_root):
         self.superbg_dir = str(dir_for('miri_superbg', scope,

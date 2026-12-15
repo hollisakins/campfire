@@ -12,12 +12,12 @@ I/O layer. The exposure-grouping layer lives at ``nircam/association.py`` (a
 general primitive, not align-specific).
 """
 
-from campfire_pipeline.nircam.align.apply import align_exposure_group
-from campfire_pipeline.nircam.align.detect import (
+from campfire_pipeline.imaging.align.apply import align_exposure_group
+from campfire_pipeline.imaging.align.detect import (
     detect_in_exposure,
     detect_sources,
 )
-from campfire_pipeline.nircam.align.solve import (
+from campfire_pipeline.imaging.align.solve import (
     DetectorInput,
     DetectorSolution,
     GroupSolution,

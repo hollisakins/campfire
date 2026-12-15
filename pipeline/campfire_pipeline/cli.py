@@ -184,6 +184,9 @@ def info(config_path):
 @click.option('--exp-type', 'exp_types', multiple=True,
               help='Exposure type; repeat for several (default: NIRSpec MSA '
                    'and fixed slit, NIRCam imaging, MIRI imaging).')
+@click.option('--msa-only', is_flag=True,
+              help='NIRSpec: download only the MSA metadata files, '
+                   'skipping the uncal files.')
 @click.option('--download-dir', default=None,
               help='Download directory (default: $CAMPFIRE_ROOT/raw, or ~/campfire/raw if unset).')
 @click.option('--dry-run', is_flag=True,
@@ -200,7 +203,8 @@ def info(config_path):
                    'under load. --target always uses "search".')
 def download(program, field_name, discover, download_discovered, instrument,
              obs_ids, filters, targets, skycell_version, radius, radius_units,
-             exp_types, download_dir, dry_run, token, processes, backend):
+             exp_types, msa_only, download_dir, dry_run, token, processes,
+             backend):
     """Download raw JWST data, or Roman WFI Level 2 data, from MAST.
 
     NIRSpec layout: $CAMPFIRE_ROOT/raw/nirspec/{PID}/{filename}
@@ -216,7 +220,9 @@ def download(program, field_name, discover, download_discovered, instrument,
                     --exp-type and --backend do not apply.
 
     Auxiliary metafiles (e.g. NIRSpec MSA metadata) are fetched first so
-    reduction can begin while uncal files are still downloading.
+    reduction can begin while uncal files are still downloading. With
+    --msa-only, just those metafiles are fetched, leaving the uncal files
+    on MAST.
     """
     import requests
     from campfire_pipeline.common.query import (
@@ -240,6 +246,8 @@ def download(program, field_name, discover, download_discovered, instrument,
     if instrument_upper == 'ROMANWFI' and (obs_ids or exp_types):
         raise click.BadParameter(
             '--obs-id and --exp-type do not apply to Roman WFI.')
+    if msa_only and instrument_upper != 'NIRSPEC':
+        raise click.BadParameter('--msa-only applies to NIRSpec only.')
     if instrument_upper != 'ROMANWFI' and skycell_version != '2':
         raise click.BadParameter(
             '--skycell-version applies to Roman WFI sky-cell targets only.')
@@ -338,6 +346,7 @@ def download(program, field_name, discover, download_discovered, instrument,
             token=token,
             workers=processes,
             backend=backend.lower(),
+            msa_only=msa_only,
         )
     except requests.HTTPError as e:
         msg = f"MAST API error: {e}"

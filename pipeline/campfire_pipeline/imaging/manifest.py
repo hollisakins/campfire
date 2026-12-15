@@ -66,13 +66,72 @@ def compute_file_hash(filepath):
     key = _hash_key(filepath)
     if key is not None and key in _HASH_MEMO:
         return _HASH_MEMO[key]
-    digest = _compute_file_hash(filepath)
+    digest = saved_digests(filepath).get('file_hash')
+    if digest is None:
+        digest = _compute_file_hash(filepath)
+        save_digests(filepath, file_hash=digest)
     if key is not None:
         _HASH_MEMO[key] = digest
     return digest
 
 
 _HASH_MEMO = {}
+
+# Digests kept between runs. A Roman block job is a process of its own and
+# compares thousands of exposures, most of them also compared by the blocks
+# around it: without this each job read every one of them in full (57 min for
+# a 4,630-exposure block) before it did anything. One small JSON file per
+# exposure, ``<name>.json``, holding the digests and the size and
+# modification time they were made at; a rewritten exposure has others.
+_DIGEST_DIR = None
+
+
+def use_digest_cache(directory):
+    """Keep exposure digests in *directory* from here on (``None``: nowhere,
+    the default). Jobs running at once may share one."""
+    global _DIGEST_DIR
+    if directory is not None:
+        os.makedirs(directory, exist_ok=True)
+    _DIGEST_DIR = directory
+    return directory
+
+
+def _digest_file(filepath):
+    return os.path.join(_DIGEST_DIR, os.path.basename(filepath) + '.json')
+
+
+def saved_digests(filepath):
+    """``{name: digest}`` kept for *filepath* as it is now on disk; empty
+    without a cache, or when the file has changed since."""
+    if _DIGEST_DIR is None:
+        return {}
+    try:
+        size, mtime_ns = file_stat(filepath)
+        with open(_digest_file(filepath)) as f:
+            saved = json.load(f)
+    except (OSError, ValueError):
+        return {}
+    if saved.get('size') != size or saved.get('mtime_ns') != mtime_ns:
+        return {}
+    return saved.get('digests', {})
+
+
+def save_digests(filepath, **digests):
+    """Add *digests* to those kept for *filepath* (a no-op without a
+    cache). Written whole and renamed, so a reader never sees half a file."""
+    if _DIGEST_DIR is None:
+        return
+    try:
+        size, mtime_ns = file_stat(filepath)
+        merged = dict(saved_digests(filepath), **digests)
+        path = _digest_file(filepath)
+        tmp = f'{path}.{os.getpid()}.tmp'
+        with open(tmp, 'w') as f:
+            json.dump({'size': size, 'mtime_ns': mtime_ns,
+                       'digests': merged}, f)
+        os.replace(tmp, path)
+    except OSError:
+        pass                    # a cache: the digest is still returned
 
 
 def _hash_key(filepath):
@@ -294,7 +353,7 @@ def build_mosaic_name(filtname, field_name, pixel_scale, tile, epoch=None,
     is retired (D3).
 
     ``epoch`` (optional) appends a trailing ``_<epoch>`` segment, marking a
-    mosaic built from an exposure subset (fields.toml ``[<field>.epochs.<name>]``).
+    mosaic built from an exposure subset (fields.toml ``[<field>.<instrument>.epochs.<name>]``).
     An empty/None epoch yields today's version-free full-field name unchanged, so
     normal mosaics and their deploy identity stay byte-for-byte compatible.
     """
@@ -789,8 +848,8 @@ def get_stale_tiles(field, filtname, stage_config, tiles=None, epoch=None):
     stage_config : dict
         Stage-3 configuration dict.
     tiles : str, list of str, or None
-        Tile name(s) to probe. ``None`` (the default) checks every tile in
-        the field.
+        Tile name(s) to probe. ``None`` (the default) checks the tiles of
+        the field's default grid (``tilingrecord.grid_tiles``).
     epoch : str, optional
         Probe the named epoch's mosaics (subset inputs + epoch-labelled
         manifest name), matching what ``resample --epoch`` builds. ``None``
@@ -815,7 +874,8 @@ def get_stale_tiles(field, filtname, stage_config, tiles=None, epoch=None):
             pixel_scale = f'{int(pixel_scale * 1000)}mas'
 
     if tiles is None:
-        tiles = list(field.tiles.keys())
+        from campfire_pipeline.imaging import tilingrecord
+        tiles = tilingrecord.grid_tiles(field)
     elif isinstance(tiles, str):
         tiles = [tiles]
 

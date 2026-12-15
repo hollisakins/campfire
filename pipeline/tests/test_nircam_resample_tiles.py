@@ -26,21 +26,35 @@ def _help(runner, command):
 
 
 def test_resample_registered_exactly_once():
-    # Skipped in the auto-registration loop and added explicitly with --tiles;
-    # a double-registration would silently clobber one definition.
     assert list(nircam_cli.main.commands.keys()).count('resample') == 1
 
 
-@pytest.mark.parametrize('command', ['resample', 'combine', 'run', 'check'])
+@pytest.mark.parametrize('command', ['resample', 'combine', 'run', 'check',
+                                     'process', 'bkg', 'outlier',
+                                     'apply_mask'])
 def test_tiles_flag_present(command):
+    # every per-step command scopes to tiles, as MIRI's and Roman's do
+    # (imaging/cli.py)
     assert '--tiles' in _help(CliRunner(), command)
 
 
-@pytest.mark.parametrize('command', ['bkg', 'outlier', 'jhat', 'apply_mask'])
-def test_tiles_flag_absent_on_exposure_level_steps(command):
-    # Only resample is per-tile; the exposure/visit-level steps must not
-    # advertise a flag they ignore.
-    assert '--tiles' not in _help(CliRunner(), command)
+def test_tiles_flag_absent_on_align():
+    # an exposure has one WCS and a visit can straddle tiles
+    assert 'tiles' not in [p.name for p in nircam_cli.main.commands['align'].params]
+
+
+def test_a_single_step_command_passes_its_tiles_to_the_step(monkeypatch):
+    seen = {}
+    field = type('F', (), {'filters': ['f200w'],
+                           'resolve_tiles': lambda self, t: t})()
+    monkeypatch.setattr(nircam_cli, '_setup', lambda c, f: ({}, field))
+    monkeypatch.setattr(nircam_cli, 'run_step',
+                        lambda step, *a, **k: seen.update(step=step, **k))
+    result = CliRunner().invoke(nircam_cli.main, [
+        'bkg', '--field', 'x', '--tiles', 'A1'])
+    assert result.exit_code == 0, result.output
+    assert seen['step'] == 'bkg' and seen['tiles'] == ['A1']
+    assert seen['filters'] == ['f200w'] and seen['epoch'] is None
 
 
 # ---------------------------------------------------------------------------

@@ -69,7 +69,7 @@ def detect(model, step_config):
     from campfire_pipeline.imaging.align.detect import (
         ab_zeropoint_from_sci_header, detect_dq_bits, detect_sources,
     )
-    from campfire_pipeline.nircam.align.apply import _ALGNCAT_COLUMNS
+    from campfire_pipeline.imaging.align.apply import _ALGNCAT_COLUMNS
 
     filt = str(model.primary.get('FILTER', '') or '').lower()
     cfg = settings(step_config, filt)

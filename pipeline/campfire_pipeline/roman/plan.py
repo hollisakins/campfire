@@ -129,7 +129,7 @@ def field_blocks(field, filter_name, block_cells=4, cross_program=False,
     """The field's blocks of one filter (:class:`Block`), in a fixed order:
     its covered cells (of *tiles* when given) in squares of *block_cells*,
     each with its inputs and what the outlier pass compares them with."""
-    from campfire_pipeline.nircam.steps.outlier import block_comparison_sets
+    from campfire_pipeline.imaging.steps.outlier import block_comparison_sets
     from campfire_pipeline.roman.disk_index import l2_name
 
     coverage = cell_coverage(field, filter_name)
@@ -154,9 +154,9 @@ def config_blocks(field, config, filter_name, tiles=None):
     """:func:`field_blocks` with the block size and the comparison rule of
     the configuration (``[romanwfi.resample] block_cells``,
     ``[romanwfi.outlier] cross_program_overlap``)."""
-    from campfire_pipeline.config import get_nircam_step_config
-    resample = get_nircam_step_config('resample', config, field)
-    outlier = get_nircam_step_config('outlier', config, field)
+    from campfire_pipeline.config import get_step_config
+    resample = get_step_config('resample', config, field)
+    outlier = get_step_config('outlier', config, field)
     return field_blocks(
         field, filter_name, block_cells=int(resample.get('block_cells', 4)),
         cross_program=bool(outlier.get('cross_program_overlap', False)),
@@ -194,17 +194,17 @@ def cell_tokens(field, config, filter_name):
     import os
 
     from campfire_pipeline.config import (
-        get_nircam_step_config, step_config_hashes,
+        get_step_config, step_config_hashes,
     )
     from campfire_pipeline.imaging.manifest import _resample_config_hash
-    from campfire_pipeline.nircam.steps import apply_masks
-    from campfire_pipeline.nircam.steps.outlier import block_comparison_sets
+    from campfire_pipeline.imaging.steps import apply_masks
+    from campfire_pipeline.imaging.steps.outlier import block_comparison_sets
     from campfire_pipeline.roman import align
     from campfire_pipeline.roman.disk_index import l2_name
 
-    resample = get_nircam_step_config('resample', config, field)
-    outlier = get_nircam_step_config('outlier', config, field)
-    aligned = bool(get_nircam_step_config('align', config, field)
+    resample = get_step_config('resample', config, field)
+    outlier = get_step_config('outlier', config, field)
+    aligned = bool(get_step_config('align', config, field)
                    .get('enabled', True))
     common = json.dumps({
         'steps': step_config_hashes(config, field),
@@ -250,9 +250,9 @@ def cell_manifest_path(field, config, filter_name, cell):
     """``(manifest, science file)`` of a cell's mosaic."""
     import os
 
-    from campfire_pipeline.config import get_nircam_step_config
+    from campfire_pipeline.config import get_step_config
     from campfire_pipeline.imaging.manifest import build_mosaic_name
-    resample = get_nircam_step_config('resample', config, field)
+    resample = get_step_config('resample', config, field)
     name = build_mosaic_name(filter_name, field.name, skycells.PIXEL_SCALE,
                              cell, template=resample.get('mosaic_name'))
     base = os.path.join(field.filter_dir(filter_name), name)

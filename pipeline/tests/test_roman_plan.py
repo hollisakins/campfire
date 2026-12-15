@@ -14,7 +14,10 @@ from test_roman_refcat import _square, sky  # noqa: F401
 
 REGION = skycells.region_at(10.0, -45.0)
 TOML = f"""
-[wide]
+config_version = 2
+
+[wide.tiling.cells]
+skymap = "roman"
 region = "{REGION}"
 
 [wide.romanwfi]
@@ -352,7 +355,7 @@ def test_a_block_job_holds_what_it_compares_to_the_config(tmp_path, sky,
     """The outlier pass reads the exposures a block's inputs are compared
     with, so they must be of the current process config as the inputs are."""
     from campfire_pipeline.config import load_config
-    from campfire_pipeline.nircam import orchestrate as nircam
+    from campfire_pipeline.imaging import orchestrate as shared
     from campfire_pipeline.roman import orchestrate
     ix, iy = centre
     bx, by = 4 * (ix // 4), 4 * (iy // 4)
@@ -371,7 +374,7 @@ def test_a_block_job_holds_what_it_compares_to_the_config(tmp_path, sky,
                  if f'{REGION}x{bx + 1:02d}y{by + 1:02d}' in b.cells)
     assert far in block.compared and far not in block.inputs
     seen = []
-    real = nircam._check_combine_config
+    real = shared.check_combine_config
 
     def check(view, filters, *args, tiles=None, **kwargs):
         seen.append(sorted(os.path.basename(p) for f in filters
@@ -379,7 +382,7 @@ def test_a_block_job_holds_what_it_compares_to_the_config(tmp_path, sky,
         return real(view, filters, *args, tiles=tiles, **kwargs)
     import pytest as _pytest
     mp = _pytest.MonkeyPatch()
-    mp.setattr(nircam, '_check_combine_config', check)
+    mp.setattr(shared, 'check_combine_config', check)
     try:
         # these bare files cannot be combined; the checks come first
         with pytest.raises(Exception):

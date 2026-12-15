@@ -7,17 +7,19 @@ import numpy as np
 import pytest
 from astropy.table import Table
 
-from campfire_pipeline.config import get_nircam_step_config, load_config
+from campfire_pipeline.config import get_step_config, load_config
 from campfire_pipeline.roman import align, refcat
 from campfire_pipeline.roman.field import RomanField
 
 TOML = """
-[wide]
-tangent_point = [10.0, -45.0]
+config_version = 2
 
 [wide.romanwfi]
 filters = ["f087"]
 files = ["r00342*"]
+
+[wide.tiling.main]
+tangent_point = [10.0, -45.0]
 """
 
 
@@ -93,7 +95,7 @@ def test_the_catalog_follows_the_level2_files(tmp_path, sky):
     field = _field(tmp_path)
     _level2(field, sky, 1, 10.0, -45.0)
     _level2(field, sky, 2, 10.2, -45.1)
-    cfg = get_nircam_step_config('align', load_config(), field)
+    cfg = get_step_config('align', load_config(), field)
     gaia = _Gaia()
     path = refcat.build(field, cfg, query=gaia)
     assert os.path.basename(path) == 'wide_gaia_dr4.ecsv'
@@ -121,7 +123,7 @@ def test_a_catalog_made_elsewhere_is_left_alone(tmp_path, sky):
     field = _field(tmp_path)
     _level2(field, sky, 1, 10.0, -45.0)
     field.step_overrides['align'] = {'absolute': 'mine.ecsv'}
-    cfg = get_nircam_step_config('align', load_config(), field)
+    cfg = get_step_config('align', load_config(), field)
     path = refcat.catalog_path(field, cfg)
     assert os.path.basename(path) == 'mine.ecsv'
     Table(dict(RA=[10.0], DEC=[-45.0], mag=[18.0], mag_err=[0.01])).write(
@@ -139,7 +141,7 @@ def test_align_asks_for_the_catalog(tmp_path, sky):
     _level2(field, sky, 1, 10.0, -45.0)
     with pytest.raises(FileNotFoundError, match='cfpipe romanwfi refcat --field wide'):
         orchestrate.run_align(field, load_config(), filters=['f087'])
-    cfg = get_nircam_step_config('align', load_config(), field)
+    cfg = get_step_config('align', load_config(), field)
     refcat.build(field, cfg, query=_Gaia())
     align._CATALOGS.clear()
     orchestrate.run_align(field, load_config(), filters=['f087'])   # no exposures yet

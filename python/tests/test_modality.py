@@ -149,7 +149,7 @@ def fake_field(tmp_path, monkeypatch):
                for t in ('core', 'E')]
     monkeypatch.setattr(nc, 'discover_mosaics', lambda d, f, fl, *a: mosaics)
     monkeypatch.setattr(nc, 'deployable_mosaics', lambda m: m)
-    monkeypatch.setattr(nc, 'scope_mosaics_to_fields_toml', lambda m, f: m)
+    monkeypatch.setattr(nc, 'scope_mosaics_to_fields_toml', lambda m, f, i: m)
 
     def _stop(cfg):
         raise _Stop

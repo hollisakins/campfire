@@ -22,7 +22,7 @@ Needs a CAMPFIRE admin login (`campfire login`) and the deploy extra
    map dataset's visibility follows the mosaics' deployment, so building against
    a draft shows nothing publicly until the draft is published.
    ```bash
-   campfire fitsgl build --field F           # the fiducial_tiles composite
+   campfire fitsgl build --field F           # the default grid's composite
    campfire fitsgl deploy --field F
    campfire fitsgl build --field F --tile T  # a standalone off-grid tile
    ```

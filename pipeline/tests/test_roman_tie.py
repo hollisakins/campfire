@@ -11,7 +11,7 @@ from astropy.io import fits
 from astropy.table import Table
 
 from campfire_pipeline.common import cfp
-from campfire_pipeline.config import get_nircam_step_config, load_config
+from campfire_pipeline.config import get_step_config, load_config
 from campfire_pipeline.imaging import flags
 from campfire_pipeline.nircam.align import tie as tie_mod
 from campfire_pipeline.roman import tie
@@ -23,7 +23,9 @@ VISITS = ('r0034201001001001001', 'r0034201002001001001')
 
 def _fields_toml(enabled=True):
     return f"""
-[deep]
+config_version = 2
+
+[deep.tiling.main]
 tangent_point = [10.0, -45.0]
 
 [deep.romanwfi]
@@ -125,7 +127,7 @@ def env(tmp_path, monkeypatch):
 
 
 def _tie(env, **kw):
-    cfg = get_nircam_step_config('align', load_config(), env.field)
+    cfg = get_step_config('align', load_config(), env.field)
     return tie.tie_filter(env.field, cfg, 'f087', env.refcat, 1, **kw)
 
 
@@ -157,7 +159,7 @@ def test_the_tie_is_redone_only_when_what_it_depends_on_changed(env):
     _tie(env)
     assert env.ties == 3
     # a setting of the tie
-    cfg = get_nircam_step_config('align', load_config(), env.field)
+    cfg = get_step_config('align', load_config(), env.field)
     cfg['tie'] = dict(cfg['tie'], sig_catalog=5.0)
     tie.tie_filter(env.field, cfg, 'f087', env.refcat, 1)
     assert env.ties == 4
@@ -236,10 +238,10 @@ def test_include_unaligned_keeps_the_maps_when_align_is_enabled_globally(env):
 
 
 def test_a_tie_with_nothing_to_tie_removes_the_previous_maps(env, monkeypatch):
-    from campfire_pipeline.nircam import orchestrate as nircam_orch
+    from campfire_pipeline.imaging import orchestrate as shared
     _tie(env)
     assert env.field.tie_maps('f087')
-    monkeypatch.setattr(nircam_orch, '_read_tie_exposures',
+    monkeypatch.setattr(shared, 'read_tie_exposures',
                         lambda paths, snr_min, n: [])
     _tie(env)
     assert env.field.tie_maps('f087') == {}
@@ -247,15 +249,15 @@ def test_a_tie_with_nothing_to_tie_removes_the_previous_maps(env, monkeypatch):
 
 
 def test_an_exposure_with_no_source_above_snr_min_is_left_out(env, monkeypatch):
-    from campfire_pipeline.nircam import orchestrate as nircam_orch
-    real = nircam_orch._read_tie_exposures
+    from campfire_pipeline.imaging import orchestrate as shared
+    real = shared.read_tie_exposures
 
     def none_bright(paths, snr_min, n):
         out = real(paths, snr_min, n)
         return [(p, {k: (v[:0] if VISITS[1] in p and hasattr(v, '__len__')
                          and not isinstance(v, str) else v)
                      for k, v in e.items()}) for p, e in out]
-    monkeypatch.setattr(nircam_orch, '_read_tie_exposures', none_bright)
+    monkeypatch.setattr(shared, 'read_tie_exposures', none_bright)
     _tie(env)
     maps = env.field.tie_maps('f087')
     assert len(maps) == 2 and all(VISITS[0] in n for n in maps)
@@ -292,10 +294,9 @@ def test_a_field_mask_goes_to_its_flag_files_not_the_exposure(env):
     os.remove(reg)
     env.field.prepare_flags('f087', exclude_not_aligned=True)
     assert flags.read_plane(work, path, flags.MASK_PLANE) is None
-    # the NIRCam step that writes masks to the exposure does not run
-    from campfire_pipeline.nircam import orchestrate as nircam_orch
-    nircam_orch._run_per_exposure('apply_mask', env.field, load_config(),
-                                  'f087', 1, True, None)
+    # the step that writes masks to the exposure does not run
+    from campfire_pipeline.imaging import orchestrate as shared
+    shared.run_apply_mask(env.field, load_config(), 'f087', 1, True, None)
     assert os.path.getmtime(path) == before
 
 

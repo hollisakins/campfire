@@ -307,7 +307,7 @@ class TestDispatchFilter:
         from types import SimpleNamespace
         from unittest import mock
         from astropy.io import fits
-        from campfire_pipeline.nircam import orchestrate
+        from campfire_pipeline.imaging import orchestrate
         from campfire_pipeline.nircam.status import StepStatus
 
         path, field, reg = exposure
@@ -321,12 +321,11 @@ class TestDispatchFilter:
 
         fld = SimpleNamespace(mask_dir=field.mask_dir,
                               get_exposure_files=lambda *a, **k: [path])
-        with mock.patch.object(orchestrate, "get_nircam_step_config",
+        with mock.patch.object(orchestrate, "get_step_config",
                                return_value={}), \
              mock.patch.object(orchestrate, "dispatch",
                                side_effect=lambda fn, items, **kw:
                                [fn(i, kw["field"], kw["step_config"]) for i in items]):
-            orchestrate._run_per_exposure("apply_mask", fld, {}, "f277w", 1,
-                                          False, status)
+            orchestrate.run_apply_mask(fld, {}, "f277w", 1, False, status)
         assert status.has(path, "CFP_MASK")
         assert not status.has(path, "CFP_SPKE")

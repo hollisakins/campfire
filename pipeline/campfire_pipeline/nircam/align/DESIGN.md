@@ -1,7 +1,7 @@
 # NIRCam `align` — coarse-per-pool + gated fine
 
 **Status:** implemented, and the only alignment method for NIRCam. A field
-names its catalog in `fields.toml` (`[<field>.align]`, `refcat = "<file>.ecsv"`).
+names its catalog in `fields.toml` (`[<field>.nircam.align]`, `refcat = "<file>.ecsv"`).
 Lives in
 `campfire_pipeline/nircam/align/` (`detect.py`, `footprint.py`, `solve.py`,
 `apply.py`), driven from `nircam/orchestrate.py` and enumerated by
@@ -474,7 +474,7 @@ normal re-run (no `--overwrite`):
 
 - an already-solved pool against the same refcat is **skipped**;
 - a `NOT_ALIGNED` pool is **re-attempted** (the user may have retuned
-  `[<field>.align]`) — the loud end-of-run warning (`_warn_not_aligned`) hands
+  `[<field>.nircam.align]`) — the loud end-of-run warning (`_warn_not_aligned`) hands
   them the levers;
 - a pool solved against a now-changed refcat (rc mismatch) or by an older,
   `rc=`-less generation is **re-solved**.
@@ -509,7 +509,7 @@ exposures anyway.
 
 ## 7. Reference catalog (`nircam/refcat/`)
 
-One **shared, Gaia-tied** refcat per field (`[<field>.align].refcat`, a
+One **shared, Gaia-tied** refcat per field (`[<field>.nircam.align].refcat`, a
 `campfire-refcat-v1` ECSV in the field's astrometric-catalog dir), resolved once
 by `_resolve_align_refcat` — there is no per-filter mapping (with the reference
 step, section 11, the reference filters and the other filters use different
@@ -539,7 +539,7 @@ any geometry error — a per-pool worker must never crash the field.
 ## 8. Configuration (`[nircam.align]`)
 
 All knobs live in `config_default.toml`; per-field overrides go in
-`fields.toml [<field>.align]`.
+`fields.toml [<field>.nircam.align]`.
 
 | Knob | Default | Controls |
 |------|---------|----------|
@@ -667,9 +667,9 @@ tie: every visit keeps its own fit to the catalog.
 **Two catalogs** (`orchestrate.align_catalogs`), both files in the field's
 astrometric-catalog directory:
 
-- `[<field>.align].absolute` (older name `refcat`): the external catalog
+- `[<field>.nircam.align].absolute` (older name `refcat`): the external catalog
   (Legacy Surveys / Gaia / HSC) that places the field on the sky;
-- `[<field>.align].reference`: optional, a denser catalog in the same frame.
+- `[<field>.nircam.align].reference`: optional, a denser catalog in the same frame.
 
 Align uses the reference catalog when the config names one, otherwise the
 absolute one. A named file that does not exist is an error; there is no

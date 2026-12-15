@@ -607,29 +607,31 @@ def test_shipped_mosaic_tier_config_is_coherent(tmp_path):
     from pathlib import Path
 
     import campfire_pipeline
-    from campfire_pipeline.config import get_nircam_step_config, load_config
+    from campfire_pipeline.config import get_step_config, load_config
     from campfire_pipeline.nircam.field import Field
 
     packaged = Path(campfire_pipeline.__file__).parent / 'data' / 'config_default.toml'
     cfg = load_config(config_path=str(packaged))
     ff = tmp_path / 'fields.toml'
-    ff.write_text('[cosmos]\n'
+    ff.write_text('config_version = 2\n'
+                  '[cosmos.tiling.main]\n'
+                  'tangent_point = [150.1, 2.1]\n'
+                  '[cosmos.nircam]\n'
                   'filters = ["f444w"]\n'
-                  'files = ["jw01727*"]\n'
-                  'tangent_point = [150.1, 2.1]\n')
+                  'files = ["jw01727*"]\n')
     field = Field.load('cosmos', fields_file=str(ff))     # no step overrides
     assert not field.step_overrides
 
     keys = ('tier_kernel_size', 'tier_npixels', 'tier_nsigma',
             'tier_dilate_size')
-    mosaic = get_nircam_step_config('resample', cfg, field)
+    mosaic = get_step_config('resample', cfg, field)
     # tier 0 (100 sigma / 30k px / 600 px pre-tier) removed with bg_guard:
     # both stages now run the same 4-tier compact-source cascade
     assert {len(mosaic[k]) for k in keys} == {4}          # consumed in lockstep
     assert mosaic['tier_nsigma'][0] == 1.5
     assert mosaic['bg_guard'] is True                     # negativity guard on
 
-    per_exp = get_nircam_step_config('bkg', cfg, field).get('mask') or {}
+    per_exp = get_step_config('bkg', cfg, field).get('mask') or {}
     assert {len(per_exp[k]) for k in keys} == {4}
     # the guard is mosaic-scoped: the per-exposure mask section must not
     # carry it (SubtractBackground default is False)

@@ -15,15 +15,17 @@ from campfire_pipeline import _thread_caps  # noqa: F401  (must precede numpy/ma
 
 import os
 
+import sys
+
 import click
 
 from campfire_pipeline.common import cfp as cfp_mod
 from campfire_pipeline.common.cli import VariadicOption, resolve_tiles
 from campfire_pipeline.common.io import log
 from campfire_pipeline.config import load_config, setup_environment
-from campfire_pipeline.nircam.cli import (
-    _run_checked, common_options, config_check_options, epoch_option,
-    processing_options, tile_option,
+from campfire_pipeline.imaging.cli import (  # noqa: F401
+    add_commands, common_options, config_check_options, epoch_option, processing_options,
+    run_checked as _run_checked, tile_option,
 )
 from campfire_pipeline.roman.field import RomanField
 from campfire_pipeline.roman.orchestrate import (
@@ -97,28 +99,17 @@ def process(config, field, filters, processes, overwrite, tiles, part):
 def refcat(config, field, filters, mag_max, overwrite):
     """Make the field's catalog of Gaia stars, which align fits to. Needs
     the network; run it before align."""
-    from campfire_pipeline.config import get_nircam_step_config
+    from campfire_pipeline.config import get_step_config
     from campfire_pipeline.roman import refcat as _refcat
     cfg, field_obj = _setup(config, field)
     try:
         _refcat.build(field_obj,
-                      get_nircam_step_config('align', cfg, field_obj),
+                      get_step_config('align', cfg, field_obj),
                       filters=_filters(filters, field_obj),
                       mag_max=(_refcat.DEFAULT_MAG_MAX if mag_max is None
                                else mag_max), overwrite=overwrite)
     except ValueError as e:
         raise click.ClickException(str(e))
-
-
-@main.command()
-@common_options
-@processing_options
-def align(config, field, filters, processes, overwrite):
-    """Run the align phase (each exposure fitted to the catalog): after
-    process, before combine."""
-    cfg, field_obj = _setup(config, field)
-    run_align(field_obj, cfg, filters=_filters(filters, field_obj),
-              n_processes=processes, overwrite=overwrite)
 
 
 @main.command()
@@ -160,80 +151,23 @@ def combine(config, field, filters, processes, overwrite, tiles, epoch,
                  allow_config_mismatch=allow_config_mismatch)
 
 
-@main.command()
-@common_options
-@processing_options
-@tile_option
-@epoch_option
-@click.option('--process', 'do_process', is_flag=True,
-              help='Run the process phase.')
-@click.option('--align', 'do_align', is_flag=True,
-              help='Run the align phase.')
-@click.option('--combine', 'do_combine', is_flag=True,
-              help='Run the combine phase.')
-@click.option('--all', 'do_all', is_flag=True, help='Run all phases.')
-@click.option('--include-unaligned', is_flag=True,
-              help='Include NOT_ALIGNED exposures in the combine.')
-@config_check_options
-def run(config, field, filters, processes, overwrite, tiles, epoch,
-        do_process, do_align, do_combine, do_all, include_unaligned,
-        allow_unhashed, allow_config_mismatch):
-    """Run process, align and/or combine in one invocation.
+# process and combine are above: they take options of Roman's own (--part,
+# --block).
+add_commands(main, sys.modules[__name__], steps=STEP_NAMES,
+             commands=('align', 'run'), all_aligns=align_enabled, help={
+    'align': "Run the align phase (each exposure fitted to the catalog): "
+             "after process, before combine.",
+    'run': """Run process, align and/or combine in one invocation.
 
     ``--all`` includes the align phase only for a field that enables it.
-    """
-    if do_all:
-        do_process = do_combine = True
-    if not (do_process or do_align or do_combine or do_all):
-        raise click.UsageError(
-            "Specify --process, --align, --combine, or --all.")
-    cfg, field_obj = _setup(config, field)
-    filter_list = _filters(filters, field_obj)
-    tile_list = resolve_tiles(field_obj, tiles)
-    if do_process:
-        run_process(field_obj, cfg, filters=filter_list,
-                    n_processes=processes, overwrite=overwrite,
-                    tiles=tile_list)
-    if do_align or (do_all and align_enabled(field_obj, cfg)):
-        run_align(field_obj, cfg, filters=filter_list, n_processes=processes,
-                  overwrite=overwrite)
-    if do_combine:
-        _run_checked(run_combine, field_obj, cfg, filters=filter_list,
-                     n_processes=processes, overwrite=overwrite,
-                     tiles=tile_list, epoch=epoch,
-                     include_unaligned=include_unaligned,
-                     allow_unhashed=allow_unhashed,
-                     allow_config_mismatch=allow_config_mismatch)
-
-
-def _make_step_command(step_name):
-    def _cmd(config, field, filters, processes, overwrite, tiles, epoch,
-             **checks):
-        cfg, field_obj = _setup(config, field)
-        _run_checked(run_step, step_name, field_obj, cfg,
-                     filters=_filters(filters, field_obj),
-                     n_processes=processes, overwrite=overwrite,
-                     tiles=resolve_tiles(field_obj, tiles), epoch=epoch,
-                     **checks)
-    if step_name == 'resample':
-        # a standalone resample writes mosaic manifests, so it takes the
-        # combine's config check and its overrides
-        _cmd = config_check_options(_cmd)
-    for option in (epoch_option, tile_option, processing_options,
-                   common_options):
-        _cmd = option(_cmd)
-    return click.command(name=step_name, help=f"Run the {step_name} step.")(_cmd)
-
-
-for _name in STEP_NAMES:
-    if _name != 'align':
-        main.add_command(_make_step_command(_name))
+    """,
+})
 
 
 def _steps_of(path, flags_dir):
     """CFP stamps of one exposure: the canonical's, with the combine stamps
     taken from its flag file."""
-    from campfire_pipeline.nircam import flags as flags_mod
+    from campfire_pipeline.imaging import flags as flags_mod
     steps = cfp_mod.get_steps(path, keyset=cfp_mod.ROMANWFI)
     for k in flags_mod.FLAG_KEYS:
         steps.pop(k, None)
@@ -456,7 +390,7 @@ def reset(config, field, filters, from_step, canonical, yes):
             f"--from {from_step!r} would leave already-changed SCI on disk; "
             f"use --canonical to start over from the Level 2 files.")
     cfg, field_obj = _setup(config, field)
-    from campfire_pipeline.nircam import flags as flags_mod
+    from campfire_pipeline.imaging import flags as flags_mod
     key = dict(CFP_STEPS).get(from_step)
     on_work = from_step in _FLAG_FILE_STEPS
     affected = []

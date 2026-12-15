@@ -11,7 +11,7 @@ to refine.
 
 Rules are declared per-field in ``fields.toml`` as an array of tables::
 
-    [[<field>.wcs_shift]]
+    [[<field>.nircam.wcs_shift]]
         files     = ['jw01837002007*', 'jw01837002009*']
         filters   = ['f090w']           # optional; default = all field filters
         delta_ra  = -0.0022538           # degrees
@@ -59,7 +59,7 @@ _ALIGN_STAMP_KEYS = ('CFP_JHAT', 'CFP_ALGN')
 # Align's own extensions/keywords. Imported from the align I/O layer rather than
 # re-spelled, so a new diagnostic can never be added there and silently survive
 # a wcs_shift here. (align.apply does not import steps, so there is no cycle.)
-from campfire_pipeline.nircam.align.apply import (  # noqa: E402
+from campfire_pipeline.imaging.align.apply import (  # noqa: E402
     ALGN_BAK_EXTNAME as _ALGN_BAK_EXTNAME,
     ALGNCAT_EXTNAME as _ALGNCAT_EXTNAME,
     ALGN_DIAG_COMMENTS as _ALGN_DIAG_KEYS,

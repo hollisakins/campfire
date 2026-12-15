@@ -8,7 +8,7 @@ import pytest
 from astropy.io import fits
 from astropy.table import Table
 
-from campfire_pipeline.config import get_nircam_step_config, load_config
+from campfire_pipeline.config import get_step_config, load_config
 from campfire_pipeline.nircam.align import tiemap
 from campfire_pipeline.nircam.align.tie import _deproject, _project
 from campfire_pipeline.roman import align, sources
@@ -151,7 +151,7 @@ def env(tmp_path):
     field = _field(tmp_path)
     ra, dec = _stars(50)
     refcat = _catalog(field, ra, dec)
-    cfg = get_nircam_step_config('align', load_config(), field)
+    cfg = get_step_config('align', load_config(), field)
     return field, ra, dec, refcat, cfg
 
 

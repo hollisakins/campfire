@@ -169,6 +169,14 @@ def reference_dir(instrument, scope: Scope, *, root: Optional[Path] = None) -> P
     return roots(root).campfire_root / PurePosixPath(rel)
 
 
+def field_reference_dir(field: str, *, root: Optional[Path] = None) -> Path:
+    """Reference dir of a field itself, shared by its instruments
+    (``reference/fields/<field>``): the resolved tiling record."""
+    if not field or "/" in field or field in (".", ".."):
+        raise LayoutError(f"not a field name: {field!r}")
+    return roots(root).campfire_root / "reference" / "fields" / field
+
+
 def shared_reference_dir(instrument, *, root: Optional[Path] = None) -> Path:
     """Shared (de-fielded) calibration-reference dir (``reference/<inst>/shared``)."""
     inst = _instrument_value(instrument)

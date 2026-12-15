@@ -27,12 +27,14 @@ from campfire_pipeline.nircam.align import borrow
 from campfire_pipeline.nircam.status import StepStatus
 
 FIELDS_TOML = """
-[goodss]
-tangent_point = [53.15, -27.81]
+config_version = 2
 
 [goodss.miri]
 filters = ["f770w", "f1000w"]
 files = ["jw01207*"]
+
+[goodss.tiling.main]
+tangent_point = [53.15, -27.81]
 
 [goodss.miri.align]
 enabled = true
@@ -93,9 +95,11 @@ def test_the_miri_table_is_miris_own_steps_on_its_own_chain(config, field):
         'detector1': 'CFP_DET1', 'image2': 'CFP_IMG2', 'edge': 'CFP_EDGE',
         'superbg': 'CFP_SBKG', 'bkg': 'CFP_BKG'}
     assert table.combine == {'outlier': 'CFP_OUT'}
-    # the process table is the process chain without the preview
+    # the process table is the process chain without the preview and
+    # apply_mask (whose input, the .reg, carries its own hash in CFP_MASK)
     assert list(table.process) == [
-        name for name, _ in miri_orchestrate.PROCESS_STEPS if name != 'preview']
+        name for name, _ in miri_orchestrate.PROCESS_STEPS
+        if name not in ('preview', 'apply_mask')]
     # every hashed key is a key of MIRI's chain, and has a [miri.<step>] table
     assert set(table.steps.values()) <= set(cfp.MIRI.keys)
     assert set(table.steps) <= set(config['miri'])
@@ -123,6 +127,18 @@ def test_the_superbg_hash_covers_the_source_mask_it_runs_with(config, field):
     other['miri']['bkg'].setdefault('mask', {})['a_mask_setting'] = 3
     after = step_config_hashes(other, field)
     assert after['CFP_SBKG'] != before['CFP_SBKG']
+
+
+def test_the_superbg_hash_covers_the_bkg_step_its_pool_search_runs(config, field):
+    # pool = "auto" scores candidate pools through the whole bkg step, so a
+    # bkg setting outside its mask changes the templates superbg makes
+    import copy
+    before = step_config_hashes(config, field)
+    other = copy.deepcopy(config)
+    other['miri']['bkg'].setdefault('striping', {})['row_window'] = 77
+    after = step_config_hashes(other, field)
+    assert after['CFP_SBKG'] != before['CFP_SBKG']
+    assert after['CFP_BKG'] != before['CFP_BKG']
 
 
 def test_resolved_config_is_the_miri_one(config, field):
@@ -325,7 +341,8 @@ def test_superbg_uses_a_held_exposure_as_a_donor_and_does_not_rewrite_it(
     status = miri_orchestrate._scan_status(field, ['f770w'])
     seen = {}
 
-    def fake(exposures, field, filt, cfg, mask_cfg, n_processes=1, auxiliary=(), hold=()):
+    def fake(exposures, field, filt, cfg, mask_cfg, n_processes=1, auxiliary=(),
+             bkg_config=None, hold=()):
         seen.update(exposures=sorted(exposures), hold=sorted(hold))
         return [p for p in exposures if p not in hold]
 

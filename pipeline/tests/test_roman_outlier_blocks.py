@@ -183,3 +183,41 @@ def test_block_scope_needs_chip_inputs(tmp_path):
                f'{ra0 + .01} {dec0 + .01} {ra0} {dec0 + .01}')
     with pytest.raises(ValueError, match='scope = "block"'):
         step.outlier_block_campfire([path], [path], [sregion], field, CFG)
+
+
+def test_passes_share_single_drizzles_and_flag_the_same(tmp_path, monkeypatch):
+    paths = _exposures(tmp_path / 'f087', LEFT + RIGHT, ray=(1, 40, 50))
+    left, right = sorted(paths)[:3], sorted(paths)[3:]
+    grid = skycells.region_grid(REGION, binning=2)
+    kw = dict(snr=SNR, scale=SCALE)
+
+    made = []
+    single = outlier._drizzle_single_window
+    monkeypatch.setattr(
+        outlier, '_drizzle_single_window',
+        lambda chip, *a, **k: made.append(chip.path) or single(chip, *a, **k))
+
+    apart = str(tmp_path / 'apart')
+    chips = _chips(paths, apart)
+    outlier.flag_chips_block(chips, right, apart, grid, **kw)
+    outlier.flag_chips_block(chips, left, apart, grid, **kw)
+    assert len(made) == 12
+
+    del made[:]
+    shared = str(tmp_path / 'shared')
+    chips = _chips(paths, shared)
+    store = outlier.SingleStore(str(tmp_path))
+    outlier.flag_chips_block(chips, right, shared, grid, store=store,
+                             scope=REGION, keep=left, **kw)
+    # the pass kept what the next one needs, and nothing else
+    assert len(os.listdir(store.directory)) == 3
+    outlier.flag_chips_block(chips, left, shared, grid, store=store,
+                             scope=REGION, **kw)
+    assert sorted(made) == sorted(paths + right) and store.reused == 3
+    assert os.listdir(store.directory) == []
+    # another region's grid shares nothing
+    assert store.get('other', chips[0]) is None
+    store.close()
+    assert not os.path.exists(store.directory)
+    for a, b in zip(_planes(apart, paths), _planes(shared, paths)):
+        assert np.array_equal(a, b)

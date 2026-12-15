@@ -6,7 +6,7 @@ The CAMPFIRE pipeline wraps the standard STScI [JWST calibration pipeline](https
 
 - **NIRSpec** multi-object spectroscopy: detector processing through 1D extraction, redshift fitting and emission-line fitting. [NIRSpec Pipeline](/docs/reduction/nirspec)
 - **NIRCam** imaging: per-exposure processing, astrometric alignment and mosaicking. [NIRCam Pipeline](/docs/reduction/nircam)
-- **MIRI** imaging: reduced with its own per-exposure steps and the same alignment and mosaicking as NIRCam.
+- **MIRI** imaging: reduced with its own per-exposure steps and the same alignment and mosaicking as NIRCam. [MIRI Pipeline](/docs/reduction/miri)
 
 ## Pipeline Architecture
 
@@ -30,6 +30,7 @@ The CAMPFIRE pipeline builds on the work of several teams:
 
 - **NIRSpec** — Largely based on the CAPERS pipeline developed by A. Taylor and P. Arrabal-Haro
 - **NIRCam** — Largely based on the CEERS and COSMOS-Web pipelines developed by M. Bagley and M. Franco, respectively
+- **MIRI** — The super-background follows the SMILES reduction (Alberts et al. 2024)
 
 ## Data Products
 

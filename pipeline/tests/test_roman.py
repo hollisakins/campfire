@@ -14,7 +14,7 @@ from astropy.modeling import models
 from astropy.time import Time
 
 from campfire_pipeline.common import cfp
-from campfire_pipeline.config import get_nircam_step_config, load_config
+from campfire_pipeline.config import get_step_config, load_config
 from campfire_pipeline.imaging import exposure as seam
 from campfire_pipeline.nircam import association
 from campfire_pipeline.nircam.field import Field
@@ -157,8 +157,9 @@ def test_dq_remap_to_the_jwst_convention():
 # --- field table and config ----------------------------------------------------
 
 FIELDS_TOML = """
-[deep]
-tangent_point = [10.01, -45.28]
+config_version = 2
+
+[deep.nircam]
 filters = ["f444w"]
 files = ["jw01180*"]
 
@@ -167,6 +168,13 @@ filters = ["f087", "f158"]
 files = ["r0034201001001001001*"]
 skip = ["r0034201001001001001_0003_wfi13*"]
 
+[roman_only.romanwfi]
+filters = "f087"
+files = "r00342*"
+
+[deep.tiling.main]
+tangent_point = [10.01, -45.28]
+
 [deep.romanwfi.outlier]
 snr = "4.0 3.0"
 
@@ -174,16 +182,12 @@ snr = "4.0 3.0"
 enabled = true
 absolute = "deep_gaia.ecsv"
 
-[deep.t1.55mas]
-crpix = [500.5, 500.5]
-naxis = [1000, 1000]
-
-[roman_only]
+[roman_only.tiling.main]
 tangent_point = [10.0, 2.0]
 
-[roman_only.romanwfi]
-filters = "f087"
-files = "r00342*"
+[deep.tiling.main.tiles.t1.55mas]
+crpix = [500.5, 500.5]
+naxis = [1000, 1000]
 """
 
 
@@ -207,7 +211,7 @@ def test_roman_field_reads_its_sub_table(fields_file):
 
 def test_a_roman_field_cannot_override_the_shared_process_steps(tmp_path):
     p = tmp_path / 'f.toml'
-    base = ('[x]\ntangent_point = [1, 2]\n[x.romanwfi]\nfilters = ["f087"]\n'
+    base = ('config_version = 2\n[x.tiling.main]\ntangent_point = [1, 2]\n[x.romanwfi]\nfilters = ["f087"]\n'
             'files = ["r00342*"]\n')
     p.write_text(base + '[x.romanwfi.bkg]\nn_iterations = 3\n')
     with pytest.raises(ValueError, match=r'every field shares'):
@@ -219,12 +223,12 @@ def test_a_roman_field_cannot_override_the_shared_process_steps(tmp_path):
 
 def test_a_bare_glob_is_limited_by_the_region_or_the_tiles(tmp_path):
     p = tmp_path / 'f.toml'
-    p.write_text('[x]\ntangent_point = [1, 2]\n[x.romanwfi]\nfilters = ["f087"]\n'
+    p.write_text('config_version = 2\n[x.tiling.main]\ntangent_point = [1, 2]\n[x.romanwfi]\nfilters = ["f087"]\n'
                  'files = ["*"]\n')
-    with pytest.raises(ValueError, match=r'region. or tiles'):
+    with pytest.raises(ValueError, match=r'region.\) or tiles'):
         RomanField.load('x', str(p))
-    p.write_text('[x]\ntangent_point = [1, 2]\n[x.romanwfi]\nfilters = ["f087"]\n'
-                 'files = ["*"]\n[x.t1.55mas]\ncrpix = [50.5, 50.5]\n'
+    p.write_text('config_version = 2\n[x.tiling.main]\ntangent_point = [1, 2]\n[x.romanwfi]\nfilters = ["f087"]\n'
+                 'files = ["*"]\n[x.tiling.main.tiles.t1.55mas]\ncrpix = [50.5, 50.5]\n'
                  'naxis = [100, 100]\n')
     f = RomanField.load('x', str(p))
     assert len(f.membership_areas()) == 1             # the tile
@@ -240,10 +244,10 @@ def test_nircam_field_ignores_the_roman_table(fields_file):
 def test_roman_only_field_and_missing_table(fields_file, tmp_path):
     f = RomanField.load('roman_only', fields_file)
     assert f.filters == ['f087'] and f.files == ['r00342*']
-    with pytest.raises(KeyError):
+    with pytest.raises(ValueError, match=r'\[roman_only\.nircam\]'):
         Field.load('roman_only', fields_file)
     p = tmp_path / 'other.toml'
-    p.write_text('[x]\ntangent_point = [1, 2]\nfilters = ["f444w"]\n'
+    p.write_text('config_version = 2\n[x.tiling.main]\ntangent_point = [1, 2]\n[x.nircam]\nfilters = ["f444w"]\n'
                  'files = ["jw01180*"]\n')
     with pytest.raises(ValueError, match=r'\[x\.romanwfi\]'):
         RomanField.load('x', str(p))
@@ -251,7 +255,7 @@ def test_roman_only_field_and_missing_table(fields_file, tmp_path):
 
 def test_a_jwst_glob_is_refused(tmp_path):
     p = tmp_path / 'bad.toml'
-    p.write_text('[x]\ntangent_point = [1, 2]\n[x.romanwfi]\n'
+    p.write_text('config_version = 2\n[x.tiling.main]\ntangent_point = [1, 2]\n[x.romanwfi]\n'
                  'filters = ["f087"]\nfiles = ["jw01180*"]\n')
     with pytest.raises(ValueError):
         RomanField.load('x', str(p))
@@ -284,18 +288,18 @@ def test_workspace_and_raw_files(fields_file, tmp_path, monkeypatch):
 def test_step_config_routing(fields_file):
     f = RomanField.load('deep', fields_file)
     cfg = load_config()
-    b = get_nircam_step_config('bkg', cfg, f)
+    b = get_step_config('bkg', cfg, f)
     assert b['n_iterations'] == 2
     assert b['striping']['rows'] is True             # the Roman default
-    o = get_nircam_step_config('outlier', cfg, f)
+    o = get_step_config('outlier', cfg, f)
     assert o['snr'] == '4.0 3.0'                     # the field's override
     assert o['scope'] == 'block'                     # the Roman default
-    a = get_nircam_step_config('align', cfg, f)
+    a = get_step_config('align', cfg, f)
     assert a['enabled'] is True and a['absolute'] == 'deep_gaia.ecsv'
     assert a['tie']['detector_shift'] == 'all'       # [romanwfi.align.tie]
-    d = get_nircam_step_config('detect', cfg, f)
+    d = get_step_config('detect', cfg, f)
     assert d['minarea'] == 5 and d['fwhm_by_filter']['f158'] == 1.6
-    r = get_nircam_step_config('resample', cfg, f)
+    r = get_step_config('resample', cfg, f)
     assert r['pixel_scale'] == '60mas'                # nests in NIRCam's 30 mas
     assert 'romanwfi' in r['mosaic_name']
 
@@ -309,7 +313,7 @@ def test_align_is_on_unless_the_field_disables_it(fields_file, tmp_path):
     assert orchestrate.align_enabled(
         RomanField.load('roman_only', fields_file), cfg)
     off = tmp_path / 'off.toml'
-    off.write_text('[plain]\ntangent_point = [10.0, -45.0]\n'
+    off.write_text('config_version = 2\n[plain.tiling.main]\ntangent_point = [10.0, -45.0]\n'
                    '[plain.romanwfi]\nfilters = ["f087"]\nfiles = ["r00342*"]\n'
                    '[plain.romanwfi.align]\nenabled = false\n')
     assert not orchestrate.align_enabled(RomanField.load('plain', str(off)), cfg)
@@ -1332,23 +1336,19 @@ def test_cell_names_expand_relative_to_a_region():
 
 
 REGION_TOML = """
-[nep]
-region = "261p72"
+config_version = 2
+
 [nep.romanwfi]
 filters = ["f158"]
 files = ["r01084*"]
-[nep.x68y60.55mas]          # a tile of the field shadows the cell name
-crpix = [500.5, 500.5]
-naxis = [1000, 1000]
 
-[261p72]
 [261p72.romanwfi]
 filters = ["f158"]
 files = ["r01084*"]
 
-[cosmos]
-tangent_point = [150.1, 2.2]
-region = "149p03"
+[cosmos.tiling]
+default = "main"
+
 [cosmos.romanwfi]
 filters = ["f158"]
 files = ["r01049*"]
@@ -1356,6 +1356,21 @@ files = ["r01049*"]
 [nowhere.romanwfi]
 filters = ["f158"]
 files = ["r01049*"]
+
+[nep.tiling.cells]
+skymap = "roman"
+region = "261p72"
+
+[cosmos.tiling.main]
+tangent_point = [150.1, 2.2]
+
+[cosmos.tiling.cells]
+skymap = "roman"
+region = "149p03"
+
+[nep.tiling.cells.tiles.x68y60.55mas]
+crpix = [500.5, 500.5]
+naxis = [1000, 1000]
 """
 
 
@@ -1395,15 +1410,15 @@ def test_a_region_keeps_an_explicit_tangent_point(region_fields):
 
 
 def test_a_field_needs_a_tangent_point_or_a_region(region_fields, tmp_path):
-    with pytest.raises(ValueError, match='tangent_point. or a .region'):
+    with pytest.raises(ValueError, match=r'needs a \[nowhere.tiling\] table'):
         RomanField.load('nowhere', region_fields)
     p = tmp_path / 'bad.toml'
-    p.write_text('[x]\nregion = "999p99"\n[x.romanwfi]\nfilters = ["f158"]\n'
+    p.write_text('config_version = 2\n[x.tiling.cells]\nskymap = "roman"\nregion = "999p99"\n[x.romanwfi]\nfilters = ["f158"]\n'
                  'files = ["r01049*"]\n')
     with pytest.raises(ValueError, match='not a projection region'):
         RomanField.load('x', str(p))
     # without a region, a relative name says what is missing
-    p.write_text('[x]\ntangent_point = [1, 2]\n[x.romanwfi]\n'
+    p.write_text('config_version = 2\n[x.tiling.main]\ntangent_point = [1, 2]\n[x.romanwfi]\n'
                  'filters = ["f158"]\nfiles = ["r01049*"]\n')
     with pytest.raises(ValueError, match='relative to a region'):
         RomanField.load('x', str(p)).resolve_tiles(['x68y60'])
@@ -1507,9 +1522,9 @@ _OUT_NEP = 'POLYGON ICRS 263.5 74.5 263.6 74.5 263.6 74.6 263.5 74.6'
 
 def test_membership_is_globs_filters_imaging_and_footprint(tmp_path, monkeypatch):
     p = tmp_path / 'fields.toml'
-    p.write_text('[nep]\nregion = "261p72"\n[nep.romanwfi]\nfilters = ["f158"]\n'
+    p.write_text('config_version = 2\n[nep.tiling.cells]\nskymap = "roman"\nregion = "261p72"\n[nep.romanwfi]\nfilters = ["f158"]\n'
                  'files = ["*"]\nskip = ["*_wfi13*"]\n'
-                 '[one]\nregion = "261p72"\n[one.romanwfi]\nfilters = ["f158"]\n'
+                 '[one.tiling.cells]\nskymap = "roman"\nregion = "261p72"\n[one.romanwfi]\nfilters = ["f158"]\n'
                  'files = ["r01084*"]\n')
     monkeypatch.setenv('CAMPFIRE_ROOT', str(tmp_path / 'root'))
     names = {
@@ -1544,12 +1559,12 @@ def test_membership_is_globs_filters_imaging_and_footprint(tmp_path, monkeypatch
 
 def test_a_bare_glob_needs_a_region(tmp_path):
     p = tmp_path / 'fields.toml'
-    p.write_text('[x]\ntangent_point = [1, 2]\n[x.romanwfi]\nfilters = ["f158"]\n'
+    p.write_text('config_version = 2\n[x.tiling.main]\ntangent_point = [1, 2]\n[x.romanwfi]\nfilters = ["f158"]\n'
                  'files = ["*"]\n')
-    with pytest.raises(ValueError, match='need a `region` or tiles'):
+    with pytest.raises(ValueError, match=r'need a grid on the Roman sky map'):
         RomanField.load('x', str(p))
     # a skip glob may be anything
-    p.write_text('[x]\ntangent_point = [1, 2]\n[x.romanwfi]\nfilters = ["f158"]\n'
+    p.write_text('config_version = 2\n[x.tiling.main]\ntangent_point = [1, 2]\n[x.romanwfi]\nfilters = ["f158"]\n'
                  'files = ["r01084*"]\nskip = ["*_wfi13*"]\n')
     assert RomanField.load('x', str(p)).skip == ['*_wfi13*']
 
@@ -1595,7 +1610,7 @@ def _field_download_setup(tmp_path, monkeypatch, files):
     from campfire_pipeline.common import query
     from campfire_pipeline.roman import download
     p = tmp_path / 'fields.toml'
-    p.write_text(f'[nep]\nregion = "261p72"\n[nep.romanwfi]\nfilters = ["f158"]\n'
+    p.write_text(f'config_version = 2\n[nep.tiling.cells]\nskymap = "roman"\nregion = "261p72"\n[nep.romanwfi]\nfilters = ["f158"]\n'
                  f'files = {files}\n')
     root = tmp_path / 'root'
     f = RomanField.load('nep', str(p))
@@ -1627,8 +1642,8 @@ def test_a_field_without_a_region_downloads_only_what_touches_its_tiles(
     f, raw, fetched, _ = _field_download_setup(tmp_path, monkeypatch,
                                                '["r01084*"]')
     p = tmp_path / 'fields.toml'
-    p.write_text('[deep]\ntangent_point = [263.55, 73.25]\n'
-                 '[deep.t1]\nrotation = 0\n[deep.t1.30mas]\n'
+    p.write_text('config_version = 2\n[deep.tiling.main]\ntangent_point = [263.55, 73.25]\n'
+                 '[deep.tiling.main.tiles.t1.30mas]\n'
                  'crpix = [3001, 3001]\nnaxis = [6000, 6000]\n'
                  '[deep.romanwfi]\nfilters = ["f158"]\nfiles = ["r01084*"]\n')
     f = RomanField.load('deep', str(p))
@@ -1686,7 +1701,7 @@ def test_exposures_are_the_shared_canonicals_of_the_field_level2_files(
     of its Level 2 files: nothing in its own directory (mosaics, an old
     per-field canonical) and no other field's exposure."""
     p = tmp_path / 'fields.toml'
-    p.write_text('[nep]\nregion = "261p72"\n[nep.romanwfi]\nfilters = ["f158"]\n'
+    p.write_text('config_version = 2\n[nep.tiling.cells]\nskymap = "roman"\nregion = "261p72"\n[nep.romanwfi]\nfilters = ["f158"]\n'
                  'files = ["*", "r01084*"]\n')
     f = RomanField.load('nep', str(p))
     f.setup_workspace(str(tmp_path / 'root'))

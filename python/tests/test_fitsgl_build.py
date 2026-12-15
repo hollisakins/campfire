@@ -125,13 +125,12 @@ def _write_fields_toml(tmp_path, monkeypatch, body):
 
 def test_rgb_channels_from_fields_toml(tmp_path, monkeypatch):
     _write_fields_toml(tmp_path, monkeypatch, """
-[egs]
-fiducial_tiles = ["A1"]
+config_version = 2
 
-[egs.rgb]
+[egs.nircam.rgb]
 noiselum = 0.12
 
-[egs.rgb.channels]
+[egs.nircam.rgb.channels]
 f115w = [0.0, 0.0, 1.0]
 F444W = [1.0, 0.0, 0.0]
 f277w = [0.0, 1.0, 0.0]
@@ -152,7 +151,9 @@ f277w = [0.0, 1.0, 0.0]
 
 def test_rgb_channels_from_fields_toml_skips_malformed_entries(tmp_path, monkeypatch):
     _write_fields_toml(tmp_path, monkeypatch, """
-[egs.rgb.channels]
+config_version = 2
+
+[egs.nircam.rgb.channels]
 f115w = [0.0, 0.0, 1.0]
 f277w = [0.0, 1.0]
 f444w = "red"
@@ -162,7 +163,7 @@ f444w = "red"
 
 def test_rgb_channels_from_fields_toml_missing(tmp_path, monkeypatch):
     # no rgb block at all
-    _write_fields_toml(tmp_path, monkeypatch, "[egs]\nfiducial_tiles = ['A1']\n")
+    _write_fields_toml(tmp_path, monkeypatch, "config_version = 2\n[egs.nircam]\n")
     assert _rgb_config_from_fields_toml("egs") == (None, None)
     # no field table
     assert _rgb_config_from_fields_toml("cosmos") == (None, None)
@@ -174,7 +175,9 @@ def test_rgb_channels_from_fields_toml_missing(tmp_path, monkeypatch):
 def test_load_rgb_channels_prefers_fields_toml(tmp_path, monkeypatch):
     """fields.toml wins without ever touching the legacy imaging.toml path."""
     _write_fields_toml(tmp_path, monkeypatch, """
-[egs.rgb.channels]
+config_version = 2
+
+[egs.nircam.rgb.channels]
 f115w = [0.0, 0.0, 1.0]
 f277w = [0.0, 1.0, 0.0]
 f444w = [1.0, 0.0, 0.0]
@@ -190,7 +193,7 @@ f444w = [1.0, 0.0, 0.0]
 
 def test_load_rgb_channels_none_when_no_config(tmp_path, monkeypatch, capsys):
     """No fields.toml block and no imaging.toml → None, but never silent."""
-    _write_fields_toml(tmp_path, monkeypatch, "[egs]\n")
+    _write_fields_toml(tmp_path, monkeypatch, "config_version = 2\n[egs.nircam]\n")
     monkeypatch.setattr(
         "campfire.fitsgl.build._rgb_config_from_imaging_toml", lambda field: (None, None)
     )
@@ -328,3 +331,45 @@ def test_derive_viewer_caps_weights_at_fitsgl_composite_max(capsys):
     assert list(v["weights"]) == filters[2:]  # weakest two dropped, order kept
     out = capsys.readouterr().out
     assert "cap at 12" in out and "f100w" in out and "f110w" in out
+
+
+def test_the_composite_set_is_the_default_grids_tiles(tmp_path, monkeypatch):
+    from campfire.fitsgl.build import _fiducial_tiles_from_toml
+    _write_fields_toml(tmp_path, monkeypatch, """
+config_version = 2
+
+[cosmos.tiling]
+default = "cw"
+[cosmos.tiling.primer.tiles.primer.30mas]
+crpix = [1, 1]
+naxis = [2, 2]
+[cosmos.tiling.cw.tiles.A1.30mas]
+crpix = [1, 1]
+naxis = [2, 2]
+[cosmos.tiling.cw.tiles.B2.30mas]
+crpix = [3, 1]
+naxis = [2, 2]
+""")
+    assert _fiducial_tiles_from_toml("cosmos") == ["A1", "B2"]
+    assert _fiducial_tiles_from_toml("uds") == []
+
+
+def test_the_composite_set_of_a_rule_grid_is_the_tiles_built(tmp_path, monkeypatch):
+    from campfire.fitsgl.build import _fiducial_tiles_from_toml
+    _write_fields_toml(tmp_path, monkeypatch, """
+config_version = 2
+
+[cosmos.tiling.cos]
+scheme = 1
+tangent_point = [150.1, 2.2]
+pixel_scale = "30mas"
+naxis = [20000, 20000]
+overlap = 400
+""")
+    assert _fiducial_tiles_from_toml("cosmos") == []
+    record = tmp_path / "reference" / "fields" / "cosmos"
+    record.mkdir(parents=True)
+    (record / "tiling.toml").write_text(
+        'version = 1\n[grids.cos.tiles.cosx50y50.30mas]\n'
+        'crpix = [1, 1]\nnaxis = [2, 2]\n')
+    assert _fiducial_tiles_from_toml("cosmos") == ["cosx50y50"]

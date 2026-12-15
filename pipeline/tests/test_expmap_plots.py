@@ -194,13 +194,18 @@ def test_render_figure_all_zero_writes_nothing(tmp_path):
 
 
 _FIELDS_TOML = """
-    [cosmos]
-    filters = ["f200w", "f444w"]
-    files = ["jw01727*"]
-    tangent_point = [150.02, 2.01]
+config_version = 2
 
-    [cosmos.A1]
-    "30mas" = { crpix = [500, 500], naxis = [1000, 1000] }
+[cosmos.nircam]
+filters = ["f200w", "f444w"]
+files = ["jw01727*"]
+
+[cosmos.tiling.main]
+tangent_point = [150.02, 2.01]
+
+[cosmos.tiling.main.tiles.A1.30mas]
+crpix = [500, 500]
+naxis = [1000, 1000]
 """
 
 

@@ -1,4 +1,4 @@
-# fields.toml — NIRCam field definitions for CAMPFIRE pipeline
+# fields.toml — imaging field definitions for the CAMPFIRE pipeline
 #
 # Place this file at $CAMPFIRE_ROOT/config/fields.toml
 # (or pass --fields-file to the CLI)
@@ -12,39 +12,55 @@
 # slice), so the field definition selects which exposures contribute to its
 # mosaics. PIDs are inferred from each glob's leading 'jwNNNNN'.
 #
-# Each section defines a field with:
-#   filters       = list of NIRCam filters to reduce
-#   files         = glob pattern(s) matching JWST fileset prefixes
-#                   (e.g. 'jw01727*' = whole program, 'jw01727001*' = obs 1).
-#                   Patterns support standard Python glob (`*`, `?`, `[abc]`)
-#                   plus bash-style brace lists, expanded up-front into the
-#                   underlying pattern list:
-#                       'jw01727{001,002,003}*'   →   obs 001/002/003
-#                       'jw01727{001,003}*_nrca?' →   cartesian product
-#   skip          = optional glob pattern(s) to exclude from every step
-#                   (uncal selection, per-exposure stages, mosaic resample).
-#                   Same brace syntax as `files`. Per-step `files_to_skip`
-#                   (e.g. under `[field.resample]`) stacks on top of this.
-#   tangent_point = [RA, Dec] for mosaic WCS reference
-#   region        = optional Roman sky map projection region (e.g. "261p72");
-#                   a field named after a region has it without the key.
-#                   `--tiles` then names its sky cells relatively (x68y60, or
-#                   a block x66-70y58-62), and tangent_point defaults to the
-#                   region's.
+# The file opens with its version; every other top-level table is a field.
 #
-# Tile WCS definitions nest under the field:
-#   [field.tile_name]
-#       rotation = degrees
-#       # corners  = [[RA, Dec], ...]   # optional override; if omitted,
-#       #                               # corners are auto-computed from the
-#       #                               # first <scale>mas subsection plus
-#       #                               # tangent_point + rotation.
-#       [field.tile_name.30mas]
+# A field has a tiling, shared by its instruments, and one table per
+# instrument:
+#
+#   [field.tiling.<grid>]     a grid: tiles on one tangent plane
+#       tangent_point = [RA, Dec]
+#       rotation      = degrees (default 0)
+#       [field.tiling.<grid>.tiles.<tile>.30mas]
 #           crpix = [x, y]
 #           naxis = [nx, ny]
-#       [field.tile_name.60mas]
+#       # [field.tiling.<grid>.tiles.<tile>]
+#       #     corners = [[RA, Dec], ...]   # optional; computed if omitted
+#   Tile names are unique in a field. A tile on another tangent point or
+#   rotation is another grid. With more than one grid, name the main one:
+#   [field.tiling]
+#       default = "<grid>"
+#   The default grid's tiles are what the web map composites.
+#
+#   [field.tiling.<grid>]     a grid on the Roman sky map: its tiles are the
+#       skymap = "roman"      region's sky cells (`--tiles x68y60`, or a block
+#       region = "261p72"     x66-70y58-62). A field named after a region has
+#                             this grid without a tiling table.
+#
+#   [field.tiling.<grid>]     a grid of one tile, named as the grid
+#       tangent_point = [RA, Dec]
+#       [field.tiling.<grid>.30mas]
 #           crpix = [x, y]
 #           naxis = [nx, ny]
+#
+#   [field.tiling.<grid>]     a grid by rule: tiles <grid>x50y50, ... exist
+#       scheme = 1            when named (`--tiles cosx50y50`, or a block
+#       tangent_point = [RA, Dec]             cosx49-51y49-51); x50y50 is
+#       pixel_scale = "30mas"                 centered on the tangent point
+#       naxis = [20000, 20000]   # tile size, in pixels of pixel_scale
+#       overlap = 400            # shared by neighbors; step = naxis - overlap
+#
+#   [field.nircam]            (likewise [field.miri], [field.romanwfi])
+#       filters = list of filters to reduce
+#       files   = glob pattern(s) matching fileset prefixes
+#                 (e.g. 'jw01727*' = whole program, 'jw01727001*' = obs 1).
+#                 Patterns support standard Python glob (`*`, `?`, `[abc]`)
+#                 plus bash-style brace lists, expanded up-front:
+#                     'jw01727{001,002,003}*'   →   obs 001/002/003
+#                     'jw01727{001,003}*_nrca?' →   cartesian product
+#       skip    = optional glob pattern(s) to exclude from every step
+#                 (uncal selection, per-exposure stages, mosaic resample).
+#                 Same brace syntax as `files`. Per-step `files_to_skip`
+#                 (e.g. under `[field.nircam.resample]`) stacks on top.
 #
 # Epochs: named exposure subsets, built into their own mosaics at combine time
 # (cfpipe nircam combine/resample --epoch <name>). An epoch selects a subset of
@@ -54,8 +70,8 @@
 # segment on the mosaic filename:
 #     mosaic_nircam_<filter>_<field>_<scale>_<tile>_<epoch>_i2d.fits
 # Omitting --epoch builds the full-field mosaics with no epoch segment (the
-# default; unchanged). Epochs nest under the field in an `epochs` table:
-#   [field.epochs.<name>]
+# default; unchanged). Epochs nest under the instrument's table:
+#   [field.nircam.epochs.<name>]
 #       files      = ['jw05893*']            # optional: subset of the field's globs
 #                                            # (same jwNNNNN + brace-list syntax).
 #       date_range = ['2023-11-01', '2024-02-01']  # optional: inclusive ISO dates
@@ -63,20 +79,20 @@
 #   At least one of `files` / `date_range` is required; if both are given a file
 #   must satisfy BOTH (AND). Epoch names are free-form (e.g. CW, PRIMER, Y1).
 #
-# Per-field per-step overrides use a flat layout matching the
-# canonical-exposure config namespace in config_default.toml:
-#   [field.striping]
+# Per-field step overrides sit in the instrument's table, named as the
+# steps are in config_default.toml:
+#   [field.nircam.striping]
 #       apply_flat = false
 #       maxiters = 5
-#   [field.diag_striping]                # off by default; enable per field
+#   [field.nircam.diag_striping]                # off by default; enable per field
 #       enabled = true
 #       theta_min = 25.0
 #       theta_max = 35.0
-#   [field.align]                            # the catalog the field is aligned to
+#   [field.nircam.align]                            # the catalog the field is aligned to
 #       absolute = "gaia_dr3.ecsv"
 #
 # Astrometric shifts applied before align (opt-in, declared as an array of tables):
-#   [[field.wcs_shift]]
+#   [[field.nircam.wcs_shift]]
 #       files     = ['jw01837002007*', 'jw01837002009*']  # rootname globs
 #       filters   = ['f090w']     # optional; default = all field filters
 #       delta_ra  = -0.0022538    # degrees
@@ -90,100 +106,101 @@
 #   stack independently; first match wins for any given exposure.
 #
 # Per-field RGB composite (consumed only by `cfpipe nircam rgb`):
-#   [field.rgb]
+#   [field.nircam.rgb]
 #       noisesig = 2.0       # blackpoint = noisesig * sigma_clip(SCI), per channel max
 #       noiselum = 0.12      # noise-floor lift in the log stretch (0 = pure log, 1 = white)
 #       satpercent = 0.01    # whitepoint = (100 - satpercent)-th percentile of all pixels
-#       [field.rgb.channels]                 # filter → [r, g, b] color weight
+#       [field.nircam.rgb.channels]                 # filter → [r, g, b] color weight
 #           f444w = [0.0, 0.4, 0.0]          #   pure-G push from the LW
 #           f356w = [0.4, 0.2, 0.0]          #   R + G mid-IR
 #           f150w = [0.0, 0.4, 1.0]          #   G + B SW
 
-[example_cosmos]
-    filters = ['f115w', 'f150w', 'f200w', 'f277w', 'f356w', 'f410m', 'f444w']
-    files = ['jw01727*', 'jw05893*']
-    # skip = ['jw01727099*']   # exclude a known-bad visit from every step
-    tangent_point = [150.1163213, 2.200973097]
+config_version = 2
 
-    [example_cosmos.A1]
-        rotation = 20
+[example_cosmos.tiling.cw]
+    tangent_point = [150.1163213, 2.200973097]
+    rotation = 20
+
+    [example_cosmos.tiling.cw.tiles.A1]
         corners = [[149.8703317, 2.0856512], [149.7198796, 2.1403395], [149.7908786, 2.3354095], [149.9413496, 2.2807163]]
-        [example_cosmos.A1.30mas]
+        [example_cosmos.tiling.cw.tiles.A1.30mas]
             crpix = [-22990, 23090]
             naxis = [19200, 24910]
-        [example_cosmos.A1.60mas]
+        [example_cosmos.tiling.cw.tiles.A1.60mas]
             crpix = [-11495, 11545]
             naxis = [9600, 12455]
 
-    [example_cosmos.A2]
-        rotation = 20
+    [example_cosmos.tiling.cw.tiles.A2]
         corners = [[150.0058959, 2.0363591], [149.8554506, 2.0910612], [149.9264667, 2.2861269], [150.0769300, 2.2314186]]
-        [example_cosmos.A2.30mas]
+        [example_cosmos.tiling.cw.tiles.A2.30mas]
             crpix = [-5690, 23090]
             naxis = [19200, 24910]
-        [example_cosmos.A2.60mas]
+        [example_cosmos.tiling.cw.tiles.A2.60mas]
             crpix = [-2845, 11545]
             naxis = [9600, 12455]
+
+[example_cosmos.nircam]
+    filters = ['f115w', 'f150w', 'f200w', 'f277w', 'f356w', 'f410m', 'f444w']
+    files = ['jw01727*', 'jw05893*']
+    # skip = ['jw01727099*']   # exclude a known-bad visit from every step
 
     # Epoch mosaics — subsets of this field's exposures. `CW` keeps only the
     # Cosmos Web program (PID 5893); `y1` additionally restricts to the first
     # observing season by DATE-OBS. Build with e.g.
     #   cfpipe nircam combine --field example_cosmos --epoch CW
-    [example_cosmos.epochs.CW]
+    [example_cosmos.nircam.epochs.CW]
         files = ['jw05893*']
-    [example_cosmos.epochs.y1]
+    [example_cosmos.nircam.epochs.y1]
         files = ['jw01727*']
         date_range = ['2023-11-01', '2024-05-01']
 
-    [example_cosmos.rgb]
+    [example_cosmos.nircam.rgb]
         noisesig = 2.0
         noiselum = 0.12
         satpercent = 0.01
-        [example_cosmos.rgb.channels]
+        [example_cosmos.nircam.rgb.channels]
             f444w = [0.0, 0.4, 0.0]
             f356w = [0.4, 0.2, 0.0]
             f150w = [0.0, 0.4, 1.0]
 
 
-    # MIRI imaging of the same field (cfpipe miri). Filters, files and step
-    # overrides sit under `miri`; the tangent point and tiles above are shared.
-    [example_cosmos.miri]
-        filters = ['f770w', 'f1800w']
-        files = ['jw01727*']
-        # skip = ['jw01727001001_02101_00001*']
-        # Exposures of other fields taken within a few days, used only to
-        # build the super-background (found with `cfpipe miri auxiliary`).
-        # auxiliary = ['jw02732002*']
+# MIRI imaging of the same field (cfpipe miri), on the same tiling.
+[example_cosmos.miri]
+    filters = ['f770w', 'f1800w']
+    files = ['jw01727*']
+    # skip = ['jw01727001001_02101_00001*']
+    # Exposures of other fields taken within a few days, used only to
+    # build the super-background (found with `cfpipe miri auxiliary`).
+    # auxiliary = ['jw02732002*']
 
-        # [example_cosmos.miri.edge]
-        #     rows = 16
+    # [example_cosmos.miri.edge]
+    #     rows = 16
 
-        # [example_cosmos.miri.align]
-        #     enabled = true
-        #     absolute = "example_cosmos_gaia.ecsv"
-        #     # a reference catalog for one filter only
-        #     [example_cosmos.miri.align.reference_by_filter]
-        #         f1800w = "example_cosmos_f770w.ecsv"
-        #     # a filter that takes another filter's per-visit corrections
-        #     [example_cosmos.miri.align.borrow]
-        #         f2550w = "f770w"
+    # [example_cosmos.miri.align]
+    #     enabled = true
+    #     absolute = "example_cosmos_gaia.ecsv"
+    #     # a reference catalog for one filter only
+    #     [example_cosmos.miri.align.reference_by_filter]
+    #         f1800w = "example_cosmos_f770w.ecsv"
+    #     # a filter that takes another filter's per-visit corrections
+    #     [example_cosmos.miri.align.borrow]
+    #         f2550w = "f770w"
 
 
-    # Roman WFI imaging of the same field (cfpipe romanwfi), from Level 2
-    # exposures. Filters, files and step overrides sit under `romanwfi`; the
-    # tangent point and tiles above are shared (add a 55mas tile for it).
-    [example_cosmos.romanwfi]
-        filters = ['f087', 'f158']
-        files = ['r0034201001001001001*']
-        # skip = ['r0034201001001001001_0003_wfi13*']
+# Roman WFI imaging of the same field (cfpipe romanwfi), from Level 2
+# exposures, on the same tiling (add a 55mas tile for it).
+[example_cosmos.romanwfi]
+    filters = ['f087', 'f158']
+    files = ['r0034201001001001001*']
+    # skip = ['r0034201001001001001_0003_wfi13*']
 
-        # The Level 2 WCS is used as delivered unless align is enabled.
-        # [example_cosmos.romanwfi.align]
-        #     enabled = true
-        #     absolute = "example_cosmos_gaia.ecsv"
+    # The Level 2 WCS is used as delivered unless align is enabled.
+    # [example_cosmos.romanwfi.align]
+    #     enabled = true
+    #     absolute = "example_cosmos_gaia.ecsv"
 
-        # [example_cosmos.romanwfi.bkg.striping]
-        #     per_amp = true
+    # [example_cosmos.romanwfi.bkg.striping]
+    #     per_amp = true
 
 
 # A Roman field on a projection region of the sky map: its tiles are the
@@ -192,8 +209,9 @@
 # Its files are those on disk that match `files` and touch the region:
 # files = ['*'] takes every program there (`cfpipe download --instrument
 # romanwfi --field nep --discover` lists them), ['r01084*'] one program.
-# [nep]
+# [nep.tiling.cells]
+#     skymap = "roman"
 #     region = "261p72"
-#     [nep.romanwfi]
-#         filters = ['f158']
-#         files = ['r01084*']
+# [nep.romanwfi]
+#     filters = ['f158']
+#     files = ['r01084*']

@@ -15,11 +15,12 @@ from campfire_pipeline.nircam.refcat.cli import refcat
 from campfire_pipeline.nircam.refcat.io import read_refcat
 
 FIELDS = """
-[hstonly]
+config_version = 2
+
+[hstonly.tiling.main]
 tangent_point = [150.0, 2.0]
-[hstonly.T]
-rotation = 0
-[hstonly.T.30mas]
+
+[hstonly.tiling.main.tiles.T.30mas]
 crpix = [50.5, 50.5]
 naxis = [100, 100]
 """

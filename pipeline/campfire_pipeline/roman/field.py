@@ -1,10 +1,7 @@
 """Roman WFI view of a field in ``fields.toml``.
 
-As for MIRI, the field's table owns the tangent point and the tiles, and the
-instrument's exposures and step overrides live in a sub-table::
-
-    [hlwas]
-    tangent_point = [9.6, -45.2]
+As for MIRI, the field's ``tiling`` holds the grids and tiles, and the
+instrument's exposures and step overrides live in its own table::
 
     [hlwas.romanwfi]
     filters = ["f158", "f129"]
@@ -15,14 +12,18 @@ instrument's exposures and step overrides live in a sub-table::
     enabled = true
     absolute = "hlwas_gaia.ecsv"
 
-    [hlwas.t1.60mas]             # a tile, shared with the other instruments
+    [hlwas.tiling.main]          # a grid, shared with the other instruments
+    tangent_point = [9.6, -45.2]
+    [hlwas.tiling.main.tiles.t1.60mas]
     crpix = [...]
     naxis = [...]
 
-A field can instead sit on a projection region of the Roman sky map::
+A field can instead have a grid on a projection region of the Roman sky map
+(a field named after a region, ``261p72``, has it without a ``tiling``)::
 
-    [nep]
-    region = "261p72"            # or name the field 261p72; no tangent_point
+    [nep.tiling.cells]
+    skymap = "roman"
+    region = "261p72"
 
 Its tiles are then the region's sky cells, named relatively on the command
 line (``--tiles x68y60``, or a block ``x66-70y58-62``; ``Field.resolve_tiles``).
@@ -39,8 +40,8 @@ glob need not name a program; ``files = ["*"]`` takes everything that
 overlaps, and is accepted only on a field with a region. MAST is never
 queried here: ``cfpipe download --field`` brings the files up to date.
 
-:class:`RomanField` is the NIRCam :class:`~campfire_pipeline.nircam.field.Field`
-reading that sub-table; file selection, flag files, epochs and tile geometry
+:class:`RomanField` is the shared :class:`~campfire_pipeline.imaging.field.Field`
+reading that table; file selection, flag files, epochs and tile geometry
 are inherited. It aligns to a catalog in the field's NIRCam ``astrom_cats``
 directory, so the instruments of a field share one; its alignment is kept
 with the field, in ``reference/romanwfi/<field>/align/`` (``roman/align.py``),
@@ -55,7 +56,7 @@ from typing import ClassVar, Optional
 
 from campfire_layout import Scope, dir_for
 
-from campfire_pipeline.nircam.field import Field
+from campfire_pipeline.imaging.field import Field
 from campfire_pipeline.roman.constants import INSTRUMENT
 
 # A canonical exposure file (roman/exposure.py canonical_name).
@@ -108,8 +109,8 @@ class RomanField(Field):
         if bare and f.region is None and not f.tiles:
             raise ValueError(
                 f"Field '{name}': `files` entries that don't start with "
-                f"{cls.pid_hint} ({bare}) need a `region` or tiles to limit "
-                "them.")
+                f"{cls.pid_hint} ({bare}) need a grid on the Roman sky map "
+                "(a `region`) or tiles to limit them.")
         shared = sorted(PROCESS_STEPS & set(f.step_overrides))
         if shared:
             raise ValueError(
@@ -118,19 +119,6 @@ class RomanField(Field):
                 "canonical exposures, which every field shares. Set them in "
                 f"[{INSTRUMENT}.<step>] in your config.")
         return f
-
-    @classmethod
-    def _instrument_table(cls, name, fc):
-        table = fc.get(INSTRUMENT)
-        if not isinstance(table, dict):
-            raise ValueError(
-                f"Field '{name}' has no [{name}.{INSTRUMENT}] table in "
-                f"fields.toml (it needs `filters` and `files`).")
-        for key in ('filters', 'files'):
-            if key not in table:
-                raise ValueError(
-                    f"Field '{name}': [{name}.{INSTRUMENT}] is missing `{key}`.")
-        return table
 
     def l2_index(self, processes=1):
         """``{name: row}`` of every Level 2 file on disk
@@ -407,6 +395,9 @@ class RomanField(Field):
             aligned = exclude_not_aligned or self.align_enabled
             wcs_maps = self.tie_maps(filter_name) if aligned else {}
         self._combine_maps = wcs_maps
+        self._warm_digests(filter_name, fuse_spike=fuse_spike,
+                           everything=overwrite,
+                           reset=kwargs.get('reset', ()))
         kept = super().prepare_flags(
             filter_name, status=status, overwrite=overwrite,
             exclude_not_aligned=exclude_not_aligned, fuse_spike=fuse_spike,
@@ -415,6 +406,36 @@ class RomanField(Field):
         if status is not None:
             status.load_flags(kept, self.filter_dir(filter_name, work=True))
         return kept
+
+    #: Worker processes of the running combine (``orchestrate.run_combine``).
+    _processes = 1
+
+    def _warm_digests(self, filter_name, fuse_spike=False, everything=False,
+                      reset=()):
+        """Before the flag files are made: the content digest of every
+        exposure that needs one (``flags.needs_digest``), computed on the
+        combine's worker processes and kept in the field's work directory
+        for its other blocks and later runs (``manifest.use_digest_cache``).
+        A new flag file takes it from there (``flags.ensure``)."""
+        import time
+
+        from campfire_pipeline.common.io import log
+        from campfire_pipeline.imaging import flags as _flags
+        from campfire_pipeline.imaging import manifest
+        manifest.use_digest_cache(os.path.join(
+            super().filter_dir(filter_name, work=True), 'digests'))
+        work = self.filter_dir(filter_name, work=True)
+        reset = set(reset)
+        t0 = time.time()
+        canon = self.get_exposure_files(filter_name)
+        need = [p for p in canon
+                if everything or os.path.basename(p) in reset
+                or _flags.needs_digest(work, p, fuse_spike)]
+        done = _flags.warm_digests(need, processes=self._processes)
+        log(f"flags: {len(need)} of {len(canon)} exposure(s) of "
+            f"{filter_name} need a flag file made or checked; {done} "
+            f"digest(s) computed, the others were kept "
+            f"({time.time() - t0:.0f} s)")
 
     #: The field's user masks go to its flag files, not to the exposures,
     #: which every field shares (``nircam.orchestrate`` skips ``apply_mask``).
@@ -426,7 +447,7 @@ class RomanField(Field):
         (``imaging.flags.write_mask``)."""
         from campfire_pipeline.common.io import log
         from campfire_pipeline.imaging import flags as _flags
-        from campfire_pipeline.nircam.steps import apply_masks as _am
+        from campfire_pipeline.imaging.steps import apply_masks as _am
         work = self.filter_dir(filter_name, work=True)
         changed = 0
         for path in exposures:

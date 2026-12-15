@@ -267,7 +267,7 @@ def _align_root(tmp_path, monkeypatch, align):
     (cats / "ref.ecsv").write_bytes(b"reference catalog")
     (cats / "abs.ecsv").write_bytes(b"absolute catalog")
     (root / "config").mkdir()
-    lines = ["[cosmos.align]"] + [f"{k} = {json.dumps(v)}" for k, v in align.items()]
+    lines = ["config_version = 2", "[cosmos.nircam.align]"] + [f"{k} = {json.dumps(v)}" for k, v in align.items()]
     (root / "config" / "fields.toml").write_text("\n".join(lines) + "\n")
     monkeypatch.setenv("CAMPFIRE_ROOT", str(root))
     return {n: hashlib.sha256((cats / n).read_bytes()).hexdigest()[:8]

@@ -98,6 +98,11 @@ export const docsNav: DocPage[] = [
         slug: 'reduction/nircam',
         description: 'Imaging reduction and mosaics',
       },
+      {
+        title: 'MIRI Pipeline',
+        slug: 'reduction/miri',
+        description: 'Mid-infrared imaging reduction and mosaics',
+      },
     ],
   },
   {

@@ -20,6 +20,8 @@ from campfire_pipeline import _thread_caps  # noqa: F401  (must precede numpy/ma
 
 import os
 
+import sys
+
 import click
 
 from campfire_pipeline.config import load_config, setup_environment
@@ -27,6 +29,10 @@ from campfire_pipeline.nircam.field import Field
 from campfire_pipeline.common.io import log
 from campfire_pipeline.common import cfp as cfp_mod
 from campfire_pipeline.common.cli import VariadicOption, resolve_tiles
+from campfire_pipeline.imaging.cli import (  # noqa: F401
+    add_commands, common_options, config_check_options, epoch_option, processing_options,
+    run_checked as _run_checked, tile_option,
+)
 from campfire_pipeline.nircam.orchestrate import (
     STEP_NAMES, ALL_STEPS, CFP_STEPS, PROCESS_STEPS, COMBINE_STEPS,
     run_align, run_process, run_combine, run_step,
@@ -72,85 +78,6 @@ _STEP_LABELS = {
 # Shared options
 # ---------------------------------------------------------------------------
 
-def common_options(f):
-    """``--config`` and ``--field``."""
-    f = click.option('--config', default=None,
-                     help='Path to configuration file.')(f)
-    f = click.option('--field', required=True,
-                     help='Field name from fields.toml.')(f)
-    return f
-
-
-def processing_options(f):
-    """``--filters``, ``-p`` / ``--processes``, ``--overwrite``."""
-    f = click.option('--filters', multiple=True, default=None,
-                     cls=VariadicOption,
-                     help='Filters to process (default: all from field).')(f)
-    f = click.option('--processes', '-p', default=1, type=int,
-                     help='Number of parallel processes.')(f)
-    f = click.option('--overwrite', is_flag=True,
-                     help='Overwrite existing products.')(f)
-    return f
-
-
-def tile_option(f):
-    """``--tiles``: runtime tile selection.
-
-    A runtime parameter, not a config key. On ``process``/``align``/``combine``
-    it pre-filters the exposure set to dithers overlapping the named tile(s)
-    (gated on the ``S_REGION`` footprint), so a single tile can be reduced
-    without processing the whole field; on ``resample`` it additionally scopes
-    which mosaics are drizzled. Default: all tiles / all exposures.
-    """
-    return click.option('--tiles', multiple=True, default=None,
-                        cls=VariadicOption,
-                        help='Tile name(s) to scope the run to '
-                             '(default: all tiles / all exposures).')(f)
-
-
-def epoch_option(f):
-    """``--epoch``: runtime epoch selection.
-
-    A runtime parameter, not a config key. Selects one named epoch from
-    fields.toml (``[<field>.epochs.<name>]``) — a subset of the field's
-    exposures, defined by file globs and/or a date range. It scopes the whole
-    combine phase (apply_mask → resample) to that subset, mirroring ``--tiles``,
-    and adds the epoch name as a trailing segment on the mosaic filename
-    (``mosaic_nircam_<filter>_<field>_<scale>_<tile>_<epoch>``). Default: the
-    full field (no epoch segment).
-    """
-    return click.option('--epoch', default=None,
-                        help='Epoch name from fields.toml (subset of exposures; '
-                             'adds a filename segment). Default: full field.')(f)
-
-
-def config_check_options(f):
-    """``--allow-unhashed`` / ``--allow-config-mismatch``: the overrides for
-    the combine config check.
-
-    Combine refuses input exposures whose step config hashes (the ``CFH_*``
-    header cards) differ from the current config, and exposures that carry
-    none because they were processed before the hashes existed.
-    """
-    f = click.option('--allow-unhashed', is_flag=True,
-                     help='Combine exposures that carry no config hashes '
-                          '(processed before they existed).')(f)
-    f = click.option('--allow-config-mismatch', is_flag=True,
-                     help='Combine exposures processed under a different '
-                          'config (default: refuse; `process` reprocesses '
-                          'them).')(f)
-    return f
-
-
-def _run_checked(fn, *args, **kwargs):
-    """Run a combine entry point, turning its config refusal into a CLI error."""
-    from campfire_pipeline.nircam.orchestrate import ConfigMismatchError
-    try:
-        return fn(*args, **kwargs)
-    except ConfigMismatchError as e:
-        raise click.ClickException(str(e))
-
-
 def _setup(config_path, field_name):
     """Load config + environment + field; set up the workspace."""
     config = load_config(config_path)
@@ -170,7 +97,7 @@ def _setup(config_path, field_name):
     return config, field_obj
 
 
-def _resolve_filters(filters, field_obj):
+def _filters(filters, field_obj):
     if filters:
         return list(filters)
     return list(field_obj.filters)
@@ -209,7 +136,7 @@ def clean_version_string(config, field, filters, to, apply_):
     from campfire_pipeline.common.clean_version import clean_nircam_filter_dir, format_report
 
     cfg, field_obj = _setup(config, field)
-    for filt in _resolve_filters(filters, field_obj):
+    for filt in _filters(filters, field_obj):
         try:
             rep = clean_nircam_filter_dir(field_obj.filter_dir(filt), to, dry_run=not apply_)
         except (ValueError, RuntimeError) as e:
@@ -220,95 +147,30 @@ def clean_version_string(config, field, filters, to, apply_):
             click.echo("  (dry run; pass --apply to write)")
 
 
-@main.command()
-@common_options
-@processing_options
-@tile_option
-def process(config, field, filters, processes, overwrite, tiles):
-    """Run the per-exposure process phase (detector1 → preview).
+add_commands(main, sys.modules[__name__], steps=STEP_NAMES, help={
+    'process': """Run the per-exposure process phase (detector1 → preview).
 
     ``--tiles`` restricts the phase to exposures overlapping the named tile(s)
     (detector1 gates on the uncal S_REGION footprint), so a single tile can be
     reduced without processing the whole field.
-    """
-    cfg, field_obj = _setup(config, field)
-    run_process(field_obj, cfg,
-                filters=_resolve_filters(filters, field_obj),
-                n_processes=processes, overwrite=overwrite,
-                tiles=resolve_tiles(field_obj, tiles))
-
-
-@main.command()
-@common_options
-@processing_options
-def align(config, field, filters, processes, overwrite):
-    """Run the align phase: after process, before combine.
+    """,
+    'align': """Run the align phase: after process, before combine.
 
     One filter at a
     time, over the whole field: each visit is fitted to the catalog, then the
     filter's visits are tied to each other ([nircam.align].tie_visits, on by
-    default). The catalog is [<field>.align].reference when the config names
-    one, else [<field>.align].absolute; `cfpipe nircam refcat build` makes a
+    default). The catalog is [<field>.nircam.align].reference when the config names
+    one, else [<field>.nircam.align].absolute; `cfpipe nircam refcat build` makes a
     reference catalog from the field's own data. Detections are stored with
     the exposures and reused, so re-aligning is cheap. There is no --tiles: an
     exposure has one WCS and a visit can straddle tiles.
-    """
-    cfg, field_obj = _setup(config, field)
-    run_align(field_obj, cfg,
-              filters=_resolve_filters(filters, field_obj),
-              n_processes=processes, overwrite=overwrite)
-
-
-@main.command()
-@common_options
-@processing_options
-@tile_option
-@epoch_option
-@click.option('--include-unaligned', is_flag=True,
-              help='Include exposures the align phase left NOT_ALIGNED in the '
-                   'combine (default: quarantine them).')
-@config_check_options
-def combine(config, field, filters, processes, overwrite, tiles, epoch,
-            include_unaligned, allow_unhashed, allow_config_mismatch):
-    """Run the ensemble combine phase (apply_mask → resample).
+    """,
+    'combine': """Run the ensemble combine phase (apply_mask → resample).
 
     ``--epoch`` scopes the whole phase to one named epoch's exposure subset and
     labels the mosaics with the epoch name.
-    """
-    cfg, field_obj = _setup(config, field)
-    _run_checked(run_combine, field_obj, cfg,
-                 filters=_resolve_filters(filters, field_obj),
-                 n_processes=processes, overwrite=overwrite,
-                 tiles=resolve_tiles(field_obj, tiles),
-                 epoch=epoch,
-                 include_unaligned=include_unaligned,
-                 allow_unhashed=allow_unhashed,
-                 allow_config_mismatch=allow_config_mismatch)
-
-
-@main.command()
-@common_options
-@processing_options
-@tile_option
-@epoch_option
-@click.option('--process', 'do_process', is_flag=True,
-              help='Run the process phase (per-exposure calibration; it does '
-                   'not align).')
-@click.option('--align', 'do_align', is_flag=True,
-              help='Run the align phase ('
-                   'always over the whole field, --tiles does not apply).')
-@click.option('--combine', 'do_combine', is_flag=True,
-              help='Run the combine phase.')
-@click.option('--all', 'do_all', is_flag=True,
-              help='Run all phases: process, align, combine.')
-@click.option('--include-unaligned', is_flag=True,
-              help='Include NOT_ALIGNED exposures in the combine (default: '
-                   'quarantine them).')
-@config_check_options
-def run(config, field, filters, processes, overwrite, tiles, epoch,
-        do_process, do_align, do_combine, do_all, include_unaligned,
-        allow_unhashed, allow_config_mismatch):
-    """Run process, align, and/or combine in one invocation.
+    """,
+    'run': """Run process, align, and/or combine in one invocation.
 
     Three phases, in that order: process (per-exposure calibration), align
     (each filter's visits fitted to the catalog and tied
@@ -316,85 +178,13 @@ def run(config, field, filters, processes, overwrite, tiles, epoch,
     to process and combine; align always works on the whole field. ``--epoch``
     applies only to the combine phase (process and align produce the shared
     canonical exposures every epoch draws from).
-    """
-    if do_all:
-        do_process = do_align = do_combine = True
-    if not (do_process or do_align or do_combine):
-        raise click.UsageError(
-            "Specify --process, --align, --combine, or --all."
-        )
-
-    cfg, field_obj = _setup(config, field)
-    filter_list = _resolve_filters(filters, field_obj)
-    tile_list = resolve_tiles(field_obj, tiles)
-
-    if do_process:
-        run_process(field_obj, cfg, filters=filter_list,
-                    n_processes=processes, overwrite=overwrite,
-                    tiles=tile_list)
-    if do_align:
-        if tile_list:
-            log('align: --tiles does not apply to the align phase; aligning '
-                'the whole field')
-        run_align(field_obj, cfg, filters=filter_list,
-                  n_processes=processes, overwrite=overwrite)
-    if do_combine:
-        _run_checked(run_combine, field_obj, cfg, filters=filter_list,
-                     n_processes=processes, overwrite=overwrite,
-                     tiles=tile_list, epoch=epoch,
-                     include_unaligned=include_unaligned,
-                     allow_unhashed=allow_unhashed,
-                     allow_config_mismatch=allow_config_mismatch)
-
-
-# ---------------------------------------------------------------------------
-# Per-step commands (auto-registered from STEP_NAMES)
-# ---------------------------------------------------------------------------
-
-def _make_step_command(step_name):
-    """Build a Click command for a single step."""
-    @click.command(name=step_name,
-                   help=f"Run the {step_name} step.")
-    @common_options
-    @processing_options
-    def _cmd(config, field, filters, processes, overwrite):
-        cfg, field_obj = _setup(config, field)
-        run_step(step_name, field_obj, cfg,
-                 filters=_resolve_filters(filters, field_obj),
-                 n_processes=processes, overwrite=overwrite)
-    return _cmd
-
-
-# resample and align carry the extra --tiles option (and align has a bespoke
-# help string), so they are registered explicitly above/below rather than
-# through the generic _make_step_command.
-for _step_name in STEP_NAMES:
-    if _step_name in ('resample', 'align'):
-        continue
-    main.add_command(_make_step_command(_step_name))
-
-
-@main.command()
-@common_options
-@processing_options
-@tile_option
-@epoch_option
-@config_check_options
-def resample(config, field, filters, processes, overwrite, tiles, epoch,
-             allow_unhashed, allow_config_mismatch):
-    """Run the resample step.
+    """,
+    'resample': """Run the resample step.
 
     ``--epoch`` restricts the drizzle inputs to the named epoch's exposure
     subset and labels the mosaics with the epoch name.
-    """
-    cfg, field_obj = _setup(config, field)
-    _run_checked(run_step, 'resample', field_obj, cfg,
-                 filters=_resolve_filters(filters, field_obj),
-                 n_processes=processes, overwrite=overwrite,
-                 tiles=resolve_tiles(field_obj, tiles),
-                 epoch=epoch,
-                 allow_unhashed=allow_unhashed,
-                 allow_config_mismatch=allow_config_mismatch)
+    """,
+})
 
 
 # Refcat utilities: `cfpipe nircam refcat {query,extract,merge,compare}`
@@ -408,7 +198,8 @@ main.add_command(refcat_group)
 @main.command()
 @common_options
 @click.option('--tiles', multiple=True, default=None, cls=VariadicOption,
-              help='Tile name(s) to render (default: all tiles in field).')
+              help="Tile name(s) to render (default: the default grid's "
+                   "tiles).")
 @click.option('--pixel-scale', default=None,
               help='Pixel scale label (e.g. "30mas"). '
                    'Defaults to [nircam.resample].pixel_scale.')
@@ -423,7 +214,7 @@ def rgb(config, field, tiles, pixel_scale, preview_max_dim, processes, overwrite
     cfg, field_obj = _setup(config, field)
     if not field_obj.rgb:
         raise click.UsageError(
-            f"No [{field}.rgb] block defined in fields.toml. "
+            f"No [{field}.nircam.rgb] block defined in fields.toml. "
             f"See pipeline/fields.example.toml for the schema."
         )
     from campfire_pipeline.nircam.rgb import run_rgb
@@ -467,10 +258,10 @@ def expmap(config, field, filters, stage, pixel_scale, padding,
     """Build per-filter exposure maps (FITS + light PDF + dark PNG), the field
     layout plot + coverage JSON, and footprint regions."""
     _, field_obj = _setup(config, field)
-    from campfire_pipeline.nircam.expmap import run_expmap
+    from campfire_pipeline.imaging.expmap import run_expmap
     run_expmap(
         field_obj,
-        filters=_resolve_filters(filters, field_obj),
+        filters=_filters(filters, field_obj),
         stage=stage,
         pixel_scale=pixel_scale,
         padding=padding,
@@ -495,7 +286,7 @@ def mosaic_exp(config, field, filters, processes, overwrite, tiles):
     from campfire_pipeline.nircam.mosaic_exp import run_exp_backfill
     run_exp_backfill(
         field_obj,
-        _resolve_filters(filters, field_obj),
+        _filters(filters, field_obj),
         tiles=resolve_tiles(field_obj, tiles),
         overwrite=overwrite,
         n_processes=processes,
@@ -519,10 +310,10 @@ def check(config, field, filters, tiles, epoch):
     ``combine``/``resample --epoch`` would build) instead of the full field.
     """
     from campfire_pipeline.nircam.manifest import get_stale_tiles
-    from campfire_pipeline.config import get_nircam_step_config
+    from campfire_pipeline.config import get_step_config
 
     cfg, field_obj = _setup(config, field)
-    filter_list = _resolve_filters(filters, field_obj)
+    filter_list = _filters(filters, field_obj)
     tile_list = resolve_tiles(field_obj, tiles)
 
     _report_config_state(cfg, field_obj, filter_list, tile_list, epoch)
@@ -532,7 +323,7 @@ def check(config, field, filters, tiles, epoch):
         # ``get_stale_tiles`` expects a stage_config-shaped dict with a
         # 'resample' sub-block, matching the legacy [nircam.stage3] layout.
         # Wrap the new flat config in that shape so the helper still works.
-        resample_cfg = get_nircam_step_config('resample', cfg, field_obj)
+        resample_cfg = get_step_config('resample', cfg, field_obj)
         files_to_skip = resample_cfg.get('files_to_skip', [])
         wrapped = {
             'resample': resample_cfg,
@@ -567,7 +358,7 @@ def _report_config_state(cfg, field_obj, filter_list, tile_list, epoch):
     from campfire_pipeline.common import cfp as _cfp
     from campfire_pipeline.config import hashed_steps, step_config_hashes
     from campfire_pipeline.nircam.orchestrate import _config_state
-    from campfire_pipeline.nircam.status import StepStatus
+    from campfire_pipeline.imaging.status import StepStatus
 
     table = hashed_steps(field_obj)
     chain = _cfp.keyset_for(field_obj).keys
@@ -607,7 +398,7 @@ def _report_config_state(cfg, field_obj, filter_list, tile_list, epoch):
 def status(config, field, filters):
     """Show CFP_* completion status for each canonical exposure."""
     cfg, field_obj = _setup(config, field)
-    filter_list = _resolve_filters(filters, field_obj)
+    filter_list = _filters(filters, field_obj)
 
     # Steps that stamp a CFP key (resample doesn't — it produces mosaics).
     steps_with_cfp = [(n, k) for n, k in CFP_STEPS if k is not None]
@@ -624,7 +415,7 @@ def status(config, field, filters):
         # canonical; the combine ensemble stamps (CFP_BPIX/CFP_OUT) live in the
         # exposure's flag file, so take those from there — otherwise combine
         # steps would always render as "not done".
-        from campfire_pipeline.nircam import flags as flags_mod
+        from campfire_pipeline.imaging import flags as flags_mod
         flags_dir = field_obj.filter_dir(filt, work=True)
         per_exp = {}
         for f in sorted(exposures):
@@ -722,7 +513,7 @@ def reset(config, field, filters, from_step, uncal, yes):
         )
 
     cfg, field_obj = _setup(config, field)
-    filter_list = _resolve_filters(filters, field_obj)
+    filter_list = _filters(filters, field_obj)
 
     # Confirmation
     if uncal:
@@ -741,7 +532,7 @@ def reset(config, field, filters, from_step, uncal, yes):
         # Resetting a process step or apply_mask clears canonical keys, and the
         # combine re-run cascades automatically (a flag file is reset once its
         # canonical has been rewritten).
-        from campfire_pipeline.nircam import flags as flags_mod
+        from campfire_pipeline.imaging import flags as flags_mod
         on_work = from_step in _COMBINE_WORK_CFP_STEPS
         affected = []
         for filt in filter_list:

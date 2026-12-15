@@ -157,25 +157,28 @@ class TestFieldRgbParsing:
 
     def test_loads_rgb_block(self, tmp_path):
         body = """
-[ftest]
-    filters = ['f444w', 'f356w', 'f150w']
-    files = ['jw01727*']
-    tangent_point = [150.0, 2.0]
+config_version = 2
 
-    [ftest.A1]
-        rotation = 0
-        [ftest.A1.30mas]
-            crpix = [100, 100]
-            naxis = [200, 200]
+[ftest.nircam]
+filters = ["f444w", "f356w", "f150w"]
+files = ["jw01727*"]
 
-    [ftest.rgb]
-        noisesig = 2.5
-        noiselum = 0.1
-        satpercent = 0.05
-        [ftest.rgb.channels]
-            f444w = [0.0, 0.4, 0.0]
-            f356w = [0.4, 0.2, 0.0]
-            f150w = [0.0, 0.4, 1.0]
+[ftest.tiling.main]
+tangent_point = [150.0, 2.0]
+
+[ftest.nircam.rgb]
+noisesig = 2.5
+noiselum = 0.1
+satpercent = 0.05
+
+[ftest.nircam.rgb.channels]
+f444w = [0.0, 0.4, 0.0]
+f356w = [0.4, 0.2, 0.0]
+f150w = [0.0, 0.4, 1.0]
+
+[ftest.tiling.main.tiles.A1.30mas]
+crpix = [100, 100]
+naxis = [200, 200]
 """
         fp = self._write_fields_toml(tmp_path, body)
         f = Field.load('ftest', fields_file=str(fp))
@@ -187,15 +190,18 @@ class TestFieldRgbParsing:
 
     def test_missing_rgb_block_is_none(self, tmp_path):
         body = """
-[ftest]
-    filters = ['f444w']
-    files = ['jw01727*']
-    tangent_point = [150.0, 2.0]
-    [ftest.A1]
-        rotation = 0
-        [ftest.A1.30mas]
-            crpix = [100, 100]
-            naxis = [200, 200]
+config_version = 2
+
+[ftest.nircam]
+filters = ["f444w"]
+files = ["jw01727*"]
+
+[ftest.tiling.main]
+tangent_point = [150.0, 2.0]
+
+[ftest.tiling.main.tiles.A1.30mas]
+crpix = [100, 100]
+naxis = [200, 200]
 """
         fp = self._write_fields_toml(tmp_path, body)
         f = Field.load('ftest', fields_file=str(fp))
@@ -203,19 +209,22 @@ class TestFieldRgbParsing:
 
     def test_validate_rejects_non_field_filters(self, tmp_path):
         body = """
-[ftest]
-    filters = ['f444w']
-    files = ['jw01727*']
-    tangent_point = [150.0, 2.0]
-    [ftest.A1]
-        rotation = 0
-        [ftest.A1.30mas]
-            crpix = [100, 100]
-            naxis = [200, 200]
-    [ftest.rgb]
-        [ftest.rgb.channels]
-            f444w = [1, 0, 0]
-            f150w = [0, 0, 1]
+config_version = 2
+
+[ftest.nircam]
+filters = ["f444w"]
+files = ["jw01727*"]
+
+[ftest.tiling.main]
+tangent_point = [150.0, 2.0]
+
+[ftest.nircam.rgb.channels]
+f444w = [1, 0, 0]
+f150w = [0, 0, 1]
+
+[ftest.tiling.main.tiles.A1.30mas]
+crpix = [100, 100]
+naxis = [200, 200]
 """
         fp = self._write_fields_toml(tmp_path, body)
         f = Field.load('ftest', fields_file=str(fp))
@@ -224,18 +233,21 @@ class TestFieldRgbParsing:
 
     def test_validate_rejects_bad_weight_shape(self, tmp_path):
         body = """
-[ftest]
-    filters = ['f444w']
-    files = ['jw01727*']
-    tangent_point = [150.0, 2.0]
-    [ftest.A1]
-        rotation = 0
-        [ftest.A1.30mas]
-            crpix = [100, 100]
-            naxis = [200, 200]
-    [ftest.rgb]
-        [ftest.rgb.channels]
-            f444w = [1, 0]
+config_version = 2
+
+[ftest.nircam]
+filters = ["f444w"]
+files = ["jw01727*"]
+
+[ftest.tiling.main]
+tangent_point = [150.0, 2.0]
+
+[ftest.nircam.rgb.channels]
+f444w = [1, 0]
+
+[ftest.tiling.main.tiles.A1.30mas]
+crpix = [100, 100]
+naxis = [200, 200]
 """
         fp = self._write_fields_toml(tmp_path, body)
         f = Field.load('ftest', fields_file=str(fp))

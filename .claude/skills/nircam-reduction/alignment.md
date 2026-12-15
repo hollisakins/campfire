@@ -1,8 +1,8 @@
 # Alignment
 
 NIRCam fields are aligned by the `align` phase, which runs between process and
-combine. There is no switch: a field names its catalog in `[<field>.align]`.
-The older `jhat` step is retired; a `[<field>.jhat]` block left in an entry is
+combine. There is no switch: a field names its catalog in `[<field>.nircam.align]`.
+The older `jhat` step is retired; a `[<field>.nircam.jhat]` block left in an entry is
 unused.
 
 ## What align does
@@ -19,7 +19,7 @@ Healthy solutions leave residuals of about 0.02–0.03″; misregistrations show
 0.2″ and above.
 
 ```toml
-[myfield.align]
+[myfield.nircam.align]
     refcat  = "<file>.ecsv"          # in reference/nircam/<field>/astrom_cats/
     max_residual_arcsec = 0.2        # default 0.1; cluster fields use 0.2
     # objmag_lim    = [19.0, 28.0]   # AB window on image detections (off by default)
@@ -28,7 +28,7 @@ Healthy solutions leave residuals of about 0.02–0.03″; misregistrations show
 
 There is one catalog per field (no per-filter mapping). Align records the
 catalog's content hash on each solution, so replacing or editing the catalog makes
-the next run re-solve. After retuning `[<field>.align]`, re-run just the align step
+the next run re-solve. After retuning `[<field>.nircam.align]`, re-run just the align step
 with `cfpipe nircam align --field F`.
 
 ## The two-hop recipe
@@ -98,7 +98,7 @@ star and galaxy catalog works.
   threshold, not when a few detectors are far off.
 - **A whole visit far off**: a sparse catalog against a dense image can lock onto a
   wrong offset. The `gross_min_keep_frac` check guards against this; don't disable
-  it. If a pointing is too far off to recover, add a `[[<field>.wcs_shift]]` rule.
+  it. If a pointing is too far off to recover, add a `[[<field>.nircam.wcs_shift]]` rule.
 - **After changing the refcat**, align re-solves on its own. Mosaic manifests
   record each input's WCS hash, so `cfpipe nircam check --field F` lists the tiles
   the moved exposures made stale and `combine` rebuilds them.

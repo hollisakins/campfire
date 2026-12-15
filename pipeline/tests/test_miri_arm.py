@@ -7,39 +7,43 @@ import numpy as np
 import pytest
 
 from campfire_pipeline.common import cfp
-from campfire_pipeline.config import get_nircam_step_config, load_config
+from campfire_pipeline.config import get_step_config, load_config
 from campfire_pipeline.miri import constants, masks
 from campfire_pipeline.miri.field import MiriField
 from campfire_pipeline.nircam.field import Field
 from campfire_pipeline.nircam.status import StepStatus
 
 FIELDS_TOML = """
-[goodss]
-tangent_point = [53.15, -27.81]
+config_version = 2
+
+[goodss.nircam]
 filters = ["f444w"]
 files = ["jw01180*"]
-
-[goodss.bkg]
-subtract_2d = false
 
 [goodss.miri]
 filters = ["f770w", "f2100w"]
 files = ["jw01207*"]
 skip = ["jw01207001001_05101_00001*"]
 
-[goodss.miri.superbg]
-min_pool = 8
-
-[goodss.t1.60mas]
-crpix = [500.5, 500.5]
-naxis = [1000, 1000]
-
-[miri_only]
-tangent_point = [10.0, 2.0]
-
 [miri_only.miri]
 filters = "f770w"
 files = "jw01207*"
+
+[goodss.tiling.main]
+tangent_point = [53.15, -27.81]
+
+[goodss.nircam.bkg]
+subtract_2d = false
+
+[goodss.miri.superbg]
+min_pool = 8
+
+[miri_only.tiling.main]
+tangent_point = [10.0, 2.0]
+
+[goodss.tiling.main.tiles.t1.60mas]
+crpix = [500.5, 500.5]
+naxis = [1000, 1000]
 """
 
 
@@ -73,11 +77,11 @@ def test_nircam_field_ignores_the_miri_table(fields_file):
 def test_miri_only_field_and_missing_table(fields_file):
     f = MiriField.load('miri_only', fields_file)
     assert f.filters == ['f770w'] and f.tiles == {}
-    with pytest.raises(KeyError):
-        Field.load('miri_only', fields_file)     # no NIRCam filters
+    with pytest.raises(ValueError, match=r'\[miri_only\.nircam\]'):
+        Field.load('miri_only', fields_file)     # no NIRCam table
     p = fields_file.replace('fields.toml', 'other.toml')
     with open(p, 'w') as fh:
-        fh.write('[x]\ntangent_point = [1, 2]\nfilters = ["f444w"]\n'
+        fh.write('config_version = 2\n[x.tiling.main]\ntangent_point = [1, 2]\n[x.nircam]\nfilters = ["f444w"]\n'
                  'files = ["jw01180*"]\n')
     with pytest.raises(ValueError, match=r'\[x\.miri\]'):
         MiriField.load('x', p)
@@ -177,17 +181,17 @@ def test_step_config_follows_the_field_instrument(fields_file):
     config = load_config(None)
     m = MiriField.load('goodss', fields_file)
     n = Field.load('goodss', fields_file)
-    sb = get_nircam_step_config('superbg', config, m)
+    sb = get_step_config('superbg', config, m)
     assert sb['min_pool'] == 8 and sb['warm_nsigma'] == 5.0
-    assert get_nircam_step_config('bkg', config, m)['subtract_2d'] is True
-    assert get_nircam_step_config('bkg', config, n)['subtract_2d'] is False
-    assert get_nircam_step_config('resample', config, m)[
+    assert get_step_config('bkg', config, m)['subtract_2d'] is True
+    assert get_step_config('bkg', config, n)['subtract_2d'] is False
+    assert get_step_config('resample', config, m)[
         'mosaic_name'].startswith('mosaic_miri_')
-    assert get_nircam_step_config('resample', config, n)[
+    assert get_step_config('resample', config, n)[
         'mosaic_name'].startswith('mosaic_nircam_')
     # align: NIRCam's table with MIRI's differences on top
-    am = get_nircam_step_config('align', config, m)
-    an = get_nircam_step_config('align', config, n)
+    am = get_step_config('align', config, m)
+    an = get_step_config('align', config, n)
     assert am['tie']['detector_shift'] == 'none'
     assert an['tie']['detector_shift'] == 'sw'
     assert am['psf_fwhm_by_filter']['f770w'] == 2.4
@@ -213,6 +217,21 @@ def test_miri_keyset_and_step_status(tmp_path):
         StepStatus.scan([p]).has(p, 'CFP_SBKG')      # not on NIRCam's chain
     cfp.clear_from(p, 'CFP_SBKG', keyset=cfp.MIRI)
     assert cfp.get_steps(p, keyset=cfp.MIRI).keys() == {'CFP_EDGE'}
+
+
+def test_edge_mask_lyot_only_margin():
+    """lyot_rows and lyot_columns flag the Lyot field's margin alone."""
+    from campfire_pipeline.miri.steps.edge import edge_mask
+    m = edge_mask(constants.FULL_SHAPE, 'FULL', 0, 0, lyot_rows=16,
+                  lyot_columns=8)
+    lr, lc = constants.LYOT
+    assert m[lr.stop - 16:lr.stop, lc].all() and m[lr.start:lr.start + 16, lc].all()
+    assert m[lr, lc.start:lc.start + 8].all() and not m[lr.start + 20, lc.start + 20]
+    assert not m[constants.IMAGER].any()
+    both = edge_mask(constants.FULL_SHAPE, 'FULL', 4, 0, lyot_rows=16)
+    rs, cs = constants.IMAGER
+    assert both[rs.start:rs.start + 4, cs].all() and not both[rs.start + 4, cs].any()
+    assert both[lr.stop - 16:lr.stop, lc].all()
 
 
 def test_edge_mask_margins_each_region():
@@ -392,7 +411,8 @@ def test_superbg_group_recovers_pattern_and_warm_pixels():
            + rng.uniform(100, 110, n)[:, None, None]).astype(np.float32)
     err = np.ones(sci.shape, np.float32)
     good = np.broadcast_to(region, sci.shape).copy()
-    cfg = dict(load_config(None)['miri']['superbg'], mask_iterations=1)
+    cfg = dict(load_config(None)['miri']['superbg'], mask_iterations=1,
+               pool='time')   # auto needs files and the bkg step
     mask_cfg = load_config(None)['miri']['bkg']['mask']
     out = reduce_group(sci, err, good, np.zeros(n), np.arange(n) // 4,
                        'f770w', cfg, mask_cfg)

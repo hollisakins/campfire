@@ -36,7 +36,7 @@ import os
 from pathlib import Path
 
 from .config import _load_toml
-from .fields import _PID_RE, field_config_row
+from .fields import _PID_RE, field_config_row, read_fields_file
 
 KINDS = ("programs", "observations", "fields")
 
@@ -105,7 +105,10 @@ def load_sections(kind: str) -> dict[str, dict]:
     the section is the faithful mirror that rides in ``config`` jsonb.
     """
     path = toml_path(kind)
-    return _load_toml(path) if path.exists() else {}
+    if not path.exists():
+        return {}
+    # fields.toml carries its version, which is checked and is not a section
+    return read_fields_file(path) if kind == "fields" else _load_toml(path)
 
 
 # ---------------------------------------------------------------------------
