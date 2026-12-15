@@ -17,6 +17,9 @@ It needs only the field's tiling, so it is the first thing to run on a new
 field; later, `discover --field <field>` alone repeats the search and marks new
 programs. It changes nothing.
 
+`cfpipe nircam download --field <field>` then fetches what the field's `files`
+select (less `skip`, in its filters) and is not on disk.
+
 With a CAMPFIRE account, `campfire config pull --fields` writes the database's
 field definitions into your `fields.toml`. Use the production fields as worked
 examples.

@@ -29,6 +29,7 @@ from campfire_pipeline.nircam.field import Field
 from campfire_pipeline.common.io import log
 from campfire_pipeline.common import cfp as cfp_mod
 from campfire_pipeline.common.cli import VariadicOption, resolve_tiles
+from campfire_pipeline.imaging.download import download_field  # noqa: F401  (the download command)
 from campfire_pipeline.imaging.cli import (  # noqa: F401
     add_commands, common_options, echo_tile_status, tile_status_options, config_check_options, epoch_option, processing_options,
     run_checked as _run_checked, tile_option,

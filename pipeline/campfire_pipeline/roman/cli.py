@@ -57,6 +57,19 @@ def _setup(config_path, field_name):
     return config, field_obj
 
 
+def download_field(field_obj, filters=None, dry_run=False, token=None,
+                   workers=4):
+    """The ``download`` command: bring the field's Level 2 files up to date
+    (``roman/download.download_roman_field``). Returns the number of files
+    that failed."""
+    import os
+
+    from campfire_pipeline.roman.download import download_roman_field
+    return download_roman_field(
+        field_obj, os.path.dirname(field_obj.raw_root), filters=filters,
+        dry_run=dry_run, token=token, workers=workers)
+
+
 def _filters(filters, field_obj):
     return list(filters) if filters else list(field_obj.filters)
 

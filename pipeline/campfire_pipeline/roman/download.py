@@ -505,34 +505,12 @@ def _reasons(rejected):
                      sorted(rejected.items(), key=lambda x: (-x[1], x[0])))
 
 
-def _admits(field, pid):
-    """True if a `files` glob can take files of program *pid*: one that
-    names no program (``*``), or one that starts with it."""
-    prefix = f'r{int(pid):05d}'
-    return any(not field.pid_re.match(g) or g.startswith(prefix)
-               for g in field.files)
-
-
-def discover(field, client=None, filters=None):
-    """``{program: {filter: n}}`` of the Level 2 science imaging MAST lists on
-    the field's region (``search_region``), for the field's filters, before
-    its globs."""
-    client = client or _missions()
-    rows = search_region(field.region, client=client)
-    out = {}
-    for fs in select_filesets(rows, filters or field.filters,
-                              [region_area(field.region)]).values():
-        pid = str(int(fs['fileSetName'][1:6]))
-        by_filter = out.setdefault(pid, {})
-        by_filter[fs['filter']] = by_filter.get(fs['filter'], 0) + 1
-    return out
-
-
-def search_region(prefix, client=None, pad_deg=REGION_PAD_DEG):
-    """Search rows near a region: its box grown by *pad_deg*, searched on
-    one range only, the declination band or the RA range, whichever covers
-    less sky (an RA range crossing 0 is two searches; a polar region always
-    takes the band). The other coordinate is left to the footprint test.
+def search_box(box, client=None, pad_deg=0.0):
+    """Search rows in the box ``(ra_min, ra_max, dec_min, dec_max)`` grown
+    by *pad_deg*, searched on one range only, the declination band or the
+    RA range, whichever covers less sky (an RA range crossing 0 is two
+    searches; a polar box always takes the band). The other coordinate is
+    left to the footprint test.
 
     The mission search fails on an RA range and a declination range given
     together (COSMOS, 2026-12-09: "invalid input" after 87 s, either alone
@@ -540,14 +518,6 @@ def search_region(prefix, client=None, pad_deg=REGION_PAD_DEG):
     than the band. The ranges apply to row centres, so the pad keeps
     detectors whose centre is just outside. Slow (minutes): for discovery
     only."""
-    from campfire_pipeline.imaging import skycells
-    return search_box(skycells.region_box(prefix), client=client,
-                      pad_deg=pad_deg)
-
-
-def search_box(box, client=None, pad_deg=0.0):
-    """Search rows in ``(ra_min, ra_max, dec_min, dec_max)`` grown by
-    *pad_deg*, as :func:`search_region` searches a region's box."""
     import math
 
     from astropy.table import unique, vstack
@@ -611,21 +581,17 @@ def search_area(area, client=None):
             for n, fs in sorted(filesets.items())]
 
 
-def download_roman_field(field, download_dir, *, filters=None, discover_new=False,
-                         download_discovered=False, dry_run=False, token=None,
-                         workers=4, client=None):
+def download_roman_field(field, download_dir, *, filters=None, dry_run=False,
+                         token=None, workers=4, client=None):
     """Bring a field's Level 2 files up to date with MAST.
 
-    **Refresh:** the programs the field's `files` globs name, plus, for globs
-    that name none (``*``), the programs of the field's files already on
-    disk; one mission search per program, the field's membership applied to
-    the rows, then what is missing or stale is downloaded (:func:`_fetch`).
-
-    **Discovery** (*discover_new*): a search on the region's box reports
-    every program with science imaging there. Its programs are downloaded
-    too only with *download_discovered*, and only those the globs admit.
-    Returns the number of files that failed."""
-    from campfire_pipeline.common.io import log
+    The programs are the ones the field's `files` globs name. For globs
+    that name none (``*``) they are the programs of the field's files
+    already on disk and those the last ``discover`` found
+    (``imaging/discover.py``). One mission search per program, the field's
+    membership applied to the rows, then what is missing or stale is
+    downloaded (:func:`_fetch`). Returns the number of files that failed."""
+    from campfire_pipeline.imaging.discover import load_record
 
     client = client or _missions()
     filters = [f.lower() for f in (filters or field.filters)]
@@ -638,25 +604,11 @@ def download_roman_field(field, download_dir, *, filters=None, discover_new=Fals
         for filt in filters:
             programs |= {str(int(os.path.basename(p)[1:6]))
                          for p in field.get_l2_files(filt)}
-    if discover_new:
-        if field.region is None:
-            raise ValueError(f"Field '{field.name}' has no region to search.")
-        log(f'Searching MAST over region {field.region} (this takes a minute '
-            'or more)...')
-        found = discover(field, client=client, filters=filters)
-        if not found:
-            print(f'No Level 2 science imaging on MAST in region {field.region}.')
-        for pid in sorted(found, key=int):
-            counts = ', '.join(f'{f} {n}' for f, n in sorted(found[pid].items()))
-            admitted = _admits(field, pid)
-            tag = '' if pid in programs else (
-                '  (new)' if admitted else '  (not in `files`)')
-            print(f'  program {pid}: {counts}{tag}')
-        if download_discovered:
-            programs |= {pid for pid in found if _admits(field, pid)}
+        programs |= set((load_record(field).get(field.instrument) or {})
+                        .get('programs', []))
     if not programs:
         print(f"Field '{field.name}': no programs to refresh. Name them in "
-              '`files`, or run with --discover.')
+              '`files`, or run `cfpipe romanwfi discover` first.')
         return 0
     failed = []
     for pid in sorted(programs, key=int):

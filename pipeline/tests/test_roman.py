@@ -1818,36 +1818,20 @@ def test_field_download_with_a_bare_glob_refreshes_programs_on_disk(
     download.download_roman_field(f, str(raw), client=client, workers=1)
     assert client.calls == [{'program': '1084'}]       # 1095 is not on disk
     assert fetched == []
-    # discovery reports 1095 and, asked to, downloads it
+    # once `discover` has found 1095 on the field, it is downloaded too
+    from campfire_pipeline.imaging import discover
+    discover.save_record(f, {'searched': '2026-12-15', 'center': [0, 0],
+                             'radius': 30.0, 'programs': ['1084', '1095']})
     client.calls.clear()
-    download.download_roman_field(f, str(raw), client=client, discover_new=True,
-                                  download_discovered=True, workers=1)
-    assert list(client.calls[0]) == ['dec']             # one range, the band
+    download.download_roman_field(f, str(raw), client=client, workers=1)
+    assert client.calls == [{'program': '1084'}, {'program': '1095'}]
     assert [x.name for x in fetched] == [
         'r0109501001001001001_0001_wfi01_f158_cal.asdf']
 
 
-def test_discovery_reports_programs_the_globs_leave_out(tmp_path, monkeypatch,
-                                                        capsys):
-    from campfire_pipeline.roman import download
-    f, raw, fetched, _ = _field_download_setup(tmp_path, monkeypatch,
-                                               '["r01084*"]')
-    _fake_l2_reader(monkeypatch)
-    rows = [('r0108401001001001001_0001_wfi01_f158', 'F158', 1.0, _IN_NEP, '-',
-             'WFI_IMAGE', ''),
-            ('r0109501001001001001_0001_wfi01_f158', 'F158', 1.0, _IN_NEP, '-',
-             'WFI_IMAGE', '')]
-    download.download_roman_field(f, str(raw), client=_FieldMissions(rows),
-                                  discover_new=True, download_discovered=True,
-                                  workers=1)
-    out = capsys.readouterr().out
-    assert 'program 1095: f158 1  (not in `files`)' in out
-    assert [x.name for x in fetched] == [
-        'r0108401001001001001_0001_wfi01_f158_cal.asdf']
-
-
-def test_region_search_takes_the_narrower_range_and_splits_at_the_cap(monkeypatch):
+def test_box_search_takes_the_narrower_range_and_splits_at_the_cap(monkeypatch):
     from astropy.table import Table
+    from campfire_pipeline.imaging import skycells
     from campfire_pipeline.roman import download
 
     class Client:
@@ -1861,7 +1845,8 @@ def test_region_search_takes_the_narrower_range_and_splits_at_the_cap(monkeypatc
 
     def cols(prefix, **kw):
         c = Client(**kw)
-        download.search_region(prefix, client=c)
+        download.search_box(skycells.region_box(prefix), client=c,
+                            pad_deg=download.REGION_PAD_DEG)
         return c.calls
 
     assert list(cols('261p72')[0]) == ['dec']           # high Dec: the band

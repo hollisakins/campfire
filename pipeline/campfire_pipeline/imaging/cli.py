@@ -174,6 +174,47 @@ def add_commands(group, ns, *, steps, commands=('process', 'align', 'combine',
     """
     help = {**_HELP, **(help or {})}
 
+    def download(config, field, filters, dry_run, token, processes):
+        import os
+        import sys
+        _, field_obj = ns._setup(config, field)
+        try:
+            failed = ns.download_field(
+                field_obj, filters=list(filters) if filters else None,
+                dry_run=dry_run,
+                token=token or os.environ.get('MAST_API_TOKEN'),
+                workers=processes)
+        except ValueError as e:
+            raise click.ClickException(str(e))
+        except KeyboardInterrupt:
+            click.echo("\n\nInterrupted. Re-run to resume (files on disk "
+                       "are skipped).")
+            sys.exit(130)
+        except Exception as e:      # the archive
+            raise click.ClickException(
+                f'The download failed ({type(e).__name__}: {e}).')
+        if failed:
+            sys.exit(1)
+
+    download.__doc__ = (
+        "Download the raw files the field selects that are not on disk.\n\n"
+        "The programs are the ones the field's `files` name; what is "
+        "fetched is what `files` take, less `skip`, in the field's filters.")
+    download = click.option(
+        '--processes', '-p', type=int, default=4, show_default=True,
+        help='Number of parallel download streams.')(download)
+    download = click.option(
+        '--token', default=None,
+        help='MAST API token for proprietary data (default: '
+             '$MAST_API_TOKEN).')(download)
+    download = click.option(
+        '--dry-run', is_flag=True,
+        help='List the files without downloading.')(download)
+    download = click.option(
+        '--filters', multiple=True, default=None, cls=VariadicOption,
+        help='Only these filters (default: all from field).')(download)
+    group.command('download')(common_options(download))
+
     def discover(config, field, radius, center):
         from campfire_pipeline.imaging import discover as discover_mod
         _, field_obj = ns._setup(config, field)

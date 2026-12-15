@@ -97,6 +97,15 @@ published to PyPI when that PR merges.
   file is downloaded and changes nothing. The last search is kept in
   `reference/fields/<field>/discover.json`, and `discover --field <field>`
   alone repeats it.
+- **`cfpipe <instrument> download --field <field>`**, for NIRCam, MIRI and
+  Roman: downloads the raw files the field's `files` select (less `skip`,
+  in its filters) that are not on disk, program by program, and updates the
+  download manifests. `cfpipe download` is by `--program` only now:
+  **`cfpipe download --field`, `--discover` and `--download-discovered`
+  (Roman) are removed**; use `cfpipe romanwfi download --field` and
+  `cfpipe romanwfi discover`. A Roman field whose `files` name no program
+  downloads the programs it has on disk and those its last `discover`
+  found.
 
 ### Infrastructure
 - **The phase and per-step commands are built once, for every imaging

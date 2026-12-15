@@ -1058,7 +1058,7 @@ def download_jwst_data(program_id, instrument="NIRSPEC", exp_type=None,
                        download_dir="data", dry_run=False, obs_ids=None,
                        filters=None, targets=None, radius=None,
                        radius_units=None, token=None, workers=4,
-                       backend="tap", msa_only=False):
+                       backend="tap", msa_only=False, keep=None):
     """Download JWST level 1b data for a program.
 
     Layout:
@@ -1108,6 +1108,9 @@ def download_jwst_data(program_id, instrument="NIRSPEC", exp_type=None,
     msa_only : bool
         If True, download only the auxiliary MSA metadata files, leaving
         the uncal files on MAST (NIRSpec only).
+    keep : callable, optional
+        ``keep(file)`` says whether an uncal file found is wanted (a field's
+        `files` and `skip`: ``imaging/download.py``).
     """
     if backend not in BACKENDS:
         raise ValueError(f"backend must be one of {BACKENDS}, got {backend!r}")
@@ -1144,6 +1147,12 @@ def download_jwst_data(program_id, instrument="NIRSPEC", exp_type=None,
         f["program_id"] = pid_str
     if instrument in IMAGING_INSTRUMENTS:
         uncal_files = _keep_requested_filters(uncal_files, filters)
+    if keep is not None:
+        n_found = len(uncal_files)
+        uncal_files = [f for f in uncal_files if keep(f)]
+        if len(uncal_files) < n_found:
+            print(f"  {n_found - len(uncal_files)} uncal file(s) are not "
+                  f"selected by the field")
 
     # Aux first so reduction can start while uncal files stream in.
     all_files = aux_files + uncal_files

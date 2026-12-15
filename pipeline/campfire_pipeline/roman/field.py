@@ -38,7 +38,7 @@ name), that match a `files` glob and no `skip` glob, are science imaging
 field's region when it has one. How a file was downloaded doesn't matter. A
 glob need not name a program; ``files = ["*"]`` takes everything that
 overlaps, and is accepted only on a field with a region. MAST is never
-queried here: ``cfpipe download --field`` brings the files up to date.
+queried here: ``cfpipe romanwfi download --field`` brings the files up to date.
 
 :class:`RomanField` is the shared :class:`~campfire_pipeline.imaging.field.Field`
 reading that table; file selection, flag files, epochs and tile geometry
@@ -139,7 +139,7 @@ class RomanField(Field):
                     else '')
                 log(f'WARNING: {len(bad)} Level 2 file(s) cannot be read and '
                     f'are left out:\n  {shown}\nRe-download them with '
-                    f'`cfpipe download --instrument romanwfi --field '
+                    f'`cfpipe romanwfi download --field '
                     f'{self.name}`, which replaces unreadable files.')
         return self._l2_rows
 
