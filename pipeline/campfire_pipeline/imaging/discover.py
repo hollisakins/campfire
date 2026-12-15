@@ -1,30 +1,30 @@
-"""What the archive holds near a field: ``cfpipe <instrument> discover``.
+"""What the archive holds on a field: ``cfpipe <instrument> discover``.
 
-``discover`` is advice. It searches the archive around the field, groups what
-it finds by program, says which of them the field's ``files`` globs take, and
+``discover`` is advice. It searches the archive in a cone, groups what it
+finds by program, says which of them the field's ``files`` globs take, and
 prints the ``files`` line that would take the rest. It changes nothing: a
 field's membership is the globs in ``fields.toml``, and the reducer edits
 them. A reduction never queries the archive.
 
-**Where it searches** is not in the config. By default it is the sky the
-field's selected exposures cover (the convex outline of their footprints,
-from the inventory), grown by a margin. For a field with no data yet, a
-position and radius are given on the command line. Either way the area is a
-polygon on a tangent plane (:class:`Area`), and an exposure is found when its
-footprint touches it.
+**Where it searches** is given when it is run, not in the config (a grid has
+no edge, and a field no declared extent): ``--radius``, in arcminutes, about
+``--center``, which defaults to the tangent point of the field's default
+grid. So it works for a field that has no data yet: write the field's
+tiling, then search. An exposure is found when its footprint touches the
+cone (:class:`Area`).
 
 **How it searches** is the instrument's (``Field.archive_search``). For
 NIRCam and MIRI (:func:`caom_search`) it is the CAOM catalog that
 ``cfpipe download`` uses: the server is given a box on the *target*
 position, the only indexed position there is, padded by the distance a
 footprint can be from its target (``TARGET_PAD_DEG``); the footprint of every
-row that comes back is then tested against the area here. Roman searches its
+row that comes back is then tested against the cone here. Roman searches its
 own mission catalog (``roman/download.py``).
 
-**What is new** is told from the last search: the programs found are kept in
-``reference/fields/<field>/discover.json``, per instrument, and a program not
-there the next time is marked ``NEW``. Only searches around the field's data
-are kept, so a search at a position does not change what counts as new.
+**The last search** is kept in ``reference/fields/<field>/discover.json``,
+per instrument: its cone, its date and the programs it found. ``discover``
+with no ``--radius`` repeats it, and a program it did not find is marked
+``NEW`` the next time.
 
 A search of a public archive is slow at times and can fail. A failure is
 reported and nothing is recorded.
@@ -37,7 +37,6 @@ from fnmatch import fnmatchcase
 
 import numpy as np
 
-DEFAULT_MARGIN_DEG = 0.1
 # The largest distance expected between an observation's target and an
 # exposure's footprint: a parallel, or the far side of a mosaic.
 TARGET_PAD_DEG = 0.3
@@ -112,22 +111,11 @@ def _area(points, pad_deg, what):
     return Area(ra0, dec0, shape, box, what)
 
 
-def area_of_data(field, margin_deg=DEFAULT_MARGIN_DEG):
-    """The sky *field*'s selected exposures cover, grown by *margin_deg*, or
-    ``None`` when none has a known footprint."""
-    points = [np.column_stack(r.footprint.exterior.coords.xy)
-              for r in field.inventory().select()
-              if r.footprint is not None]
-    if not points:
-        return None
-    return _area(np.vstack(points), margin_deg,
-                 f"within {margin_deg:g} deg of the field's data")
-
-
-def area_at(ra, dec, radius_deg):
-    """A circle of *radius_deg* at ``(ra, dec)``."""
-    return _area([(ra, dec)], radius_deg,
-                 f'within {radius_deg:g} deg of ({ra:g}, {dec:g})')
+def cone(ra, dec, radius_arcmin):
+    """The cone of *radius_arcmin* about ``(ra, dec)``."""
+    return _area([(ra, dec)], radius_arcmin / 60.0,
+                 f'within {radius_arcmin:g} arcmin of '
+                 f'({ra:.4f}, {dec:.4f})')
 
 
 # --- the JWST search --------------------------------------------------------
@@ -253,7 +241,8 @@ def record_path(field):
 
 
 def load_record(field):
-    """``{instrument: {'searched': date, 'programs': [...]}}``, or ``{}``."""
+    """``{instrument: {'searched': date, 'center': [ra, dec], 'radius':
+    arcmin, 'programs': [...]}}``, or ``{}``."""
     try:
         with open(record_path(field)) as f:
             return json.load(f)
@@ -261,23 +250,28 @@ def load_record(field):
         return {}
 
 
-def save_record(field, programs, today):
+def save_record(field, entry):
+    """Keep *entry* as the last search of *field*'s instrument."""
     from campfire_pipeline.common.ref_cache import file_lock
     path = record_path(field)
     os.makedirs(os.path.dirname(path), exist_ok=True)
     with file_lock(path + '.lock'):
         record = load_record(field)
-        record[field.instrument] = {'searched': today,
-                                    'programs': sorted(programs)}
+        record[field.instrument] = entry
         tmp = f'{path}.{os.getpid()}.tmp'
         with open(tmp, 'w') as f:
             json.dump(record, f, indent=1)
         os.replace(tmp, path)
 
 
+def _same_cone(previous, center, radius):
+    return (previous.get('radius') == radius
+            and list(previous.get('center') or []) == list(center))
+
+
 def report(field, area, found, previous=None):
-    """The lines ``discover`` prints. *previous* is the instrument's entry
-    of the record (``None`` for a first search, or one at a position)."""
+    """The lines ``discover`` prints. *previous* is the last search's entry
+    of the record, when its cone was this one."""
     programs = summarize(field, found)
     head = f'{field.name} / {field.instrument}: '
     if not programs:
@@ -308,32 +302,44 @@ def report(field, area, found, previous=None):
     return lines
 
 
-def discover(field, margin_deg=DEFAULT_MARGIN_DEG, at=None, radius_deg=None,
-             today=None, search=None):
-    """Search the archive around *field* and return the report's lines.
+def discover(field, radius_arcmin=None, center=None, today=None, search=None):
+    """Search the archive on *field* and return the report's lines.
 
-    *at* ``(ra, dec)`` with *radius_deg* searches there instead of around
-    the field's data. *search(area)* replaces ``field.archive_search``.
-    ``ValueError`` when there is nowhere to search."""
-    if at is not None:
-        if radius_deg is None:
-            raise ValueError('--at needs --radius')
-        area = area_at(at[0], at[1], radius_deg)
-    else:
-        area = area_of_data(field, margin_deg)
-        if area is None:
+    The cone is *radius_arcmin* about *center* ``(ra, dec)``, by default the
+    tangent point of the field's default grid. With neither, the last
+    search is repeated. *search(area)* replaces ``field.archive_search``.
+    ``ValueError`` when there is no cone to search."""
+    last = load_record(field).get(field.instrument)
+    if radius_arcmin is None and center is None and last:
+        center, radius_arcmin = last['center'], last['radius']
+    if center is None:
+        center = getattr(field, 'tangent_point', None)
+        if center is None:
             raise ValueError(
-                f"Field '{field.name}' has no {field.instrument} exposure "
-                f"with a known footprint to search around: its `files` "
-                f"select nothing that is downloaded or listed in a download "
-                f"manifest. Give a position: --at RA DEC --radius DEG.")
+                f"Field '{field.name}' has no tangent point to search "
+                f"about. Give one: --center RA DEC.")
+    if radius_arcmin is None:
+        radius_arcmin = last['radius'] if last else None
+    if radius_arcmin is None:
+        raise ValueError(
+            f"How far to search? Give a radius in arcminutes, for example "
+            f"--radius 30. (Later, `discover --field {field.name}` alone "
+            f"repeats the last search.)")
+    center = [float(center[0]), float(center[1])]
+    radius_arcmin = float(radius_arcmin)
+    area = cone(center[0], center[1], radius_arcmin)
     found = (search or field.archive_search)(area)
-    previous = None if at is not None else load_record(field).get(
-        field.instrument)
-    lines = report(field, area, found, previous)
-    if at is None:
-        if today is None:
-            from datetime import date
-            today = date.today().isoformat()
-        save_record(field, {f.program for f in found}, today)
+    same = bool(last) and _same_cone(last, center, radius_arcmin)
+    lines = report(field, area, found, last if same else None)
+    if last and not same:
+        lines += ['', f"The last search ({last['searched']}) was of another "
+                  f"cone ({last['radius']:g} arcmin about "
+                  f"({last['center'][0]:.4f}, {last['center'][1]:.4f})), so "
+                  f"nothing is marked NEW."]
+    if today is None:
+        from datetime import date
+        today = date.today().isoformat()
+    save_record(field, {'searched': today, 'center': center,
+                        'radius': radius_arcmin,
+                        'programs': sorted({f.program for f in found})})
     return lines

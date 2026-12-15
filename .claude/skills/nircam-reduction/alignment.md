@@ -100,5 +100,5 @@ star and galaxy catalog works.
   wrong offset. The `gross_min_keep_frac` check guards against this; don't disable
   it. If a pointing is too far off to recover, add a `[[<field>.nircam.wcs_shift]]` rule.
 - **After changing the refcat**, align re-solves on its own. Mosaic manifests
-  record each input's WCS hash, so `cfpipe nircam check --field F` lists the tiles
+  record each input's WCS hash, so `cfpipe nircam status --field F --by tile --check` lists the tiles
   the moved exposures made stale and `combine` rebuilds them.

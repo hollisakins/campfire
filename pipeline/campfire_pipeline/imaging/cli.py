@@ -55,6 +55,50 @@ def grid_option(f):
                              "default grid's (not with --tiles).")(f)
 
 
+def tile_status_options(f):
+    """``--by``, ``--grid``, ``--check`` and ``--epoch`` of a ``status``
+    command (``imaging/tilestatus.py``)."""
+    f = click.option(
+        '--epoch', default=None,
+        help="With --by tile: the named epoch's exposures and "
+             "mosaics.")(f)
+    f = click.option(
+        '--check', is_flag=True,
+        help='With --by tile: test each built mosaic against the current '
+             'exposures and config, and say why a stale one is (slow: '
+             'opens every exposure).')(f)
+    f = click.option(
+        '--grid', default=None,
+        help="With --by tile: this grid's tiles instead of the default "
+             "grid's.")(f)
+    f = click.option(
+        '--by', type=click.Choice(['exposure', 'tile']), default='exposure',
+        show_default=True,
+        help='A line per exposure (the steps each has finished) or per '
+             'tile (how far the exposures that touch it have come).')(f)
+    return f
+
+
+def echo_tile_status(cfg, field_obj, filters, grid=None, check=False,
+                     epoch=None):
+    """Print ``status --by tile`` for one field."""
+    from campfire_pipeline.imaging import tilestatus
+    try:
+        lines = tilestatus.by_tile(field_obj, cfg, grid=grid, filters=filters,
+                                   check=check, epoch=epoch)
+    except ValueError as e:
+        raise click.ClickException(str(e))
+    scope = f", epoch '{epoch}'" if epoch else ''
+    click.echo(f"{field_obj.name} / {field_obj.instrument}, grid "
+               f"'{grid or field_obj.default_grid}'{scope}")
+    click.echo()
+    if not lines:
+        click.echo('No selected exposure touches a tile of this grid.')
+        return
+    for line in lines:
+        click.echo(line)
+
+
 def epoch_option(f):
     """``--epoch``: runtime epoch selection.
 
@@ -130,12 +174,12 @@ def add_commands(group, ns, *, steps, commands=('process', 'align', 'combine',
     """
     help = {**_HELP, **(help or {})}
 
-    def discover(config, field, margin, at, radius):
+    def discover(config, field, radius, center):
         from campfire_pipeline.imaging import discover as discover_mod
         _, field_obj = ns._setup(config, field)
         try:
-            lines = discover_mod.discover(field_obj, margin_deg=margin,
-                                          at=at, radius_deg=radius)
+            lines = discover_mod.discover(field_obj, radius_arcmin=radius,
+                                          center=center)
         except ValueError as e:
             raise click.ClickException(str(e))
         except Exception as e:      # the archive: slow, or down
@@ -146,20 +190,17 @@ def add_commands(group, ns, *, steps, commands=('process', 'align', 'combine',
             click.echo(line)
 
     discover.__doc__ = (
-        "Report the programs the archive holds near the field.\n\n"
-        "Searches around the field's selected exposures (or at --at), says "
-        "which programs the field's `files` take, and prints the `files` "
-        "line that would take the rest. Changes nothing.")
+        "Report the programs the archive holds on the field.\n\n"
+        "A cone search: says which programs the field's `files` take, and "
+        "prints the `files` line that would take the rest. Changes "
+        "nothing. With no --radius, repeats the last search.")
+    discover = click.option(
+        '--center', type=float, nargs=2, default=None, metavar='RA DEC',
+        help="The cone's center, in degrees (default: the tangent point "
+             "of the field's default grid).")(discover)
     discover = click.option(
         '--radius', type=float, default=None,
-        help='With --at: the radius to search, in degrees.')(discover)
-    discover = click.option(
-        '--at', type=float, nargs=2, default=None, metavar='RA DEC',
-        help="Search around this position (degrees) instead of the field's "
-             "data: for a field with no data yet.")(discover)
-    discover = click.option(
-        '--margin', type=float, default=0.1, show_default=True,
-        help="How far past the field's data to search, in degrees.")(discover)
+        help="The cone's radius, in arcminutes.")(discover)
     group.command('discover')(common_options(discover))
 
     def resolved(config, field, filters, tiles=None, grid=None):

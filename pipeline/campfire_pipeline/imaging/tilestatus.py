@@ -1,12 +1,13 @@
-"""Where a field stands, by tile: ``cfpipe status <field>``.
+"""Where a field stands, by tile: ``cfpipe <instrument> status --by tile``.
 
-One line per tile of a grid, one column per instrument and filter. A cell
-counts the selected exposures that touch the tile (``imaging/inventory.py``)
-and says how far they have come::
+One line per tile of a grid, one column per filter. A cell counts the
+selected exposures that touch the tile (``imaging/inventory.py``) and says
+how far they have come::
 
-    tile        nircam f444w   miri f770w   romanwfi f158
-    cosx49y50   212 built      -            38 to build
-    cosx50y50   240 built      16 built     41 raw only
+    tile        f277w        f444w
+    cosx49y50   212 built    212 stale
+    cosx50y50   240 built    240 to build
+    cosx51y50   96 raw only  96 raw only
 
 - ``not on disk``: the field selects them and none is downloaded.
 - ``raw only``: none of those on disk has been processed.
@@ -14,8 +15,11 @@ and says how far they have come::
 - ``built``: the tile's mosaic has a manifest.
 - ``stale`` (with ``--check`` only): the mosaic is not what the current
   exposures and config would give (``manifest.get_stale_tiles``, which opens
-  each exposure and so takes a while). Not checked for Roman sky cells,
-  whose check is ``cfpipe romanwfi plan``.
+  each exposure and so takes a while); the reasons are listed under the
+  table. Not checked for Roman sky cells, whose check is
+  ``cfpipe romanwfi plan``.
+
+With ``--epoch`` the table is the epoch's: its exposures and its mosaics.
 
 Everything but ``--check`` reads file names and manifests only. The
 footprints are the archive's, padded (``inventory``), so a tile at the very
@@ -39,16 +43,19 @@ _NEXT = ((NOT_ON_DISK, 'download'), (RAW_ONLY, 'process'),
 
 @dataclass(frozen=True)
 class Cell:
-    """One tile and filter: ``n`` selected exposures touch it."""
+    """One tile and filter: ``n`` selected exposures touch it. ``reasons``
+    says why a stale one is."""
     n: int
     state: str
+    reasons: tuple = ()
 
     def __str__(self):
         return f'{self.n} {self.state}'
 
 
-def manifest_path(field, config, filter_name, tile):
-    """The manifest of *tile*'s full-field mosaic in one filter."""
+def manifest_path(field, config, filter_name, tile, epoch=None):
+    """The manifest of *tile*'s mosaic in one filter (the full field's, or
+    *epoch*'s)."""
     from campfire_pipeline.config import get_step_config
     from campfire_pipeline.imaging.manifest import build_mosaic_name
     from campfire_pipeline.imaging.steps.resample import _resolve_pixel_scale
@@ -56,26 +63,35 @@ def manifest_path(field, config, filter_name, tile):
     _, scale = _resolve_pixel_scale(
         field.tile_pixel_scale(tile) or resample.get('pixel_scale', '60mas'))
     name = build_mosaic_name(filter_name, field.name, scale, tile,
-                             template=resample.get('mosaic_name'))
+                             epoch=epoch, template=resample.get('mosaic_name'))
     return os.path.join(field.filter_dir(filter_name),
                         f'{name}_manifest.json')
 
 
-def _stale_tiles(field, config, filter_name, tiles):
-    """The tiles of *tiles* whose mosaic the stale check rejects."""
+def _stale_tiles(field, config, filter_name, tiles, epoch=None):
+    """``{tile: reasons}`` for the tiles of *tiles* whose mosaic the stale
+    check rejects."""
     from campfire_pipeline.config import get_step_config
     from campfire_pipeline.imaging.manifest import get_stale_tiles
     resample = get_step_config('resample', config, field)
     wrapped = {'resample': resample,
                'files_to_skip': resample.get('files_to_skip', [])}
-    return {r['tile'] for r in get_stale_tiles(
-        field, filter_name, wrapped, tiles=list(tiles)) if r['stale']}
+    return {r['tile']: tuple(r['reasons']) for r in get_stale_tiles(
+        field, filter_name, wrapped, tiles=list(tiles), epoch=epoch)
+        if r['stale']}
 
 
-def tile_status(field, config, grid=None, check=False):
+def tile_status(field, config, grid=None, filters=None, check=False,
+                epoch=None):
     """``{tile: {filter: Cell}}`` for the tiles of *grid* (the default grid)
-    that *field*'s selected exposures touch."""
-    coverage = field.inventory().coverage(grid, filters=field.filters)
+    that *field*'s selected exposures touch, in *filters* (the field's)."""
+    filters = [f.lower() for f in (filters or field.filters)]
+    coverage = field.inventory().coverage(grid, filters=filters)
+    members = None
+    if epoch:
+        # an epoch is told on processed exposures
+        members = {os.path.abspath(p) for filt in filters
+                   for p in field.get_exposure_files(filt, epoch=epoch)}
     processed = {}
 
     def is_processed(row):
@@ -87,7 +103,12 @@ def tile_status(field, config, grid=None, check=False):
     out, built = {}, {}
     for tile, by_filter in coverage.items():
         for filt, rows in by_filter.items():
-            if os.path.exists(manifest_path(field, config, filt, tile)):
+            if members is not None:
+                rows = [r for r in rows if os.path.abspath(
+                    field.canonical_path(r)) in members]
+                if not rows:
+                    continue
+            if os.path.exists(manifest_path(field, config, filt, tile, epoch)):
                 state = BUILT
                 built.setdefault(filt, []).append(tile)
             elif any(is_processed(r) for r in rows):
@@ -103,62 +124,51 @@ def tile_status(field, config, grid=None, check=False):
             tiles = [t for t in tiles if field.tile_pixel_scale(t) is None]
             if not tiles:
                 continue
-            for tile in _stale_tiles(field, config, filt, tiles):
-                out[tile][filt] = Cell(out[tile][filt].n, STALE)
+            for tile, reasons in _stale_tiles(
+                    field, config, filt, tiles, epoch).items():
+                out[tile][filt] = Cell(out[tile][filt].n, STALE, reasons)
     return out
 
 
-def by_tile(fields, grid=None, check=False):
-    """The lines of the by-tile table for *fields*, a list of ``(config,
-    field)`` (one per instrument of one field), and the commands to run
-    next. Returns ``(lines, next_commands)``."""
-    columns, cells, absent = [], {}, {}
-    for config, field in fields:
-        # the programs with selected exposures still to download
-        absent[field.instrument] = sorted(
-            {r.program for r in field.inventory().select(
-                field.filters, on_disk=False)},
-            key=lambda p: (len(p), p))
-        status = tile_status(field, config, grid=grid, check=check)
-        for filt in field.filters:
-            filt = filt.lower()
-            if not any(filt in by for by in status.values()):
-                continue
-            columns.append((field.instrument, filt))
-            for tile, by in status.items():
-                if filt in by:
-                    cells.setdefault(tile, {})[(field.instrument, filt)] = (
-                        by[filt])
+def by_tile(field, config, grid=None, filters=None, check=False, epoch=None):
+    """The lines of the by-tile table of *field*: the table, why each stale
+    mosaic is stale, and the command to run next. Empty when no selected
+    exposure touches the grid."""
+    from campfire_pipeline.imaging.orchestrate import cli_name
+    status = tile_status(field, config, grid=grid, filters=filters,
+                         check=check, epoch=epoch)
+    columns = [f.lower() for f in (filters or field.filters)
+               if any(f.lower() in by for by in status.values())]
     if not columns:
-        return [], []
-    tiles = sorted(cells)
-    head = ['tile'] + [f'{inst} {filt}' for inst, filt in columns]
+        return []
+    head = ['tile'] + columns
     table = [head] + [
-        [tile] + [str(cells[tile].get(col, '-')) for col in columns]
-        for tile in tiles]
+        [tile] + [str(status[tile].get(col, '-')) for col in columns]
+        for tile in sorted(status)]
     widths = [max(len(row[i]) for row in table) for i in range(len(head))]
     lines = ['   '.join(v.ljust(w) for v, w in zip(row, widths)).rstrip()
              for row in table]
 
-    name = fields[0][1].name
-    # combine builds the default grid unless told
-    shown = grid if grid and grid != fields[0][1].default_grid else None
-    nxt = []
-    for inst in dict.fromkeys(inst for inst, _ in columns):
-        states = {c.state for by in cells.values()
-                  for (i, _), c in by.items() if i == inst}
-        for state, command in _NEXT:
-            if state not in states:
-                continue
-            if command != 'download':
-                nxt.append(f'cfpipe {inst} {command} --field {name}'
-                           + (f' --grid {shown}'
-                              if shown and command == 'combine' else ''))
-            elif inst == 'romanwfi':    # the one download by field
-                nxt.append(f'cfpipe download --instrument {inst} '
-                           f'--field {name}')
-            else:
-                nxt += [f'cfpipe download --instrument {inst} --program {p}'
-                        for p in absent[inst]]
-            break
-    return lines, nxt
+    stale = [(tile, col, status[tile][col].reasons)
+             for tile in sorted(status) for col in columns
+             if col in status[tile] and status[tile][col].state == STALE]
+    if stale:
+        lines += ['', 'Stale:'] + [
+            f"  {col} {tile}: {'; '.join(reasons) or 'changed'}"
+            for tile, col, reasons in stale]
+
+    states = {c.state for by in status.values() for c in by.values()}
+    for state, command in _NEXT:
+        if state not in states:
+            continue
+        extra = ''
+        if command == 'combine':
+            # combine builds the default grid, and the full field, unless told
+            if grid and grid != field.default_grid:
+                extra += f' --grid {grid}'
+            if epoch:
+                extra += f' --epoch {epoch}'
+        lines += ['', f'Next: cfpipe {cli_name(field)} {command} '
+                      f'--field {field.name}{extra}']
+        break
+    return lines

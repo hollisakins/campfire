@@ -24,7 +24,7 @@ from campfire_pipeline.common.cli import VariadicOption, resolve_tiles
 from campfire_pipeline.common.io import log
 from campfire_pipeline.config import load_config, setup_environment
 from campfire_pipeline.imaging.cli import (  # noqa: F401
-    add_commands, common_options, config_check_options, epoch_option, processing_options,
+    add_commands, common_options, echo_tile_status, tile_status_options, config_check_options, epoch_option, processing_options,
     run_checked as _run_checked, tile_option,
 )
 from campfire_pipeline.roman.field import RomanField
@@ -330,11 +330,17 @@ def _log_stages(field_obj, filt, counts, aligned=True):
 @click.option('--processes', '-p', default=1, type=int, show_default=True,
               help='Processes that read Level 2 files new to the index '
                    '(after a download).')
-def status(config, field, filters, summary, processes):
+@tile_status_options
+def status(config, field, filters, summary, processes, by, grid, check, epoch):
     """Show where the field stands: counts per stage, then the CFP_*
-    completion status of each canonical exposure on disk."""
+    completion status of each canonical exposure on disk; or with
+    ``--by tile`` how far each tile's exposures have come."""
     cfg, field_obj = _setup(config, field)
     field_obj.l2_index(processes=processes)
+    if by == 'tile':
+        echo_tile_status(cfg, field_obj, _filters(filters, field_obj), grid,
+                         check, epoch)
+        return
     cols = [(n, k) for n, k in CFP_STEPS if k is not None]
     for filt in _filters(filters, field_obj):
         log('')

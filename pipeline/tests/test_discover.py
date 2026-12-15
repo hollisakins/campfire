@@ -71,7 +71,7 @@ ROWS = [
          mjd=60400.0),
     _row('jw04761001001_02101_00002_mirimage', '4761', 'F1800W', RA0 + 0.05,
          mjd=60401.0),
-    # its target is in the box; its footprint is 0.4 deg from the data
+    # its target is in the box; its footprint is 0.4 deg from the center
     _row('jw09400001001_02101_00001_mirimage', '9400', 'F770W', RA0 + 0.4),
     # not an image
     _row('jw09401001001_02101_00001_mirimage', '9401', 'F770W', RA0,
@@ -87,26 +87,29 @@ def _tap(rows=ROWS, seen=None):
     return tap
 
 
-def test_the_area_is_the_fields_data_and_a_margin(cosmos):
-    area = discover.area_of_data(cosmos, 0.1)
-    assert area.what == "within 0.1 deg of the field's data"
-    assert area.ra0 == pytest.approx(RA0, abs=1e-6)
-    assert area.touches([(RA0 + 0.1, DEC0), (RA0 + 0.12, DEC0),
+def _search(field, rows=ROWS, seen=None):
+    return lambda area: discover.caom_search(field, area,
+                                             tap=_tap(rows, seen))
+
+
+def test_the_cone_is_about_the_tangent_point_by_default(cosmos):
+    area = discover.cone(RA0, DEC0, 6.0)
+    assert area.what == f'within 6 arcmin of ({RA0:.4f}, {DEC0:.4f})'
+    assert area.touches([(RA0 + 0.09, DEC0), (RA0 + 0.12, DEC0),
                          (RA0 + 0.12, DEC0 + 0.01)])
-    assert not area.touches([(RA0 + 0.2, DEC0), (RA0 + 0.22, DEC0),
-                             (RA0 + 0.22, DEC0 + 0.01)])
+    assert not area.touches([(RA0 + 0.11, DEC0), (RA0 + 0.13, DEC0),
+                             (RA0 + 0.13, DEC0 + 0.01)])
     lo, hi, dec_lo, dec_hi = area.box
-    assert dec_lo == pytest.approx(DEC0 - 0.11) and hi > RA0 + 0.11 > lo
-    # a circle, across RA 0
-    circle = discover.area_at(0.05, 10.0, 0.2)
+    assert dec_lo == pytest.approx(DEC0 - 0.1) and hi > RA0 + 0.1 > lo
+    # across RA 0
+    circle = discover.cone(0.05, 10.0, 12.0)
     assert circle.box[0] < 0 < circle.box[1]
     assert 'o.trgposra >= 359.' in discover.caom_adql('MIRI/IMAGE', circle)
 
 
 def test_the_jwst_search_tests_footprints_here(cosmos):
     seen = []
-    area = discover.area_of_data(cosmos, 0.1)
-    found = discover.caom_search(cosmos, area, tap=_tap(seen=seen))
+    found = _search(cosmos, seen=seen)(discover.cone(RA0, DEC0, 6.0))
     assert [f.name[:13] for f in found] == [
         'jw01727001001', 'jw01727002001', 'jw04761001001', 'jw04761001001']
     assert found[2] == discover.Found(
@@ -115,16 +118,16 @@ def test_the_jwst_search_tests_footprints_here(cosmos):
     adql, = seen
     assert "o.insname LIKE 'MIRI/IMAGE'" in adql
     assert 'p.calibrationlevel = 1' in adql
-    # the server box is the area's, padded by the target distance
-    assert f'o.trgposdec BETWEEN {DEC0 - 0.11 - 0.3:.6f}' in adql
+    # the server box is the cone's, padded by the target distance
+    assert f'o.trgposdec BETWEEN {DEC0 - 0.1 - 0.3:.6f}' in adql
 
 
 def test_the_report_compares_with_the_globs_and_proposes_a_line(cosmos):
-    lines = discover.discover(cosmos, search=lambda area: discover.caom_search(
-        cosmos, area, tap=_tap()), today='2026-12-15')
+    lines = discover.discover(cosmos, radius_arcmin=6, search=_search(cosmos),
+                              today='2026-12-15')
     assert lines == [
-        "cosmos / miri: 2 programs with imaging within 0.1 deg of the "
-        "field's data",
+        f'cosmos / miri: 2 programs with imaging within 6 arcmin of '
+        f'({RA0:.4f}, {DEC0:.4f})',
         '',
         '  program  filters        exposures  first       in config',
         '  1727     f770w          2          2023-04-15  1 of 2',
@@ -135,47 +138,57 @@ def test_the_report_compares_with_the_globs_and_proposes_a_line(cosmos):
     ]
     record = json.load(open(discover.record_path(cosmos)))
     assert record == {'miri': {'searched': '2026-12-15',
+                               'center': [RA0, DEC0], 'radius': 6.0,
                                'programs': ['1727', '4761']}}
     assert discover.record_path(cosmos).endswith(
         'reference/fields/cosmos/discover.json')
 
 
-def test_a_program_not_in_the_last_search_is_new(cosmos):
-    def search(rows):
-        return lambda area: discover.caom_search(cosmos, area, tap=_tap(rows))
-    first = discover.discover(cosmos, search=search(ROWS[:2]),
+def test_it_needs_no_data_on_disk(cosmos):
+    cosmos.files = ['jw09999*']
+    cosmos.inventory(refresh=True)
+    assert not cosmos.inventory().select()
+    lines = discover.discover(cosmos, radius_arcmin=6, search=_search(cosmos))
+    assert '  files = ["jw09999*", "jw01727*", "jw04761*"]' in lines
+
+
+def test_a_bare_discover_repeats_the_last_search_and_marks_what_is_new(cosmos):
+    with pytest.raises(ValueError, match='Give a radius in arcminutes'):
+        discover.discover(cosmos, search=_search(cosmos))
+    first = discover.discover(cosmos, radius_arcmin=6,
+                              search=_search(cosmos, ROWS[:2]),
                               today='2026-12-01')
     assert not any('NEW' in line for line in first)
-    lines = discover.discover(cosmos, search=search(ROWS), today='2026-12-15')
+    lines = discover.discover(cosmos, search=_search(cosmos),
+                              today='2026-12-15')
+    assert lines[0].endswith(f'within 6 arcmin of ({RA0:.4f}, {DEC0:.4f})')
     assert lines[4].endswith('-          NEW')
     assert 'New since the search of 2026-12-01: 4761.' in lines
     # and no longer new the time after
-    again = discover.discover(cosmos, search=search(ROWS), today='2026-12-16')
+    again = discover.discover(cosmos, search=_search(cosmos),
+                              today='2026-12-16')
     assert not any('NEW' in line for line in again)
 
 
-def test_a_search_at_a_position_is_not_recorded(cosmos):
-    with pytest.raises(ValueError, match='--at needs --radius'):
-        discover.discover(cosmos, at=(RA0, DEC0))
-    lines = discover.discover(
-        cosmos, at=(RA0 + 0.4, DEC0), radius_deg=0.05,
-        search=lambda area: discover.caom_search(cosmos, area, tap=_tap()))
-    assert lines[0] == (f'cosmos / miri: 1 program with imaging within 0.05 '
-                        f'deg of ({RA0 + 0.4:g}, {DEC0:g})')
-    assert '9400' in lines[3]
-    assert not os.path.exists(discover.record_path(cosmos))
-    nothing = discover.discover(
-        cosmos, at=(10.0, 10.0), radius_deg=0.05,
-        search=lambda area: discover.caom_search(cosmos, area, tap=_tap()))
-    assert nothing == ['cosmos / miri: no imaging within 0.05 deg of '
-                       '(10, 10)']
-
-
-def test_a_field_with_no_data_needs_a_position(cosmos):
-    cosmos.files = ['jw09999*']
-    cosmos.inventory(refresh=True)
-    with pytest.raises(ValueError, match='Give a position: --at RA DEC'):
-        discover.discover(cosmos, search=lambda area: [])
+def test_another_cone_marks_nothing_new_and_becomes_the_last_search(cosmos):
+    discover.discover(cosmos, radius_arcmin=6,
+                      search=_search(cosmos, ROWS[:2]), today='2026-12-01')
+    lines = discover.discover(cosmos, radius_arcmin=3,
+                              center=(RA0 + 0.4, DEC0),
+                              search=_search(cosmos), today='2026-12-15')
+    assert '9400' in lines[3] and 'NEW' not in lines[3]
+    assert lines[-1] == (
+        f'The last search (2026-12-01) was of another cone (6 arcmin about '
+        f'({RA0:.4f}, {DEC0:.4f})), so nothing is marked NEW.')
+    record = json.load(open(discover.record_path(cosmos)))['miri']
+    assert (record['center'], record['radius']) == ([RA0 + 0.4, DEC0], 3.0)
+    # --radius alone goes back to the tangent point
+    lines = discover.discover(cosmos, radius_arcmin=6, search=_search(cosmos))
+    assert lines[0].endswith(f'within 6 arcmin of ({RA0:.4f}, {DEC0:.4f})')
+    nothing = discover.discover(cosmos, radius_arcmin=3, center=(10.0, 10.0),
+                                search=_search(cosmos))
+    assert nothing[0] == ('cosmos / miri: no imaging within 3 arcmin of '
+                          '(10.0000, 10.0000)')
 
 
 def test_the_command_prints_the_report_and_survives_a_failed_search(
@@ -183,15 +196,19 @@ def test_the_command_prints_the_report_and_survives_a_failed_search(
     monkeypatch.setattr(MiriField, 'archive_search',
                         lambda self, area: discover.caom_search(
                             self, area, tap=_tap()))
-    result = CliRunner().invoke(miri_cli.main, ['discover', '--field', 'cosmos'])
+    result = CliRunner().invoke(
+        miri_cli.main, ['discover', '--field', 'cosmos', '--radius', '6'])
     assert result.exit_code == 0, result.output
     assert '  files = ["jw01727*", "jw04761*"]' in result.output
     os.remove(discover.record_path(cosmos))
+    result = CliRunner().invoke(miri_cli.main, ['discover', '--field', 'cosmos'])
+    assert result.exit_code == 1 and '--radius 30' in result.output
 
     def down(self, area):
         raise TimeoutError('the archive did not answer')
     monkeypatch.setattr(MiriField, 'archive_search', down)
-    result = CliRunner().invoke(miri_cli.main, ['discover', '--field', 'cosmos'])
+    result = CliRunner().invoke(
+        miri_cli.main, ['discover', '--field', 'cosmos', '--radius', '6'])
     assert result.exit_code == 1
     assert 'The archive search failed (TimeoutError' in result.output
     assert not os.path.exists(discover.record_path(cosmos))
@@ -216,7 +233,7 @@ def test_romans_search_reads_its_own_catalog():
                  'visit_start_time': '2026-11-28T01:00:00',
                  'exposure_type': 'WFI_IMAGE', 'filedate': ''}])
     client = Client()
-    found = download.search_area(discover.area_at(RA0, DEC0, 0.02),
+    found = download.search_area(discover.cone(RA0, DEC0, 1.2),
                                  client=client)
     assert found == [discover.Found(
         name='r0108401001001001001_0001_wfi01_f158', program='1084',

@@ -78,22 +78,25 @@ published to PyPI when that PR merges.
   `s_region` (NIRCam, MIRI) or the Level 2 index (Roman), saying whether the
   field selects it and whether it is on disk. `tiling.toml` now lists a tile
   once it has exposures, not when it is named. New tiles only.
-- **`cfpipe status <field>`** shows a field tile by tile, across its
-  instruments: for each tile of the default grid (`--grid` for another) and
-  each filter, how many selected exposures touch it and how far they have
-  come (`not on disk`, `raw only`, `to build`, `built`), then the command to
-  run next per instrument. `--check` also tests each built mosaic against
-  the current exposures and config and marks it `stale` (slow). The
-  per-instrument `status` commands (per exposure) are unchanged.
-- **`cfpipe <instrument> discover --field <field>`**, for NIRCam, MIRI and
-  Roman: searches the archive around the field's selected exposures
-  (`--margin`, 0.1 deg by default) or at a position (`--at RA DEC --radius`),
-  lists the programs with imaging there (filters, exposures, first date),
-  says which the field's `files` take, marks a program not in the last
-  search `NEW`, and prints the `files` line that would take the rest. It
-  changes nothing; the last search is kept in
-  `reference/fields/<field>/discover.json`. `cfpipe download --field
-  --discover` (Roman) is unchanged.
+- **`cfpipe <instrument> status --by tile`** shows a field tile by tile:
+  for each tile of the default grid (`--grid` for another) and each filter,
+  how many selected exposures touch it and how far they have come (`not on
+  disk`, `raw only`, `to build`, `built`), then the command to run next.
+  `--check` also tests each built mosaic against the current exposures and
+  config, marks it `stale` and says why (slow); `--epoch` shows an epoch's
+  exposures and mosaics. `status` without `--by tile` is unchanged.
+- **`cfpipe nircam check` is removed.** `cfpipe nircam status --by tile
+  --check` reports the stale mosaics, their reasons, and the exposures
+  processed under a different config.
+- **`cfpipe <instrument> discover --field <field> --radius <arcmin>`**, for
+  NIRCam, MIRI and Roman: a cone search of the archive (`--center RA DEC`;
+  default the tangent point of the field's default grid). It lists the
+  programs with imaging there (filters, exposures, first date), says which
+  the field's `files` take, marks a program not in the last search `NEW`,
+  and prints the `files` line that would take the rest. It works before any
+  file is downloaded and changes nothing. The last search is kept in
+  `reference/fields/<field>/discover.json`, and `discover --field <field>`
+  alone repeats it.
 
 ### Infrastructure
 - **The phase and per-step commands are built once, for every imaging
