@@ -34,6 +34,9 @@ class Field(_base.Field):
     instrument: ClassVar[str] = 'nircam'
     known_steps: ClassVar[frozenset] = KNOWN_STEPS
 
+    def native_pixel_scale(self, filter_name):
+        return 0.063 if filter_name.lower() in LW_FILTERS else 0.031
+
     def _setup_reference_dirs(self, scope, campfire_root):
         """Resolve and create this instrument's reference directories."""
         # Reducer-decision reference state is per-field.

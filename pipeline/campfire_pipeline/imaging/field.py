@@ -770,6 +770,23 @@ class Field:
             result = self.filter_files_to_epoch(result, epoch)
         return result
 
+    def native_pixel_scale(self, filter_name):
+        """The detector's pixel scale in *filter_name*, in arcsec."""
+        raise NotImplementedError(
+            f"{type(self).__name__} gives no native pixel scale")
+
+    def outlier_grid(self, filter_name):
+        """The grid the outlier pass stacks *filter_name* on in blocks
+        (``imaging/steps/outlier.py``): north-up at the detector's scale, on
+        the field's tangent point. It has no extent; the pass takes windows
+        of it. ``None`` where the pass uses the grids of the Roman sky map's
+        projection regions."""
+        from campfire_pipeline.imaging.grid import TileGrid
+        ra, dec = self.tangent_point
+        return TileGrid(crval=(float(ra), float(dec)), crpix=(0.0, 0.0),
+                        shape=(1, 1), rotation=0.0,
+                        pixel_scale=float(self.native_pixel_scale(filter_name)))
+
     def get_exposure_files(self, filter_name, skip=None, with_step=None,
                            status=None, work=False, tiles=None, epoch=None):
         """Get canonical per-exposure files from the filter's flat dir.

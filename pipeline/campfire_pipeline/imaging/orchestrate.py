@@ -674,7 +674,8 @@ def run_outlier(field, config, filtname, n_processes, overwrite, status,
         every = field.get_exposure_files(filtname, work=True)
         outlier_block_campfire(
             exposures, every, read_sregions(every), field, cfg,
-            processes=n_processes, overwrite=overwrite)
+            processes=n_processes, overwrite=overwrite,
+            grid=field.outlier_grid(filtname))
         status.load_flags(exposures, field.filter_dir(filtname, work=True))
         return
     visits = group_by_visit(exposures)

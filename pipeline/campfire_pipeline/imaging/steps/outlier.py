@@ -260,6 +260,40 @@ def _program_id(path):
     return base[1:6] if base.startswith('r') else base[2:7]
 
 
+#: What ``[<instrument>.outlier] compare`` may be: the exposures an exposure
+#: is compared with are those that share this much of its name.
+COMPARE = ('all', 'program', 'observation', 'visit')
+
+
+def comparison_group(path, compare):
+    """The group of *path* under *compare*: two exposures are compared only
+    when theirs are equal. From the canonical filename: JWST
+    ``jw<PPPPP><OOO><VVV>_...``, Roman ``r<PPPPP><plan><pass><seg><OOO><VVV>_...``
+    (two, three, three, three and three digits)."""
+    if compare == 'all':
+        return 'all'
+    if compare == 'program':
+        return _program_id(path)
+    base = os.path.basename(path)
+    roman = base.startswith('r')
+    if compare == 'observation':
+        return base[:17] if roman else base[:10]
+    if compare == 'visit':
+        return base[:20] if roman else base[:13]
+    raise ValueError(f"outlier: compare must be one of {', '.join(COMPARE)}, "
+                     f"not {compare!r}")
+
+
+def compare_of(step_config):
+    """``compare`` of a step config; without one, what
+    ``cross_program_overlap`` says."""
+    compare = step_config.get('compare')
+    if compare is None:
+        return ('all' if step_config.get('cross_program_overlap', False)
+                else 'program')
+    return compare
+
+
 def _polygon_overlap(region_a, region_b):
     """True if either polygon's vertices fall inside the other."""
     ra_a = [float(s) for s in region_a.split()[2::2]]
@@ -501,7 +535,22 @@ def outlier_filter_campfire(visits, filter_files, sregions, field, step_config,
                                     manifest_path)
 
 
-# --- scope = "block": a region's grid, in blocks -------------------------------
+# --- scope = "block": a grid at the detector's scale, in blocks ---------------
+#
+# The grid is north-up at the detector's native pixel scale: a field's own
+# (``Field.outlier_grid``), or on the Roman sky map each projection region's.
+# Every exposure is drizzled onto it once, by itself, whatever it is compared
+# with. A grid made for a visit, at the visit's angle, finds nothing more: an
+# exposure is resampled by about a pixel on any grid its dithers do not land
+# on whole pixels of, and the test's gradient term allows for that. Measured
+# on synthetic exposures (three visits 37 and 71 degrees apart, four dithers
+# each, Gaussian stars, injected hits): the same hits found and no star core
+# flagged at the native scale on either grid; 10 percent of star-core pixels
+# flagged at twice the native scale; nothing gained below it.
+#
+# ``compare`` says which exposures one is compared with: ``all`` that overlap
+# it, or only those of its ``program``, ``observation`` or ``visit``. Without
+# it, ``cross_program_overlap`` decides between ``all`` and ``program``.
 
 #: Card of a flag file: the digest of what its outlier flags were derived
 #: from (:func:`_comparison_digest`).
@@ -532,15 +581,42 @@ def _comparison_digest(tokens):
     return hashlib.sha256(text.encode()).hexdigest()[:20]
 
 
-def _block_geometry(filter_files, sregions):
-    """Where each exposure is on its projection region's outlier grid.
+#: The one "region" of a field with a grid of its own (:func:`outlier_grid`).
+FIELD_GRID = 'field'
+
+
+def outlier_grid(region, grid=None):
+    """The grid the pass stacks on: *grid*, a field's own (north-up, at the
+    detector's scale; ``Field.outlier_grid``), or without one the grid of
+    the projection *region* at the detector's scale."""
+    if grid is not None:
+        return grid
+    from campfire_pipeline.imaging import skycells
+    return skycells.region_grid(region, binning=2)
+
+
+def _block_geometry(filter_files, sregions, grid=None):
+    """Where each exposure is on its outlier grid.
 
     Returns ``{path: (region, (x0, y0, x1, y1))}``: the region the
     exposure's centre is in (``skycells.region_at``) and its outline's
     bounds there, in pixels of ``skycells.region_grid(region, binning=2)``,
     and ``{region: {path: bounds}}`` with the bounds on a region's grid of
-    every exposure within reach of it."""
+    every exposure within reach of it. With *grid* every exposure is on it,
+    and the one region is :data:`FIELD_GRID`."""
     from campfire_pipeline.imaging import skycells
+
+    if grid is not None:
+        bounds = {}
+        for path, sregion in zip(filter_files, sregions):
+            parts = sregion.split()
+            x, y = grid.world_to_pixel(
+                np.array([float(v) for v in parts[2::2]]),
+                np.array([float(v) for v in parts[3::2]]))
+            bounds[path] = (float(x.min()), float(y.min()),
+                            float(x.max()), float(y.max()))
+        return ({p: (FIELD_GRID, bounds[p]) for p in filter_files},
+                {FIELD_GRID: bounds})
 
     corners = {}
     for path, sregion in zip(filter_files, sregions):
@@ -569,15 +645,17 @@ def _block_geometry(filter_files, sregions):
     return {p: (home[p], by_region[home[p]][p]) for p in filter_files}, by_region
 
 
-def block_comparison_sets(filter_files, sregions, cross_program=False):
-    """``{path: [paths]}``: for each exposure, the exposures of its program
-    (of any program with *cross_program*) whose outlines come within
+def block_comparison_sets(filter_files, sregions, compare='program',
+                          grid=None):
+    """``{path: [paths]}``: for each exposure, the exposures of its
+    comparison group (:func:`comparison_group`) whose outlines come within
     ``_NEAR`` grid pixels of its own, itself included, sorted. The rule is
     about a pair of exposures only, so a set does not depend on which other
     exposures a run is asked for."""
     from shapely import STRtree, box
 
-    placed, by_region = _block_geometry(filter_files, sregions)
+    placed, by_region = _block_geometry(filter_files, sregions, grid)
+    group = {p: comparison_group(p, compare) for p in filter_files}
     sets = {}
     for region, bounds in by_region.items():
         paths = sorted(bounds)
@@ -589,16 +667,16 @@ def block_comparison_sets(filter_files, sregions, cross_program=False):
             near = tree.query(box(x0 - _NEAR, y0 - _NEAR, x1 + _NEAR,
                                   y1 + _NEAR))
             sets[path] = sorted(
-                paths[i] for i in near
-                if cross_program
-                or _program_id(paths[i]) == _program_id(path))
+                paths[i] for i in near if group[paths[i]] == group[path])
     return sets, placed
 
 
 def outlier_block_campfire(target_files, filter_files, sregions, field,
-                           step_config, processes=1, overwrite=False):
-    """Outlier detection in blocks of a projection region's grid
-    (``scope = "block"``; ``imaging/outlier.py:flag_chips_block``).
+                           step_config, processes=1, overwrite=False,
+                           grid=None):
+    """Outlier detection in blocks of a grid at the detector's scale
+    (``scope = "block"``; ``imaging/outlier.py:flag_chips_block``): *grid*,
+    the field's own, or without one the grid of each projection region.
 
     ``target_files`` are the exposures to bring up to date, ``filter_files``
     every exposure of the filter admitted to the combine (the targets among
@@ -618,8 +696,8 @@ def outlier_block_campfire(target_files, filter_files, sregions, field,
         return []
     filtname = target_files[0].split('/')[-2]
     flags_dir = field.filter_dir(filtname, work=True)
-    cross_program = step_config.get('cross_program_overlap', False)
-    sets, placed = block_comparison_sets(filter_files, sregions, cross_program)
+    compare = compare_of(step_config)
+    sets, placed = block_comparison_sets(filter_files, sregions, compare, grid)
     tokens = {p: _flag_token(flags_dir, p) for p in filter_files}
     digests = {p: _comparison_digest(tokens[q] for q in sets[p])
                for p in target_files}
@@ -636,13 +714,13 @@ def outlier_block_campfire(target_files, filter_files, sregions, field,
     if not pending:
         return []
 
-    # blocks: the pending exposures of a program whose centres share a
-    # square of their region's grid
+    # blocks: the pending exposures of a comparison group whose centres
+    # share a square of their grid
     size = max(int(step_config.get('block_cells', 8)), 1) * skycells.STEP // 2
     blocks = defaultdict(list)
     for path in pending:
         region, (x0, y0, x1, y1) = placed[path]
-        program = 'all' if cross_program else _program_id(path)
+        program = comparison_group(path, compare)
         blocks[(program, region, int((x0 + x1) / 2 // size),
                 int((y0 + y1) / 2 // size))].append(path)
 
@@ -670,23 +748,21 @@ def outlier_block_campfire(target_files, filter_files, sregions, field,
     try:
         for n, (key, targets, material) in enumerate(passes, start=1):
             program, region = key[0], key[1]
-            log(f"Outlier (campfire, block {n}/{len(passes)}) on program "
-                f"{program}, region {region}: {len(targets)} exposures to "
-                f"flag, {len(material)} in the stack")
+            log(f"Outlier (campfire, block {n}/{len(passes)}) on "
+                f"{compare} {program}, region {region}: {len(targets)} "
+                f"exposures to flag, {len(material)} in the stack")
             chips = open_chips(
                 material, flags_dir=flags_dir,
-                good_bits=step_config.get('good_bits', '~DO_NOT_USE'))
-            if chips is None:
-                raise ValueError(
-                    'outlier: scope = "block" needs exposures with an adapter '
-                    '(Roman WFI); NIRCam and MIRI run per visit '
-                    '(scope = "visit")')
+                good_bits=step_config.get('good_bits', '~DO_NOT_USE'),
+                jwst=True)
             for chip in chips:
                 # without its own earlier outlier flags: see imaging/outlier.py
                 chip.flag_planes = tuple(p for p in flags.PLANES if p != 'OUT')
             flag_chips_block(
                 chips, targets, flags_dir,
-                skycells.region_grid(region, binning=2), snr=snr, scale=scale,
+                outlier_grid(region, grid), snr=snr, scale=scale,
+                **({'maskpt': float(step_config['maskpt'])}
+                   if 'maskpt' in step_config else {}),
                 cards={p: {SET_CARD: digests[p]} for p in targets},
                 pixfrac=float(step_config.get('pixfrac', 1.0)),
                 kernel=step_config.get('kernel', 'square'),

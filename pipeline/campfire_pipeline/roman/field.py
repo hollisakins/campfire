@@ -305,6 +305,13 @@ class RomanField(Field):
         from campfire_pipeline.roman import download
         return download.search_area(area)
 
+    def native_pixel_scale(self, filter_name):
+        return 0.11
+
+    def outlier_grid(self, filter_name):
+        # the pass stacks on the sky map's projection regions
+        return None
+
     def canonical_path(self, exposure):
         from campfire_pipeline.roman.disk_index import SUFFIX
         return self.exposure_path(exposure.name + SUFFIX)

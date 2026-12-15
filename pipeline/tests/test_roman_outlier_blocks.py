@@ -170,21 +170,6 @@ def test_an_exposure_is_flagged_again_only_when_its_neighbours_change(tmp_path):
     assert run(every, every) == sorted(near + new)
 
 
-def test_block_scope_needs_chip_inputs(tmp_path):
-    from astropy.io import fits
-    path = str(tmp_path / 'f444w' / 'jw01234001001_02101_00001_nrcalong.fits')
-    os.makedirs(os.path.dirname(path))
-    hdu = fits.ImageHDU(np.zeros((4, 4), np.float32), name='SCI')
-    fits.HDUList([fits.PrimaryHDU(), hdu]).writeto(path)
-    field = _Field(tmp_path)
-    flags.ensure(field.filter_dir('f444w', work=True), path)
-    ra0, dec0 = skycells.region_tangent_point(REGION)
-    sregion = (f'POLYGON ICRS {ra0} {dec0} {ra0 + .01} {dec0} '
-               f'{ra0 + .01} {dec0 + .01} {ra0} {dec0 + .01}')
-    with pytest.raises(ValueError, match='scope = "block"'):
-        step.outlier_block_campfire([path], [path], [sregion], field, CFG)
-
-
 def test_passes_share_single_drizzles_and_flag_the_same(tmp_path, monkeypatch):
     paths = _exposures(tmp_path / 'f087', LEFT + RIGHT, ray=(1, 40, 50))
     left, right = sorted(paths)[:3], sorted(paths)[3:]

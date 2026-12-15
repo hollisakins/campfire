@@ -116,6 +116,15 @@ published to PyPI when that PR merges.
   found.
 
 ### Infrastructure
+- **The block outlier pass runs on NIRCam and MIRI, on request.** Part of
+  step 6 of the imaging restructure; the default is unchanged, so no output
+  changes. With `[<instrument>.outlier] scope = "block"` the pass Roman uses
+  stacks on one north-up grid of the field at the detector's pixel scale
+  (`Field.outlier_grid`; 31 and 63 mas for NIRCam, 110 mas for MIRI), each
+  exposure drizzled once. `compare = "all" | "program" | "observation" |
+  "visit"` says what an exposure is compared with; without it
+  `cross_program_overlap` decides as before. Roman's pass and flags are
+  unchanged.
 - **A detector adapter for NIRCam and MIRI files, for the outlier pass.**
   First part of step 6 of the imaging restructure; nothing uses it yet, so no
   output changes. `imaging/jwstchip.py::JwstChip` hands a JWST datamodel file
