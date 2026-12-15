@@ -28,6 +28,16 @@ published to PyPI when that PR merges.
 ## Unreleased
 
 ### Infrastructure
+- **The phase and per-step commands are built once, for every imaging
+  instrument.** Closes the second step of the imaging restructure; no
+  output changes. `imaging/cli.py::add_commands` makes `process`, `align`,
+  `combine`, `run` and one command per step; the three `cli.py` modules
+  keep their help text and their own commands (`status`, `reset`, `rgb`,
+  `auxiliary`, `plan`, `refcat`; Roman also keeps `process` and `combine`,
+  for `--part` and `--block`). **Command change:** every
+  `cfpipe nircam <step>` command now takes `--tiles` and `--epoch`, as
+  MIRI's and Roman's already did. `--tiles` scopes the step to the
+  exposures overlapping the tiles; `--epoch` only acts on `resample`.
 - **`get_step_config` replaces `get_nircam_step_config`.** Last part of the
   second step of the imaging restructure; no output changes. The getter was
   already instrument-neutral; it is renamed (the old name stays as an
