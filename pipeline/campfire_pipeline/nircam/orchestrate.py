@@ -317,7 +317,7 @@ def _run_per_exposure(step_name, field, config, filtname,
 def _run_diag_striping(field, config, filtname, n_processes, overwrite, status,
                        tiles=None):
     """Opt-in scattered-light diagonal striping. Disabled unless a field
-    sets ``[field.diag_striping].enabled = true``."""
+    sets ``[field.nircam.diag_striping].enabled = true``."""
     cfg = get_step_config('diag_striping', config, field)
     if not cfg.get('enabled', False):
         log(f"diag_striping: disabled by config; skipping {filtname}")
@@ -340,7 +340,7 @@ def _run_diag_striping(field, config, filtname, n_processes, overwrite, status,
 
 def _run_wcs_shift(field, config, filtname, n_processes, overwrite, status,
                    tiles=None):
-    """Opt-in pre-JHAT astrometric shift. No-op unless ``[[<field>.wcs_shift]]``
+    """Opt-in pre-JHAT astrometric shift. No-op unless ``[[<field>.nircam.wcs_shift]]``
     rules are defined in fields.toml."""
     rules = field.wcs_shift_rules
     if not rules:
@@ -675,7 +675,7 @@ def build_reference_catalog(field, config, n_processes=1, overwrite=False,
     absolute_path, _ = align_catalogs(align_cfg, field.refcat_dir)
     if not absolute_path or not os.path.exists(absolute_path):
         raise FileNotFoundError(
-            f"refcat build: the absolute catalog ([<field>.align].absolute) "
+            f"refcat build: the absolute catalog ([<field>.nircam.align].absolute) "
             f"does not exist: {absolute_path}")
     out = os.path.join(field.refcat_dir,
                        _ref.catalog_name(align_cfg, field.name))
@@ -819,7 +819,7 @@ def build_reference_catalog(field, config, n_processes=1, overwrite=False,
     _ref.log_summary(field.name, info)
     log(f"refcat build: wrote {out}")
     log("refcat build: to align the field to it, add this line to "
-        f"[{field.name}.align] in fields.toml and run `cfpipe nircam align`:")
+        f"[{field.name}.nircam.align] in fields.toml and run `cfpipe nircam align`:")
     log(f'    reference = "{os.path.basename(out)}"')
     if not keep_scratch:
         shutil.rmtree(scratch_dir, ignore_errors=True)

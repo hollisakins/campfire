@@ -114,7 +114,7 @@ def _default_query_outname(field_name, backend, mag_band):
 def _resolve_output(out_arg, default_name, field_obj):
     """Where a catalog is written: ``field.refcat_dir/<default>`` without
     ``--out``; a relative ``--out`` is also taken inside ``field.refcat_dir``,
-    so every command writes where ``[<field>.align].refcat`` looks. An absolute
+    so every command writes where ``[<field>.nircam.align].refcat`` looks. An absolute
     ``--out`` is used as given."""
     if not out_arg:
         return os.path.join(field_obj.refcat_dir, default_name)
@@ -174,7 +174,7 @@ def build(config, field_name, processes, overwrite, keep_scratch):
     merged with the absolute catalog into <field>_reference.ecsv. Heavy: it
     drizzles every reference filter once, one fiducial tile at a time.
 
-    Nothing else triggers this. Align uses the catalog once [<field>.align]
+    Nothing else triggers this. Align uses the catalog once [<field>.nircam.align]
     names it (reference = "<file>"); the line to add is printed at the end.
     """
     from campfire_pipeline.nircam.orchestrate import build_reference_catalog
@@ -486,16 +486,15 @@ def add_gaia(field_name, catalog, out_path, size_column, match_radius,
         cfpipe nircam refcat add-gaia --field cosmos cosmos2025_cut.ecsv \\
             --size-column radius_sersic --epoch-hint 2023.3
     """
-    import toml
     from campfire_layout import Scope, dir_for
     from campfire_pipeline.config import resolve_fields_file
 
     # Only the field's name is needed (the catalog's home), so the field is
     # looked up in fields.toml without loading its exposures.
     try:
+        from campfire_pipeline.imaging import fieldsfile
         fields_file = resolve_fields_file(None)
-        with open(fields_file, 'r') as f:
-            known = list(toml.load(f))
+        known = list(fieldsfile.read(fields_file))
     except (FileNotFoundError, ValueError) as e:
         raise click.ClickException(str(e))
     if field_name not in known:

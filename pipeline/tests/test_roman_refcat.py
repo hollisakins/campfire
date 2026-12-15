@@ -12,12 +12,14 @@ from campfire_pipeline.roman import align, refcat
 from campfire_pipeline.roman.field import RomanField
 
 TOML = """
-[wide]
-tangent_point = [10.0, -45.0]
+config_version = 2
 
 [wide.romanwfi]
 filters = ["f087"]
 files = ["r00342*"]
+
+[wide.tiling.main]
+tangent_point = [10.0, -45.0]
 """
 
 

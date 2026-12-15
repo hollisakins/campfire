@@ -353,7 +353,7 @@ def build_mosaic_name(filtname, field_name, pixel_scale, tile, epoch=None,
     is retired (D3).
 
     ``epoch`` (optional) appends a trailing ``_<epoch>`` segment, marking a
-    mosaic built from an exposure subset (fields.toml ``[<field>.epochs.<name>]``).
+    mosaic built from an exposure subset (fields.toml ``[<field>.<instrument>.epochs.<name>]``).
     An empty/None epoch yields today's version-free full-field name unchanged, so
     normal mosaics and their deploy identity stay byte-for-byte compatible.
     """

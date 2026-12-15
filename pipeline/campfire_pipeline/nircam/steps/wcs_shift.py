@@ -11,7 +11,7 @@ to refine.
 
 Rules are declared per-field in ``fields.toml`` as an array of tables::
 
-    [[<field>.wcs_shift]]
+    [[<field>.nircam.wcs_shift]]
         files     = ['jw01837002007*', 'jw01837002009*']
         filters   = ['f090w']           # optional; default = all field filters
         delta_ra  = -0.0022538           # degrees

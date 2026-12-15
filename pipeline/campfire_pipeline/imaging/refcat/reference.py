@@ -22,7 +22,7 @@ from the mosaic, merge, align everything to that):
    (:func:`merge_with_absolute`).
 
 The result is an ordinary catalog file, ``<field>_reference.ecsv``. Align uses
-it once ``[<field>.align].reference`` names it, exactly as it would a catalog
+it once ``[<field>.<instrument>.align].reference`` names it, exactly as it would a catalog
 supplied from elsewhere.
 """
 

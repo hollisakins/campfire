@@ -613,10 +613,12 @@ def test_shipped_mosaic_tier_config_is_coherent(tmp_path):
     packaged = Path(campfire_pipeline.__file__).parent / 'data' / 'config_default.toml'
     cfg = load_config(config_path=str(packaged))
     ff = tmp_path / 'fields.toml'
-    ff.write_text('[cosmos]\n'
+    ff.write_text('config_version = 2\n'
+                  '[cosmos.tiling.main]\n'
+                  'tangent_point = [150.1, 2.1]\n'
+                  '[cosmos.nircam]\n'
                   'filters = ["f444w"]\n'
-                  'files = ["jw01727*"]\n'
-                  'tangent_point = [150.1, 2.1]\n')
+                  'files = ["jw01727*"]\n')
     field = Field.load('cosmos', fields_file=str(ff))     # no step overrides
     assert not field.step_overrides
 

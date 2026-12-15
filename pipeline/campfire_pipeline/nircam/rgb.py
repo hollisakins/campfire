@@ -5,7 +5,7 @@ For each tile in the field, locates the per-filter NIRCam mosaic i2d
 cubes produced by `cfpipe nircam combine` and combines them into a
 trilogy-style RGB PNG (one native-resolution image plus one downsampled
 preview). Filter→color mapping and stretch tunables come from the
-optional ``[<field>.rgb]`` block in fields.toml; reused trilogy stretch
+optional ``[<field>.nircam.rgb]`` block in fields.toml; reused trilogy stretch
 core lives in ``campfire_pipeline.nircam.trilogy``.
 
 This step does not produce a tile pyramid — that's the deploy layer's
@@ -82,22 +82,22 @@ def _load_sci_wht(path):
 
 
 def _validate_rgb_config(field):
-    """Pull ``[<field>.rgb]`` off the Field and check it against ``field.filters``."""
+    """Pull ``[<field>.nircam.rgb]`` off the Field and check it against ``field.filters``."""
     rgb_block = field.rgb
     if not rgb_block:
         raise ValueError(
-            f"No [{field.name}.rgb] block defined in fields.toml"
+            f"No [{field.name}.nircam.rgb] block defined in fields.toml"
         )
     channels = rgb_block.get('channels')
     if not channels:
         raise ValueError(
-            f"[{field.name}.rgb] is missing a `channels` table "
+            f"[{field.name}.nircam.rgb] is missing a `channels` table "
             f"(map of filter → [r,g,b] weights)"
         )
     missing = [f for f in channels if f not in field.filters]
     if missing:
         raise ValueError(
-            f"[{field.name}.rgb.channels] references filters not declared in "
+            f"[{field.name}.nircam.rgb.channels] references filters not declared in "
             f"`filters`: {missing}. Add them to the field's `filters` list "
             f"or remove from the rgb channels."
         )
@@ -106,7 +106,7 @@ def _validate_rgb_config(field):
         arr = np.asarray(weights, dtype=np.float64)
         if arr.shape != (3,):
             raise ValueError(
-                f"[{field.name}.rgb.channels.{filt}] must be a 3-element "
+                f"[{field.name}.nircam.rgb.channels.{filt}] must be a 3-element "
                 f"[r,g,b] list (got shape {arr.shape})"
             )
         filter_channels[filt] = {'color': arr}

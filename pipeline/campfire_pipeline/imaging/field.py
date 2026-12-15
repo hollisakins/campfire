@@ -6,10 +6,11 @@ Analogous to nirspec/observation.py but organized around sky fields
 
 :class:`Field` is the base every imaging instrument's field class extends
 (``nircam.field.Field``, ``miri.field.MiriField``, ``roman.field.RomanField``).
-A subclass names its instrument and steps, says where its table is in
-``fields.toml`` (:meth:`Field._instrument_table`) and sets up its reference
-directories (:meth:`Field._setup_reference_dirs`). The paths in this docstring
-are NIRCam's; another instrument's differ by the instrument name.
+A subclass names its instrument and steps and sets up its reference
+directories (:meth:`Field._setup_reference_dirs`). ``fields.toml`` is read by
+``imaging/fieldsfile.py``: a field's ``tiling`` is shared by its instruments,
+and each instrument has its own table (``[<field>.<instrument>]``). The paths
+in this docstring are NIRCam's; another instrument's differ by the instrument name.
 
 Raw uncal layout is PID-organized: ``$CAMPFIRE_ROOT/raw/nircam/{PID}/{filter}/``.
 PIDs are derived from the leading ``jwNNNNN`` of each ``files`` glob, so a field
@@ -23,9 +24,8 @@ from glob import glob
 from datetime import date
 from dataclasses import dataclass, field
 from fnmatch import fnmatch
-from typing import ClassVar, List, Optional
+from typing import ClassVar, Dict, List, Optional
 
-import toml
 import numpy as np
 from astropy.io import fits
 
@@ -136,7 +136,7 @@ _WCS_SHIFT_ALLOWED = (
 
 
 def _parse_wcs_shift_rules(field_name, raw, field_filters):
-    """Normalize a list of [[<field>.wcs_shift]] entries.
+    """Normalize a list of [[<field>.nircam.wcs_shift]] entries.
 
     Each entry must declare ``files`` (string or list of rootname globs) and
     ``delta_ra``/``delta_dec`` (degrees). Optional: ``filters`` (defaults to
@@ -152,7 +152,7 @@ def _parse_wcs_shift_rules(field_name, raw, field_filters):
         return []
     if not isinstance(raw, list):
         raise ValueError(
-            f"Field '{field_name}': [<field>.wcs_shift] must be an array of "
+            f"Field '{field_name}': [<field>.nircam.wcs_shift] must be an array of "
             f"tables ([[ ]]), got {type(raw).__name__}"
         )
 
@@ -216,7 +216,7 @@ _EPOCH_ALLOWED = {'files', 'date_range'}
 
 
 def _parse_epochs(field_name, raw, pid_re=None, pid_hint="'jwNNNNN' (5-digit PID)"):
-    """Normalize the ``[<field>.epochs.<name>]`` tables into a dict.
+    """Normalize the ``[<field>.<instrument>.epochs.<name>]`` tables into a dict.
 
     Each epoch names a *subset* of the field's exposures, defined by an optional
     ``files`` glob list (same ``jwNNNNN`` validation + brace expansion as the
@@ -235,7 +235,7 @@ def _parse_epochs(field_name, raw, pid_re=None, pid_hint="'jwNNNNN' (5-digit PID
         return {}
     if not isinstance(raw, dict):
         raise ValueError(
-            f"Field '{field_name}': [{field_name}.epochs] must be a table of "
+            f"Field '{field_name}': [{field_name}.<instrument>.epochs] must be a table of "
             f"named epochs, got {type(raw).__name__}"
         )
 
@@ -298,10 +298,8 @@ def _parse_epochs(field_name, raw, pid_re=None, pid_hint="'jwNNNNN' (5-digit PID
     return epochs
 
 
-# Per-step tables of the NIRCam canonical-exposure pipeline: recognized as
-# per-field step overrides, and never mistaken for a tile. They are here, not
-# with NIRCam's field class, because NIRCam's table is the field table itself:
-# every instrument reading that table has to pass over NIRCam's step overrides.
+# NIRCam's per-step tables, recognized as step overrides in [<field>.nircam]
+# (``nircam/field.py``; MIRI's and Roman's are with their field classes).
 KNOWN_STEPS = frozenset({
     'detector1', 'jackknife', 'persistence', 'wisp', 'image2',
     'edge', 'bkg', 'diag_striping',
@@ -309,20 +307,21 @@ KNOWN_STEPS = frozenset({
     'apply_mask', 'spike_mask', 'bad_pixel', 'outlier', 'resample',
 })
 
-# Top-level keys of a field table that are not tiles. Instrument names are
-# reserved: ``[<field>.miri]`` is that instrument's table (its own ``filters``,
-# ``files``, ``skip``, ``epochs`` and step overrides), read by its Field class.
+# What a field table holds besides its instruments' tables.
+INSTRUMENT_TABLES = frozenset({'nircam', 'miri', 'romanwfi'})
+FIELD_KEYS = frozenset({'tiling', 'display_name'}) | INSTRUMENT_TABLES
+
+# Keys of an instrument's table that are not step overrides.
 RESERVED_KEYS = frozenset({
-    'filters', 'files', 'skip', 'tangent_point', 'region', 'rgb', 'epochs',
-    'fiducial_tiles', 'miri', 'romanwfi',
+    'filters', 'files', 'skip', 'rgb', 'epochs',
 }) | KNOWN_STEPS
 
 
 @dataclass
 class Field:
     # The instrument this class reduces: names its config tree
-    # (``[<instrument>.<step>]``) and its directories. Subclasses override it
-    # together with ``known_steps`` and :meth:`_instrument_table`.
+    # (``[<instrument>.<step>]``), its table of a field and its directories.
+    # Subclasses override it together with ``known_steps``.
     instrument: ClassVar[str] = None
     known_steps: ClassVar[frozenset] = frozenset()
     # How a file glob names its program: the prefix every ``files`` / ``skip``
@@ -341,19 +340,19 @@ class Field:
     tiles: dict                # tile WCS definitions
     step_overrides: dict = field(default_factory=dict)
     skip: List[str] = field(default_factory=list)  # field-wide exclude globs
-    rgb: Optional[dict] = None  # optional [field.rgb] block, consumed by `cfpipe nircam rgb`
-    # Parsed [[<field>.wcs_shift]] array-of-tables (pre-JHAT shift rules).
+    rgb: Optional[dict] = None  # optional [field.nircam.rgb] block, consumed by `cfpipe nircam rgb`
+    # Parsed [[<field>.nircam.wcs_shift]] array-of-tables (pre-JHAT shift rules).
     # Each entry: {files: [globs], filters: [filtnames] | None,
     #              delta_ra, delta_dec, delta_roll, scale}.
     wcs_shift_rules: List[dict] = field(default_factory=list)
-    # Parsed [<field>.epochs.<name>] tables (combine-time exposure subsets).
+    # Parsed [<field>.<instrument>.epochs.<name>] tables (combine-time exposure subsets).
     # {name: {files: [globs] | None, date_range: (start, end) | None}}.
     epochs: dict = field(default_factory=dict)
-    # Field-level `fiducial_tiles = [...]`: the subset of tiles (sharing a tangent
-    # point + rotation, spanning the field) that forms the field-composite map view
-    # (FitsGL, epic #337). Empty when undeclared; `fiducial_tile_set()` also honors
-    # a per-tile `fiducial = true` fallback.
-    fiducial_tiles: List[str] = field(default_factory=list)
+    # The field's grids (``imaging/fieldsfile.py``): ``{grid: {'tangent_point',
+    # 'rotation', 'tiles': [names], 'region'}}`` and the default grid's name.
+    # Empty for a field built without a fields file.
+    grids: Dict[str, dict] = field(default_factory=dict)
+    default_grid: Optional[str] = None
     # A projection region of the Roman sky map (``261p72``): the field's
     # ``region`` key, or its own name when that is a region. Tile arguments
     # then name its sky cells relatively (``x68y60``; :meth:`resolve_tiles`),
@@ -397,10 +396,10 @@ class Field:
         Field
         """
         from campfire_pipeline.config import resolve_fields_file
+        from campfire_pipeline.imaging import fieldsfile
 
         fields_file = resolve_fields_file(fields_file)
-        with open(fields_file, 'r') as f:
-            fields_config = toml.load(f)
+        fields_config = fieldsfile.read(fields_file)
 
         if name not in fields_config:
             available = [k for k in fields_config.keys()]
@@ -410,10 +409,18 @@ class Field:
             )
 
         fc = fields_config[name]
-        # `fc` is the field's table: it owns the tangent point and the tiles,
-        # which every instrument shares. `ic` is this instrument's table: the
-        # field table itself for NIRCam, a sub-table for the others.
+        unknown = sorted(set(fc) - FIELD_KEYS)
+        if unknown:
+            raise ValueError(
+                f"Field '{name}': unknown key(s) {unknown} in [{name}]. A "
+                f"field table holds `tiling`, `display_name` and one table "
+                f"per instrument ({', '.join(sorted(INSTRUMENT_TABLES))}); "
+                f"filters, files, epochs, rgb and step overrides go in the "
+                f"instrument's table, tiles in a grid of [{name}.tiling].")
+        # `fc` is the field's table: it owns the tiling, which every
+        # instrument shares. `ic` is this instrument's table.
         ic = cls._instrument_table(name, fc)
+        tiling = fieldsfile.tiling(name, fc)
 
         filters = ic['filters']
         if isinstance(filters, str):
@@ -426,14 +433,7 @@ class Field:
         file_patterns = [p for raw in file_patterns for p in _expand_braces(raw)]
         file_patterns = list(np.unique(file_patterns))
 
-        from campfire_pipeline.imaging import skycells
-        region = fc.get('region')
-        if region is not None and not skycells.is_region(region):
-            raise ValueError(
-                f"Field '{name}': region '{region}' is not a projection region "
-                "of the Roman sky map (e.g. 261p72)")
-        if region is None and skycells.is_region(name):
-            region = name
+        region = tiling.region
 
         cls._check_globs(name, 'files', file_patterns, region)
 
@@ -446,37 +446,17 @@ class Field:
         skip_patterns = list(np.unique(skip_patterns))
         cls._check_globs(name, 'skip', skip_patterns, region)
 
-        if 'tangent_point' in fc:
-            tangent_point = tuple(fc['tangent_point'])
-        elif region is not None:
-            tangent_point = tuple(skycells.region_tangent_point(region))
-        else:
-            raise ValueError(
-                f"Field '{name}' needs a `tangent_point` or a `region`.")
-
+        tangent_point = tiling.tangent_point
         known_steps = cls.known_steps
+        tiles = tiling.tiles
 
-        # Parse tile WCS definitions. A tile is any non-reserved sub-table
-        # that either declares explicit sky `corners` (legacy / override) or
-        # provides at least one `<scale>mas` subsection with `crpix`+`naxis`
-        # — in the latter case corners are derived on demand from the WCS.
-        tiles = {}
-        reserved_keys = RESERVED_KEYS
-        for key, value in fc.items():
-            if key in reserved_keys:
-                continue
-            if not isinstance(value, dict):
-                continue
-            if 'corners' in value or _tile_has_wcs_subsection(value):
-                tiles[key] = value
-
-        # Optional [<field>.rgb] block, consumed only by `cfpipe nircam rgb`.
+        # Optional [<field>.nircam.rgb] block, consumed only by `cfpipe nircam rgb`.
         # Validation of channel filters against `filters` happens at use-site
         # so a stale RGB block doesn't block other commands.
         rgb_cfg = ic.get('rgb')
         if rgb_cfg is not None and not isinstance(rgb_cfg, dict):
             raise ValueError(
-                f"Field '{name}': [{name}.rgb] must be a table, got {type(rgb_cfg).__name__}"
+                f"Field '{name}': [{name}.nircam.rgb] must be a table, got {type(rgb_cfg).__name__}"
             )
 
         # Capture per-field step config overrides (flat layout)
@@ -485,33 +465,14 @@ class Field:
             if key in ic and isinstance(ic[key], dict):
                 step_overrides[key] = ic[key]
 
-        # Parse [[<field>.wcs_shift]] array-of-tables (TOML parses these as
+        # Parse [[<field>.nircam.wcs_shift]] array-of-tables (TOML parses these as
         # a list under fc['wcs_shift']) into a normalized rule list.
         wcs_shift_rules = _parse_wcs_shift_rules(name, ic.get('wcs_shift'),
                                                  filters)
 
-        # Parse [<field>.epochs.<name>] tables (combine-time exposure subsets).
+        # Parse [<field>.<instrument>.epochs.<name>] tables (combine-time exposure subsets).
         epochs = _parse_epochs(name, ic.get('epochs'), cls.pid_re,
                                cls.pid_hint)
-
-        # Field-level fiducial tile set (FitsGL field-composite view, epic #337).
-        # A list of already-declared tile names; validated against `tiles` so a
-        # typo surfaces here rather than as an empty composite downstream.
-        raw_fiducial = fc.get('fiducial_tiles', [])
-        if isinstance(raw_fiducial, str):
-            raw_fiducial = [raw_fiducial]
-        if not (isinstance(raw_fiducial, list)
-                and all(isinstance(t, str) for t in raw_fiducial)):
-            raise ValueError(
-                f"Field '{name}': `fiducial_tiles` must be a list of tile-name "
-                f"strings, got {raw_fiducial!r}"
-            )
-        unknown = [t for t in raw_fiducial if t not in tiles]
-        if unknown:
-            raise ValueError(
-                f"Field '{name}': `fiducial_tiles` references undeclared tile(s) "
-                f"{unknown}. Declared tiles: {list(tiles.keys())}"
-            )
 
         return cls(
             name=name,
@@ -524,8 +485,9 @@ class Field:
             rgb=rgb_cfg,
             wcs_shift_rules=wcs_shift_rules,
             epochs=epochs,
-            fiducial_tiles=list(raw_fiducial),
             region=region,
+            grids=tiling.grids,
+            default_grid=tiling.default,
         )
 
     @classmethod
@@ -540,10 +502,20 @@ class Field:
 
     @classmethod
     def _instrument_table(cls, name, fc):
-        """The table of field *name* holding this instrument's ``filters``,
-        ``files``, ``skip``, ``epochs`` and step overrides, given the field
-        table *fc*. Each instrument's class says where its table is."""
-        raise NotImplementedError
+        """This instrument's table of field *name* (``[<field>.<instrument>]``:
+        ``filters``, ``files``, ``skip``, ``epochs`` and step overrides),
+        given the field table *fc*."""
+        table = fc.get(cls.instrument)
+        if not isinstance(table, dict):
+            raise ValueError(
+                f"Field '{name}' has no [{name}.{cls.instrument}] table in "
+                f"fields.toml (it needs `filters` and `files`).")
+        for key in ('filters', 'files'):
+            if key not in table:
+                raise ValueError(
+                    f"Field '{name}': [{name}.{cls.instrument}] is missing "
+                    f"`{key}`.")
+        return table
 
     @property
     def pids(self):
@@ -990,7 +962,7 @@ class Field:
         acceptable:
 
         * ``CFP_ALGN = NOT_ALIGNED`` — the align phase tried and could not tie
-          the exposure to the reference. Retune ``[<field>.align]`` and re-run
+          the exposure to the reference. Retune ``[<field>.<instrument>.align]`` and re-run
           ``cfpipe nircam align`` (NOT_ALIGNED exposures are re-attempted), or
           force it in with ``combine --include-unaligned``.
         * **no ``CFP_ALGN`` at all** — align has not solved this exposure (it was
@@ -1018,7 +990,7 @@ class Field:
 
         if rejected:
             log(f"combine: quarantined {len(rejected)} NOT_ALIGNED exposure(s) "
-                f"from the ensemble — failed alignment. Retune [<field>.align] "
+                f"from the ensemble — failed alignment. Retune [<field>.<instrument>.align] "
                 f"and re-run `cfpipe nircam align`, or `combine "
                 f"--include-unaligned`.")
         if unstamped:
@@ -1155,43 +1127,21 @@ class Field:
         )
 
     def fiducial_tile_set(self, pixel_scale='30mas'):
-        """Ordered tile names forming the field-composite fiducial set (epic #337).
+        """The tiles of the field's default grid, in the order declared: the
+        set a field composite is made of (FitsGL) and a reference catalog is
+        extracted on. They share one tangent plane by construction, so they
+        co-grid. ``[]`` for a default grid with no tiles of its own (a grid
+        on the Roman sky map) and for a field built without a fields file."""
+        if not self.default_grid:
+            return []
+        return list(self.grids[self.default_grid]['tiles'])
 
-        The field-level ``fiducial_tiles = [...]`` declaration wins; absent that,
-        any tile carrying a per-tile ``fiducial = true`` flag is included (in
-        declaration order). Returns ``[]`` when neither is declared — the caller
-        (``campfire fitsgl build``) decides whether that is an error.
-
-        The set must co-grid to composite in FitsGL, so a set of two or more tiles
-        is validated to share one tangent point (``crval``) and rotation; a
-        mismatch (e.g. an off-grid PRIMER tile mistakenly included) raises
-        ``ValueError``. Only the pipeline can see tile WCS, so the check lives
-        here rather than in the deploy client.
-        """
-        if self.fiducial_tiles:
-            names = list(self.fiducial_tiles)
-        else:
-            names = [name for name, t in self.tiles.items()
-                     if isinstance(t, dict) and t.get('fiducial') is True]
-        if len(names) <= 1:
-            return names
-
-        ref_crval = ref_rot = None
-        for tname in names:
-            _crpix, crval, _shape, rotation = self.get_tile_wcs(tname, pixel_scale)
-            if ref_crval is None:
-                ref_crval, ref_rot = crval, rotation
-                continue
-            if not (np.allclose(crval, ref_crval, atol=1e-6)
-                    and np.isclose(rotation, ref_rot, atol=1e-6)):
-                raise ValueError(
-                    f"Field '{self.name}': fiducial tiles must share a tangent "
-                    f"point and rotation to co-grid, but '{tname}' has "
-                    f"crval={crval}, rotation={rotation} vs {ref_crval}, {ref_rot}. "
-                    f"Off-grid tiles (e.g. PRIMER) need a standalone per-tile "
-                    f"dataset, not the composite."
-                )
-        return names
+    def grid_of(self, tile_name):
+        """The name of the grid *tile_name* belongs to, or ``None``."""
+        for name, grid in self.grids.items():
+            if tile_name in grid['tiles']:
+                return name
+        return None
 
     def get_tile_corners(self, tile_name):
         """Get sky corners for a tile.

@@ -349,7 +349,7 @@ def extract_from_mosaic(
         that hurt the JHAT match.
     mag_range : (min, max), optional
         AB-mag bracket applied after photometry. Pairs naturally with the
-        ``[<field>.jhat.objmag_lim]`` knob.
+        ``[<field>.<instrument>.jhat.objmag_lim]`` knob.
 
     Returns
     -------

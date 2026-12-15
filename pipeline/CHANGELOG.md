@@ -27,6 +27,21 @@ published to PyPI when that PR merges.
 
 ## Unreleased
 
+### Algorithm
+
+- **`fields.toml` is version 2 (breaking).** The file opens with
+  `config_version = 2`. A field's tiles are in named grids under
+  `[<field>.tiling.<grid>]`, each one tangent plane (`tangent_point`,
+  `rotation`, `tiles.<tile>`), or a grid on the Roman sky map
+  (`skymap = "roman"`, `region`); with more than one grid, `default` names
+  the main one. NIRCam's filters, files, skip, epochs, rgb, wcs_shift and step
+  overrides move to `[<field>.nircam]`, like MIRI's and Roman's.
+  `fiducial_tiles` and per-tile `fiducial`, `tangent_point` and `rotation` are
+  gone: the default grid's tiles are the composite set, and a tile on another
+  plane is another grid. A version 1 file is refused with notes on converting
+  it by hand; unknown keys in a field table are errors. Mosaics and config
+  hashes are unchanged.
+
 ### Infrastructure
 - **The phase and per-step commands are built once, for every imaging
   instrument.** Closes the second step of the imaging restructure; no

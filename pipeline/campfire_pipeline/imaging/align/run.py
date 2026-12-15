@@ -32,9 +32,9 @@ from campfire_pipeline.imaging.orchestrate import (
 def align_catalogs(align_cfg, refcat_dir):
     """``(absolute, reference)`` paths of a field's two astrometric catalogs.
 
-    ``[<field>.align].absolute`` (``refcat`` is the older name of the same
+    ``[<field>.<instrument>.align].absolute`` (``refcat`` is the older name of the same
     key) is the external catalog that places the field on the sky.
-    ``[<field>.align].reference`` is optional: a denser catalog in the same
+    ``[<field>.<instrument>.align].reference`` is optional: a denser catalog in the same
     frame, normally built from the field's own data by
     ``cfpipe nircam refcat build``; ``None`` when the config names none.
     Both are file names in the field's astrometric-catalog directory.
@@ -43,13 +43,13 @@ def align_catalogs(align_cfg, refcat_dir):
     reference = align_cfg.get('reference')
     if isinstance(reference, dict):
         raise ValueError(
-            "[<field>.align.reference] is a table from an older layout. "
+            "[<field>.<instrument>.align.reference] is a table from an older layout. "
             "`reference` is now the file name of the reference catalog "
-            '([<field>.align] reference = "<file>"), and the settings of '
+            '([<field>.<instrument>.align] reference = "<file>"), and the settings of '
             "`cfpipe nircam refcat build` live in [nircam.align.build].")
     if not absolute and not reference:
         raise ValueError(
-            "align config names no catalog. Set [<field>.align].absolute = "
+            "align config names no catalog. Set [<field>.<instrument>.align].absolute = "
             '"<file>" in fields.toml: a Gaia-tied campfire-refcat-v1 ECSV in '
             "the field's astrometric-catalog directory.")
     return (os.path.join(refcat_dir, absolute) if absolute else None,
@@ -142,7 +142,7 @@ def _warn_not_aligned(field, failed_groups):
         for m in members:
             log(f"      {m.path}")
     log('')
-    log("To retry: retune [<field>.align] in fields.toml (e.g. widen "
+    log("To retry: retune [<field>.<instrument>.align] in fields.toml (e.g. widen "
         "ref_border_arcmin,")
     log("  lower snr_min, raise match_radius / coarse_searchrad, lower "
         "min_matched / min_coverage_arcsec), then re-run")
@@ -161,7 +161,7 @@ def _pending_pools(pools, status, overwrite, refcat_hash):
     A pool is skipped only when every member carries a *completed, non-rejected*
     ``CFP_ALGN`` **produced by the current refcat** (its stamped ``rc=`` hash
     matches *refcat_hash*). Re-solved on a normal re-run (no ``--overwrite``):
-    NOT_ALIGNED pools (the user may have retuned ``[<field>.align]``) and pools
+    NOT_ALIGNED pools (the user may have retuned ``[<field>.<instrument>.align]``) and pools
     solved against a now-changed refcat (or by an older, ``rc=``-less
     generation). *retry_count* is how many pending pools are such re-attempts of
     already-stamped work.
@@ -444,7 +444,7 @@ def run_align(field, config, filters=None, n_processes=1, overwrite=False,
     align_cfg = get_step_config('align', config, field)
     if not align_enabled(config, field):
         log(f"align: not enabled for field '{field.name}' "
-            f"([<field>.align].enabled); nothing to do")
+            f"([<field>.<instrument>.align].enabled); nothing to do")
         return
     refcat_path = _resolve_align_refcat(align_cfg, field.refcat_dir)
     tie_visits = bool(align_cfg.get('tie_visits', True))
