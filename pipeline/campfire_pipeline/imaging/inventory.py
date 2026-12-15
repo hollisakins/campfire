@@ -13,7 +13,8 @@ opens no exposure in the usual case:
 - **NIRCam, MIRI** (:func:`jwst_rows`): the ``manifest.ecsv`` the downloader
   writes in each program's raw directory, which holds MAST's ``s_region`` for
   every file. A raw file on disk that no manifest lists (copied in by hand)
-  is still a row; its footprint is read from its header.
+  is still a row; its footprint, like that of a file the manifest has no
+  ``s_region`` for, is read from its header.
 - **Roman WFI**: the Level 2 index (``roman/disk_index.py``), through
   ``RomanField.inventory_rows``.
 
@@ -109,14 +110,17 @@ def jwst_rows(field):
                 filt = _text(line['filter']).lower()
                 path = os.path.abspath(os.path.join(pid_dir, filt, filename))
                 on_disk = os.path.exists(path)
+                footprint = polygon_from_sregion(
+                    _text(line['s_region'])
+                    if 's_region' in table.colnames else '')
+                if footprint is None and on_disk:
+                    footprint = read_sregion_polygon(path)
                 rows[name] = Exposure(
                     name=name, filter=filt, program=pid,
                     path=path if on_disk else None,
                     selected=(path in selected) if on_disk
                     else wanted(name, filt),
-                    footprint=polygon_from_sregion(
-                        _text(line['s_region'])
-                        if 's_region' in table.colnames else ''),
+                    footprint=footprint,
                     date_obs=(_text(line['date_obs'])
                               if 'date_obs' in table.colnames else ''))
         # raw files no manifest lists
