@@ -23,8 +23,9 @@ from campfire_pipeline.common import cfp as cfp_mod
 from campfire_pipeline.common.cli import VariadicOption, resolve_tiles
 from campfire_pipeline.common.io import log
 from campfire_pipeline.config import load_config, setup_environment
+from campfire_pipeline.imaging.download import download_field  # noqa: F401  (the download command)
 from campfire_pipeline.imaging.cli import (  # noqa: F401
-    add_commands, common_options, config_check_options, epoch_option, processing_options,
+    add_commands, common_options, echo_tile_status, tile_status_options, config_check_options, epoch_option, processing_options,
     run_checked as _run_checked, tile_option,
 )
 from campfire_pipeline.miri.field import MiriField
@@ -98,9 +99,15 @@ def _steps_of(path, flags_dir):
 @common_options
 @click.option('--filters', multiple=True, default=None, cls=VariadicOption,
               help='Filters to check (default: all from field).')
-def status(config, field, filters):
-    """Show CFP_* completion status for each canonical exposure."""
+@tile_status_options
+def status(config, field, filters, by, grid, check, epoch):
+    """Show CFP_* completion status for each canonical exposure, or with
+    ``--by tile`` how far each tile's exposures have come."""
     cfg, field_obj = _setup(config, field)
+    if by == 'tile':
+        echo_tile_status(cfg, field_obj, _filters(filters, field_obj), grid,
+                         check, epoch)
+        return
     cols = [(n, k) for n, k in CFP_STEPS if k is not None]
     for filt in _filters(filters, field_obj):
         exposures = sorted(field_obj.get_exposure_files(filt))

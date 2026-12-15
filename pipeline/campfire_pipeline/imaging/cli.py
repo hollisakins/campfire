@@ -55,6 +55,50 @@ def grid_option(f):
                              "default grid's (not with --tiles).")(f)
 
 
+def tile_status_options(f):
+    """``--by``, ``--grid``, ``--check`` and ``--epoch`` of a ``status``
+    command (``imaging/tilestatus.py``)."""
+    f = click.option(
+        '--epoch', default=None,
+        help="With --by tile: the named epoch's exposures and "
+             "mosaics.")(f)
+    f = click.option(
+        '--check', is_flag=True,
+        help='With --by tile: test each built mosaic against the current '
+             'exposures and config, and say why a stale one is (slow: '
+             'opens every exposure).')(f)
+    f = click.option(
+        '--grid', default=None,
+        help="With --by tile: this grid's tiles instead of the default "
+             "grid's.")(f)
+    f = click.option(
+        '--by', type=click.Choice(['exposure', 'tile']), default='exposure',
+        show_default=True,
+        help='A line per exposure (the steps each has finished) or per '
+             'tile (how far the exposures that touch it have come).')(f)
+    return f
+
+
+def echo_tile_status(cfg, field_obj, filters, grid=None, check=False,
+                     epoch=None):
+    """Print ``status --by tile`` for one field."""
+    from campfire_pipeline.imaging import tilestatus
+    try:
+        lines = tilestatus.by_tile(field_obj, cfg, grid=grid, filters=filters,
+                                   check=check, epoch=epoch)
+    except ValueError as e:
+        raise click.ClickException(str(e))
+    scope = f", epoch '{epoch}'" if epoch else ''
+    click.echo(f"{field_obj.name} / {field_obj.instrument}, grid "
+               f"'{grid or field_obj.default_grid}'{scope}")
+    click.echo()
+    if not lines:
+        click.echo('No selected exposure touches a tile of this grid.')
+        return
+    for line in lines:
+        click.echo(line)
+
+
 def epoch_option(f):
     """``--epoch``: runtime epoch selection.
 
@@ -129,6 +173,76 @@ def add_commands(group, ns, *, steps, commands=('process', 'align', 'combine',
     of a command or step, by name.
     """
     help = {**_HELP, **(help or {})}
+
+    def download(config, field, filters, dry_run, token, processes):
+        import os
+        import sys
+        _, field_obj = ns._setup(config, field)
+        try:
+            failed = ns.download_field(
+                field_obj, filters=list(filters) if filters else None,
+                dry_run=dry_run,
+                token=token or os.environ.get('MAST_API_TOKEN'),
+                workers=processes)
+        except ValueError as e:
+            raise click.ClickException(str(e))
+        except KeyboardInterrupt:
+            click.echo("\n\nInterrupted. Re-run to resume (files on disk "
+                       "are skipped).")
+            sys.exit(130)
+        except Exception as e:      # the archive
+            raise click.ClickException(
+                f'The download failed ({type(e).__name__}: {e}).')
+        if failed:
+            sys.exit(1)
+
+    download.__doc__ = (
+        "Download the raw files the field selects that are not on disk.\n\n"
+        "The programs are the ones the field's `files` name; what is "
+        "fetched is what `files` take, less `skip`, in the field's filters.")
+    download = click.option(
+        '--processes', '-p', type=int, default=4, show_default=True,
+        help='Number of parallel download streams.')(download)
+    download = click.option(
+        '--token', default=None,
+        help='MAST API token for proprietary data (default: '
+             '$MAST_API_TOKEN).')(download)
+    download = click.option(
+        '--dry-run', is_flag=True,
+        help='List the files without downloading.')(download)
+    download = click.option(
+        '--filters', multiple=True, default=None, cls=VariadicOption,
+        help='Only these filters (default: all from field).')(download)
+    group.command('download')(common_options(download))
+
+    def discover(config, field, radius, center):
+        from campfire_pipeline.imaging import discover as discover_mod
+        _, field_obj = ns._setup(config, field)
+        try:
+            lines = discover_mod.discover(field_obj, radius_arcmin=radius,
+                                          center=center)
+        except ValueError as e:
+            raise click.ClickException(str(e))
+        except Exception as e:      # the archive: slow, or down
+            raise click.ClickException(
+                f'The archive search failed ({type(e).__name__}: {e}). '
+                f'Nothing was recorded; try again later.')
+        for line in lines:
+            click.echo(line)
+
+    discover.__doc__ = (
+        "Report the programs the archive holds on the field.\n\n"
+        "A cone search: says which programs the field's `files` take, and "
+        "prints the `files` line that would take the rest. Changes "
+        "nothing. With no --radius, repeats the last search.")
+    discover = click.option(
+        '--center', type=float, nargs=2, default=None, metavar='RA DEC',
+        help="The cone's center, in degrees (default: the tangent point "
+             "of the field's default grid).")(discover)
+    discover = click.option(
+        '--radius', type=float, default=None,
+        help="The cone's radius, in arcminutes.")(discover)
+    group.command('discover')(common_options(discover))
 
     def resolved(config, field, filters, tiles=None, grid=None):
         cfg, field_obj = ns._setup(config, field)

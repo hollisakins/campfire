@@ -54,7 +54,8 @@ Make these before the first `process`. Details in the files listed.
 - Read `pipeline/AGENTS.md`, and check `$CAMPFIRE_ROOT` points where you intend.
   Experiments go in a scratch root, never the production data tree.
 - `cfpipe nircam status --field F` shows which steps each exposure has completed;
-  `cfpipe nircam check --field F` shows which mosaic tiles are stale.
+  `--by tile` shows how far each tile has come, and with `--check` which
+  mosaics are stale and why.
 - Steps record completion as `CFP_*` header keys and are skipped on re-runs. To
   redo a step after changing its parameters, pass `--overwrite`, or use
   `cfpipe nircam reset --field F --from <step>`. Steps that change the science
