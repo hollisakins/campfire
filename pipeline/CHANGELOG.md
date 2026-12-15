@@ -233,6 +233,16 @@ published to PyPI when that PR merges.
   Existing cell mosaics are not rebuilt by this change alone.
 
 ### Infrastructure
+- **`imaging/` no longer imports NIRCam.** First step of the imaging
+  restructure; no output changes. The exposure association
+  (`nircam/association.py`), the diagnostic plots (`nircam/steps/_plots.py`,
+  now `imaging/plots.py`) and the alignment solver, velocity-aberration
+  correction, visit tie and tie map (`nircam/align/{solve,dva,tie,tiemap}.py`)
+  move to `imaging/`. The old paths are aliases of the same modules. A test
+  reads every import in `imaging/` and `common/` and fails on one that names
+  an imaging instrument's package. Another holds a tile's output WCS equal on
+  the two routes into the drizzle (the `stcal` gwcs and `TileGrid`), which
+  agree to 8e-9 pixel on every tile of a production `fields.toml`.
 - **Deep Roman blocks combine on the node, not on one core.** Measured on
   a NEP F184 block of 2,576 inputs (4,630 exposures compared), which took
   57 min before its first step, 8.2 h in the outlier pass and 10.5 h in

@@ -1665,7 +1665,7 @@ def _run_align(field, config, filtname, n_processes, overwrite, status,
     if not align_enabled(config, field):
         return 0
 
-    from campfire_pipeline.nircam.association import (
+    from campfire_pipeline.imaging.association import (
         build_exposure_groups, split_pools, unsupported_mode_reason,
     )
     from campfire_pipeline.nircam.refcat.io import read_refcat
@@ -1761,7 +1761,7 @@ def _run_align(field, config, filtname, n_processes, overwrite, status,
 
 def _tie_read_worker(path, snr_min, untie):
     """``dispatch`` worker: one exposure's detections for the tie."""
-    from campfire_pipeline.nircam.align.tie import read_exposure
+    from campfire_pipeline.imaging.align.tie import read_exposure
     return read_exposure(path, snr_min=snr_min, untie=untie)
 
 
@@ -1819,8 +1819,8 @@ def _tie_filter(field, align_cfg, filtname, refcat_path, n_processes,
     """
     from astropy.table import Table
 
-    from campfire_pipeline.nircam.align import tie as _tie
-    from campfire_pipeline.nircam.align import tiemap
+    from campfire_pipeline.imaging.align import tie as _tie
+    from campfire_pipeline.imaging.align import tiemap
     from campfire_pipeline.nircam.refcat.io import read_refcat
 
     tie_cfg = {**_tie.DEFAULTS, **(align_cfg.get('tie') or {})}
@@ -2002,8 +2002,8 @@ def build_reference_catalog(field, config, n_processes=1, overwrite=False,
 
     from astropy.table import Table
 
-    from campfire_pipeline.nircam.align import tie as _tie
-    from campfire_pipeline.nircam.align import tiemap
+    from campfire_pipeline.imaging.align import tie as _tie
+    from campfire_pipeline.imaging.align import tiemap
     from campfire_pipeline.nircam.refcat import reference as _ref
     from campfire_pipeline.nircam.refcat.extract import extract_from_mosaic
     from campfire_pipeline.nircam.refcat.io import (

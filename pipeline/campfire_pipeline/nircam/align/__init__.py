@@ -17,7 +17,7 @@ from campfire_pipeline.nircam.align.detect import (
     detect_in_exposure,
     detect_sources,
 )
-from campfire_pipeline.nircam.align.solve import (
+from campfire_pipeline.imaging.align.solve import (
     DetectorInput,
     DetectorSolution,
     GroupSolution,

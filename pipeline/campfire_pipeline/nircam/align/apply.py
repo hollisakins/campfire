@@ -2,7 +2,7 @@
 
 This is the FITS layer of the NIRCam ``align`` phase. For one exposure group it
 reads each detector's gwcs and detects sources, runs the in-memory solve
-(:func:`campfire_pipeline.nircam.align.solve.solve_exposure_group`), and writes
+(:func:`campfire_pipeline.imaging.align.solve.solve_exposure_group`), and writes
 the corrected gwcs back onto each canonical with a ``CFP_ALGN`` provenance stamp
 — or a ``NOT_ALIGNED`` sentinel when the exposure can't be tied to the reference
 (WCS preserved, never retried).
@@ -46,12 +46,12 @@ from campfire_pipeline.nircam.align.detect import (
     detect_dq_bits,
     detect_sources,
 )
-from campfire_pipeline.nircam.align.solve import (
+from campfire_pipeline.imaging.align.solve import (
     DetectorInput,
     GroupSolution,
     solve_exposure_group,
 )
-from campfire_pipeline.nircam.association import exposure_key
+from campfire_pipeline.imaging.association import exposure_key
 
 # align's OWN gwcs backup — the pre-align input WCS. Deliberately distinct from
 # wcs_shift's ``WCS_BAK`` (which holds the pre-*shift* WCS): wcs_shift runs before
@@ -553,7 +553,7 @@ def apply_tie_map(path, wcs_map, refcat_hash=None):
     keeps its solve summary with ``rc=`` set to *refcat_hash*, the catalog the
     tie was made against.
     """
-    from campfire_pipeline.nircam.align import tiemap
+    from campfire_pipeline.imaging.align import tiemap
     ImageModel, update_fits_wcsinfo = model_io(path)
 
     with fits.open(path, memmap=False) as hdul:
@@ -763,7 +763,7 @@ def _tie_exposures(loaded, solve_cfg, tie_min_matched):
 
     from astropy.table import Table
 
-    from campfire_pipeline.nircam.align.dva import repivot_pool_dva
+    from campfire_pipeline.imaging.align.dva import repivot_pool_dva
 
     # Each exposure's velocity-aberration scale about its own pool pivot, once,
     # exactly as the per-exposure solve does; later solves then leave it alone.

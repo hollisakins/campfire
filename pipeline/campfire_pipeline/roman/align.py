@@ -181,7 +181,7 @@ def fit_detector(ra, dec, star_ra, star_dec, config=None):
     """
     from scipy.ndimage import uniform_filter
     from scipy.spatial import cKDTree
-    from campfire_pipeline.nircam.align.tie import _project
+    from campfire_pipeline.imaging.align.tie import _project
 
     cfg = {**DEFAULTS, **(config or {})}
     ra, dec = np.asarray(ra, float), np.asarray(dec, float)

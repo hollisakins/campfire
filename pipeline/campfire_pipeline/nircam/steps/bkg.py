@@ -510,7 +510,7 @@ def bkg_step(exposure_file, field, step_config, overwrite=False, status=None,
 
     if do_plot:
         try:
-            from campfire_pipeline.nircam.steps._plots import plot_two
+            from campfire_pipeline.imaging.plots import plot_two
             pdf = os.path.join(os.path.dirname(exposure_file),
                                f'{rootname}_bkg.pdf')
             plot_two(sci0, sci_after, title1=f'{rootname}: before',

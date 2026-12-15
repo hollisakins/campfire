@@ -446,7 +446,7 @@ class RomanChip:
                 from campfire_pipeline.imaging import flags
                 wcs_map = flags.read_map(self.flags_dir, self.path)
                 if wcs_map is not None:
-                    from campfire_pipeline.nircam.align import tiemap
+                    from campfire_pipeline.imaging.align import tiemap
                     wcs = tiemap.corrected_wcs(wcs, wcsinfo, wcs_map,
                                                self.shape)
             self._wcs = wcs

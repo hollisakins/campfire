@@ -608,7 +608,7 @@ def _record(chip, mask, stats, flags_dir, plot=False):
         bits |= np.asarray(earlier, dtype=np.uint32)
     flags.write_plane(flags_dir, chip.path, 'OUT', bits, cfp.iso_now())
     if plot:
-        from campfire_pipeline.nircam.steps._plots import plot_outlier
+        from campfire_pipeline.imaging.plots import plot_outlier
         plot_outlier(chip.load().sci, mask,
                      save_file=os.path.join(flags_dir, f'{name}_outlier.pdf'),
                      title=f'{name}: outlier')

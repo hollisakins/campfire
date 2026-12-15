@@ -226,7 +226,7 @@ def outlier_detect_for_visit(
                     model.dq.dtype)
                 wcs_map = flags.read_map(flags_dir, crf)
                 if wcs_map is not None:
-                    from campfire_pipeline.nircam.align import tiemap
+                    from campfire_pipeline.imaging.align import tiemap
                     model.meta.wcs = tiemap.corrected_wcs(
                         model.meta.wcs, tiemap.wcsinfo_of(model), wcs_map,
                         model.data.shape)
@@ -278,7 +278,7 @@ def outlier_detect_for_visit(
                 )
 
             if plot:
-                from campfire_pipeline.nircam.steps._plots import plot_outlier
+                from campfire_pipeline.imaging.plots import plot_outlier
                 # dq_after was snapshotted before the grow, so new_outlier
                 # is detections only; grown pixels ride the second overlay
                 new_outlier = dq_after & ~dq_before

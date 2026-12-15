@@ -526,7 +526,7 @@ def _prepare_drizzle_input(crf_file, output_wcs, out_shape, *,
         input_gwcs = deepcopy(model.meta.wcs)
         wcs_map = flags.read_map(flags_dir, crf_file)
         if wcs_map is not None:
-            from campfire_pipeline.nircam.align import tiemap
+            from campfire_pipeline.imaging.align import tiemap
             input_gwcs = tiemap.corrected_wcs(
                 input_gwcs, tiemap.wcsinfo_of(model), wcs_map, in_shape)
         dq = flags.fused_dq(crf_file, model.dq, flags_dir)
