@@ -266,8 +266,9 @@ def add_commands(group, ns, *, steps, commands=('process', 'align', 'combine',
         cfg, field_obj, filter_list, tile_list = resolved(
             config, field, filters, tiles, grid)
         if shard:
-            from campfire_pipeline.imaging.orchestrate import (
-                run_combine_shard)
+            from campfire_pipeline.imaging import orchestrate as shared
+            run_combine_shard = getattr(ns, 'run_combine_shard',
+                                        shared.run_combine_shard)
             if include_unaligned:
                 raise click.UsageError(
                     '--shard takes no --include-unaligned.')

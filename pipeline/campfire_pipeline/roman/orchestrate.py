@@ -451,17 +451,15 @@ def run_combine_shard(field, config, shard, filters=None, tiles=None,
     """One shard of a combine (``imaging/shard.py``). A region field's work
     units are its blocks of sky cells (``roman/plan.py``), each combined in
     a work directory of its own (:func:`run_block`); a block whose cells
-    are all current is skipped. Any other field's are its tiles
-    (``imaging/orchestrate.py:run_combine_shard``)."""
+    are all current is skipped. A Roman field of tiles has no shards."""
     from campfire_pipeline.imaging.shard import take
     filters = list(filters) if filters else list(field.filters)
     if not field.region:
-        if kwargs.pop('include_unaligned', False):
-            raise ValueError('combine --shard takes no --include-unaligned '
-                             'on a field of tiles')
-        return _shared.run_combine_shard(
-            field, config, shard, filters=filters, tiles=tiles, epoch=epoch,
-            step_runner=run_step, **kwargs)
+        # its flag preparation writes maps and masks to the flag files,
+        # which the shards of a field of tiles would share
+        raise ValueError(
+            "combine --shard needs a field on a projection region: the "
+            "shards of a Roman combine are blocks of sky cells")
     if tiles or epoch:
         raise ValueError(
             "combine --shard on a region field takes no --tiles or --epoch: "

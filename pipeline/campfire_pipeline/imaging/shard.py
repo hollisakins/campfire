@@ -2,7 +2,8 @@
 
 A phase works through a list of units in a fixed order: the exposures of a
 filter for ``process``, and for ``combine`` the field's work units, which are
-the blocks of a Roman region field's sky cells and otherwise its tiles.
+the blocks of a Roman region field's sky cells and a NIRCam or MIRI field's
+tiles.
 Shard K of N is every N-th unit, starting at the K-th. The N shards share no
 unit and together hold them all, so N jobs given the same N and K = 1 ... N
 do the phase once between them, and can run at the same time.
@@ -12,8 +13,8 @@ the selection, not from the unit that asks (``steps/outlier.py``), and every
 unit is drizzled on its tiles' own grid. What a shard needs from an earlier
 phase it checks and does not make: a ``combine`` shard stops when an
 exposure it needs is not processed or aligned, or (for a field of tiles,
-whose flag files the shards share and so must not write) when the outlier
-flags of its exposures are not current.
+whose flag files the shards share and so never write) when a flag file or
+the outlier flags of its exposures are not current.
 
 Shards are balanced by count, not by work: a unit at the edge of a field
 has fewer exposures.

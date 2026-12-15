@@ -260,13 +260,13 @@ from, which is compared with the Level 2 files, maps, masks and config of
 now, without the exposures. To redo one block, name it: `combine --tiles
 x67-69y59-61`.
 
-For a field of tiles (NIRCam, MIRI, or Roman on a JWST field's tiles) the
-units of `combine --shard` are the tiles. Those shards share the field's
-flag files and do not write them: run the flag steps once for the field
-first (`cfpipe <instrument> outlier --field <field>`), and a shard stops if
-an exposure of its tiles has no current outlier flags. NIRCam's and MIRI's
+For a field of tiles (NIRCam, MIRI) the units of `combine --shard` are the
+tiles. Those shards share the field's flag files and write none of them:
+run the flag steps once for the field first (`cfpipe <instrument> outlier
+--field <field>`), and a shard stops if an exposure has no current flag
+file or, on its tiles, no current outlier flags. NIRCam's and MIRI's
 `process` takes no `--shard`: steps of theirs work on a whole filter at
-once.
+once. A Roman field of tiles (on a JWST field) has no combine shards.
 
 A sky cell is written as `_sci`, `_err`, `_wht`, `_srcmask` and `_exp`
 files, without the `_i2d.fits` they are cut from or the copy from before

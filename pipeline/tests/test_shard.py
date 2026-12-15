@@ -26,8 +26,13 @@ class _Field:
     def __init__(self):
         self.prepared = []
 
+    stale = ()
+
     def prepare_flags(self, filt, **kw):
-        self.prepared.append((filt, kw['keep_spike_setting'], kw['epoch']))
+        from campfire_pipeline.imaging.field import FlagsNotReady
+        self.prepared.append((filt, kw['read_only'], kw['epoch']))
+        if self.stale:
+            raise FlagsNotReady(self.stale)
 
 
 def _patched(monkeypatch, pending):
@@ -35,7 +40,6 @@ def _patched(monkeypatch, pending):
     monkeypatch.setattr(orchestrate, 'activate_config_hashes',
                         lambda *a: {})
     monkeypatch.setattr(orchestrate, 'align_enabled', lambda *a: False)
-    monkeypatch.setattr(orchestrate, 'spike_fuse', lambda *a: False)
     monkeypatch.setattr(orchestrate, 'resolve_filters', lambda f, field: f)
     monkeypatch.setattr(orchestrate, 'outlier_pending',
                         lambda field, config, filt, tiles=None, epoch=None:
@@ -53,9 +57,9 @@ def test_a_tile_shard_drizzles_its_tiles_and_writes_no_flags(monkeypatch):
                                       step_runner=run, epoch='e1')
     assert [s for s, _ in steps] == ['resample', 'resample']
     assert [kw['tiles'] for _, kw in steps] == [['t1', 't3'], ['t2']]
-    assert all(kw['epoch'] == 'e1' for _, kw in steps)
-    # flag files are prepared as a standalone resample does: none is reset
-    assert field.prepared == [('f444w', True, 'e1')] * 2
+    assert all(kw['epoch'] == 'e1' and kw['flags_read_only']
+               for _, kw in steps)
+    assert field.prepared == [('f444w', True, 'e1')] * 2      # read only
 
     # named tiles are the units; a shard with none does nothing
     steps.clear()
@@ -77,6 +81,80 @@ def test_a_tile_shard_stops_when_flags_are_not_current(monkeypatch):
     orchestrate.run_combine_shard(_Field(), {}, (1, 2), filters=['f444w'],
                                   step_runner=run)
     assert steps == ['resample']
+    # nor when an exposure's flag file is missing or not current
+    field = _Field()
+    field.stale = ['/x/jw2_nrca1.fits']
+    with pytest.raises(RuntimeError, match='jw2_nrca1.fits'):
+        orchestrate.run_combine_shard(field, {}, (1, 2), filters=['f444w'],
+                                      step_runner=run)
+    assert steps == ['resample']
+
+
+def test_a_read_only_preparation_writes_nothing(tmp_path):
+    """``Field.prepare_flags(read_only=True)``, on real flag files."""
+    import os
+
+    import numpy as np
+    from astropy.io import fits
+
+    from campfire_pipeline.imaging import flags
+    from campfire_pipeline.imaging.field import Field, FlagsNotReady
+
+    work = tmp_path / 'work'
+    flag_dir = str(work)
+    paths = []
+    for n in (1, 2):
+        p = str(tmp_path / f'jw{n}_nrca1.fits')
+        fits.PrimaryHDU(np.zeros((4, 4), 'f4')).writeto(p)
+        paths.append(p)
+
+    class Fake:
+        get_exposure_files = lambda self, filt: paths
+        filter_dir = lambda self, filt, work=False: flag_dir
+        _quarantine_not_aligned = Field._quarantine_not_aligned
+
+    prepare = lambda **kw: Field.prepare_flags(Fake(), 'f444w',
+                                               read_only=True, **kw)
+    with pytest.raises(FlagsNotReady) as e:
+        prepare()
+    assert e.value.exposures == paths and not work.exists()
+    flags.ensure(str(work), paths[0])
+    with pytest.raises(FlagsNotReady) as e:
+        prepare()
+    assert e.value.exposures == paths[1:]
+    flags.ensure(str(work), paths[1])
+    (work / 'jw9_nrca1_flags.fits').write_bytes(b'')   # no longer admitted
+    snapshot = lambda: {n: os.stat(work / n).st_mtime_ns
+                        for n in os.listdir(work)}
+    before = snapshot()
+    assert prepare() == sorted(paths)
+    # an exposure rewritten with the same content is current, and not touched
+    os.utime(paths[0], ns=(1, 1))
+    assert prepare() == sorted(paths)
+    assert snapshot() == before
+
+
+def test_a_miri_shard_runs_each_filter_under_its_own_config(monkeypatch):
+    from campfire_pipeline.miri import orchestrate as miri
+    seen = []
+    monkeypatch.setattr(miri, '_field_for_filter',
+                        lambda field, config, filt: (field, filt))
+    monkeypatch.setattr(
+        miri._shared, 'run_combine_shard',
+        lambda field, config, shard, **kw: seen.append((field, kw)))
+    miri.run_combine_shard('f', {}, (1, 2), filters=['f770w', 'f1800w'],
+                           step_runner=miri.run_step, tiles=['t'])
+    assert [f for f, _ in seen] == [('f', 'f770w'), ('f', 'f1800w')]
+    assert all(kw == {'filters': [f[1]], 'tiles': ['t']} for f, kw in seen)
+
+
+def test_a_roman_field_of_tiles_has_no_combine_shards():
+    from campfire_pipeline.roman import orchestrate as roman
+
+    class F:
+        region, filters = None, ['f158']
+    with pytest.raises(ValueError, match='projection region'):
+        roman.run_combine_shard(F(), {}, (1, 2))
 
 
 def test_the_commands_take_a_shard():

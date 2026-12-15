@@ -691,10 +691,11 @@ def run_combine_shard(field, config, shard, filters=None, n_processes=1,
 
     The shards of a field share its flag files, so a shard writes none: it
     drizzles (a standalone ``resample``, with its config check) and stops
-    when an exposure of its tiles has no current outlier flags. The flag
-    steps are run first, once, for the field. *step_runner* is the
-    instrument's ``run_step`` (default: the shared one).
+    when an exposure has no current flag file, or one of its tiles no
+    current outlier flags. The flag steps are run first, once, for the
+    field. *step_runner* runs the resample (default: :func:`run_step`).
     """
+    from campfire_pipeline.imaging.field import FlagsNotReady
     from campfire_pipeline.imaging.shard import take
     filters = resolve_filters(filters, field)
     mine = take(combine_units(field, tiles), shard)
@@ -705,14 +706,15 @@ def run_combine_shard(field, config, shard, filters=None, n_processes=1,
     activate_config_hashes(config, field)
     name = instruments.of(field).name
     for filt in filters:
-        # as a standalone resample prepares them: an exposure new to the
-        # combine gets a flag file with no outlier stamp, and is pending
-        field.prepare_flags(filt, exclude_not_aligned=align_enabled(config,
-                                                                    field),
-                            fuse_spike=spike_fuse(field, config),
-                            keep_spike_setting=True, epoch=epoch)
-        pending = outlier_pending(field, config, filt, tiles=mine,
-                                  epoch=epoch)
+        try:
+            field.prepare_flags(filt, keep_spike_setting=True, epoch=epoch,
+                                exclude_not_aligned=align_enabled(config,
+                                                                  field),
+                                read_only=True)
+            pending = outlier_pending(field, config, filt, tiles=mine,
+                                      epoch=epoch)
+        except FlagsNotReady as e:
+            pending = e.exposures
         if pending:
             shown = ', '.join(os.path.basename(p) for p in pending[:5])
             raise RuntimeError(
@@ -724,7 +726,8 @@ def run_combine_shard(field, config, shard, filters=None, n_processes=1,
                 f"{f' --epoch {epoch}' if epoch else ''}` first, once.")
     (step_runner or run_step)(
         'resample', field, config, filters=filters, n_processes=n_processes,
-        overwrite=overwrite, tiles=mine, epoch=epoch, **checks)
+        overwrite=overwrite, tiles=mine, epoch=epoch, flags_read_only=True,
+        **checks)
 
 
 def _publish_alignment_catalog(field, path):
@@ -1068,7 +1071,7 @@ def run_combine(field, config, filters=None, n_processes=1, overwrite=False,
 
 def run_step(step_name, field, config, filters=None, n_processes=1,
              overwrite=False, tiles=None, epoch=None, allow_unhashed=False,
-             allow_config_mismatch=False):
+             allow_config_mismatch=False, flags_read_only=False):
     """Run one step of *field*'s instrument across the field's filters.
 
     Used by the per-step commands (``cfpipe <instrument> <step>``). ``align``
@@ -1078,7 +1081,8 @@ def run_step(step_name, field, config, filters=None, n_processes=1,
     scopes which mosaics are built. ``epoch`` scopes the step to the named
     epoch's exposures: ``outlier`` flags them against each other, in the
     epoch's own flag files, and ``resample`` drizzles them with those flags
-    and labels the mosaics.
+    and labels the mosaics. With ``flags_read_only`` a ``resample`` writes
+    no flag file (a combine shard).
     """
     instrument = instruments.of(field)
     try:
@@ -1130,7 +1134,9 @@ def run_step(step_name, field, config, filters=None, n_processes=1,
             field.prepare_flags(filt, status=status,
                                 exclude_not_aligned=exclude_not_aligned,
                                 fuse_spike=spike_fuse(field, config),
-                                keep_spike_setting=True, epoch=epoch)
+                                keep_spike_setting=True, epoch=epoch,
+                                **({'read_only': True} if flags_read_only
+                                   else {}))
         elif step.flags:
             _prepare_flags(field, config, filt, status, expected,
                            overwrite=overwrite and step_name == 'bad_pixel',

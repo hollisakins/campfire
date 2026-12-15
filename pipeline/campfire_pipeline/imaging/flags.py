@@ -296,8 +296,10 @@ def _header_of(path):
 _HEADER_MEMO = {}
 
 
-def is_current(flags_dir, exposure_path, fuse_spike=False):
-    """True when the flag file exists and matches the canonical exposure."""
+def is_current(flags_dir, exposure_path, fuse_spike=False, refresh=True):
+    """True when the flag file exists and matches the canonical exposure.
+    Without *refresh* nothing is written: a flag file whose exposure was
+    rewritten with the same content keeps the old size and time."""
     hdr = read_header(flags_dir, exposure_path)
     if hdr is None:
         return False
@@ -311,6 +313,8 @@ def is_current(flags_dir, exposure_path, fuse_spike=False):
     # and then the file is brought up to its new size and time (flags kept)
     if not hdr.get('CANID') or hdr['CANID'] != _content_id(exposure_path):
         return False
+    if not refresh:
+        return True
     path = flag_path(flags_dir, exposure_path)
     header, planes = _read_all(path)
     header['CANSIZE'], header['CANMTNS'] = size, mtime_ns

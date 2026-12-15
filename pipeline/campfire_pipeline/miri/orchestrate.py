@@ -205,6 +205,17 @@ def run_combine(field, config, filters=None, **kwargs):
         _shared.run_combine(_field_for_filter(field, config, filt), config,
                             filters=[filt], **kwargs)
 
+
+
+def run_combine_shard(field, config, shard, filters=None, step_runner=None,
+                      **kwargs):
+    """One shard of a combine (``imaging/shard.py``), each filter under its
+    own config as :func:`run_combine` runs it."""
+    for filt in (list(filters) if filters else list(field.filters)):
+        _shared.run_combine_shard(_field_for_filter(field, config, filt),
+                                  config, shard, filters=[filt], **kwargs)
+
+
 PROCESS_STEPS = INSTRUMENT.process_cards
 COMBINE_STEPS = INSTRUMENT.combine_cards
 CFP_STEPS = PROCESS_STEPS + [('align', 'CFP_ALGN')] + COMBINE_STEPS
