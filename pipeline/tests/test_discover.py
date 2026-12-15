@@ -204,9 +204,10 @@ def test_romans_search_reads_its_own_catalog():
         def query_criteria(self, limit, select_cols, **ranges):
             self.ranges = ranges
             return Table(rows=[
+                # its centre is outside the 0.02 deg circle; an edge is in
                 {'fileSetName': 'r0108401001001001001_0001_wfi01_f158',
                  'optical_element': 'F158', 'exposure_time': 100.0,
-                 's_region': _square(RA0, DEC0, half=0.05),
+                 's_region': _square(RA0 + 0.06, DEC0, half=0.05),
                  'visit_start_time': '2026-10-02T01:00:00',
                  'exposure_type': 'WFI_IMAGE', 'filedate': ''},
                 {'fileSetName': 'r0120401001001001001_0001_wfi01_f106',
@@ -215,9 +216,11 @@ def test_romans_search_reads_its_own_catalog():
                  'visit_start_time': '2026-11-28T01:00:00',
                  'exposure_type': 'WFI_IMAGE', 'filedate': ''}])
     client = Client()
-    found = download.search_area(discover.area_at(RA0, DEC0, 0.2),
+    found = download.search_area(discover.area_at(RA0, DEC0, 0.02),
                                  client=client)
     assert found == [discover.Found(
         name='r0108401001001001001_0001_wfi01_f158', program='1084',
         filter='f158', date='2026-10-02', glob='r01084*')]
-    assert list(client.ranges) == ['ra']
+    # the catalog is searched on detector centres: the box is grown by one
+    lo, hi = (float(v) for v in client.ranges['ra'].split('..'))
+    assert lo < RA0 - 0.11 and hi > RA0 + 0.11
