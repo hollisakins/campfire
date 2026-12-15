@@ -407,6 +407,9 @@ class RomanField(Field):
             aligned = exclude_not_aligned or self.align_enabled
             wcs_maps = self.tie_maps(filter_name) if aligned else {}
         self._combine_maps = wcs_maps
+        self._warm_digests(filter_name, fuse_spike=fuse_spike,
+                           everything=overwrite,
+                           reset=kwargs.get('reset', ()))
         kept = super().prepare_flags(
             filter_name, status=status, overwrite=overwrite,
             exclude_not_aligned=exclude_not_aligned, fuse_spike=fuse_spike,
@@ -415,6 +418,36 @@ class RomanField(Field):
         if status is not None:
             status.load_flags(kept, self.filter_dir(filter_name, work=True))
         return kept
+
+    #: Worker processes of the running combine (``orchestrate.run_combine``).
+    _processes = 1
+
+    def _warm_digests(self, filter_name, fuse_spike=False, everything=False,
+                      reset=()):
+        """Before the flag files are made: the content digest of every
+        exposure that needs one (``flags.needs_digest``), computed on the
+        combine's worker processes and kept in the field's work directory
+        for its other blocks and later runs (``manifest.use_digest_cache``).
+        A new flag file takes it from there (``flags.ensure``)."""
+        import time
+
+        from campfire_pipeline.common.io import log
+        from campfire_pipeline.imaging import flags as _flags
+        from campfire_pipeline.imaging import manifest
+        manifest.use_digest_cache(os.path.join(
+            super().filter_dir(filter_name, work=True), 'digests'))
+        work = self.filter_dir(filter_name, work=True)
+        reset = set(reset)
+        t0 = time.time()
+        canon = self.get_exposure_files(filter_name)
+        need = [p for p in canon
+                if everything or os.path.basename(p) in reset
+                or _flags.needs_digest(work, p, fuse_spike)]
+        done = _flags.warm_digests(need, processes=self._processes)
+        log(f"flags: {len(need)} of {len(canon)} exposure(s) of "
+            f"{filter_name} need a flag file made or checked; {done} "
+            f"digest(s) computed, the others were kept "
+            f"({time.time() - t0:.0f} s)")
 
     #: The field's user masks go to its flag files, not to the exposures,
     #: which every field shares (``nircam.orchestrate`` skips ``apply_mask``).

@@ -395,6 +395,7 @@ def run_combine(field, config, filters=None, tiles=None, **kwargs):
     """NIRCam's combine phase (apply_mask -> outlier -> resample). A region
     field's tiles default to its covered sky cells (:func:`default_tiles`)."""
     filters = list(filters) if filters else list(field.filters)
+    field._processes = int(kwargs.get('n_processes', 1) or 1)
     if not align_enabled(field, config):
         log("combine: align is not enabled for this field; mosaics are on "
             "the Level 2 WCS, unchecked")
@@ -406,9 +407,15 @@ def run_combine(field, config, filters=None, tiles=None, **kwargs):
                 names = {os.path.basename(field.exposure_path(p))
                          for p in field.get_l2_files(filt)}
             align.warn_level2(field, filt, 'combine', names=names)
-    for filt in filters:
-        _nircam.run_combine(field, config, filters=[filt],
-                            tiles=default_tiles(field, filt, tiles), **kwargs)
+    try:
+        for filt in filters:
+            _nircam.run_combine(field, config, filters=[filt],
+                                tiles=default_tiles(field, filt, tiles),
+                                **kwargs)
+    finally:
+        # the digests kept for this field (RomanField._warm_digests)
+        from campfire_pipeline.imaging import manifest
+        manifest.use_digest_cache(None)
 
 
 def run_block(field, config, filtname, name, **kwargs):

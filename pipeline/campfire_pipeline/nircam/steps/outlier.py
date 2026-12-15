@@ -657,27 +657,44 @@ def outlier_block_campfire(target_files, filter_files, sregions, field,
         workdir = None if workdir is None else str(workdir)
     if workdir:
         os.makedirs(workdir, exist_ok=True)
-    for n, (key, targets) in enumerate(sorted(blocks.items()), start=1):
-        program, region = key[0], key[1]
-        material = sorted({q for p in targets for q in sets[p]})
-        log(f"Outlier (campfire, block {n}/{len(blocks)}) on program "
-            f"{program}, region {region}: {len(targets)} exposures to flag, "
-            f"{len(material)} in the stack")
-        chips = open_chips(
-            material, flags_dir=flags_dir,
-            good_bits=step_config.get('good_bits', '~DO_NOT_USE'))
-        if chips is None:
-            raise ValueError(
-                'outlier: scope = "block" needs exposures with an adapter '
-                '(Roman WFI); NIRCam and MIRI run per visit (scope = "visit")')
-        for chip in chips:
-            # without its own earlier outlier flags: see imaging/outlier.py
-            chip.flag_planes = tuple(p for p in flags.PLANES if p != 'OUT')
-        flag_chips_block(
-            chips, targets, flags_dir,
-            skycells.region_grid(region, binning=2), snr=snr, scale=scale,
-            cards={p: {SET_CARD: digests[p]} for p in targets},
-            pixfrac=float(step_config.get('pixfrac', 1.0)),
-            kernel=step_config.get('kernel', 'square'),
-            processes=processes, workdir=workdir)
+    from campfire_pipeline.imaging.outlier import SingleStore
+    passes = [(key, targets, sorted({q for p in targets for q in sets[p]}))
+              for key, targets in sorted(blocks.items())]
+    # what each pass leaves for the later passes on its region's grid
+    keep, later = [], defaultdict(set)
+    for key, _, material in reversed(passes):
+        keep.append(later[key[1]].intersection(material))
+        later[key[1]].update(material)
+    keep.reverse()
+    store = SingleStore(workdir or flags_dir)
+    try:
+        for n, (key, targets, material) in enumerate(passes, start=1):
+            program, region = key[0], key[1]
+            log(f"Outlier (campfire, block {n}/{len(passes)}) on program "
+                f"{program}, region {region}: {len(targets)} exposures to "
+                f"flag, {len(material)} in the stack")
+            chips = open_chips(
+                material, flags_dir=flags_dir,
+                good_bits=step_config.get('good_bits', '~DO_NOT_USE'))
+            if chips is None:
+                raise ValueError(
+                    'outlier: scope = "block" needs exposures with an adapter '
+                    '(Roman WFI); NIRCam and MIRI run per visit '
+                    '(scope = "visit")')
+            for chip in chips:
+                # without its own earlier outlier flags: see imaging/outlier.py
+                chip.flag_planes = tuple(p for p in flags.PLANES if p != 'OUT')
+            flag_chips_block(
+                chips, targets, flags_dir,
+                skycells.region_grid(region, binning=2), snr=snr, scale=scale,
+                cards={p: {SET_CARD: digests[p]} for p in targets},
+                pixfrac=float(step_config.get('pixfrac', 1.0)),
+                kernel=step_config.get('kernel', 'square'),
+                processes=processes, workdir=workdir,
+                store=store, scope=region, keep=keep[n - 1])
+    finally:
+        store.close()
+    if store.reused:
+        log(f"outlier: {store.reused} single drizzle(s) came from an earlier "
+            f"pass")
     return pending

@@ -914,19 +914,20 @@ def _run_spike_mask(field, config, filtname, n_processes, overwrite, status,
 
 def _run_bad_pixel(field, config, filtname, n_processes, overwrite, status,
                    tiles=None, epoch=None):
+    cfg = get_nircam_step_config('bad_pixel', config, field)
+    # Opt-in step: only useful in the many-exposure regime where the empirical
+    # DO_NOT_USE rate beats the CRDS prior. Disabled by default; enable per
+    # field via [nircam.bad_pixel].enabled = true. Asked before the exposures
+    # are listed: a Roman block's listing is thousands of file checks.
+    if not cfg.get('enabled', False):
+        log(f"bad_pixel: disabled by config; skipping {filtname}")
+        return
     # Combine phase: the exposures admitted to the combine; the step writes
     # their flag files, never the frozen canonical.
     exposures = field.get_exposure_files(filtname, work=True, tiles=tiles,
                                          epoch=epoch)
     if not exposures:
         log(f"bad_pixel: no exposures for {filtname}")
-        return
-    cfg = get_nircam_step_config('bad_pixel', config, field)
-    # Opt-in step: only useful in the many-exposure regime where the empirical
-    # DO_NOT_USE rate beats the CRDS prior. Disabled by default; enable per
-    # field via [nircam.bad_pixel].enabled = true.
-    if not cfg.get('enabled', False):
-        log(f"bad_pixel: disabled by config; skipping {filtname}")
         return
     from campfire_pipeline.nircam.steps.bad_pixel import (
         build_bad_pixel_masks, bad_pixel_step,

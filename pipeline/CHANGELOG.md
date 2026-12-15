@@ -206,6 +206,37 @@ published to PyPI when that PR merges.
   Existing cell mosaics are not rebuilt by this change alone.
 
 ### Infrastructure
+- **Deep Roman blocks combine on the node, not on one core.** Measured on
+  a NEP F184 block of 2,576 inputs (4,630 exposures compared), which took
+  57 min before its first step, 8.2 h in the outlier pass and 10.5 h in
+  the drizzle. No cell changes: the drizzle and the median are held bit
+  for bit by tests.
+  - *Drizzle.* With `-p` above one a block's inputs are prepared (read,
+    pixel map, weights) on that many worker processes and added to each
+    cell's sums on as many more, in the same order as before
+    (`imaging/blocks.py`). On real exposures and a 4 x 4 block: 4.4 s an
+    input before, 0.7 s at `-p 8`. It needs shared memory (`/dev/shm`) for
+    the block's sums and two batches of inputs, about 17 GB for a 4 x 4
+    block at `-p 8`, and falls back to one process without it.
+  - *Flag files.* A new flag file needs a digest of its exposure, a full
+    read. Every block job read every exposure it compares, one at a time:
+    that was the 57 min. The digests are now computed on the combine's
+    worker processes and kept in the field's work directory
+    (`<filter>/digests/`), so an exposure is read once per filter, not
+    once per block that compares it, and never on a rerun. The mosaic
+    manifests' input hashes are kept there too. A flag file's header is
+    read once per version of the file, not eight times per run.
+  - *Outlier median.* `np.nanmedian` calls a Python function per pixel
+    (1.1 h on a 3,661-chip stack, and threads did not share it); a sort
+    per pixel gives the same bits 4x faster and runs on all the pass's
+    threads.
+  - *Outlier single drizzles.* The passes of a block job (one per
+    program, region and square of cells) each drizzled every exposure of
+    their stack, so an exposure near a square's edge was drizzled several
+    times: 7,425 single drizzles for 4,630 exposures in that block. A
+    single drizzle is now kept until the last pass on its region that
+    needs it (`imaging/outlier.py:SingleStore`). The flags are the same.
+  - `bad_pixel` asks whether it is enabled before it lists exposures.
 - **MAST search drops MRS detector files filed under MIRI imaging.** With
   `--backend search` (and `--target`), imaging taken alongside MRS listed the
   two spectrograph detectors' files of each exposure under the imaging filter

@@ -85,7 +85,16 @@ def _content_id(exposure_path):
     spike masks the combine takes from the exposure."""
     import hashlib
     from campfire_pipeline.imaging.manifest import (
-        compute_file_hash, compute_wcs_hash)
+        _hash_key, compute_file_hash, compute_wcs_hash, save_digests,
+        saved_digests)
+    key = _hash_key(exposure_path)
+    if key is not None and key in _CONTENT_MEMO:
+        return _CONTENT_MEMO[key]
+    digest = saved_digests(exposure_path).get(_CONTENT_DIGEST)
+    if digest is not None:
+        if key is not None:
+            _CONTENT_MEMO[key] = digest
+        return digest
     h = hashlib.sha256()
     h.update(compute_file_hash(exposure_path).encode())
     h.update(str(compute_wcs_hash(exposure_path)).encode())
@@ -99,7 +108,71 @@ def _content_id(exposure_path):
                     h.update(str(bool(hdu.header.get('SPKFUSE', False))).encode())
                 if hdu.data is not None:
                     h.update(np.ascontiguousarray(hdu.data).tobytes())
-    return h.hexdigest()[:24]
+    digest = h.hexdigest()[:24]
+    save_digests(exposure_path, **{_CONTENT_DIGEST: digest})
+    if key is not None:
+        _CONTENT_MEMO[key] = digest
+    return digest
+
+
+_CONTENT_MEMO = {}
+#: The content digest's name among an exposure's saved digests
+#: (``manifest.save_digests``); a change of recipe takes a new name.
+_CONTENT_DIGEST = 'content_id_1'
+
+
+def needs_digest(flags_dir, exposure_path, fuse_spike=False):
+    """Whether :func:`ensure` will need the exposure's content digest: its
+    flag file is missing, or was made for another size, time or spike
+    setting of the exposure."""
+    hdr = read_header(flags_dir, exposure_path)
+    if hdr is None or bool(hdr.get('SPKFUSED', False)) != bool(fuse_spike):
+        return True
+    size, mtime_ns = _canon_id(exposure_path)
+    return not (int(hdr.get('CANSIZE', -1)) == size
+                and str(hdr.get('CANMTNS', '')) == mtime_ns)
+
+
+def _digest_worker(exposure_path, digest_dir, content):
+    from campfire_pipeline.imaging import manifest
+    manifest.use_digest_cache(digest_dir)
+    return (manifest.compute_file_hash(exposure_path),
+            _content_id(exposure_path) if content else None)
+
+
+def warm_digests(paths, processes=1, content=True):
+    """Compute the digests of *paths* this process does not have yet, on
+    *processes* worker processes: the content digest (a full read of the
+    exposure), or with ``content=False`` only the pixel hash a mosaic
+    manifest records (``manifest.compute_file_hash``). They are saved when
+    a cache is in use (``manifest.use_digest_cache``). Returns how many
+    were computed."""
+    from campfire_pipeline.imaging import manifest
+    from campfire_pipeline.imaging.outlier import _pool
+
+    todo = []
+    for p in paths:
+        key = manifest._hash_key(p)
+        have = key in (_CONTENT_MEMO if content else manifest._HASH_MEMO)
+        if not have and (_CONTENT_DIGEST if content else 'file_hash') \
+                not in manifest.saved_digests(p):
+            todo.append(p)
+    pool = _pool(processes, len(todo))
+    if pool is None:
+        for p in todo:
+            _content_id(p) if content else manifest.compute_file_hash(p)
+        return len(todo)
+    with pool:
+        made = list(pool.map(_digest_worker, todo,
+                             [manifest._DIGEST_DIR] * len(todo),
+                             [content] * len(todo), chunksize=4))
+    for p, (file_hash, content_id) in zip(todo, made):
+        key = manifest._hash_key(p)
+        if key is not None:
+            manifest._HASH_MEMO[key] = file_hash
+            if content_id is not None:
+                _CONTENT_MEMO[key] = content_id
+    return len(todo)
 
 
 def _write(path, header, planes, keep_id=False):
@@ -118,6 +191,7 @@ def _write(path, header, planes, keep_id=False):
     tmp = path + '.tmp'
     fits.HDUList(hdus).writeto(tmp, overwrite=True)
     os.replace(tmp, path)
+    _HEADER_MEMO.pop(path, None)
 
 
 def _fresh_header(exposure_path, fuse_spike):
@@ -135,10 +209,28 @@ def read_header(flags_dir, exposure_path):
     if flags_dir is None:
         return None
     path = flag_path(flags_dir, exposure_path)
+    # One read per version of the file: a combine asks for an exposure's
+    # header eight times over, and a block compares thousands. A write
+    # here forgets it (:func:`_write`); another process's replaces the
+    # file, which then has a new inode and time.
     try:
-        return fits.getheader(path, 0)
-    except (FileNotFoundError, OSError):
+        st = os.stat(path)
+    except OSError:
         return None
+    version = (st.st_ino, st.st_size, st.st_mtime_ns)
+    held = _HEADER_MEMO.get(path)
+    if held is None or held[0] != version:
+        try:
+            header = fits.getheader(path, 0)
+        except (FileNotFoundError, OSError):
+            return None
+        if len(_HEADER_MEMO) >= 50000:
+            _HEADER_MEMO.clear()
+        held = _HEADER_MEMO[path] = (version, header)
+    return held[1].copy()
+
+
+_HEADER_MEMO = {}
 
 
 def is_current(flags_dir, exposure_path, fuse_spike=False):
