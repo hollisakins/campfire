@@ -540,13 +540,20 @@ def search_region(prefix, client=None, pad_deg=REGION_PAD_DEG):
     than the band. The ranges apply to row centres, so the pad keeps
     detectors whose centre is just outside. Slow (minutes): for discovery
     only."""
+    from campfire_pipeline.imaging import skycells
+    return search_box(skycells.region_box(prefix), client=client,
+                      pad_deg=pad_deg)
+
+
+def search_box(box, client=None, pad_deg=0.0):
+    """Search rows in ``(ra_min, ra_max, dec_min, dec_max)`` grown by
+    *pad_deg*, as :func:`search_region` searches a region's box."""
     import math
 
     from astropy.table import unique, vstack
 
-    from campfire_pipeline.imaging import skycells
     client = client or _missions()
-    ra_min, ra_max, dec_min, dec_max = skycells.region_box(prefix)
+    ra_min, ra_max, dec_min, dec_max = box
     dec = (max(-90.0, dec_min - pad_deg), min(90.0, dec_max + pad_deg))
     ranges = [('dec', dec)]
     if ra_max - ra_min < 360.0 and max(abs(dec[0]), abs(dec[1])) < 89.5:
@@ -580,6 +587,21 @@ def search_region(prefix, client=None, pad_deg=REGION_PAD_DEG):
         return []
     out = unique(vstack(tables), keys='fileSetName')   # a row on a split edge
     return out
+
+
+def search_area(area, client=None):
+    """The Level 2 science imaging detectors that touch *area* (an
+    ``imaging.discover.Area``), as ``imaging.discover.Found`` rows."""
+    from campfire_pipeline.imaging.discover import Found
+    lo, hi, dec_lo, dec_hi = area.box
+    box = ((0.0, 360.0, dec_lo, dec_hi) if hi - lo >= 360.0
+           else (lo % 360.0, hi % 360.0, dec_lo, dec_hi))
+    rows = search_box(box, client=client)
+    filesets = select_filesets(
+        rows, areas=[(area.ra0, area.dec0, area.shape)])
+    return [Found(name=n, program=str(int(n[1:6])), filter=fs['filter'],
+                  date=str(fs['date_obs'] or '')[:10], glob=f'{n[:6]}*')
+            for n, fs in sorted(filesets.items())]
 
 
 def download_roman_field(field, download_dir, *, filters=None, discover_new=False,

@@ -693,6 +693,13 @@ class Field:
 
         return result
 
+    def archive_search(self, area):
+        """The exposures the archive lists that touch *area*
+        (``imaging/discover.py``): the JWST catalog. Another archive
+        overrides this."""
+        from campfire_pipeline.imaging import discover
+        return discover.caom_search(self, area)
+
     def inventory_rows(self):
         """This instrument's inventory rows (``imaging/inventory.py``): from
         the download manifests, for an instrument whose raw files are kept

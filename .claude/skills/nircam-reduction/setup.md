@@ -10,6 +10,10 @@ Files land in `$CAMPFIRE_ROOT/raw/nircam/<PID>/<filter>/*_uncal.fits`. Proprieta
 data needs a MAST token (`--token` or `$MAST_API_TOKEN`). `--dry-run` lists what
 would be fetched.
 
+`cfpipe nircam discover --field <field>` lists the programs MAST holds near the
+field's data and the `files` line that would add the ones not in the config
+(`--at RA DEC --radius DEG` for a field with no data yet). It changes nothing.
+
 With a CAMPFIRE account, `campfire config pull --fields` writes the database's
 field definitions into your `fields.toml`. Use the production fields as worked
 examples.

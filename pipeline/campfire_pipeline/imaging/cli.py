@@ -130,6 +130,38 @@ def add_commands(group, ns, *, steps, commands=('process', 'align', 'combine',
     """
     help = {**_HELP, **(help or {})}
 
+    def discover(config, field, margin, at, radius):
+        from campfire_pipeline.imaging import discover as discover_mod
+        _, field_obj = ns._setup(config, field)
+        try:
+            lines = discover_mod.discover(field_obj, margin_deg=margin,
+                                          at=at, radius_deg=radius)
+        except ValueError as e:
+            raise click.ClickException(str(e))
+        except Exception as e:      # the archive: slow, or down
+            raise click.ClickException(
+                f'The archive search failed ({type(e).__name__}: {e}). '
+                f'Nothing was recorded; try again later.')
+        for line in lines:
+            click.echo(line)
+
+    discover.__doc__ = (
+        "Report the programs the archive holds near the field.\n\n"
+        "Searches around the field's selected exposures (or at --at), says "
+        "which programs the field's `files` take, and prints the `files` "
+        "line that would take the rest. Changes nothing.")
+    discover = click.option(
+        '--radius', type=float, default=None,
+        help='With --at: the radius to search, in degrees.')(discover)
+    discover = click.option(
+        '--at', type=float, nargs=2, default=None, metavar='RA DEC',
+        help="Search around this position (degrees) instead of the field's "
+             "data: for a field with no data yet.")(discover)
+    discover = click.option(
+        '--margin', type=float, default=0.1, show_default=True,
+        help="How far past the field's data to search, in degrees.")(discover)
+    group.command('discover')(common_options(discover))
+
     def resolved(config, field, filters, tiles=None, grid=None):
         cfg, field_obj = ns._setup(config, field)
         return (cfg, field_obj, ns._filters(filters, field_obj),

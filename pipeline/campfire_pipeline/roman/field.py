@@ -301,6 +301,10 @@ class RomanField(Field):
                 footprint=Polygon(corners) if corners else None))
         return rows
 
+    def archive_search(self, area):
+        from campfire_pipeline.roman import download
+        return download.search_area(area)
+
     def canonical_path(self, exposure):
         from campfire_pipeline.roman.disk_index import SUFFIX
         return self.exposure_path(exposure.name + SUFFIX)

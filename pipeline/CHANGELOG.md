@@ -85,6 +85,15 @@ published to PyPI when that PR merges.
   run next per instrument. `--check` also tests each built mosaic against
   the current exposures and config and marks it `stale` (slow). The
   per-instrument `status` commands (per exposure) are unchanged.
+- **`cfpipe <instrument> discover --field <field>`**, for NIRCam, MIRI and
+  Roman: searches the archive around the field's selected exposures
+  (`--margin`, 0.1 deg by default) or at a position (`--at RA DEC --radius`),
+  lists the programs with imaging there (filters, exposures, first date),
+  says which the field's `files` take, marks a program not in the last
+  search `NEW`, and prints the `files` line that would take the rest. It
+  changes nothing; the last search is kept in
+  `reference/fields/<field>/discover.json`. `cfpipe download --field
+  --discover` (Roman) is unchanged.
 
 ### Infrastructure
 - **The phase and per-step commands are built once, for every imaging
