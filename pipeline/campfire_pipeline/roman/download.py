@@ -589,14 +589,21 @@ def search_box(box, client=None, pad_deg=0.0):
     return out
 
 
+# A detector's corner is at most 0.09 deg from its centre (4088 pixels of
+# 0.11 arcsec, half the diagonal), and the search ranges apply to centres.
+DETECTOR_PAD_DEG = 0.1
+
+
 def search_area(area, client=None):
     """The Level 2 science imaging detectors that touch *area* (an
-    ``imaging.discover.Area``), as ``imaging.discover.Found`` rows."""
+    ``imaging.discover.Area``), as ``imaging.discover.Found`` rows. The
+    search is on the area's box grown by a detector, so one whose centre is
+    outside and whose footprint reaches in is found."""
     from campfire_pipeline.imaging.discover import Found
     lo, hi, dec_lo, dec_hi = area.box
     box = ((0.0, 360.0, dec_lo, dec_hi) if hi - lo >= 360.0
            else (lo % 360.0, hi % 360.0, dec_lo, dec_hi))
-    rows = search_box(box, client=client)
+    rows = search_box(box, client=client, pad_deg=DETECTOR_PAD_DEG)
     filesets = select_filesets(
         rows, areas=[(area.ra0, area.dec0, area.shape)])
     return [Found(name=n, program=str(int(n[1:6])), filter=fs['filter'],
