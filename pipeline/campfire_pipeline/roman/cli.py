@@ -83,13 +83,12 @@ def main():
 @main.command()
 @common_options
 @processing_options
-@tile_option
 @click.option('--part', default=None, metavar='K/N',
               help='Only for a run on several nodes; one job needs none. '
                    'Process the K-th of N parts of the exposures: the parts '
                    'share none, so N jobs can run at once, one per node '
                    '(`cfpipe romanwfi plan --process-jobs N` writes them).')
-def process(config, field, filters, processes, overwrite, tiles, part):
+def process(config, field, filters, processes, overwrite, part):
     """Run the process phase (ingest -> bkg -> detect -> preview)."""
     cfg, field_obj = _setup(config, field)
     try:
@@ -97,8 +96,7 @@ def process(config, field, filters, processes, overwrite, tiles, part):
     except ValueError as e:
         raise click.UsageError(str(e))
     run_process(field_obj, cfg, filters=_filters(filters, field_obj),
-                n_processes=processes, overwrite=overwrite,
-                tiles=resolve_tiles(field_obj, tiles), part=part)
+                n_processes=processes, overwrite=overwrite, part=part)
 
 
 @main.command()

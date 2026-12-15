@@ -95,6 +95,15 @@ published to PyPI when that PR merges.
 
 ### Algorithm
 
+- **`--tiles` is an option of the combine only.** `process` and the
+  per-step commands of the process phase (`detector1`, `bkg`, ...) no
+  longer take `--tiles`, for NIRCam, MIRI and Roman, and `run --process
+  --tiles` processes the whole field and builds the named tiles: the
+  ensemble steps of the process phase (persistence, the super-background)
+  work on the whole selection, so a run narrowed to a tile gave them a
+  partial one. To process part of a field, narrow `files` or `--filters`
+  (Roman: `--part`).
+
 - **`fields.toml` is version 2 (breaking).** The file opens with
   `config_version = 2`. A field's tiles are in named grids under
   `[<field>.tiling.<grid>]`, each one tangent plane (`tangent_point`,

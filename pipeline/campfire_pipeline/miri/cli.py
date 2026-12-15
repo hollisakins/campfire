@@ -75,11 +75,7 @@ def _all_aligns(field_obj, cfg):
 
 add_commands(main, sys.modules[__name__], steps=STEP_NAMES,
              all_aligns=_all_aligns, help={
-    'process': """Run the process phase (detector1 -> preview).
-
-    The super-background always uses every exposure of a filter, whatever
-    ``--tiles`` says.
-    """,
+    'process': "Run the process phase (detector1 -> preview).",
     'combine': "Run the combine phase (outlier -> resample).",
 })
 
