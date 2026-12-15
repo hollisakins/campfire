@@ -112,8 +112,13 @@ def by_tile(fields, grid=None, check=False):
     """The lines of the by-tile table for *fields*, a list of ``(config,
     field)`` (one per instrument of one field), and the commands to run
     next. Returns ``(lines, next_commands)``."""
-    columns, cells = [], {}
+    columns, cells, absent = [], {}, {}
     for config, field in fields:
+        # the programs with selected exposures still to download
+        absent[field.instrument] = sorted(
+            {r.program for r in field.inventory().select(
+                field.filters, on_disk=False)},
+            key=lambda p: (len(p), p))
         status = tile_status(field, config, grid=grid, check=check)
         for filt in field.filters:
             filt = filt.lower()
@@ -136,15 +141,24 @@ def by_tile(fields, grid=None, check=False):
              for row in table]
 
     name = fields[0][1].name
+    # combine builds the default grid unless told
+    shown = grid if grid and grid != fields[0][1].default_grid else None
     nxt = []
     for inst in dict.fromkeys(inst for inst, _ in columns):
         states = {c.state for by in cells.values()
                   for (i, _), c in by.items() if i == inst}
         for state, command in _NEXT:
-            if state in states:
-                nxt.append(
-                    f'cfpipe download --instrument {inst} --field {name}'
-                    if command == 'download'
-                    else f'cfpipe {inst} {command} --field {name}')
-                break
+            if state not in states:
+                continue
+            if command != 'download':
+                nxt.append(f'cfpipe {inst} {command} --field {name}'
+                           + (f' --grid {shown}'
+                              if shown and command == 'combine' else ''))
+            elif inst == 'romanwfi':    # the one download by field
+                nxt.append(f'cfpipe download --instrument {inst} '
+                           f'--field {name}')
+            else:
+                nxt += [f'cfpipe download --instrument {inst} --program {p}'
+                        for p in absent[inst]]
+            break
     return lines, nxt
