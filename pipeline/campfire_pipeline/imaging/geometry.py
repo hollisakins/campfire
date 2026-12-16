@@ -32,8 +32,9 @@ def select_overlapping_files(exposure_files, tile_polygon, *, in_shape=None,
     intersect ``tile_polygon`` (a ``shapely.geometry.Polygon`` in sky
     coordinates).
 
-    Each file's footprint is computed from the SCI extension WCS via
-    ``wcs_pix2world`` on the four corners of the array: ``NAXIS1`` x
+    Each file's footprint is computed from the SCI extension WCS, with
+    the distortion it carries (an HST header's polynomial and lookup
+    tables), on the four corners of the array: ``NAXIS1`` x
     ``NAXIS2`` of the SCI extension (2048 x 2048 on a NIRCam detector,
     1032 x 1024 on MIRI), or ``in_shape = (nx, ny)`` when given.
 
@@ -61,7 +62,7 @@ def select_overlapping_files(exposure_files, tile_polygon, *, in_shape=None,
                 [[0.0, 0.0], [float(nx), 0.0],
                  [float(nx), float(ny)], [0.0, float(ny)]]
             )
-            worldcoords = wcs.wcs_pix2world(pixcoords, 0)
+            worldcoords = wcs.all_pix2world(pixcoords, 0)
         file_polygon = Polygon(worldcoords)
         if cache is not None:
             cache[f] = file_polygon
