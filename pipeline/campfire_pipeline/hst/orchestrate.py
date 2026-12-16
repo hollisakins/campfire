@@ -268,6 +268,56 @@ def run_process(field, config, filters=None, n_processes=1, overwrite=False,
                                     overwrite, status)
 
 
+def run_align(field, config, filters=None, n_processes=1, overwrite=False,
+              status=None):
+    """The align phase: each visit of each filter is fitted to the field's
+    reference catalog (``hst/steps/align.py``). A visit is solved again when
+    one of its files has no solution, or was solved against another catalog.
+    """
+    from campfire_pipeline.hst.steps import align
+    from campfire_pipeline.imaging.align.run import _resolve_align_refcat
+    from campfire_pipeline.imaging.refcat.io import read_refcat
+
+    filters = list(filters) if filters else list(field.filters)
+    cfg = get_step_config('align', config, field)
+    refcat_path = _resolve_align_refcat(cfg, field.refcat_dir)
+    rc = _shared.refcat_hash(refcat_path)
+    if status is None:
+        status = _scan_status(field, filters, overwrite=overwrite)
+    log(f"=== Align phase: field={field.name}, filters={filters}, "
+        f"catalog={os.path.basename(refcat_path)} ===")
+    refcat = None
+    for filt in filters:
+        # detection needs the cosmic-ray flags and the background removed
+        ready = [f for f in field.get_exposure_files(filt)
+                 if status.has(f, 'CFP_BKG')]
+        tasks = []
+        for visit, files in sorted(visits_of(ready).items()):
+            values = [cfp.step_value(f, 'CFP_ALGN', keyset=cfp.HST)
+                      for f in files]
+            current = all(v is not None and v != cfp.NOT_ALIGNED
+                          and _shared.algn_refcat_hash(v) == rc
+                          for v in values)
+            if overwrite or not current:
+                tasks.append((f'{visit}:{filt}', files))
+        if not tasks:
+            log(f"align: nothing to do for {filt}")
+            continue
+        if refcat is None:
+            refcat = read_refcat(refcat_path)
+        log(f"align[{filt}]: {len(refcat)} catalog sources (rc={rc}); "
+            f"solving {len(tasks)} visit(s)")
+        results = dispatch(align.align_visit_task, tasks,
+                           n_processes=n_processes, refcat=refcat, config=cfg,
+                           refcat_hash=rc)
+        for key, state, files in results:
+            status.mark_all(files, 'CFP_ALGN')
+            if state != 'SOLVED':
+                log(f"align: WARNING visit {key} was not aligned; its "
+                    f"exposures keep the archive's WCS and are left out of "
+                    f"the combine")
+
+
 def run_step(step_name, field, config, filters=None, n_processes=1,
              overwrite=False, tiles=None, epoch=None, **checks):
     """Run one named step across the field's filters."""

@@ -25,8 +25,7 @@ INSTRUMENTS = {
             Step('trails', 'CFP_TRL'),
             Step('preview', 'CFP_PREV'),
         ],
-        # every instrument's combine; not run for HST yet (no command
-        # reaches it until its detector adapter is in)
+        # every instrument's combine; no HST command reaches it yet
         combine=[APPLY_MASK, OUTLIER, RESAMPLE],
     )
     for name in ('acswfc', 'wfc3ir')

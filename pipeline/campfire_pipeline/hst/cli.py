@@ -2,6 +2,7 @@
 HST imaging CLI, one command group per instrument.
 
     cfpipe acswfc process    # per-exposure phase (calibrate -> crreject -> [persist] -> bkg -> trails -> preview)
+    cfpipe acswfc align      # each visit fitted to the field's reference catalog
     cfpipe acswfc <step>     # any individual step
     cfpipe acswfc status     # per-exposure CFP_* completion table
     cfpipe wfc3ir ...        # the same for WFC3/IR
@@ -21,6 +22,7 @@ from campfire_pipeline.config import load_config, setup_environment
 from campfire_pipeline.hst import orchestrate
 from campfire_pipeline.hst.field import FIELD_CLASSES
 from campfire_pipeline.hst.instrument import INSTRUMENTS
+from campfire_pipeline.imaging.instrument import ALIGN_CARD
 from campfire_pipeline.imaging.cli import add_commands, common_options
 
 _LABELS = {'calibrate': 'cal', 'crreject': 'cr', 'persist': 'pers', 'bkg': 'bkg', 'trails': 'trl', 'preview': 'prev', 'align': 'algn'}
@@ -49,7 +51,8 @@ def _group(token):
 
     ns = types.SimpleNamespace(
         __name__=__name__, _setup=_setup, _filters=_filters,
-        run_process=orchestrate.run_process, run_step=orchestrate.run_step)
+        run_process=orchestrate.run_process, run_align=orchestrate.run_align,
+        run_step=orchestrate.run_step)
 
     @click.group(name=token)
     @click.version_option(package_name='campfire-pipeline')
@@ -59,7 +62,7 @@ def _group(token):
                  f"(HST).")
 
     add_commands(main, ns, steps=[s.name for s in instrument.process],
-                 commands=('process',), instrument=instrument, archive=False,
+                 commands=('process', 'align'), instrument=instrument, archive=False,
                  help={'process': "Run the process phase (calibrate -> crreject -> persist (WFC3/IR) -> bkg -> trails -> preview)."})
 
     @main.command()
@@ -69,7 +72,8 @@ def _group(token):
     def status(config, field, filters):
         """Show CFP_* completion status for each canonical exposure."""
         _, field_obj = _setup(config, field)
-        cols = [(n, k) for n, k in instrument.process_cards if k is not None]
+        cols = [(n, k) for n, k in instrument.process_cards + [ALIGN_CARD]
+                if k is not None]
         for filt in _filters(filters, field_obj):
             exposures = sorted(field_obj.get_exposure_files(filt))
             if not exposures:
