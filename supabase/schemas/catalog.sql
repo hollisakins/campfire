@@ -536,6 +536,8 @@ SELECT f.field,
        f.tiles,
        f.epochs,
        f.jwst_program_ids,
+       f.hst_program_ids,
+       f.roman_program_ids,
        f.coverage_area_arcmin2
 FROM public.fields f
 WHERE EXISTS (SELECT 1 FROM public.mosaics ms WHERE ms.field = f.field AND ms.deploy_status = 'published');
@@ -549,6 +551,8 @@ COMMENT ON COLUMN "catalog"."fields"."filters" IS 'Filters of the field''s mosai
 COMMENT ON COLUMN "catalog"."fields"."tiles" IS 'Tiles of the field (mosaics.tile).';
 COMMENT ON COLUMN "catalog"."fields"."epochs" IS 'Epochs of the field (mosaics.epoch).';
 COMMENT ON COLUMN "catalog"."fields"."jwst_program_ids" IS 'JWST program numbers (STScI) of the field''s imaging.';
+COMMENT ON COLUMN "catalog"."fields"."hst_program_ids" IS 'HST proposal numbers (STScI) of the field''s imaging.';
+COMMENT ON COLUMN "catalog"."fields"."roman_program_ids" IS 'Roman program numbers of the field''s imaging.';
 COMMENT ON COLUMN "catalog"."fields"."coverage_area_arcmin2" IS 'Area of the sky the field''s mosaics cover. [arcmin2]';
 REVOKE ALL ON TABLE "catalog"."fields" FROM PUBLIC, "anon", "authenticated";
 GRANT SELECT ON TABLE "catalog"."fields" TO "campfire_reader", "service_role";
@@ -803,7 +807,9 @@ FROM (VALUES ('objects'::text, 'object_id'::text, 1::integer, 'int64'::text, NUL
              ('fields', 'tiles', 6, 'list', NULL, 'Tiles of the field (mosaics.tile).', false, ARRAY['catalog', 'release'], NULL, NULL),
              ('fields', 'epochs', 7, 'list', NULL, 'Epochs of the field (mosaics.epoch).', false, ARRAY['catalog', 'release'], NULL, NULL),
              ('fields', 'jwst_program_ids', 8, 'list<int64>', NULL, 'JWST program numbers (STScI) of the field''s imaging.', false, ARRAY['catalog', 'release'], NULL, NULL),
-             ('fields', 'coverage_area_arcmin2', 9, 'float64', 'arcmin2', 'Area of the sky the field''s mosaics cover.', false, ARRAY['catalog', 'release'], NULL, NULL)) AS v(table_name, column_name, position, type, unit, description, is_key, surfaces, value_labels, bit_labels);
+             ('fields', 'hst_program_ids', 9, 'list<int64>', NULL, 'HST proposal numbers (STScI) of the field''s imaging.', false, ARRAY['catalog', 'release'], NULL, NULL),
+             ('fields', 'roman_program_ids', 10, 'list<int64>', NULL, 'Roman program numbers of the field''s imaging.', false, ARRAY['catalog', 'release'], NULL, NULL),
+             ('fields', 'coverage_area_arcmin2', 11, 'float64', 'arcmin2', 'Area of the sky the field''s mosaics cover.', false, ARRAY['catalog', 'release'], NULL, NULL)) AS v(table_name, column_name, position, type, unit, description, is_key, surfaces, value_labels, bit_labels);
 ALTER VIEW "catalog"."model_columns" OWNER TO "postgres";
 COMMENT ON VIEW "catalog"."model_columns" IS 'The columns of the data model''s tables, in table order: type, unit, description, whether the column is part of the key, its surfaces, and the labels of an enumeration or a bitmask. A wide table''s per-band columns are one template row each (<band>_<field>).';
 REVOKE ALL ON TABLE "catalog"."model_columns" FROM PUBLIC, "anon", "authenticated";

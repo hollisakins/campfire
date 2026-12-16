@@ -1015,7 +1015,13 @@ CREATE TABLE IF NOT EXISTS "public"."fields" (
     "fiducial_tiles" "text"[] NOT NULL DEFAULT '{}',
     "epochs" "text"[] NOT NULL DEFAULT '{}',
     "programs" "text"[] NOT NULL DEFAULT '{}',
+    -- Program numbers of the field's imaging, per telescope (the number
+    -- spaces overlap): JWST's and Roman's from the file globs of the field's
+    -- instruments, HST's from its exposures' headers (an HST name carries a
+    -- program code, not the proposal number).
     "jwst_program_ids" integer[] NOT NULL DEFAULT '{}',
+    "hst_program_ids" integer[] NOT NULL DEFAULT '{}',
+    "roman_program_ids" integer[] NOT NULL DEFAULT '{}',
     "file_globs" "text"[] NOT NULL DEFAULT '{}',
     "center_ra" double precision,
     "center_dec" double precision,
@@ -2183,6 +2189,8 @@ CREATE TABLE IF NOT EXISTS "public"."dr_fields" (
     "epochs" "text"[] NOT NULL,
     "programs" "text"[] NOT NULL,
     "jwst_program_ids" integer[] NOT NULL,
+    "hst_program_ids" integer[] NOT NULL DEFAULT '{}',
+    "roman_program_ids" integer[] NOT NULL DEFAULT '{}',
     "file_globs" "text"[] NOT NULL,
     "center_ra" double precision,
     "center_dec" double precision,

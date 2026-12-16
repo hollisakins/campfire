@@ -2517,6 +2517,22 @@
      "sql": "f.jwst_program_ids"
     },
     {
+     "name": "hst_program_ids",
+     "type": "list<int64>",
+     "unit": null,
+     "description": "HST proposal numbers (STScI) of the field's imaging.",
+     "kind": "direct",
+     "sql": "f.hst_program_ids"
+    },
+    {
+     "name": "roman_program_ids",
+     "type": "list<int64>",
+     "unit": null,
+     "description": "Roman program numbers of the field's imaging.",
+     "kind": "direct",
+     "sql": "f.roman_program_ids"
+    },
+    {
      "name": "coverage_area_arcmin2",
      "type": "float64",
      "unit": "arcmin2",

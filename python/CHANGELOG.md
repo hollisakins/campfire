@@ -17,6 +17,12 @@ pip install campfire-jwst==X.Y.Z
 
 ## Unreleased
 
+- **A field's program numbers cover every instrument.** `jwst_program_ids`
+  now includes MIRI's programs (it was read from NIRCam's file globs only),
+  and `hst_program_ids` and `roman_program_ids` are new columns of the
+  `fields` table, in the catalog and in a field release. HST's are read from
+  the field's exposures on the machine that pushes the config or deploys.
+
 - **HST imaging (ACS/WFC, WFC3/IR) is deployed, pushed, pulled and synced
   like NIRCam and MIRI.** `--instrument acswfc` and `--instrument wfc3ir` are
   accepted wherever an imaging instrument is, and a field's HST products are
