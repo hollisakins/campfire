@@ -35,7 +35,7 @@ from campfire_layout import dir_for
 from campfire_pipeline.hst.constants import CAMERAS, canonical_names, rootname_of
 from campfire_pipeline.imaging.field import Field
 
-KNOWN_STEPS = frozenset({'calibrate', 'crreject', 'bkg'})
+KNOWN_STEPS = frozenset({'calibrate', 'crreject', 'bkg', 'preview'})
 
 
 @dataclass

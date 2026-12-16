@@ -5,7 +5,9 @@ The phases are every imaging instrument's. So far the process phase holds
 canonical calibrated files in the field's filter directory, one per detector
 (``hst/steps/calibrate.py``), and ``crreject``, which flags cosmic rays by
 comparing the exposures of a visit (``hst/steps/crreject.py``), and ``bkg``,
-the shared background chain per detector file (``hst/steps/bkg.py``).
+the shared background chain per detector file (``hst/steps/bkg.py``), and
+``preview``, the shared render with flagged pixels blanked
+(``hst/steps/preview.py``).
 
 ``calibrate`` is hashed (``hst/instrument.py``): it stamps a hash of its
 config beside its card, and an exposure calibrated under another context is
@@ -135,10 +137,30 @@ def _run_bkg(field, config, filtname, n_processes, overwrite, status,
     status.mark_all(pending, 'CFP_BKG')
 
 
+def _run_preview(field, config, filtname, n_processes, overwrite, status,
+                 tiles=None):
+    from campfire_pipeline.hst.steps.preview import preview_step
+    from campfire_pipeline.imaging.steps.preview import preview_paths
+    ready = [f for f in field.get_exposure_files(filtname)
+             if status.has(f, 'CFP_BKG')]
+    pending = [f for f in ready if overwrite
+               or not status.has(f, 'CFP_PREV')
+               or not all(map(os.path.exists, preview_paths(f)))]
+    if not pending:
+        log(f"preview: nothing to do for {filtname}")
+        return
+    log(f"preview: dispatching {len(pending)} files for {filtname}")
+    dispatch(preview_step, pending, n_processes=n_processes, field=field,
+             step_config=get_step_config('preview', config, field),
+             overwrite=overwrite, status=status)
+    status.mark_all(pending, 'CFP_PREV')
+
+
 _RUNNERS = {
     'calibrate': _run_calibrate,
     'crreject': _run_crreject,
     'bkg': _run_bkg,
+    'preview': _run_preview,
 }
 
 
