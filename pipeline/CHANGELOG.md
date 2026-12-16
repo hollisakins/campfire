@@ -264,7 +264,9 @@ published to PyPI when that PR merges.
   resample), with NIRCam's settings where `[acswfc.*]` / `[wfc3ir.*]` name
   none: an HST mosaic is on the field's tiles at 30 mas, pixel for pixel
   NIRCam's. The outlier pass compares an exposure with those of its
-  program. `discover` lists the HST exposures on a field by proposal, and
+  program. `cfpipe <instrument> expmap` builds the exposure maps and
+  field layout, as for MIRI; a mosaic's manifest names each HST input's
+  chip, visit and proposal. `discover` lists the HST exposures on a field by proposal, and
   `download --field` fetches the raw files the field's `files` select (and,
   for WFC3/IR, the archive's persistence predictions where it serves them).
 

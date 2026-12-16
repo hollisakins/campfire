@@ -102,3 +102,9 @@ def test_a_changed_lookup_table_changes_what_the_flags_depend_on(
         tables[1].data = tables[1].data + np.float32(0.01)   # the second one
     monkeypatch.setattr(flags, '_CONTENT_MEMO', {})
     assert flags._content_id(path) != before
+
+
+def test_hst_has_the_expmap_command():
+    from campfire_pipeline.hst import cli
+    for group in (cli.acswfc, cli.wfc3ir):
+        assert 'expmap' in group.commands
