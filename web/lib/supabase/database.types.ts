@@ -1759,6 +1759,9 @@ isOneToOne: false
 "fitsgl_dataset_is_public":
 { Args: { "p_bands": (string)[],"p_field": string,"p_pixel_scale": string,"p_tiles": (string)[] }; Returns: boolean
                            },
+"frozen_cal_version_column":
+{ Args: { "p_schema": string }; Returns: string
+                           },
 "get_activity_feed":
 { Args: { "p_field_names"?: (string)[],"p_include_comments"?: boolean,"p_include_inspections"?: boolean,"p_include_system"?: boolean,"p_page"?: number,"p_page_size"?: number,"p_user_ids"?: (string)[] }; Returns: {
               "content": string,"edited_at": string,"field_name": string,"id": string,"new_value": number,"old_value": number,"subject_kind": string,"target_db_id": number,"target_display_id": string,"total_count": number,"ts": string,"type": string,"user_full_name": string,"user_id": string,"user_is_group_account": boolean

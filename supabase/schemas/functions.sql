@@ -18878,6 +18878,24 @@ REVOKE ALL ON FUNCTION public.snapshot_neighbors(text, text, jsonb, text, text, 
 GRANT EXECUTE ON FUNCTION public.snapshot_neighbors(text, text, jsonb, text, text, text, text) TO authenticated, service_role;
 
 
+-- The name of the calibration-version column of a frozen schema's `spectra`:
+-- `cal_version`, or `jwst_version` in a release or snapshot frozen before the
+-- rename. A frozen schema keeps the columns of its day, so its readers ask.
+CREATE OR REPLACE FUNCTION public.frozen_cal_version_column(p_schema text)
+RETURNS text
+LANGUAGE sql STABLE
+SET search_path = public, pg_temp
+AS $$
+  SELECT CASE WHEN EXISTS (
+    SELECT 1 FROM pg_attribute a
+     WHERE a.attrelid = to_regclass(format('%I.spectra', p_schema))
+       AND a.attname = 'jwst_version' AND NOT a.attisdropped)
+    THEN 'jwst_version' ELSE 'cal_version' END;
+$$;
+
+REVOKE ALL ON FUNCTION public.frozen_cal_version_column(text) FROM PUBLIC, anon;
+GRANT EXECUTE ON FUNCTION public.frozen_cal_version_column(text) TO authenticated, service_role;
+
 -- release_summary(tag): what the portal's filter menus and its program and
 -- observation pages show of a published release, counted from the release's
 -- own tables: {"programs", "observations", "fields", "gratings", "totals"}. A release that carries a programs / observations table names
@@ -18902,9 +18920,9 @@ BEGIN
   v_has_programs := to_regclass(format('%I.programs', v_schema)) IS NOT NULL;
   v_has_observations := to_regclass(format('%I.observations', v_schema)) IS NOT NULL;
   v_has_pointings := to_regclass(format('%I.pointings', v_schema)) IS NOT NULL;
-  EXECUTE format($q$
+  EXECUTE format(replace($q$
     WITH s AS (
-      SELECT program_slug, observation, field, grating, target_name, file_size, crds_context, cfpipe_version, cal_version, reduced_at
+      SELECT program_slug, observation, field, grating, target_name, file_size, crds_context, cfpipe_version, __cal__ AS cal_version, reduced_at
       FROM %1$I.spectra
     ),
     obs AS (
@@ -18942,7 +18960,7 @@ BEGIN
           'n_targets', (SELECT count(DISTINCT target_name) FROM s), 'n_spectra', (SELECT count(*) FROM s),
           'total_size_bytes', (SELECT COALESCE(sum(file_size), 0) FROM s),
           'latest_cfpipe_version', (SELECT max(cfpipe_version) FROM s))
-    )$q$,
+    )$q$, '__cal__', public.frozen_cal_version_column(v_schema)),
     v_schema,
     CASE WHEN v_has_programs THEN '(to_jsonb(pt) - ''program_slug'')' ELSE '''{}''::jsonb' END,
     CASE WHEN v_has_programs THEN format('LEFT JOIN %I.programs pt ON pt.program_slug = p.program_slug', v_schema) ELSE '' END,
@@ -18978,10 +18996,10 @@ DECLARE
   v_out jsonb;
 BEGIN
   IF v_schema IS NULL THEN RETURN NULL; END IF;
-  EXECUTE format($q$
+  EXECUTE format(replace($q$
     WITH s AS (
       SELECT sp.program_slug, sp.observation, t.field, sp.grating, sp.target_name, sp.file_size,
-             sp.crds_context, sp.cfpipe_version, sp.cal_version, sp.reduced_at
+             sp.crds_context, sp.cfpipe_version, sp.__cal__ AS cal_version, sp.reduced_at
       FROM %1$I.spectra sp JOIN %1$I.targets t ON t.target_name = sp.target_name
     ),
     obs AS (
@@ -19028,7 +19046,7 @@ BEGIN
           'n_targets', (SELECT count(DISTINCT target_name) FROM s), 'n_spectra', (SELECT count(*) FROM s),
           'total_size_bytes', (SELECT COALESCE(sum(file_size), 0) FROM s),
           'latest_cfpipe_version', (SELECT max(cfpipe_version) FROM s))
-    )$q$, v_schema) INTO v_out;
+    )$q$, '__cal__', public.frozen_cal_version_column(v_schema)), v_schema) INTO v_out;
   RETURN v_out;
 END;
 $$;
