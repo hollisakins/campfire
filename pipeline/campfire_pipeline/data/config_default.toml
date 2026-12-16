@@ -1249,6 +1249,16 @@
         exclude_percentile = 90
         extra_dilate = 20 # extra growth of the source mask for the 2-D fit
 
+[acswfc.trails]
+    binsize = 2 # the chip is binned by this before the transform
+    detect_threshold = 5.0 # the finder's detection threshold in its transform, sigma
+    max_width = 75 # widest streak the finder considers, pixels
+    min_length = 25 # shortest streak the finder considers, pixels
+    min_snr = 8.0 # a candidate below this is not masked
+    min_persistence = 0.8 # share of the streak's length along which it must be detected
+    min_trail_length = 500 # a line crossing fewer pixels of the chip is not masked
+    grow = 12 # pixels added to the finder's width on each side
+
 [acswfc.preview]
     max_dim = 1024
     cmap = "Greys"
@@ -1307,6 +1317,21 @@
         sigma = 3.0
         exclude_percentile = 90
         extra_dilate = 20 # extra growth of the source mask for the 2-D fit
+
+[wfc3ir.trails]
+    lost_bridge = 2 # pixels by which lost-time pixels are grown before grouping
+    lost_min_length = 300 # shortest band of lost-time pixels taken as a trail
+    lost_min_share = 0.7 # share of the band's line that must have lost time
+    lost_max_rms = 6.0 # scatter of the pixels across the line, pixels
+    lost_width_factor = 2.2 # the band is widened to this times its half width
+    detect_threshold = 5.0 # the finder's detection threshold in its transform, sigma
+    max_width = 75 # widest streak the finder considers, pixels
+    min_length = 25 # shortest streak the finder considers, pixels
+    min_snr = 8.0 # a candidate below this is not masked
+    min_persistence = 0.8 # share of the streak's length along which it must be detected
+    min_trail_length = 300 # a line crossing fewer pixels of the detector is not masked
+    max_trail_width = 20 # a wider candidate is diffuse light
+    grow = 3 # pixels added on each side
 
 [wfc3ir.preview]
     max_dim = 1024
