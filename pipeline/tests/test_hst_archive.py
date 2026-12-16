@@ -83,10 +83,15 @@ def test_discover_finds_the_images_on_the_cone_by_proposal(tmp_path):
     assert by_name['jczgn1bmq'].filter == 'f814w'
     assert by_name['jczgn1biq'].program == '14096'
     assert by_name['jczgn1biq'].date == '2015-10-16'
-    # the glob that takes a program: the letter and the program code
-    assert by_name['jbkz01abq'].glob == 'jbkz*'
+    # the glob that takes an exposure is its visit's: a program can be a
+    # survey of many targets
+    assert by_name['jbkz01abq'].glob == 'jbkz01*'
     summary = {s['program']: s for s in discover.summarize(field, found)}
     assert summary['12166']['config'] == '-'
+    assert summary['12166']['globs'] == ['jbkz01*']
+    assert summary['14096']['globs'] == ['jczgn1*', 'jczgn3*']
+    lines = discover.report(field, discover.cone(150.0, 2.0, 3.0), found)
+    assert '  files = ["jczgn1*", "jbkz01*"]' in lines
     assert summary['14096']['config'] == '3 of 4'
 
 
