@@ -121,15 +121,16 @@ def _canon_id(exposure_path):
 
 
 _CONTENT_EXTS = ('ERR', 'VAR_POISSON', 'VAR_RNOISE', 'VAR_FLAT', 'GWCS',
-                 'CFMASK', 'CFSPIKE')
+                 'CFMASK', 'CFSPIKE', 'WCSDVARR', 'D2IMARR')
 
 
 def _content_id(exposure_path):
     """Digest of what an exposure's combine flags depend on: the SCI and DQ
     pixels (``manifest.compute_file_hash``, memoized, so the mosaic manifests
     reuse the read), the noise arrays the outlier test weighs by (ERR and the
-    variances), the WCS (header cards and a GWCS extension), and the user and
-    spike masks the combine takes from the exposure."""
+    variances), the WCS (header cards, a GWCS extension, HST's lookup
+    tables), and the user and spike masks the combine takes from the
+    exposure."""
     import hashlib
     from campfire_pipeline.imaging.manifest import (
         _hash_key, compute_file_hash, compute_wcs_hash, save_digests,
@@ -148,9 +149,9 @@ def _content_id(exposure_path):
     with fits.open(exposure_path, memmap=False,
                    do_not_scale_image_data=True) as hdul:
         for name in _CONTENT_EXTS:
-            if name in hdul:
+            # every extension of the name: HST's lookup tables come in pairs
+            for hdu in (x for x in hdul if x.name == name):
                 h.update(name.encode())
-                hdu = hdul[name]
                 if name == 'CFSPIKE':
                     h.update(str(bool(hdu.header.get('SPKFUSE', False))).encode())
                 if hdu.data is not None:

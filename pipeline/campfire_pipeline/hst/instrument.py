@@ -25,8 +25,11 @@ INSTRUMENTS = {
             Step('trails', 'CFP_TRL'),
             Step('preview', 'CFP_PREV'),
         ],
-        # every instrument's combine; no HST command reaches it yet
+        # every instrument's combine; the mosaics share NIRCam's tiles and
+        # scale, so its settings apply and an HST section names what differs
         combine=[APPLY_MASK, OUTLIER, RESAMPLE],
+        config_from={'apply_mask': 'nircam', 'outlier': 'nircam',
+                     'resample': 'nircam'},
     )
     for name in ('acswfc', 'wfc3ir')
 }

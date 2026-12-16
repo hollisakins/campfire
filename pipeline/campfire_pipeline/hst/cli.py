@@ -3,6 +3,8 @@ HST imaging CLI, one command group per instrument.
 
     cfpipe acswfc process    # per-exposure phase (calibrate -> crreject -> [persist] -> bkg -> trails -> preview)
     cfpipe acswfc align      # each visit fitted to the field's reference catalog
+    cfpipe acswfc combine    # ensemble phase (apply_mask -> outlier -> resample), on the field's tiles
+    cfpipe acswfc run --all  # process, align and combine
     cfpipe acswfc <step>     # any individual step
     cfpipe acswfc status     # per-exposure CFP_* completion table
     cfpipe wfc3ir ...        # the same for WFC3/IR
@@ -52,6 +54,8 @@ def _group(token):
     ns = types.SimpleNamespace(
         __name__=__name__, _setup=_setup, _filters=_filters,
         run_process=orchestrate.run_process, run_align=orchestrate.run_align,
+        run_combine=orchestrate.run_combine,
+        run_combine_shard=orchestrate.run_combine_shard,
         run_step=orchestrate.run_step)
 
     @click.group(name=token)
@@ -61,8 +65,9 @@ def _group(token):
     main.help = (f"CAMPFIRE {instrument.name} imaging reduction pipeline "
                  f"(HST).")
 
-    add_commands(main, ns, steps=[s.name for s in instrument.process],
-                 commands=('process', 'align'), instrument=instrument, archive=False,
+    add_commands(main, ns, steps=[s.name for s in instrument.steps],
+                 commands=('process', 'align', 'combine', 'run'),
+                 instrument=instrument, archive=False,
                  help={'process': "Run the process phase (calibrate -> crreject -> persist (WFC3/IR) -> bkg -> trails -> preview)."})
 
     @main.command()

@@ -1282,6 +1282,18 @@
     max_dim = 1024
     cmap = "Greys"
 
+[acswfc.outlier]
+    # Keys not set here are [nircam.outlier]'s.
+    compare = "program" # exposures one is compared with: "all" that overlap it, or those of its "program" or "visit"
+    snr = "3.5 3.0" # S/N thresholds of the two passes
+    scale = "1.2 0.7" # gradient scales of the two passes
+    maskpt = 0.7 # a single drizzle's pixel enters the median at this fraction of the exposure's median weight
+    protect_radius = 0.5 # arcsec
+
+[acswfc.resample]
+    # Keys not set here are [nircam.resample]'s.
+    mosaic_name = "mosaic_acswfc_[filter]_[field_name]_[pixel_scale]_[tile]"
+
 # === HST: WFC3/IR ===
 [wfc3ir.calibrate]
     crds_context = "hst_1372.pmap" # HST CRDS context the reference files are selected under
@@ -1379,3 +1391,15 @@
 [wfc3ir.preview]
     max_dim = 1024
     cmap = "Greys"
+
+[wfc3ir.outlier]
+    # Keys not set here are [nircam.outlier]'s.
+    compare = "program" # exposures one is compared with: "all" that overlap it, or those of its "program" or "visit"
+    snr = "8.0 5.0" # S/N thresholds of the two passes
+    scale = "5.0 0.7" # gradient scales of the two passes
+    maskpt = 0.7 # a single drizzle's pixel enters the median at this fraction of the exposure's median weight
+    protect_radius = 0.4 # arcsec
+
+[wfc3ir.resample]
+    # Keys not set here are [nircam.resample]'s.
+    mosaic_name = "mosaic_wfc3ir_[filter]_[field_name]_[pixel_scale]_[tile]"
