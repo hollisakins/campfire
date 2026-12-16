@@ -1259,6 +1259,25 @@
     min_trail_length = 500 # a line crossing fewer pixels of the chip is not masked
     grow = 12 # pixels added to the finder's width on each side
 
+[acswfc.align]
+    pool = "visit" # "visit": tie a visit's exposures to each other, then fit them to the catalog as one; "exposure": each on its own
+    fit = "auto" # "rigid" (shift, rotation), "linear" (plus scale and skew), or "auto" (linear when the matches can hold it)
+    linear_max_error = 3.0 # fit = "auto": largest uncertainty of a linear term (mas per 100 arcsec) for the linear fit to be used
+    chip_fits = false # a shift and rotation per chip after the pool's fit
+    exposure_fits = true # with chip_fits: also a fit of every chip in every exposure
+    tie_min_matched = 20 # common sources needed to fit one exposure to another
+    detect_fwhm = 2.2 # detection: matched-filter width (native pixels)
+    detect_snr_thresh = 3.0 # detection: per-pixel S/N threshold
+    detect_minarea = 9 # detection: minimum area (pixels)
+    snr_min = 10.0 # detection: minimum integrated S/N
+    saturation_grow = 5 # drop a detection within this many pixels of a saturated pixel
+    coarse_searchrad = 70.0 # search radius of the gross shift (arcsec)
+    match_radius = 0.5 # one-to-one match radius (arcsec)
+    min_matched = 6 # matches a pool needs
+    min_coverage_arcsec = 5.0 # sky coverage of the matches a pool needs (arcsec)
+    max_residual_arcsec = 0.1 # residual above which a chip is refused (arcsec)
+    fine_min_significance = 3.0 # significance a chip fit's shift must reach (with chip_fits)
+
 [acswfc.preview]
     max_dim = 1024
     cmap = "Greys"
@@ -1337,6 +1356,25 @@
     min_trail_length = 300 # a line crossing fewer pixels of the detector is not masked
     max_trail_width = 20 # a wider candidate is diffuse light
     grow = 3 # pixels added on each side
+
+[wfc3ir.align]
+    pool = "visit" # "visit": tie a visit's exposures to each other, then fit them to the catalog as one; "exposure": each on its own
+    fit = "auto" # "rigid" (shift, rotation), "linear" (plus scale and skew), or "auto" (linear when the matches can hold it)
+    linear_max_error = 3.0 # fit = "auto": largest uncertainty of a linear term (mas per 100 arcsec) for the linear fit to be used
+    chip_fits = false # a shift and rotation per chip after the pool's fit
+    exposure_fits = true # with chip_fits: also a fit of every chip in every exposure
+    tie_min_matched = 20 # common sources needed to fit one exposure to another
+    detect_fwhm = 1.3 # detection: matched-filter width (native pixels)
+    detect_snr_thresh = 3.0 # detection: per-pixel S/N threshold
+    detect_minarea = 9 # detection: minimum area (pixels)
+    snr_min = 10.0 # detection: minimum integrated S/N
+    saturation_grow = 5 # drop a detection within this many pixels of a saturated pixel
+    coarse_searchrad = 70.0 # search radius of the gross shift (arcsec)
+    match_radius = 0.5 # one-to-one match radius (arcsec)
+    min_matched = 6 # matches a pool needs
+    min_coverage_arcsec = 5.0 # sky coverage of the matches a pool needs (arcsec)
+    max_residual_arcsec = 0.1 # residual above which a chip is refused (arcsec)
+    fine_min_significance = 3.0 # significance a chip fit's shift must reach (with chip_fits)
 
 [wfc3ir.preview]
     max_dim = 1024

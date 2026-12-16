@@ -255,8 +255,12 @@ published to PyPI when that PR merges.
   region files beside the field's masks. `preview` writes the review PNGs
   with flagged pixels blanked. On WFC3/IR, `persist` flags persistence
   before `bkg`: from the archive's prediction when it is on disk, else the
-  pixels the field's earlier exposures saturated. Align and the combine
-  commands are not in yet.
+  pixels the field's earlier exposures saturated. `cfpipe <instrument>
+  align` fits each visit to the field's reference catalog (the one NIRCam
+  uses): the visit's exposures to each other first, then to the catalog with
+  a shift, rotation and, where the matches can hold it, scale and skew; it
+  corrects `CRVAL` and the `CD` matrix and keeps the archive's values. The
+  combine commands are not in yet.
 
 - **The exposure adapter is called `Detector`.** `Chip`, `ChipArrays`,
   `JwstChip`, `RomanChip`, `open_chips`, `chip_weight` and
