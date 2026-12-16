@@ -262,6 +262,21 @@ def _s_region(wcs, shape):
         f'{a:.9f} {d:.9f}' for a, d in zip(ra, dec))
 
 
+def dq_from_native(native, tolerated_bits, also_bad=None):
+    """The canonical ``DQ`` (JWST convention) of a calibrated 16-bit one:
+    ``DO_NOT_USE`` for a bit outside *tolerated_bits* and wherever *also_bad*
+    is set, ``SATURATED`` and ``JUMP_DET`` beside it."""
+    native = np.asarray(native).astype(np.int64)
+    bad = (native & ~np.int64(tolerated_bits)) != 0
+    if also_bad is not None:
+        bad |= also_bad
+    out = np.zeros(native.shape, dtype=np.uint32)
+    out[bad] |= DQ_DO_NOT_USE
+    out[(native & HST_SATURATED) != 0] |= DQ_SATURATED
+    out[(native & HST_COSMIC_RAY) != 0] |= DQ_JUMP_DET
+    return out
+
+
 def to_canonical(sci, err, dq, time, *, exptime, is_rate, sb_per_rate,
                  tolerated_bits):
     """Native HST arrays of one detector as the canonical file's.
@@ -281,14 +296,10 @@ def to_canonical(sci, err, dq, time, *, exptime, is_rate, sb_per_rate,
         t_eff = np.full(sci.shape, float(exptime))
         rate, var_rate = sci / exptime, (err / exptime) ** 2
 
-    bad = (((native & ~np.int64(tolerated_bits)) != 0) | ~np.isfinite(sci)
-           | ~np.isfinite(err) | (err <= 0) | (t_eff <= 0))
-    out = np.zeros(sci.shape, dtype=np.uint32)
-    out[bad] |= DQ_DO_NOT_USE
-    out[(native & HST_SATURATED) != 0] |= DQ_SATURATED
-    out[(native & HST_COSMIC_RAY) != 0] |= DQ_JUMP_DET
-
-    good = ~bad
+    out = dq_from_native(
+        native, tolerated_bits,
+        ~np.isfinite(sci) | ~np.isfinite(err) | (err <= 0) | (t_eff <= 0))
+    good = (out & DQ_DO_NOT_USE) == 0
     sky = (float(sigma_clipped_stats(rate[good], sigma=3.0, maxiters=5)[1])
            if good.any() else 0.0)
     with np.errstate(divide='ignore', invalid='ignore'):

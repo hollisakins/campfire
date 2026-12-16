@@ -932,6 +932,8 @@ def doctor(env, sel):
         probe_import("numba", "numba")
         if sel.get("hst"):
             probe_import("HST: stwcs", "stwcs")
+            probe_import("HST: drizzlepac", "drizzlepac")
+            probe_import("HST: astroscrappy", "astroscrappy")
             py = env.python() if env else None
             for exe in ("calacs.e", "calwf3.e"):
                 found = bool(py) and (Path(py).parent / exe).exists()

@@ -77,6 +77,8 @@ Changelog = "https://github.com/hollisakins/campfire/blob/main/pipeline/CHANGELO
 # `python install.py --hst` does both.
 hst = [
     "stwcs>=1.7.7",  # calibrate: updatewcs writes the distortion model
+    "drizzlepac>=3.9",  # crreject: AstroDrizzle's rejection sequence
+    "astroscrappy>=1.2",  # crreject: an exposure alone in its visit
 ]
 
 [project.scripts]
