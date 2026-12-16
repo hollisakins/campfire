@@ -1249,6 +1249,10 @@
         exclude_percentile = 90
         extra_dilate = 20 # extra growth of the source mask for the 2-D fit
 
+[acswfc.preview]
+    max_dim = 1024
+    cmap = "Greys"
+
 # === HST: WFC3/IR ===
 [wfc3ir.calibrate]
     crds_context = "hst_1372.pmap" # HST CRDS context the reference files are selected under
@@ -1303,3 +1307,7 @@
         sigma = 3.0
         exclude_percentile = 90
         extra_dilate = 20 # extra growth of the source mask for the 2-D fit
+
+[wfc3ir.preview]
+    max_dim = 1024
+    cmap = "Greys"

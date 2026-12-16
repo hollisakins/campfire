@@ -189,6 +189,11 @@ def open_detector(path, flags_dir=None, good_bits='~DO_NOT_USE'):
             flags_dir=flags_dir, good_bits=good_bits, header=keep)
 
 
+def update_fits_wcsinfo(model, **kwargs):
+    """Nothing to do: an HST exposure's FITS WCS is its WCS
+    (``imaging.exposure.model_io`` hands this out beside :class:`Model`)."""
+
+
 # --- the open exposure: what a step edits and saves ----------------------------
 
 class Model(_plain.Model):

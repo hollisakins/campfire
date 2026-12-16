@@ -17,6 +17,7 @@ INSTRUMENTS = {
             # per visit: AstroDrizzle's rejection, on copies in electrons
             Step('crreject', 'CFP_CR', hashed=True),
             Step('bkg', 'CFP_BKG', hashed=True),
+            Step('preview', 'CFP_PREV'),
         ],
         # every instrument's combine; not run for HST yet (no command
         # reaches it until its detector adapter is in)
