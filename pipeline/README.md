@@ -354,7 +354,8 @@ files = ["jczgn*"]
 `calibrate` runs `calacs.e` / `calwf3.e` under the HST CRDS context of
 `[<instrument>.calibrate].crds_context`, writes the distortion model, and
 writes one canonical file per detector: `<rootname>_wfc1.fits` and
-`<rootname>_wfc2.fits` for ACS/WFC, `<rootname>_ir.fits` for WFC3/IR. An ACS
+`<rootname>_wfc2.fits` for ACS/WFC, `<rootname>_ir.fits` for WFC3/IR, in
+MJy/sr with variance planes and a JWST-convention `DQ`. An ACS
 exposure takes about ten minutes on one thread (the charge-transfer
 correction).
 
