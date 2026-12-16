@@ -414,6 +414,33 @@ _register(ProductSpec(
     subdir=_romanwfi_field_filter_dir, suffix="_quicklook.png", legacy_prefix=None,
 ))
 
+# --- HST imaging products/ (ACS/WFC, WFC3/IR) -----------------------------------
+#
+# Each HST detector is an instrument with MIRI's shape: exposures and mosaics
+# of a field under products/<instrument>/<field>/<filter>/. Local only
+# (``bucket=None``), as Roman's: nothing publishes HST products yet.
+HST = (Instrument.ACSWFC, Instrument.WFC3IR)
+
+for _inst in HST:
+    _hst_dir = (lambda s, _i=_inst.value: f"{_i}/{s.field}/{s.filt}")
+    for _kind, _suffix in (("exposure", ".fits"),
+                           ("exposure_preview", "_preview.png"),
+                           ("exposure_full", "_full.png"),
+                           ("mosaic_thumbnail", "_thumb.png"),
+                           ("mosaic_quicklook", "_quicklook.png")):
+        _register(ProductSpec(
+            name=f"{_inst.value}_{_kind}", instrument=_inst, tree="products",
+            bucket=None, lifecycle=LC.CLOUD_PRODUCT,
+            scope_keys=("field", "filt"), subdir=_hst_dir, suffix=_suffix,
+            legacy_prefix=None,
+        ))
+    _register(ProductSpec(
+        name=f"{_inst.value}_mosaic", instrument=_inst, tree="products",
+        bucket=None, lifecycle=LC.CLOUD_PRODUCT, scope_keys=("field", "filt"),
+        subdir=_hst_dir, suffix=None, legacy_prefix=None,
+        compressed_suffixes=(".fits",),
+    ))
+
 # --- Map tiles (separate 'tiles' bucket, scheme-invariant, stays on R2) ---------
 
 _register(ProductSpec(
@@ -520,6 +547,14 @@ _register(ProductSpec(
     subdir=lambda s: f"romanwfi/{s.field}/align", legacy_prefix=None,
 ))
 
+for _inst in HST:
+    _register(ProductSpec(
+        name=f"{_inst.value}_mask", instrument=_inst, tree="reference",
+        bucket=None, lifecycle=LC.USER_STATE, scope_keys=("field",),
+        subdir=(lambda s, _i=_inst.value: f"{_i}/{s.field}/masks"),
+        legacy_prefix=None,
+    ))
+
 # --- shared calibration references (detector/filter-scoped, deduped by hash) -----
 
 _register(ProductSpec(
@@ -556,6 +591,14 @@ _register(ProductSpec(
     lifecycle=LC.EXTERNAL_MAST, scope_keys=("pid", "filt"),
     subdir=lambda s: f"romanwfi/{s.pid}/{s.filt}",
 ))
+# HST raw files, by proposal number and filter. An HST file name carries no
+# proposal number, so the directory is where it is recorded.
+for _inst in HST:
+    _register(ProductSpec(
+        name=f"raw_{_inst.value}", instrument=_inst, tree="raw", bucket=None,
+        lifecycle=LC.EXTERNAL_MAST, scope_keys=("pid", "filt"),
+        subdir=(lambda s, _i=_inst.value: f"{_i}/{s.pid}/{s.filt}"),
+    ))
 
 
 # ---------------------------------------------------------------------------
