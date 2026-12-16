@@ -128,6 +128,9 @@ def detector_weight(arrays: DetectorArrays, weight_type: str,
 # code uses (``roman/exposure.py`` lists it) and ``update_fits_wcsinfo``.
 ADAPTERS = {
     'romanwfi': 'campfire_pipeline.roman.exposure',
+    # HST: ``open_detector`` only so far (hst/exposure.py)
+    'acswfc': 'campfire_pipeline.hst.exposure',
+    'wfc3ir': 'campfire_pipeline.hst.exposure',
 }
 ADAPTER_KEY = 'CFINSTR'
 
