@@ -1,0 +1,94 @@
+"""
+HST imaging CLI, one command group per instrument.
+
+    cfpipe acswfc process    # per-exposure phase (calibrate)
+    cfpipe acswfc <step>     # any individual step
+    cfpipe acswfc status     # per-exposure CFP_* completion table
+    cfpipe wfc3ir ...        # the same for WFC3/IR
+"""
+
+from campfire_pipeline import _thread_caps  # noqa: F401  (must precede numpy/matplotlib)
+
+import os
+import types
+
+import click
+
+from campfire_pipeline.common import cfp as cfp_mod
+from campfire_pipeline.common.cli import VariadicOption
+from campfire_pipeline.common.io import log
+from campfire_pipeline.config import load_config, setup_environment
+from campfire_pipeline.hst import orchestrate
+from campfire_pipeline.hst.field import FIELD_CLASSES
+from campfire_pipeline.hst.instrument import INSTRUMENTS
+from campfire_pipeline.imaging.cli import add_commands, common_options
+
+_LABELS = {'calibrate': 'cal', 'align': 'algn'}
+
+
+def _group(token):
+    instrument = INSTRUMENTS[token]
+
+    def _setup(config_path, field_name):
+        config = load_config(config_path)
+        setup_environment(config)
+        try:
+            field_obj = FIELD_CLASSES[token].load(field_name)
+        except FileNotFoundError as e:
+            raise click.ClickException(
+                f"{e}\n\nHST reductions need a fields.toml at "
+                f"$CAMPFIRE_ROOT/config/fields.toml with a [<field>.{token}] "
+                f"table.")
+        except ValueError as e:
+            raise click.ClickException(str(e))
+        field_obj.setup_workspace()
+        return config, field_obj
+
+    def _filters(filters, field_obj):
+        return list(filters) if filters else list(field_obj.filters)
+
+    ns = types.SimpleNamespace(
+        __name__=__name__, _setup=_setup, _filters=_filters,
+        run_process=orchestrate.run_process, run_step=orchestrate.run_step)
+
+    @click.group(name=token)
+    @click.version_option(package_name='campfire-pipeline')
+    def main():
+        pass
+    main.help = (f"CAMPFIRE {instrument.name} imaging reduction pipeline "
+                 f"(HST).")
+
+    add_commands(main, ns, steps=[s.name for s in instrument.process],
+                 commands=('process',), instrument=instrument, archive=False,
+                 help={'process': "Run the process phase (calibrate)."})
+
+    @main.command()
+    @common_options
+    @click.option('--filters', multiple=True, default=None, cls=VariadicOption,
+                  help='Filters to check (default: all from field).')
+    def status(config, field, filters):
+        """Show CFP_* completion status for each canonical exposure."""
+        _, field_obj = _setup(config, field)
+        cols = [(n, k) for n, k in instrument.process_cards if k is not None]
+        for filt in _filters(filters, field_obj):
+            exposures = sorted(field_obj.get_exposure_files(filt))
+            if not exposures:
+                log(f'{filt}: no canonical exposure files in '
+                    f'{field_obj.filter_dir(filt)}')
+                continue
+            rows = {os.path.basename(f).removesuffix('.fits'):
+                    cfp_mod.get_steps(f, keyset=cfp_mod.HST) for f in exposures}
+            width = max(len(r) for r in rows) + 2
+            log('')
+            log(f'Field: {field_obj.name}  |  Filter: {filt}  |  '
+                f'{len(rows)} detector files')
+            log('  Legend: + = done, . = not yet')
+            log(' ' * width + ''.join(_LABELS[n].ljust(5) for n, _ in cols))
+            for root, steps in rows.items():
+                log(root.ljust(width) + ''.join(
+                    ('+' if key in steps else '.').ljust(5) for _, key in cols))
+    return main
+
+
+acswfc = _group('acswfc')
+wfc3ir = _group('wfc3ir')

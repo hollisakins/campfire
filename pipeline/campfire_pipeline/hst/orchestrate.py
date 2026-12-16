@@ -1,0 +1,118 @@
+"""Orchestration of the HST imaging reduction (ACS/WFC and WFC3/IR).
+
+The phases are every imaging instrument's. So far the process phase holds
+``calibrate``: each RAW exposure under ``raw/<instrument>/`` becomes canonical
+calibrated files in the field's filter directory, one per detector
+(``hst/steps/calibrate.py``).
+
+``calibrate`` is hashed (``hst/instrument.py``): it stamps a hash of its
+config beside its card, and an exposure calibrated under another context is
+calibrated again from its RAW file.
+"""
+
+import os
+
+from campfire_pipeline.common import cfp
+from campfire_pipeline.common.io import log
+from campfire_pipeline.config import get_step_config
+from campfire_pipeline.hst.instrument import INSTRUMENTS
+from campfire_pipeline.imaging import orchestrate as _shared
+from campfire_pipeline.imaging.status import StepStatus
+
+dispatch = _shared.dispatch
+
+
+def steps_of(field):
+    """``(process cards, every card, step names)`` of *field*'s instrument."""
+    instrument = INSTRUMENTS[field.instrument]
+    return instrument.process_cards, instrument.cards, instrument.step_names
+
+
+def _scan_status(field, filters, overwrite=False):
+    """``StepStatus`` over the field's canonical exposures (see
+    ``imaging.orchestrate.scan_status`` for the overwrite rule)."""
+    if overwrite:
+        return StepStatus(keys=cfp.HST.keys)
+    paths = []
+    for filt in filters:
+        paths.extend(field.get_exposure_files(filt))
+    log(f"Pre-scanning CFP_* status for {len(paths)} canonical exposures")
+    return StepStatus.scan(paths, keys=cfp.HST.keys)
+
+
+def _raw_roots(field, filt, tiles=None):
+    """Root names of the canonical files whose RAW exposure is on disk."""
+    return {os.path.basename(c).removesuffix('.fits')
+            for raw in field.get_uncal_files(filt)
+            for c in field.canonical_paths(raw, filt)}
+
+
+def _run_calibrate(field, config, filtname, n_processes, overwrite, status,
+                   tiles=None):
+    raws = field.get_uncal_files(filtname)
+    if not raws:
+        log(f"calibrate: no RAW files for {filtname} under {field.raw_root}")
+        return
+    canon = {raw: field.canonical_paths(raw, filtname) for raw in raws}
+    pending = [raw for raw in raws if overwrite or not all(
+        os.path.exists(c) and status.has(c, 'CFP_CAL') for c in canon[raw])]
+    if len(pending) < len(raws):
+        log(f"calibrate: {len(raws) - len(pending)}/{len(raws)} exposures "
+            f"already have CFP_CAL; skipping those")
+    if not pending:
+        return
+    from campfire_layout import cache_path
+
+    from campfire_pipeline.hst.steps.calibrate import (
+        HST_CRDS_SERVER, calibrate_step, prefetch_references)
+    cfg = get_step_config('calibrate', config, field)
+    prefetch_references(
+        pending, crds_context=cfg['crds_context'],
+        crds_path=cache_path('crds_hst'),
+        crds_server=cfg.get('crds_server', HST_CRDS_SERVER))
+    log(f"calibrate: dispatching {len(pending)} files for {filtname}")
+    dispatch(calibrate_step, sorted(pending), n_processes=n_processes,
+             field=field, step_config=cfg, overwrite=overwrite, status=status,
+             reduction_version=_shared.resolve_reduction_version(config))
+    done = [c for raw in pending for c in canon[raw]]
+    status.add_paths(done)
+    status.mark_all([c for c in done if os.path.exists(c)], 'CFP_CAL')
+
+
+_RUNNERS = {
+    'calibrate': _run_calibrate,
+}
+
+
+def run_process(field, config, filters=None, n_processes=1, overwrite=False,
+                tiles=None):
+    """Run the process phase across each filter."""
+    filters = list(filters) if filters else list(field.filters)
+    status = _scan_status(field, filters, overwrite=overwrite)
+    log(f"=== {field.instrument} process phase: field={field.name}, "
+        f"filters={filters} ===")
+    expected = _shared.activate_config_hashes(config, field)
+    if not overwrite:
+        _shared.reprocess_mismatched(field, filters, status, expected,
+                                      source_roots=_raw_roots,
+                                      source='RAW files')
+    for filt in filters:
+        log(f"--- Process: {filt} ---")
+        for step_name, _ in steps_of(field)[0]:
+            _RUNNERS[step_name](field, config, filt, n_processes, overwrite,
+                                status)
+
+
+def run_step(step_name, field, config, filters=None, n_processes=1,
+             overwrite=False, tiles=None, epoch=None, **checks):
+    """Run one named step across the field's filters."""
+    if step_name not in _RUNNERS:
+        raise ValueError(
+            f"Unknown step '{step_name}'. Known: {sorted(_RUNNERS)}")
+    filters = list(filters) if filters else list(field.filters)
+    status = _scan_status(field, filters, overwrite=overwrite)
+    log(f"=== Step '{step_name}': field={field.name}, filters={filters} ===")
+    _shared.activate_config_hashes(config, field)
+    for filt in filters:
+        _RUNNERS[step_name](field, config, filt, n_processes, overwrite,
+                            status)

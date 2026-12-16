@@ -1187,3 +1187,12 @@
     plot_downsample = 4
     thumbnail_max_dim = 500
     quicklook_max_dim = 4096
+
+# === HST: ACS/WFC ===
+[acswfc.calibrate]
+    crds_context = "hst_1372.pmap" # HST CRDS context the reference files are selected under
+    nthreads = 1 # threads of calacs.e's CTE correction, per exposure
+
+# === HST: WFC3/IR ===
+[wfc3ir.calibrate]
+    crds_context = "hst_1372.pmap" # HST CRDS context the reference files are selected under

@@ -70,6 +70,15 @@ Homepage = "https://campfire-jwst.org"
 Repository = "https://github.com/hollisakins/campfire"
 Changelog = "https://github.com/hollisakins/campfire/blob/main/pipeline/CHANGELOG.md"
 
+[project.optional-dependencies]
+# HST imaging (`cfpipe acswfc`, `cfpipe wfc3ir`). Nothing here is imported
+# until an HST step runs. The calibration programs (calacs.e, calwf3.e) are
+# the conda-forge package `hstcal`, which pip cannot install;
+# `python install.py --hst` does both.
+hst = [
+    "stwcs>=1.7.7",  # calibrate: updatewcs writes the distortion model
+]
+
 [project.scripts]
 cfpipe = "campfire_pipeline.cli:main"
 campfire-nirspec = "campfire_pipeline.nirspec.cli:main"

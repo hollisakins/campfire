@@ -57,11 +57,14 @@ from campfire_pipeline.nirspec.cli import main as nirspec_cli
 from campfire_pipeline.nircam.cli import main as nircam_cli
 from campfire_pipeline.miri.cli import main as miri_cli
 from campfire_pipeline.roman.cli import main as romanwfi_cli
+from campfire_pipeline.hst.cli import acswfc as acswfc_cli, wfc3ir as wfc3ir_cli
 
 main.add_command(nirspec_cli, 'nirspec')
 main.add_command(nircam_cli, 'nircam')
 main.add_command(miri_cli, 'miri')
 main.add_command(romanwfi_cli, 'romanwfi')
+main.add_command(acswfc_cli, 'acswfc')
+main.add_command(wfc3ir_cli, 'wfc3ir')
 
 
 # ---------------------------------------------------------------------------

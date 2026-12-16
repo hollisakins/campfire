@@ -228,6 +228,24 @@ published to PyPI when that PR merges.
 
 ### Infrastructure
 
+- **HST imaging starts: `cfpipe acswfc` and `cfpipe wfc3ir` calibrate from
+  RAW.** Each HST detector is an imaging instrument with a config tree, a
+  table in a field (`[<field>.acswfc]`, `[<field>.wfc3ir]`: `filters`, and
+  `files` as rootname globs) and directories of its own. `process` so far is
+  one step, `calibrate`: `calacs.e` or `calwf3.e` under a pinned HST CRDS
+  context (`[<instrument>.calibrate].crds_context`, hashed), the distortion
+  model from `stwcs.updatewcs` with the archive's astrometry database off,
+  and one canonical file per detector, so an ACS/WFC exposure becomes
+  `<rootname>_wfc1.fits` and `<rootname>_wfc2.fits` and WFC3/IR
+  `<rootname>_ir.fits`. The file has the layout of Roman's canonical file
+  (`SCI` in MJy/sr, `ERR`, `VAR_RNOISE` / `VAR_POISSON`, a JWST-convention
+  `DQ`), with HST's own WCS and its 16-bit `DQ` kept as `DQ_HST`, and maps
+  pixels to the sky exactly as the two-detector file does. The raw tree is kept by the program code of
+  the rootname (`raw/acswfc/czg/<filter>/`), and HST's reference files have
+  a cache of their own (`cache/crds_hst`). The software is the `hst` extra
+  and conda-forge's `hstcal` (`python install.py --hst`). The later steps,
+  align and combine are not in yet.
+
 - **The exposure adapter is called `Detector`.** `Chip`, `ChipArrays`,
   `JwstChip`, `RomanChip`, `open_chips`, `chip_weight` and
   `flag_chips_block` become `Detector`, `DetectorArrays`, `JwstDetector`,

@@ -223,6 +223,8 @@ def raw_path(instrument, scope: Scope, filename: str, *, root: Optional[Path] = 
 # layout contract and relocating them would change behavior for no benefit.)
 _CACHE_KINDS = {
     "crds": "crds",
+    # HST's reference files: another server and context series than JWST's
+    "crds_hst": "crds_hst",
     "templates": "templates",
     "wisps": "wisps",
     "spike_models": "spike_models",

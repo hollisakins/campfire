@@ -1,0 +1,23 @@
+"""ACS/WFC and WFC3/IR imaging, as the shared code sees them
+(``imaging/instrument.py``). Two instruments, one package."""
+
+from campfire_pipeline.imaging.instrument import (
+    APPLY_MASK, OUTLIER, RESAMPLE, Instrument, Step,
+)
+
+_RUNNERS = 'campfire_pipeline.hst.orchestrate:_RUNNERS'
+
+INSTRUMENTS = {
+    name: Instrument(
+        name=name,
+        runners=_RUNNERS,
+        process=[
+            # RAW -> calibrated, with the distortion, one file per detector
+            Step('calibrate', 'CFP_CAL', hashed=True),
+        ],
+        # every instrument's combine; not run for HST yet (no command
+        # reaches it until its detector adapter is in)
+        combine=[APPLY_MASK, OUTLIER, RESAMPLE],
+    )
+    for name in ('acswfc', 'wfc3ir')
+}

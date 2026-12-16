@@ -157,7 +157,7 @@ _HELP = {
 
 def add_commands(group, ns, *, steps, commands=('process', 'align', 'combine',
                                                 'run'),
-                 all_aligns=None, help=None):
+                 all_aligns=None, help=None, instrument=None, archive=True):
     """Add the phase commands and one command per step to an instrument's
     command *group*.
 
@@ -171,7 +171,10 @@ def add_commands(group, ns, *, steps, commands=('process', 'align', 'combine',
     whose phase takes an option of its own leaves it out and defines the
     command itself. *all_aligns(field, config)* says whether ``run --all``
     includes the align phase (default: always). *help* replaces the help text
-    of a command or step, by name.
+    of a command or step, by name. *instrument* is the instrument's
+    description, for a package that holds several (default: the package's
+    ``INSTRUMENT``). With *archive* off there is no ``download`` and no
+    ``discover`` command.
     """
     help = {**_HELP, **(help or {})}
 
@@ -214,7 +217,8 @@ def add_commands(group, ns, *, steps, commands=('process', 'align', 'combine',
     download = click.option(
         '--filters', multiple=True, default=None, cls=VariadicOption,
         help='Only these filters (default: all from field).')(download)
-    group.command('download')(common_options(download))
+    if archive:
+        group.command('download')(common_options(download))
 
     def discover(config, field, radius, center):
         from campfire_pipeline.imaging import discover as discover_mod
@@ -243,7 +247,8 @@ def add_commands(group, ns, *, steps, commands=('process', 'align', 'combine',
     discover = click.option(
         '--radius', type=float, default=None,
         help="The cone's radius, in arcminutes.")(discover)
-    group.command('discover')(common_options(discover))
+    if archive:
+        group.command('discover')(common_options(discover))
 
     def resolved(config, field, filters, tiles=None, grid=None):
         cfg, field_obj = ns._setup(config, field)
@@ -359,8 +364,10 @@ def add_commands(group, ns, *, steps, commands=('process', 'align', 'combine',
 
     # --tiles is an option of the combine's steps only
     from importlib import import_module
-    combine_steps = {s.name for s in import_module(
-        ns.__name__.rsplit('.', 1)[0] + '.instrument').INSTRUMENT.combine}
+    if instrument is None:
+        instrument = import_module(
+            ns.__name__.rsplit('.', 1)[0] + '.instrument').INSTRUMENT
+    combine_steps = {s.name for s in instrument.combine}
     for step in steps:
         if step != 'align':
             group.add_command(_step_command(

@@ -329,6 +329,36 @@ mosaics. A Roman field's user masks go to its flag files, not the exposures.
 Files already on disk go under `raw/romanwfi/{PID}/{filter}/` with their
 Level 2 names, the program number without leading zeros.
 
+### HST (ACS/WFC, WFC3/IR)
+
+HST imaging is being built: each detector is an instrument (`cfpipe acswfc`,
+`cfpipe wfc3ir`), and so far `process` calibrates RAW exposures. It needs the
+`hst` extra and conda-forge's `hstcal` (`python install.py --hst`).
+
+```bash
+# RAW files go under $CAMPFIRE_ROOT/raw/acswfc/{program code}/{filter}/, the
+# code being characters 2-4 of the rootname (jczgn1biq_raw.fits -> czg)
+cfpipe acswfc process --field rxcj2211 --processes 4
+cfpipe acswfc status --field rxcj2211
+```
+
+A field selects exposures by rootname globs that start with the instrument
+letter and the program code:
+
+```toml
+[rxcj2211.acswfc]
+filters = ["f814w"]
+files = ["jczgn*"]
+```
+
+`calibrate` runs `calacs.e` / `calwf3.e` under the HST CRDS context of
+`[<instrument>.calibrate].crds_context`, writes the distortion model, and
+writes one canonical file per detector: `<rootname>_wfc1.fits` and
+`<rootname>_wfc2.fits` for ACS/WFC, `<rootname>_ir.fits` for WFC3/IR, in
+MJy/sr with variance planes and a JWST-convention `DQ`. An ACS
+exposure takes about ten minutes on one thread (the charge-transfer
+correction).
+
 ### General Commands
 
 ```bash
@@ -427,7 +457,7 @@ The package ships with calibration reference data in `campfire_pipeline/data/`:
 
 ```
 campfire_pipeline/
-├── cli.py                  # cfpipe unified CLI (mounts nirspec, nircam, miri)
+├── cli.py                  # cfpipe unified CLI (mounts nirspec, nircam, miri, romanwfi, acswfc, wfc3ir)
 ├── config.py               # Config loading, env setup
 ├── common/                 # Instrument-agnostic utilities
 │   ├── io.py               #   Logging, file discovery

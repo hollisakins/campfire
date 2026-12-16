@@ -470,9 +470,12 @@ _NIRCAM_STEP_ENABLED_DEFAULT = HASHED_STEPS['nircam'].enabled_default
 # ``in_memory`` and ``scratch_dir`` ([<instrument>.outlier]) only choose
 # where the median's intermediate arrays are held; ``block_cells`` how much
 # is done at once (a sky cell and an exposure's flags are the same from any
-# block: imaging/blocks.py, imaging/outlier.py).
+# block: imaging/blocks.py, imaging/outlier.py). ``nthreads`` and
+# ``crds_server`` ([<HST instrument>.calibrate]) say how the calibration
+# program runs and where reference files are fetched from; the context that
+# selects them is hashed.
 _NON_PIXEL_KEYS = frozenset({'plot', 'in_memory', 'scratch_dir',
-                              'block_cells'})
+                              'block_cells', 'nthreads', 'crds_server'})
 _NIRCAM_NON_PIXEL_KEYS = _NON_PIXEL_KEYS
 
 
