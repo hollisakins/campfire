@@ -267,6 +267,10 @@ class Model:
     #: ``save`` takes the stamps and extra extensions, so ``atomic_save``
     #: writes the file once (``common.io.atomic_save``).
     SAVE_TAKES_UPDATES = True
+    #: Extensions the class writes itself; any other is carried through. An
+    #: instrument that keeps its WCS elsewhere (``hst/exposure.py``) names
+    #: its own and overrides :meth:`_get_wcs` and :meth:`_wcs_hdus`.
+    CORE = _CORE
 
     def __init__(self, path, hdul=None):
         """The canonical exposure at *path*: read from it, or, with *hdul*,
@@ -281,7 +285,9 @@ class Model:
         self._cache = {}
         self._wcs = None
         self._wcs_changed = False
-        extra = [h.name for h in self._hdul[1:] if h.name not in _CORE]
+        # in file order, once each: an extension name may repeat
+        extra = list(dict.fromkeys(
+            h.name for h in self._hdul[1:] if h.name not in self.CORE))
         self._extra_names = extra
         self.extra_fits = _ExtraFits(extra, self.primary)
         self._primary_keys = {c[0] for c in self.extra_fits.PRIMARY.header}
@@ -329,6 +335,11 @@ class Model:
             self._wcs = gwcs_from_hdu(self._hdul[GWCS_EXTNAME])
         return self._wcs
 
+    def _wcs_hdus(self):
+        """The extensions that hold the WCS, as :meth:`save` writes them."""
+        return [gwcs_to_hdu(self._wcs) if self._wcs_changed
+                else self._hdul[GWCS_EXTNAME].copy()]
+
     def save(self, path, header_updates=None, extra_hdus=None):
         """Write the exposure to *path* in one write: *header_updates* go to
         the primary header, and each of *extra_hdus* replaces the extension of
@@ -354,12 +365,13 @@ class Model:
             hdu = fits.ImageHDU(np.asarray(self._get(attr), dtype=dtype),
                                 header=header.copy(), name=ext)
             hdus.append(hdu)
-        hdus.append(gwcs_to_hdu(self._wcs) if self._wcs_changed
-                    else self._hdul[GWCS_EXTNAME].copy())
+        hdus.extend(self._wcs_hdus())
         replaced = {h.name for h in extra_hdus or ()}
-        for name in self._extra_names:
-            if hasattr(self.extra_fits, name) and name not in replaced:
-                hdus.append(self._hdul[name].copy())
+        for hdu in self._hdul[1:]:
+            if (hdu.name in self._extra_names
+                    and hasattr(self.extra_fits, hdu.name)
+                    and hdu.name not in replaced):
+                hdus.append(hdu.copy())
         hdus.extend(extra_hdus or ())
         fits.HDUList(hdus).writeto(path, overwrite=True)
 

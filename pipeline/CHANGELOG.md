@@ -248,7 +248,9 @@ published to PyPI when that PR merges.
   the shared drizzle reads it. `crreject` flags cosmic rays by comparing the
   exposures of a visit (AstroDrizzle's rejection sequence, run on copies in
   electrons; an ACS/WFC exposure alone in its visit is cleaned with
-  L.A.Cosmic). The later process steps, align and the combine commands are
+  L.A.Cosmic). `bkg` runs the shared background chain per detector file,
+  with a level per ACS/WFC amplifier, and fits `VAR_RNOISE` to the measured
+  sky scatter. The later process steps, align and the combine commands are
   not in yet.
 
 - **The exposure adapter is called `Detector`.** `Chip`, `ChipArrays`,

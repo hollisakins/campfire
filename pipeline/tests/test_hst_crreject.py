@@ -192,6 +192,18 @@ def test_a_lone_exposure_is_cleaned_from_its_own_pixels(tmp_path,
     assert fits.getheader(out[1])['CFP_CR'].startswith('lacosmic n=1 ')
 
 
+def test_a_lone_ramp_exposure_is_stamped_and_left_as_it_is(tmp_path):
+    _, out = _exposure(tmp_path, 'jtest01aq')
+    path = out[1]
+    with fits.open(path, mode='update') as hdul:
+        hdul[0].header['CFINSTR'] = 'wfc3ir'
+    sci = fits.getdata(path, 'SCI')
+    assert crreject.crreject_step([path], step_config=PARAMS) == {path: 0}
+    with fits.open(path) as hdul:
+        assert hdul[0].header['CFP_CR'].startswith('none n=1')
+        np.testing.assert_array_equal(hdul['SCI'].data, sci)
+
+
 def test_exposures_are_grouped_by_visit():
     files = ['/a/jczgn1biq_wfc1.fits', '/a/jczgn1biq_wfc2.fits',
              '/a/jczgn1bmq_wfc1.fits', '/a/jczgn2aaq_wfc1.fits']

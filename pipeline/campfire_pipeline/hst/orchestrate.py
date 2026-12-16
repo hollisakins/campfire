@@ -4,7 +4,8 @@ The phases are every imaging instrument's. So far the process phase holds
 ``calibrate``, where each RAW exposure under ``raw/<instrument>/`` becomes
 canonical calibrated files in the field's filter directory, one per detector
 (``hst/steps/calibrate.py``), and ``crreject``, which flags cosmic rays by
-comparing the exposures of a visit (``hst/steps/crreject.py``).
+comparing the exposures of a visit (``hst/steps/crreject.py``), and ``bkg``,
+the shared background chain per detector file (``hst/steps/bkg.py``).
 
 ``calibrate`` is hashed (``hst/instrument.py``): it stamps a hash of its
 config beside its card, and an exposure calibrated under another context is
@@ -101,20 +102,15 @@ def _run_crreject(field, config, filtname, n_processes, overwrite, status,
         if not overwrite and all(status.has(f, 'CFP_CR') for f in files
                                  if f not in hold):
             continue
-        single = len({os.path.basename(f).rsplit('_', 1)[0]
-                      for f in files}) < 2
-        if single and field.instrument == 'wfc3ir':
-            # the ramp fit has rejected cosmic rays; the combine's outlier
-            # pass sees the exposure where it overlaps others
-            continue
-        lone += single
+        lone += len({os.path.basename(f).rsplit('_', 1)[0]
+                     for f in files}) < 2
         tasks.append(files)
     if not tasks:
         log(f"crreject: nothing to do for {filtname}")
         return
     log(f"crreject: {len(tasks)} visit(s) of {filtname} to do"
-        + (f", {lone} of a single exposure (cleaned from its own pixels: "
-           f"most cosmic rays, not all)" if lone else ""))
+        + (f", {lone} of a single exposure (nothing to compare it with)"
+           if lone else ""))
     from campfire_pipeline.hst.steps.crreject import crreject_step
     dispatch(crreject_step, tasks, n_processes=n_processes, field=field,
              step_config=get_step_config('crreject', config, field),
@@ -123,9 +119,26 @@ def _run_crreject(field, config, filtname, n_processes, overwrite, status,
                     'CFP_CR')
 
 
+def _run_bkg(field, config, filtname, n_processes, overwrite, status,
+             tiles=None):
+    ready = [f for f in field.get_exposure_files(filtname)
+             if status.has(f, 'CFP_CR')]
+    pending = [f for f in ready if overwrite or not status.has(f, 'CFP_BKG')]
+    if not pending:
+        log(f"bkg: nothing to do for {filtname}")
+        return
+    log(f"bkg: dispatching {len(pending)} files for {filtname}")
+    from campfire_pipeline.hst.steps.bkg import bkg_step
+    dispatch(bkg_step, pending, n_processes=n_processes, field=field,
+             step_config=get_step_config('bkg', config, field),
+             overwrite=overwrite, status=status)
+    status.mark_all(pending, 'CFP_BKG')
+
+
 _RUNNERS = {
     'calibrate': _run_calibrate,
     'crreject': _run_crreject,
+    'bkg': _run_bkg,
 }
 
 
