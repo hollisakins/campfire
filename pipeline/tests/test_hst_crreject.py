@@ -197,11 +197,16 @@ def test_a_lone_ramp_exposure_is_stamped_and_left_as_it_is(tmp_path):
     path = out[1]
     with fits.open(path, mode='update') as hdul:
         hdul[0].header['CFINSTR'] = 'wfc3ir'
+        # a cosmic ray the ramp fit flagged
+        hdul[calibrate.NATIVE_DQ].data[7, 7] = 4096
+        hdul['DQ'].data[7, 7] = 5
     sci = fits.getdata(path, 'SCI')
     assert crreject.crreject_step([path], step_config=PARAMS) == {path: 0}
     with fits.open(path) as hdul:
         assert hdul[0].header['CFP_CR'].startswith('none n=1')
         np.testing.assert_array_equal(hdul['SCI'].data, sci)
+        assert hdul[calibrate.NATIVE_DQ].data[7, 7] == 4096
+        assert hdul['DQ'].data[7, 7] == 5
 
 
 def test_exposures_are_grouped_by_visit():

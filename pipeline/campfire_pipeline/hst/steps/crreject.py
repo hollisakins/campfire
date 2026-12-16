@@ -303,10 +303,10 @@ def crreject_step(files, step_config=None, overwrite=False, status=None,
     if files and _camera(files[0]).token == 'wfc3ir':
         # nothing to compare with, and the ramp fit has rejected cosmic rays;
         # the combine's outlier pass sees it where it overlaps others
+        # a stamp and nothing else: the ramp fit's own flags stay
         for f in files:
-            native.set_native_bit(f, CR_BIT, np.zeros(
-                fits.getdata(f, 'SCI').shape, bool),
-                header_updates=_stamp('none n=1 (ramp fit only)'))
+            with fits.open(f, mode='update', memmap=False) as hdul:
+                hdul[0].header.update(_stamp('none n=1 (ramp fit only)'))
             log(f'crreject: {os.path.basename(f)} alone in its visit: '
                 f'left to its ramp fit')
         return {f: 0 for f in files}
