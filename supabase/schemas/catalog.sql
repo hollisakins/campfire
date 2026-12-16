@@ -817,7 +817,7 @@ GRANT SELECT ON TABLE "catalog"."model_columns" TO "anon", "authenticated", "ser
 
 CREATE OR REPLACE VIEW "catalog"."model_version" AS
 SELECT v.major, v.minor
-FROM (VALUES (1::integer, 0::integer)) AS v(major, minor);
+FROM (VALUES (1::integer, 1::integer)) AS v(major, minor);
 ALTER VIEW "catalog"."model_version" OWNER TO "postgres";
 COMMENT ON VIEW "catalog"."model_version" IS 'Version of the live catalog''s tables as (major, minor): the same as public.catalog_model_version().';
 REVOKE ALL ON TABLE "catalog"."model_version" FROM PUBLIC, "anon", "authenticated";
@@ -832,7 +832,7 @@ CREATE OR REPLACE FUNCTION public.catalog_model_version()
 RETURNS TABLE (major integer, minor integer)
 LANGUAGE sql IMMUTABLE
 SET search_path = public, pg_temp
-AS $$ SELECT 1, 0 $$;
+AS $$ SELECT 1, 1 $$;
 
 COMMENT ON FUNCTION public.catalog_model_version() IS 'Version of the live catalog tables as (major, minor), from model/model.json (catalog.model_version reports the same). A new major is a breaking change (rename, removal, changed meaning); a minor adds columns or tables. Major 0 is the tables before the primary data model; major 1 the tables under its names.';
 
