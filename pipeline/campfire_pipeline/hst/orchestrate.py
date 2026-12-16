@@ -162,9 +162,19 @@ def _run_persist(field, config, filtname, n_processes, overwrite, status,
         log(f"persist: nothing to do for {filtname}")
         return
     log(f"persist: dispatching {len(tasks)} files for {filtname}")
-    dispatch(persist.persist_task, tasks, n_processes=n_processes,
-             step_config=cfg)
+    results = dispatch(persist.persist_task, tasks, n_processes=n_processes,
+                       step_config=cfg)
     status.mark_all([t[0] for t in tasks], 'CFP_PERS')
+    # flags that changed under a fitted background: bkg and what follows it
+    # were made without them, and run again
+    stale = [t[0] for t, (_, _, changed) in zip(tasks, results)
+             if changed and status.has(t[0], 'CFP_BKG')]
+    for f in stale:
+        cfp.clear_from(f, 'CFP_BKG', keyset=cfp.HST)
+    if stale:
+        status.rescan(stale)
+        log(f"persist: the flags of {len(stale)} file(s) changed after their "
+            f"background was fitted; bkg and the later steps run again")
 
 
 def _run_bkg(field, config, filtname, n_processes, overwrite, status,
@@ -242,17 +252,20 @@ def run_process(field, config, filters=None, n_processes=1, overwrite=False,
         _shared.reprocess_mismatched(field, filters, status, expected,
                                       source_roots=_raw_roots,
                                       source='RAW files')
-    for filt in filters:
-        log(f"--- Process: {filt} ---")
-        for step_name, _ in steps_of(field)[0]:
-            _RUNNERS[step_name](field, config, filt, n_processes, overwrite,
-                                status)
-    # persist looks back over every filter's exposures, and the first filters
-    # were done before the later ones were calibrated: go round once more
-    # (it rewrites only the files whose earlier exposures have changed)
-    if len(filters) > 1 and 'persist' in steps_of(field)[2]:
+    names = [name for name, _ in steps_of(field)[0]]
+    stages = [names]
+    if 'persist' in names:
+        # persist looks back over every filter's exposures (the detector is
+        # one): every filter is calibrated before any is flagged, and flagged
+        # before its background is fitted
+        i = names.index('persist')
+        stages = [names[:i], ['persist'], names[i + 1:]]
+    for stage in stages:
         for filt in filters:
-            _run_persist(field, config, filt, n_processes, False, status)
+            log(f"--- Process: {filt} ({' -> '.join(stage)}) ---")
+            for step_name in stage:
+                _RUNNERS[step_name](field, config, filt, n_processes,
+                                    overwrite, status)
 
 
 def run_step(step_name, field, config, filters=None, n_processes=1,

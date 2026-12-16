@@ -33,7 +33,10 @@ Two sources, in this order for each exposure:
 Flagged pixels get HST ``DQ`` bit 16384 in ``DQ_HST``, which calwf3 does not
 use, and with it ``DO_NOT_USE`` in ``DQ`` (``hst/native.set_native_bit``).
 ``SCI`` is not touched. Runs before ``bkg``, so the background fit leaves
-them out. ``CFP_PERS`` says which source was used, the number of pixels, and
+them out; the process phase calibrates every filter before it flags any, so
+that the earlier exposures are all there, and an exposure whose flags change
+after its background was fitted has ``bkg`` and the later steps run again
+(``hst/orchestrate.py``). ``CFP_PERS`` says which source was used, the number of pixels, and
 for the in-field rule which earlier exposures counted; the step runs again
 for an exposure when its prediction arrives or when the set of earlier
 exposures changes.
@@ -128,16 +131,17 @@ def _write(exposure_file, flag, stamp):
     that were usable, what the flags take out of the exposure (calwf3 flags
     the same thousand or so pixels full-well in every exposure; they count as
     saturated and were never usable). Returns ``(lost, fraction of the
-    usable pixels)``."""
+    usable pixels, whether the flags changed)``."""
     with fits.open(exposure_file, memmap=False) as hdul:
         dq = np.asarray(hdul['DQ'].data)
         already = (np.asarray(hdul[NATIVE_DQ].data) & PERSIST_BIT) != 0
     usable = ((dq & 1) == 0) | already
     lost = int((flag & usable).sum())
+    changed = bool((flag != already).any())
     native.set_native_bit(
         exposure_file, PERSIST_BIT, flag,
         header_updates=dict(cfp.format(keyset=cfp.HST, CFP_PERS=stamp(lost))))
-    return lost, lost / max(int(usable.sum()), 1)
+    return lost, lost / max(int(usable.sum()), 1), changed
 
 
 def persist_step(exposure_file, product_file, earlier=(), step_config=None,
@@ -146,8 +150,9 @@ def persist_step(exposure_file, product_file, earlier=(), step_config=None,
 
     *product_file* is the archive's prediction (used when it exists);
     *earlier* the exposures the in-field rule looks at otherwise. Returns
-    ``(source, usable pixels flagged)``, or ``None`` when the flags on the
-    file are current and *overwrite* is not set.
+    ``(source, usable pixels flagged, whether the flags changed)``, or
+    ``None`` when the flags on the file are current and *overwrite* is not
+    set.
     """
     cfg = step_config or {}
     root = rootname_of(exposure_file)
@@ -160,7 +165,7 @@ def persist_step(exposure_file, product_file, earlier=(), step_config=None,
         model = predicted(product_file, shape)
         flag = np.isfinite(model) & (model > threshold)
         peak = float(np.nanmax(model)) if np.isfinite(model).any() else 0.0
-        lost, fraction = _write(
+        lost, fraction, changed = _write(
             exposure_file, flag,
             lambda n: f'{ARCHIVE} >{threshold:g} px={n} max={peak:.3f}')
         log(f'persist: {root} {lost} usable pixels ({100.0 * fraction:.2f}%) '
@@ -172,7 +177,7 @@ def persist_step(exposure_file, product_file, earlier=(), step_config=None,
         for other in earlier:
             flag |= saturated(other, fluence)
         tag = _stimuli_tag(earlier)
-        lost, fraction = _write(
+        lost, fraction, changed = _write(
             exposure_file, flag,
             lambda n: f'{IN_FIELD} n={len(earlier)} px={n} [{tag}]')
         log(f'persist: {root} no archive prediction on disk; in-field rule: '
@@ -180,7 +185,7 @@ def persist_step(exposure_file, product_file, earlier=(), step_config=None,
             f'in {len(earlier)} earlier exposure(s)')
         source = IN_FIELD
     warn_if_suspect('persist', os.path.basename(exposure_file), fraction, log)
-    return source, lost
+    return source, lost, changed
 
 
 def persist_task(task, step_config=None):

@@ -10,7 +10,7 @@ import numpy as np
 import pytest
 from astropy.io import fits
 
-from campfire_pipeline.common import wfc3_persist
+from campfire_pipeline.common import cfp, wfc3_persist
 from campfire_pipeline.hst import constants
 from campfire_pipeline.hst.steps import calibrate, persist
 from test_hst_calibrate import _two_chip_file
@@ -48,9 +48,9 @@ def test_the_in_field_rule_flags_what_an_earlier_exposure_saturated(tmp_path):
     assert persist.earlier_exposures(late, files, 2500.0) == []
 
     sci = fits.getdata(second, 'SCI')
-    source, lost = persist.persist_step(second, None, [first],
-                                        step_config={'fluence': 70000.0})
-    assert (source, lost) == (persist.IN_FIELD, 1)
+    source, lost, changed = persist.persist_step(
+        second, None, [first], step_config={'fluence': 70000.0})
+    assert (source, lost, changed) == (persist.IN_FIELD, 1, True)
     with fits.open(second) as hdul:
         flagged = (hdul[calibrate.NATIVE_DQ].data & persist.PERSIST_BIT) != 0
         assert flagged.sum() == 1 and flagged[10, 20]
@@ -75,9 +75,12 @@ def test_the_archives_prediction_is_preferred_and_replaces_the_rule(tmp_path):
     fits.HDUList([fits.PrimaryHDU(), fits.ImageHDU(model)]).writeto(product)
     # the prediction has arrived: the in-field flags are due for replacement
     assert not persist.is_current(second, product, [first])
-    source, lost = persist.persist_step(second, product, [first],
-                                        step_config={'threshold': 0.01})
-    assert (source, lost) == (persist.ARCHIVE, 6)
+    source, lost, changed = persist.persist_step(
+        second, product, [first], step_config={'threshold': 0.01})
+    assert (source, lost, changed) == (persist.ARCHIVE, 6, True)
+    # the same flags again are no change
+    assert persist.persist_step(second, product, [first],
+                                overwrite=True)[2] is False
     with fits.open(second) as hdul:
         flagged = (hdul[calibrate.NATIVE_DQ].data & persist.PERSIST_BIT) != 0
         assert flagged.sum() == 6 and not flagged[10, 20]
@@ -129,3 +132,67 @@ def test_predictions_are_kept_beside_the_raw_files_of_their_program(
     # only the total prediction, and nothing written outside the directory
     assert kept == ['iczgn2cbq_persist.fits', 'outside_persist.fits']
     assert not (raw_root / 'czg' / 'outside_persist.fits').exists()
+
+
+def test_process_flags_every_filter_before_any_background(tmp_path, monkeypatch):
+    """The detector is one: an exposure in one filter can be the earlier
+    exposure of another's, so every filter is calibrated before any is
+    flagged, and flagged before its background is fitted."""
+    import types
+
+    from campfire_pipeline.hst import orchestrate
+    from campfire_pipeline.imaging.status import StepStatus
+
+    field = types.SimpleNamespace(name='test', instrument='wfc3ir',
+                                  filters=['f125w', 'f160w'])
+    ran = []
+    monkeypatch.setattr(orchestrate, '_scan_status',
+                        lambda *a, **k: StepStatus(keys=cfp.HST.keys))
+    monkeypatch.setattr(orchestrate._shared, 'activate_config_hashes',
+                        lambda *a, **k: {})
+    monkeypatch.setattr(orchestrate._shared, 'reprocess_mismatched',
+                        lambda *a, **k: None)
+    monkeypatch.setattr(orchestrate, '_RUNNERS', {
+        name: (lambda f, c, filt, n, o, s, name=name: ran.append((name, filt)))
+        for name in orchestrate._RUNNERS})
+    orchestrate.run_process(field, {})
+    steps = [name for name, _ in ran]
+    assert steps.index('persist') > max(
+        i for i, n in enumerate(steps) if n in ('calibrate', 'crreject'))
+    assert max(i for i, n in enumerate(steps) if n == 'persist') < steps.index('bkg')
+    assert ran[-2:] == [('trails', 'f160w'), ('preview', 'f160w')]
+
+
+def test_flags_that_change_under_a_fitted_background_redo_it(tmp_path,
+                                                             monkeypatch):
+    import types
+
+    from campfire_pipeline.hst import orchestrate
+    from campfire_pipeline.imaging.status import StepStatus
+
+    first = _exposure(tmp_path, 'itest01aq', 57000.000, bright=(10, 20))
+    second = _exposure(tmp_path, 'itest01bq', 57000.010)
+    for f in (first, second):
+        with fits.open(f, mode='update') as hdul:
+            hdul[0].header.update(cfp.format(
+                keyset=cfp.HST, CFP_CAL='done', CFP_CR='done', CFP_BKG='done',
+                CFP_PREV='done'))
+    field = types.SimpleNamespace(
+        name='test', instrument='wfc3ir', filters=['f160w'],
+        raw_root=str(tmp_path / 'raw'),
+        get_exposure_files=lambda filt: [first, second])
+    monkeypatch.setattr(orchestrate, 'get_step_config',
+                        lambda *a, **k: {'time': 2500.0, 'fluence': 70000.0,
+                                         'threshold': 0.01})
+    monkeypatch.setattr(orchestrate._shared, 'held_exposures',
+                        lambda *a, **k: [])
+    status = StepStatus.scan([first, second], keys=cfp.HST.keys)
+    orchestrate._run_persist(field, {}, 'f160w', 1, False, status)
+    # the second exposure gained a flag: its background is to be fitted again
+    assert cfp.has_step(second, 'CFP_PERS', keyset=cfp.HST)
+    assert not cfp.has_step(second, 'CFP_BKG', keyset=cfp.HST)
+    assert not cfp.has_step(second, 'CFP_PREV', keyset=cfp.HST)
+    assert not status.has(second, 'CFP_BKG') and status.has(second, 'CFP_PERS')
+    # the first gained none: untouched downstream
+    assert cfp.has_step(first, 'CFP_BKG', keyset=cfp.HST)
+    assert status.has(first, 'CFP_BKG')
