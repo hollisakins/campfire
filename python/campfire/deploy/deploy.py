@@ -75,6 +75,7 @@ from campfire.deploy.summary import (
     get_unique_objects,
     get_zfit_paths,
     load_summary,
+    meta_cal_version_of,
     spectrum_key,
     summary_row_filter,
 )
@@ -189,7 +190,7 @@ def _jwst_pid_from_obs_cfg(obs_cfg: dict) -> int:
 
 
 def _read_exposure_provenance(exposure_files):
-    """Best-effort ``(cfpipe_version, jwst_version, crds_context)`` from the first
+    """Best-effort ``(cfpipe_version, cal_version, crds_context)`` from the first
     spectrum-exposure header (Phase 3).
 
     Reads whatever provenance cards the reduction stamped
@@ -315,7 +316,7 @@ def _deploy_intermediates_only(
     # intermediates carry whatever cards the reduction stamped. Absent → NULL.
     # For a rate-only deploy (stage 1 done, stage 2 not yet) there are no
     # spectrum-exposures, so fall back to a rate header for provenance.
-    cfpipe_version, jwst_version, crds_context = _read_exposure_provenance(
+    cfpipe_version, cal_version, crds_context = _read_exposure_provenance(
         exposure_files or rate_files)
 
     # Record the deployment UP FRONT (parity with the main deploy paths): the
@@ -324,7 +325,7 @@ def _deploy_intermediates_only(
     # stay on their prior (possibly published) deployment.
     deployment_id = insert_deployment(
         sb, observation=obs_name, deployed_by=user_id, status='draft',
-        cfpipe_version=cfpipe_version, jwst_version=jwst_version,
+        cfpipe_version=cfpipe_version, cal_version=cal_version,
         crds_context=crds_context, n_targets=0, n_spectra=0,
     )
     if deployment_id:
@@ -839,7 +840,7 @@ def _execute_nirspec_plan(
         observation=obs_name,
         deployed_by=user_id,
         cfpipe_version=summary.meta.get('cfpipe_version'),
-        jwst_version=summary.meta.get('jwst_version'),
+        cal_version=meta_cal_version_of(summary),
         crds_context=summary.meta.get('crds_context'),
         config_snapshot=_load_config_snapshot(obs_dir, obs_name),
         # What this reduction used (stuck list + tags, background overrides),

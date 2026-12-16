@@ -247,14 +247,14 @@ describe('release names', () => {
   });
   it('reads each instrument\'s reduction software from the freeze\'s record of its component', () => {
     const counts = { by_component: {
-      'nircam/cosmos': { files: 3, cfpipe_version: '1.0.5', jwst_version: '2.0.1', crds_context: 'jwst_1500.pmap' },
+      'nircam/cosmos': { files: 3, cfpipe_version: '1.0.5', cal_version: '2.0.1', crds_context: 'jwst_1500.pmap' },
       'miri/cosmos': { files: 2, cfpipe_version: '1.0.6' },
       'miri/egs': { cfpipe_version: '9' },
       'acswfc/cosmos': { files: 1 },
     } };
     expect(releaseProvenanceByInstrument(counts, 'cosmos')).toEqual({
-      nircam: { cfpipe_version: '1.0.5', jwst_version: '2.0.1', crds_context: 'jwst_1500.pmap' },
-      miri: { cfpipe_version: '1.0.6', jwst_version: null, crds_context: null },
+      nircam: { cfpipe_version: '1.0.5', cal_version: '2.0.1', crds_context: 'jwst_1500.pmap' },
+      miri: { cfpipe_version: '1.0.6', cal_version: null, crds_context: null },
     });
   });
 });

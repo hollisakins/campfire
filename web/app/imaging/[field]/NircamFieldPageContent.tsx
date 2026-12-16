@@ -408,7 +408,7 @@ export function NircamFieldPageContent({ field, release }: NircamFieldPageConten
   const provenanceRows: [string, React.ReactNode][] = [];
   if (summary) {
     const byInstrument = summary.provenance_by_instrument
-      ?? { nircam: { cfpipe_version: summary.cfpipe_version, jwst_version: summary.jwst_version, crds_context: summary.crds_context } };
+      ?? { nircam: { cfpipe_version: summary.cfpipe_version, cal_version: summary.cal_version, crds_context: summary.crds_context } };
     for (const inst of instruments) {
       const p = byInstrument[inst];
       if (!p) continue;
@@ -417,9 +417,9 @@ export function NircamFieldPageContent({ field, release }: NircamFieldPageConten
         provenanceRows.push([`Pipeline${tag}`,
           <span key={`cfp-${inst}`} className="font-mono text-xs break-all">cfpipe {p.cfpipe_version}</span>]);
       }
-      if (p.jwst_version) {
+      if (p.cal_version) {
         provenanceRows.push([imagingTelescope(inst) === 'JWST' ? `jwst${tag}` : `Calibration software${tag}`,
-          <span key={`cal-${inst}`} className="font-mono text-xs">{p.jwst_version}</span>]);
+          <span key={`cal-${inst}`} className="font-mono text-xs">{p.cal_version}</span>]);
       }
       if (p.crds_context) {
         provenanceRows.push([`CRDS context${tag}`,

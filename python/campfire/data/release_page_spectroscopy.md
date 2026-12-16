@@ -29,7 +29,7 @@ Placeholders, written {{name}}. Every number counts the public programs only.
   {{what_changed}}    the release's notes; a TODO line when there are none
   {{pipeline_versions}}  campfire-pipeline version(s) of the spectra; a
                       count when there are more than three
-  {{jwst_versions}}   jwst version(s)
+  {{cal_versions}}   jwst version(s)
   {{crds_contexts}}   CRDS context(s)
   {{software}}        the three above as one list item (not used below)
   {{method_docs}}     links to the documentation pages copied with the release
@@ -53,7 +53,7 @@ The programs and observations of the release are listed under [metadata]({{metad
 
 ## Reduction
 
-The spectra were reduced with campfire-pipeline {{pipeline_versions}}, jwst {{jwst_versions}} and CRDS context {{crds_contexts}}.
+The spectra were reduced with campfire-pipeline {{pipeline_versions}}, jwst {{cal_versions}} and CRDS context {{crds_contexts}}.
 
 TODO: one or two sentences on what is specific to this reduction.
 

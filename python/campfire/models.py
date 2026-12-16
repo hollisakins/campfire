@@ -407,7 +407,7 @@ Band = namedtuple("Band", ["flux", "flux_err", "wavelength"])
 #: version + CRDS context + reduction time it was produced with.
 Provenance = namedtuple(
     "Provenance",
-    ["cfpipe_version", "crds_context", "jwst_version", "date_obs", "reduced_at"],
+    ["cfpipe_version", "crds_context", "cal_version", "date_obs", "reduced_at"],
 )
 
 
@@ -431,16 +431,16 @@ class ProvenanceSummary:
     flags heterogeneity — the sentence a referee or a methods section needs
     ("this 412-spectrum sample spans 2 CRDS contexts: jwst_1210.pmap ×318,
     jwst_1322.pmap ×94"). Printable at the REPL; also exposes the per-dimension
-    count maps (``cfpipe_versions`` / ``crds_contexts`` / ``jwst_versions``,
+    count maps (``cfpipe_versions`` / ``crds_contexts`` / ``cal_versions``,
     each ``{value: count}``) and the ``reduced_at_range`` tuple for programmatic
     checks.
     """
 
-    def __init__(self, n, cfpipe_versions, crds_contexts, jwst_versions, reduced_at_range):
+    def __init__(self, n, cfpipe_versions, crds_contexts, cal_versions, reduced_at_range):
         self.n = n
         self.cfpipe_versions = cfpipe_versions
         self.crds_contexts = crds_contexts
-        self.jwst_versions = jwst_versions
+        self.cal_versions = cal_versions
         self.reduced_at_range = reduced_at_range
 
     @property
@@ -448,7 +448,7 @@ class ProvenanceSummary:
         """True iff every provenance dimension has at most one distinct value."""
         return all(
             len(d) <= 1
-            for d in (self.cfpipe_versions, self.crds_contexts, self.jwst_versions)
+            for d in (self.cfpipe_versions, self.crds_contexts, self.cal_versions)
         )
 
     @staticmethod
@@ -465,7 +465,7 @@ class ProvenanceSummary:
             f"ProvenanceSummary ({self.n} spectra) [{flag}]",
             f"  cfpipe_version  {self._fmt(self.cfpipe_versions)}",
             f"  crds_context    {self._fmt(self.crds_contexts)}",
-            f"  jwst_version    {self._fmt(self.jwst_versions)}",
+            f"  cal_version     {self._fmt(self.cal_versions)}",
             f"  reduced_at      {reduced}",
         ])
 
@@ -647,8 +647,9 @@ class Spectrum:
         CRDS context (pmap) that pinned the JWST calibration, e.g.
         ``'jwst_1210.pmap'``. The canonical handle for confirming a sample
         shares one calibration.
-    jwst_version : str or None
-        ``jwst`` calibration-software version (FITS ``CAL_VER``).
+    cal_version : str or None
+        Calibration-software version (FITS ``CAL_VER``): the ``jwst`` package's
+        for JWST data.
     date_obs : str or None
         Observation date (FITS ``DATE-OBS``) — when JWST took the data.
     reduced_at : str or None
@@ -678,7 +679,7 @@ class Spectrum:
     exposure_time: Optional[float] = None
     cfpipe_version: Optional[str] = None
     crds_context: Optional[str] = None
-    jwst_version: Optional[str] = None
+    cal_version: Optional[str] = None
     date_obs: Optional[str] = None
     reduced_at: Optional[str] = None
     redshift_auto: Optional[float] = None
@@ -730,7 +731,7 @@ class Spectrum:
         return Provenance(
             cfpipe_version=self.cfpipe_version,
             crds_context=self.crds_context,
-            jwst_version=self.jwst_version,
+            cal_version=self.cal_version,
             date_obs=self.date_obs,
             reduced_at=self.reduced_at,
         )
@@ -825,8 +826,8 @@ class SpectrumCollection:
         return np.array([s.crds_context for s in self._spectra])
 
     @property
-    def jwst_version(self) -> np.ndarray:
-        return np.array([s.jwst_version for s in self._spectra])
+    def cal_version(self) -> np.ndarray:
+        return np.array([s.cal_version for s in self._spectra])
 
     @property
     def reduced_at(self) -> np.ndarray:
@@ -859,7 +860,7 @@ class SpectrumCollection:
     def provenance(self) -> ProvenanceSummary:
         """Summarise provenance across the collection as a :class:`ProvenanceSummary`.
 
-        Reports the distinct ``(cfpipe_version, crds_context, jwst_version)``
+        Reports the distinct ``(cfpipe_version, crds_context, cal_version)``
         values with counts and the ``reduced_at`` range, and flags whether the
         sample is calibration-homogeneous — answering "does this whole sample
         share one pipeline version and CRDS context?" without opening any FITS::
@@ -874,7 +875,7 @@ class SpectrumCollection:
             n=len(self._spectra),
             cfpipe_versions=_provenance_counts(s.cfpipe_version for s in self._spectra),
             crds_contexts=_provenance_counts(s.crds_context for s in self._spectra),
-            jwst_versions=_provenance_counts(s.jwst_version for s in self._spectra),
+            cal_versions=_provenance_counts(s.cal_version for s in self._spectra),
             reduced_at_range=reduced_range,
         )
 
@@ -923,7 +924,7 @@ class SpectrumCollection:
                 "exposure_time": s.exposure_time,
                 "cfpipe_version": s.cfpipe_version,
                 "crds_context": s.crds_context,
-                "jwst_version": s.jwst_version,
+                "cal_version": s.cal_version,
                 "date_obs": s.date_obs,
                 "reduced_at": s.reduced_at,
                 "redshift_auto": s.redshift_auto,
@@ -1094,7 +1095,7 @@ class Object:
                 exposure_time=s.get("exposure_time"),
                 cfpipe_version=s.get("cfpipe_version"),
                 crds_context=s.get("crds_context"),
-                jwst_version=s.get("jwst_version"),
+                cal_version=s.get("cal_version"),
                 date_obs=s.get("date_obs"),
                 reduced_at=s.get("reduced_at"),
                 redshift_auto=s.get("redshift_auto"),

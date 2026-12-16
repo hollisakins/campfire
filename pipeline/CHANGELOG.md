@@ -111,6 +111,12 @@ published to PyPI when that PR merges.
 
 ### Algorithm
 
+- **The observation summary's `jwst_version` is now `cal_version`.** The
+  column and the metadata key of `<obs>_summary.ecsv` hold the version of the
+  calibration software (`CAL_VER`), under a name that does not say which
+  telescope's. Summaries already on disk are still read by `campfire deploy`;
+  anything else that reads the column by name needs the new one.
+
 - **One route into the mosaic drizzle: NIRCam and MIRI mosaics change at
   rounding level.** The drizzle read JWST files as datamodels and mapped them
   through a `gwcs` of the tile, and Roman files through the exposure adapter

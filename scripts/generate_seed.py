@@ -1041,7 +1041,7 @@ def apply_lifecycle_victims(picks, spectra: list[dict], targets: list[dict]) -> 
 
 
 DEPLOYMENT_COLUMNS = ['id', 'observation', 'field', 'deployed_by', 'deployed_at', 'cfpipe_version',
-                      'jwst_version', 'crds_context', 'config_snapshot', 'n_targets', 'n_spectra',
+                      'cal_version', 'crds_context', 'config_snapshot', 'n_targets', 'n_spectra',
                       'n_new_targets', 'force_overwrite', 'source_ids_filter', 'supabase_only',
                       'stuck_shutters', 'reduced_at', 'status', 'published_at', 'revoked_at']
 DEPLOYMENT_JSON = {'config_snapshot', 'stuck_shutters'}
@@ -1093,7 +1093,7 @@ def build_deployments(
             'field': None,
             'deployed_at': when.isoformat(),
             'cfpipe_version': base.get('cfpipe_version'),
-            'jwst_version': base.get('jwst_version'),
+            'cal_version': base.get('cal_version'),
             'crds_context': base.get('crds_context'),
             'n_targets': 1,
             'n_spectra': 1,
@@ -1203,8 +1203,8 @@ def generate_spectra_sql(spectra: list[dict]) -> str:
     lines.append('')
 
     for spec in spectra:
-        lines.append(f"""INSERT INTO public.spectra (spectrum_id, target_name, grating, fits_path, cfpipe_version, jwst_version, crds_context, date_obs, reduced_at, file_hash, file_size, signal_to_noise, exposure_time, thumbnail_svg_fnu, thumbnail_svg_flambda, redshift_auto, chi2_min, confidence, dq_flags, deploy_status)
-VALUES ({spec['spectrum_id']}, {sql_escape(spec['target_name'])}, {sql_escape(spec['grating'])}, {sql_escape(spec['fits_path'])}, {sql_escape(spec.get('cfpipe_version') or spec.get('reduction_version') or 'v0.1')}, {sql_escape(spec.get('jwst_version'))}, {sql_escape(spec.get('crds_context'))}, {sql_escape(spec.get('date_obs'))}, {sql_escape(spec.get('reduced_at'))}, {sql_escape(spec.get('file_hash'))}, {sql_escape(spec.get('file_size'))}, {sql_escape(spec.get('signal_to_noise'))}, {sql_escape(spec.get('exposure_time'))}, {sql_escape(spec.get('thumbnail_svg_fnu'))}, {sql_escape(spec.get('thumbnail_svg_flambda'))}, {sql_escape(spec.get('redshift_auto'))}, {sql_escape(spec.get('chi2_min'))}, {sql_escape(spec.get('confidence'))}, {spec.get('dq_flags') or 0}, {sql_escape(spec.get('deploy_status', 'published'))});""")
+        lines.append(f"""INSERT INTO public.spectra (spectrum_id, target_name, grating, fits_path, cfpipe_version, cal_version, crds_context, date_obs, reduced_at, file_hash, file_size, signal_to_noise, exposure_time, thumbnail_svg_fnu, thumbnail_svg_flambda, redshift_auto, chi2_min, confidence, dq_flags, deploy_status)
+VALUES ({spec['spectrum_id']}, {sql_escape(spec['target_name'])}, {sql_escape(spec['grating'])}, {sql_escape(spec['fits_path'])}, {sql_escape(spec.get('cfpipe_version') or spec.get('reduction_version') or 'v0.1')}, {sql_escape(spec.get('cal_version'))}, {sql_escape(spec.get('crds_context'))}, {sql_escape(spec.get('date_obs'))}, {sql_escape(spec.get('reduced_at'))}, {sql_escape(spec.get('file_hash'))}, {sql_escape(spec.get('file_size'))}, {sql_escape(spec.get('signal_to_noise'))}, {sql_escape(spec.get('exposure_time'))}, {sql_escape(spec.get('thumbnail_svg_fnu'))}, {sql_escape(spec.get('thumbnail_svg_flambda'))}, {sql_escape(spec.get('redshift_auto'))}, {sql_escape(spec.get('chi2_min'))}, {sql_escape(spec.get('confidence'))}, {spec.get('dq_flags') or 0}, {sql_escape(spec.get('deploy_status', 'published'))});""")
 
     lines.append('')
     return '\n'.join(lines)

@@ -75,7 +75,7 @@ def test_reduced_at_from_cmpfrtim(tmp_path):
     assert meta["reduced_at"] == "2026-06-27T12:00:00+00:00"
     # the other provenance fields ride along verbatim from the header
     assert meta["crds_context"] == "jwst_1210.pmap"
-    assert meta["jwst_version"] == "1.14.0"
+    assert meta["cal_version"] == "1.14.0"
 
 
 def test_reduced_at_absent_when_no_cmpfrtim(tmp_path):
