@@ -138,7 +138,8 @@ def nircam_work_dir(scope: Scope, *, root: Optional[Path] = None) -> Path:
 # The imaging instruments: one tree shape (``<inst>/<field>/<filter>/``), one
 # combine work tree, raw files by ``(pid, filter)``.
 _IMAGING = (Instrument.NIRCAM.value, Instrument.MIRI.value,
-            Instrument.ROMANWFI.value)
+            Instrument.ROMANWFI.value, Instrument.ACSWFC.value,
+            Instrument.WFC3IR.value)
 
 
 def imaging_work_dir(instrument, scope: Scope, *, root: Optional[Path] = None) -> Path:

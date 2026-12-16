@@ -785,6 +785,212 @@
       "key_canonical": "data/products/nirspec/ember_egs_p1/ember_egs_p1_prism_clear_15182_spec_1d.json",
       "bucket": "data",
       "tree_class": "cloud-backed-product"
+    },
+    {
+      "product_type": "acswfc_exposure",
+      "scope": {
+        "field": "cosmos",
+        "filt": "f814w"
+      },
+      "filename": "jbhj01xyq_wfc1_flc.fits",
+      "relpath": "products/acswfc/cosmos/f814w/jbhj01xyq_wfc1_flc.fits",
+      "key_legacy": null,
+      "key_canonical": null,
+      "bucket": null,
+      "tree_class": "cloud-backed-product"
+    },
+    {
+      "product_type": "acswfc_exposure_preview",
+      "scope": {
+        "field": "cosmos",
+        "filt": "f814w"
+      },
+      "filename": "jbhj01xyq_wfc1_flc_preview.png",
+      "relpath": "products/acswfc/cosmos/f814w/jbhj01xyq_wfc1_flc_preview.png",
+      "key_legacy": null,
+      "key_canonical": null,
+      "bucket": null,
+      "tree_class": "cloud-backed-product"
+    },
+    {
+      "product_type": "acswfc_exposure_full",
+      "scope": {
+        "field": "cosmos",
+        "filt": "f814w"
+      },
+      "filename": "jbhj01xyq_wfc1_flc_full.png",
+      "relpath": "products/acswfc/cosmos/f814w/jbhj01xyq_wfc1_flc_full.png",
+      "key_legacy": null,
+      "key_canonical": null,
+      "bucket": null,
+      "tree_class": "cloud-backed-product"
+    },
+    {
+      "product_type": "acswfc_mosaic",
+      "scope": {
+        "field": "cosmos",
+        "filt": "f814w"
+      },
+      "filename": "mosaic_acswfc_f814w_cosmos_30mas_A1_sci.fits",
+      "relpath": "products/acswfc/cosmos/f814w/mosaic_acswfc_f814w_cosmos_30mas_A1_sci.fits",
+      "key_legacy": null,
+      "key_canonical": null,
+      "bucket": null,
+      "tree_class": "cloud-backed-product"
+    },
+    {
+      "product_type": "acswfc_mosaic_thumbnail",
+      "scope": {
+        "field": "cosmos",
+        "filt": "f814w"
+      },
+      "filename": "mosaic_acswfc_f814w_cosmos_30mas_A1_thumb.png",
+      "relpath": "products/acswfc/cosmos/f814w/mosaic_acswfc_f814w_cosmos_30mas_A1_thumb.png",
+      "key_legacy": null,
+      "key_canonical": null,
+      "bucket": null,
+      "tree_class": "cloud-backed-product"
+    },
+    {
+      "product_type": "acswfc_mosaic_quicklook",
+      "scope": {
+        "field": "cosmos",
+        "filt": "f814w"
+      },
+      "filename": "mosaic_acswfc_f814w_cosmos_30mas_A1_quicklook.png",
+      "relpath": "products/acswfc/cosmos/f814w/mosaic_acswfc_f814w_cosmos_30mas_A1_quicklook.png",
+      "key_legacy": null,
+      "key_canonical": null,
+      "bucket": null,
+      "tree_class": "cloud-backed-product"
+    },
+    {
+      "product_type": "acswfc_mask",
+      "scope": {
+        "field": "cosmos"
+      },
+      "filename": "jbhj01xyq_wfc1_flc.reg",
+      "relpath": "reference/acswfc/cosmos/masks/jbhj01xyq_wfc1_flc.reg",
+      "key_legacy": null,
+      "key_canonical": null,
+      "bucket": null,
+      "tree_class": "user-state"
+    },
+    {
+      "product_type": "raw_acswfc",
+      "scope": {
+        "pid": "11359",
+        "filt": "f814w"
+      },
+      "filename": "jbhj01xyq_raw.fits",
+      "relpath": "raw/acswfc/11359/f814w/jbhj01xyq_raw.fits",
+      "key_legacy": null,
+      "key_canonical": null,
+      "bucket": null,
+      "tree_class": "external-MAST"
+    },
+    {
+      "product_type": "wfc3ir_exposure",
+      "scope": {
+        "field": "cosmos",
+        "filt": "f160w"
+      },
+      "filename": "iczgs3ygq_flt.fits",
+      "relpath": "products/wfc3ir/cosmos/f160w/iczgs3ygq_flt.fits",
+      "key_legacy": null,
+      "key_canonical": null,
+      "bucket": null,
+      "tree_class": "cloud-backed-product"
+    },
+    {
+      "product_type": "wfc3ir_exposure_preview",
+      "scope": {
+        "field": "cosmos",
+        "filt": "f160w"
+      },
+      "filename": "iczgs3ygq_flt_preview.png",
+      "relpath": "products/wfc3ir/cosmos/f160w/iczgs3ygq_flt_preview.png",
+      "key_legacy": null,
+      "key_canonical": null,
+      "bucket": null,
+      "tree_class": "cloud-backed-product"
+    },
+    {
+      "product_type": "wfc3ir_exposure_full",
+      "scope": {
+        "field": "cosmos",
+        "filt": "f160w"
+      },
+      "filename": "iczgs3ygq_flt_full.png",
+      "relpath": "products/wfc3ir/cosmos/f160w/iczgs3ygq_flt_full.png",
+      "key_legacy": null,
+      "key_canonical": null,
+      "bucket": null,
+      "tree_class": "cloud-backed-product"
+    },
+    {
+      "product_type": "wfc3ir_mosaic",
+      "scope": {
+        "field": "cosmos",
+        "filt": "f160w"
+      },
+      "filename": "mosaic_wfc3ir_f160w_cosmos_30mas_A1_sci.fits",
+      "relpath": "products/wfc3ir/cosmos/f160w/mosaic_wfc3ir_f160w_cosmos_30mas_A1_sci.fits",
+      "key_legacy": null,
+      "key_canonical": null,
+      "bucket": null,
+      "tree_class": "cloud-backed-product"
+    },
+    {
+      "product_type": "wfc3ir_mosaic_thumbnail",
+      "scope": {
+        "field": "cosmos",
+        "filt": "f160w"
+      },
+      "filename": "mosaic_wfc3ir_f160w_cosmos_30mas_A1_thumb.png",
+      "relpath": "products/wfc3ir/cosmos/f160w/mosaic_wfc3ir_f160w_cosmos_30mas_A1_thumb.png",
+      "key_legacy": null,
+      "key_canonical": null,
+      "bucket": null,
+      "tree_class": "cloud-backed-product"
+    },
+    {
+      "product_type": "wfc3ir_mosaic_quicklook",
+      "scope": {
+        "field": "cosmos",
+        "filt": "f160w"
+      },
+      "filename": "mosaic_wfc3ir_f160w_cosmos_30mas_A1_quicklook.png",
+      "relpath": "products/wfc3ir/cosmos/f160w/mosaic_wfc3ir_f160w_cosmos_30mas_A1_quicklook.png",
+      "key_legacy": null,
+      "key_canonical": null,
+      "bucket": null,
+      "tree_class": "cloud-backed-product"
+    },
+    {
+      "product_type": "wfc3ir_mask",
+      "scope": {
+        "field": "cosmos"
+      },
+      "filename": "iczgs3ygq_flt.reg",
+      "relpath": "reference/wfc3ir/cosmos/masks/iczgs3ygq_flt.reg",
+      "key_legacy": null,
+      "key_canonical": null,
+      "bucket": null,
+      "tree_class": "user-state"
+    },
+    {
+      "product_type": "raw_wfc3ir",
+      "scope": {
+        "pid": "13498",
+        "filt": "f160w"
+      },
+      "filename": "iczgs3ygq_raw.fits",
+      "relpath": "raw/wfc3ir/13498/f160w/iczgs3ygq_raw.fits",
+      "key_legacy": null,
+      "key_canonical": null,
+      "bucket": null,
+      "tree_class": "external-MAST"
     }
   ],
   "siblings": [

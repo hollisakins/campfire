@@ -203,7 +203,8 @@ def parse_relpath(relpath: str) -> ParsedKey:
             if fname.endswith(suffix):
                 return ParsedKey(ptype, scope, fname)
 
-    if (tree == "products" and len(seg) == 5 and seg[1] in ("miri", "romanwfi")
+    if (tree == "products" and len(seg) == 5
+            and seg[1] in ("miri", "romanwfi", "acswfc", "wfc3ir")
             and not (seg[1] == "romanwfi" and seg[2] == "exposures")):
         # the NIRCam filter-directory dispatch, under the instrument's product
         # names; a Roman field's directory holds no exposures (they are shared)
@@ -222,7 +223,7 @@ def parse_relpath(relpath: str) -> ParsedKey:
             return ParsedKey(
                 "miri_expmap_plot" if fname.endswith(".png") else "miri_expmap",
                 scope, fname)
-        if inst == "miri" and fname.endswith(".fits"):
+        if inst != "romanwfi" and fname.endswith(".fits"):
             return ParsedKey(f"{inst}_exposure", scope, fname)
 
     if tree == "reference" and len(seg) >= 4 and seg[1] == "nirspec":
@@ -281,6 +282,11 @@ def parse_relpath(relpath: str) -> ParsedKey:
         return ParsedKey("raw_miri", Scope(pid=seg[2], filt=seg[3]), seg[-1])
     if tree == "raw" and len(seg) >= 5 and seg[1] == "romanwfi":
         return ParsedKey("raw_romanwfi", Scope(pid=seg[2], filt=seg[3]), seg[-1])
+    if tree == "reference" and len(seg) >= 5 and seg[1] in ("acswfc", "wfc3ir"):
+        if seg[3] == "masks":
+            return ParsedKey(f"{seg[1]}_mask", Scope(field=seg[2]), seg[-1])
+    if tree == "raw" and len(seg) >= 5 and seg[1] in ("acswfc", "wfc3ir"):
+        return ParsedKey(f"raw_{seg[1]}", Scope(pid=seg[2], filt=seg[3]), seg[-1])
 
     raise LayoutError(f"unrecognized relpath '{relpath}'")
 
