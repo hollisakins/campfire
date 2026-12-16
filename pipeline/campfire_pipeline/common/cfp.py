@@ -194,10 +194,10 @@ HST = Keyset(
     name='hst',
     keys=[
         'CFP_CAL',   # calibration at a pinned context, distortion, one file per detector
-        'CFP_TRL',   # satellite trails flagged
         'CFP_CR',    # cosmic rays flagged (per visit)
-        'CFP_BKG',   # per-exposure background subtracted, variance scale
         'CFP_PERS',  # persistence flagged (WFC3/IR)
+        'CFP_BKG',   # per-exposure background subtracted, variance scale
+        'CFP_TRL',   # satellite trails flagged
         'CFP_PREV',  # per-exposure preview PNG
         'CFP_ALGN',  # astrometric align
         'CFP_MASK',  # user region masks

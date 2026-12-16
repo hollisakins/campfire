@@ -7,6 +7,9 @@ from campfire_pipeline.imaging.instrument import (
 
 _RUNNERS = 'campfire_pipeline.hst.orchestrate:_RUNNERS'
 
+# WFC3/IR only: charge a filled pixel keeps releasing into later exposures
+_PERSIST = Step('persist', 'CFP_PERS', hashed=True)
+
 INSTRUMENTS = {
     name: Instrument(
         name=name,
@@ -16,6 +19,7 @@ INSTRUMENTS = {
             Step('calibrate', 'CFP_CAL', hashed=True),
             # per visit: AstroDrizzle's rejection, on copies in electrons
             Step('crreject', 'CFP_CR', hashed=True),
+            *([_PERSIST] if name == 'wfc3ir' else []),
             Step('bkg', 'CFP_BKG', hashed=True),
             # writes region files beside the masks, not pixels
             Step('trails', 'CFP_TRL'),

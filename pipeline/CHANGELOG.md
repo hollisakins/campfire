@@ -253,8 +253,10 @@ published to PyPI when that PR merges.
   sky scatter. `trails` finds satellite trails (the STScI finder; on
   WFC3/IR also bands of pixels that lost ramp time) and writes them as
   region files beside the field's masks. `preview` writes the review PNGs
-  with flagged pixels blanked. Persistence, align and the combine commands
-  are not in yet.
+  with flagged pixels blanked. On WFC3/IR, `persist` flags persistence
+  before `bkg`: from the archive's prediction when it is on disk, else the
+  pixels the field's earlier exposures saturated. Align and the combine
+  commands are not in yet.
 
 - **The exposure adapter is called `Detector`.** `Chip`, `ChipArrays`,
   `JwstChip`, `RomanChip`, `open_chips`, `chip_weight` and
