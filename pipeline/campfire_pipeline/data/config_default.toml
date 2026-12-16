@@ -1212,6 +1212,43 @@
     single_niter = 4 # passes
     single_grow = 1 # pixels each flagged region is grown by
 
+[acswfc.bkg]
+    n_iterations = 3 # passes of mask, levels and 2-D fit
+    plot = true # write a before/after PDF beside the exposure
+    subtract_2d = true # fit and subtract the smooth 2-D background
+    pixel_scale_factor = 0.6 # 30 mas over the detector's pixel: every length below is in 30 mas pixels
+
+    [acswfc.bkg.mask]
+        ring_radius_in = 80
+        ring_width = 4
+        ring_downsample = 4
+        ring_clip_max_sigma = 5.0
+        ring_clip_box_size = 100
+        ring_clip_filter_size = 3
+        tier_kernel_size = [25, 15, 5, 2]
+        tier_npixels = [15, 10, 3, 1]
+        tier_nsigma = [1.5, 1.5, 1.5, 1.5]
+        tier_dilate_size = [33, 25, 21, 19]
+
+    [acswfc.bkg.pedestal]
+        scope = "per_amp" # one level per amplifier ("frame": one per detector)
+        sigma = 3.0
+        maxiters = 3
+
+    [acswfc.bkg.detrend]
+        enabled = true # condition the level fits on a coarse 2-D model that is not subtracted
+        box_size = 256
+        filter_size = 3
+        sigma = 3.0
+        exclude_percentile = 90
+
+    [acswfc.bkg.bkg2d]
+        box_size = 32
+        filter_size = 3
+        sigma = 3.0
+        exclude_percentile = 90
+        extra_dilate = 20 # extra growth of the source mask for the 2-D fit
+
 # === HST: WFC3/IR ===
 [wfc3ir.calibrate]
     crds_context = "hst_1372.pmap" # HST CRDS context the reference files are selected under
@@ -1229,3 +1266,40 @@
     level_filter_size = 3 # boxes the leveling fit is median-filtered over
     level_sigma = 3.0 # clip of the leveling fit
     level_exclude_percentile = 90.0 # a box with more than this percentage masked is not fitted
+
+[wfc3ir.bkg]
+    n_iterations = 3 # passes of mask, levels and 2-D fit
+    plot = true # write a before/after PDF beside the exposure
+    subtract_2d = true # fit and subtract the smooth 2-D background
+    pixel_scale_factor = 0.234 # 30 mas over the detector's pixel: every length below is in 30 mas pixels
+
+    [wfc3ir.bkg.mask]
+        ring_radius_in = 80
+        ring_width = 4
+        ring_downsample = 1
+        ring_clip_max_sigma = 5.0
+        ring_clip_box_size = 100
+        ring_clip_filter_size = 3
+        tier_kernel_size = [25, 15, 5, 2]
+        tier_npixels = [15, 10, 3, 1]
+        tier_nsigma = [1.5, 1.5, 1.5, 1.5]
+        tier_dilate_size = [33, 25, 21, 19]
+
+    [wfc3ir.bkg.pedestal]
+        scope = "per_amp" # one level per amplifier ("frame": one per detector)
+        sigma = 3.0
+        maxiters = 3
+
+    [wfc3ir.bkg.detrend]
+        enabled = true # condition the level fits on a coarse 2-D model that is not subtracted
+        box_size = 256
+        filter_size = 3
+        sigma = 3.0
+        exclude_percentile = 90
+
+    [wfc3ir.bkg.bkg2d]
+        box_size = 32
+        filter_size = 3
+        sigma = 3.0
+        exclude_percentile = 90
+        extra_dilate = 20 # extra growth of the source mask for the 2-D fit

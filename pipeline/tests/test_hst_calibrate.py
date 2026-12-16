@@ -190,6 +190,10 @@ def test_cameras_and_names():
         'jczgn1biq_wfc2.fits', 'jczgn1biq_wfc1.fits']
     ir = constants.camera_for('WFC3', 'IR')
     assert constants.canonical_names(ir, 'iczgs3ygq') == ['iczgs3ygq_ir.fits']
+    # a blob (512) is usable, as in the archive's drizzled products
+    dq = calibrate.dq_from_native(np.array([512, 16, 32, 0]),
+                                  ir.tolerated_bits)
+    assert list(dq & 1) == [0, 0, 1, 0]
     with pytest.raises(ValueError, match='Unsupported'):
         constants.camera_for('WFC3', 'UVIS')
     assert constants.rootname_of('/x/jczgn1biq_raw.fits') == 'jczgn1biq'

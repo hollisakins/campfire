@@ -12,7 +12,7 @@ tool.
 The conversion is the inverse of calibrate's (``SCI / PHOTMJSR``, times the
 exposure time for a CCD), so the copy equals the calibration program's
 output to float32 rounding. A background the ``bkg`` step has subtracted and
-recorded (``CFBKG``, MJy/sr) is added back: the tools' noise models need
+recorded (``BKGLEVEL``, MJy/sr) is added back: the tools' noise models need
 the counts with their sky.
 """
 
@@ -25,7 +25,7 @@ from campfire_pipeline.hst.constants import CAMERAS
 from campfire_pipeline.hst.steps.calibrate import (
     DQ_DO_NOT_USE, NATIVE_DQ, dq_from_native)
 
-BKG_KEY = 'CFBKG'
+BKG_KEY = 'BKGLEVEL'
 _TABLES = ('WCSDVARR', 'D2IMARR')
 
 

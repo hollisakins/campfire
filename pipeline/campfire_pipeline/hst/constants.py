@@ -20,9 +20,11 @@ strict:
 * ACS/WFC tolerates only bit 64 (warm pixel, 0.06-0.14 e-/s, dark-subtracted).
   Hot (16), unstable (32), bad-column (128), saturated (256), sink (1024) and
   cosmic-ray (4096, 8192) pixels are dropped.
-* WFC3/IR tolerates only bit 16 (stable hot pixel, dark-calibrated since the
-  2019 bad-pixel tables). Bit 512 (bad flat value, which includes the "blobs")
-  is dropped.
+* WFC3/IR tolerates bit 16 (stable hot pixel, dark-calibrated since the
+  2019 bad-pixel tables) and bit 512 (uncertain flat value: the "blobs"), as
+  the archive's drizzled products do. calwf3 corrects the blobs with a
+  delta-flat, and few programs dither far enough to step over one; masked,
+  they leave holes in a mosaic.
 """
 
 import re
@@ -54,7 +56,7 @@ WFC3_IR = Camera(
     token='wfc3ir', instrume='WFC3', detector='IR', letter='i',
     chips={1: 'ir'}, calibrated_suffix='flt',
     executable='calwf3.e', reference_var='iref',
-    tolerated_bits=16, native_scale=0.128,
+    tolerated_bits=16 | 512, native_scale=0.128,
 )
 
 CAMERAS = {c.token: c for c in (ACS_WFC, WFC3_IR)}

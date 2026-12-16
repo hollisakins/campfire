@@ -43,8 +43,8 @@ four, since ACS/WFC undersamples a star; at the shipped 10, with one pixel of
 growth, almost none, with 85 to 92 percent of the cosmic-ray flux caught and
 0.1 to 0.2 percent of pixels left with a hit above 5 sigma. A single exposure
 cannot be cleaned as well as a visit; where it overlaps others the outlier
-pass of the combine removes the rest. A lone WFC3/IR exposure is left alone:
-its ramp fit has rejected cosmic rays already.
+pass of the combine removes the rest. A lone WFC3/IR exposure is stamped
+and left as it is: its ramp fit has rejected cosmic rays already.
 
 A step that finds no cosmic ray on a CCD exposure has failed, and raises
 instead of stamping the files.
@@ -299,5 +299,16 @@ def crreject_step(files, step_config=None, overwrite=False, status=None,
     if len(exposures) >= 2:
         return crreject_visit(files, step_config, overwrite=overwrite,
                               hold=frozenset(hold))
+    files = [f for f in files if f not in hold]
+    if files and _camera(files[0]).token == 'wfc3ir':
+        # nothing to compare with, and the ramp fit has rejected cosmic rays;
+        # the combine's outlier pass sees it where it overlaps others
+        # a stamp and nothing else: the ramp fit's own flags stay
+        for f in files:
+            with fits.open(f, mode='update', memmap=False) as hdul:
+                hdul[0].header.update(_stamp('none n=1 (ramp fit only)'))
+            log(f'crreject: {os.path.basename(f)} alone in its visit: '
+                f'left to its ramp fit')
+        return {f: 0 for f in files}
     return {f: crreject_single(f, step_config, overwrite=overwrite)
-            for f in files if f not in hold}
+            for f in files}

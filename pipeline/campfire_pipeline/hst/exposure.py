@@ -7,8 +7,8 @@ What is HST's own is the WCS, an ``astropy.wcs.WCS`` built from the SCI
 header with its lookup tables (TAN-SIP, ``WCSDVARR``, ``D2IMARR``).
 
 ``CFINSTR`` in the primary header (``acswfc``, ``wfc3ir``) sends shared code
-here (``imaging/exposure.py``). The class the align, mask and preview code
-opens an exposure with is not here yet; those phases are not run for HST.
+here (``imaging/exposure.py``). :class:`Model` is the exposure opened for a
+step to change.
 """
 
 import os
@@ -18,6 +18,7 @@ from typing import Optional
 import numpy as np
 from astropy.io import fits
 
+from campfire_pipeline.roman import exposure as _plain
 from campfire_pipeline.roman.exposure import _mid_mjd, good_pixels
 
 _ARCSEC_TO_RAD = np.pi / (180.0 * 3600.0)
@@ -186,3 +187,33 @@ def open_detector(path, flags_dir=None, good_bits='~DO_NOT_USE'):
             # ipppssoot: the visit is the first six characters
             visit=exposure[:6],
             flags_dir=flags_dir, good_bits=good_bits, header=keep)
+
+
+# --- the open exposure: what a step edits and saves ----------------------------
+
+class Model(_plain.Model):
+    """A canonical HST exposure opened for a step to change: the arrays, the
+    headers and ``save`` of the shared layout's model
+    (``roman/exposure.Model``), with HST's WCS. The lookup tables, ``DQ_HST``
+    and ``TIME`` are carried through a save untouched."""
+
+    CORE = _plain._CORE - {_plain.GWCS_EXTNAME}
+
+    def __init__(self, path, hdul=None):
+        from campfire_pipeline.hst.constants import filter_name
+
+        super().__init__(path, hdul)
+        self.meta.instrument.filter = filter_name(self.primary).upper()
+
+    def _get_wcs(self):
+        if self._wcs is None:
+            from astropy.wcs import WCS
+            self._wcs = WCS(self.sci_header, self._hdul)
+        return self._wcs
+
+    def _wcs_hdus(self):
+        # the WCS is the SCI header and the carried lookup tables
+        if self._wcs_changed:
+            raise NotImplementedError(
+                'an HST WCS is corrected in the SCI header, not assigned')
+        return []
