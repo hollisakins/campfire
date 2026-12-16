@@ -1,6 +1,8 @@
 """
 HST imaging CLI, one command group per instrument.
 
+    cfpipe acswfc discover   # what the archive holds on the field
+    cfpipe acswfc download   # fetch the raw files the field selects
     cfpipe acswfc process    # per-exposure phase (calibrate -> crreject -> [persist] -> bkg -> trails -> preview)
     cfpipe acswfc align      # each visit fitted to the field's reference catalog
     cfpipe acswfc combine    # ensemble phase (apply_mask -> outlier -> resample), on the field's tiles
@@ -21,7 +23,7 @@ from campfire_pipeline.common import cfp as cfp_mod
 from campfire_pipeline.common.cli import VariadicOption
 from campfire_pipeline.common.io import log
 from campfire_pipeline.config import load_config, setup_environment
-from campfire_pipeline.hst import orchestrate
+from campfire_pipeline.hst import archive, orchestrate
 from campfire_pipeline.hst.field import FIELD_CLASSES
 from campfire_pipeline.hst.instrument import INSTRUMENTS
 from campfire_pipeline.imaging.instrument import ALIGN_CARD
@@ -53,6 +55,7 @@ def _group(token):
 
     ns = types.SimpleNamespace(
         __name__=__name__, _setup=_setup, _filters=_filters,
+        download_field=archive.download_field,
         run_process=orchestrate.run_process, run_align=orchestrate.run_align,
         run_combine=orchestrate.run_combine,
         run_combine_shard=orchestrate.run_combine_shard,
@@ -67,7 +70,7 @@ def _group(token):
 
     add_commands(main, ns, steps=[s.name for s in instrument.steps],
                  commands=('process', 'align', 'combine', 'run'),
-                 instrument=instrument, archive=False,
+                 instrument=instrument,
                  help={'process': "Run the process phase (calibrate -> crreject -> persist (WFC3/IR) -> bkg -> trails -> preview)."})
 
     @main.command()

@@ -65,6 +65,12 @@ class HstField(Field):
         for d in (self.mask_dir, self.refcat_dir):
             os.makedirs(d, exist_ok=True)
 
+    def archive_search(self, area):
+        """The exposures the archive lists that touch *area*
+        (``hst/archive.py``)."""
+        from campfire_pipeline.hst import archive
+        return archive.search(self, area)
+
     def canonical_paths(self, raw_file, filter_name):
         """The canonical files of one RAW exposure, one per detector."""
         names = canonical_names(self.camera, rootname_of(raw_file))
