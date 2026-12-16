@@ -318,13 +318,26 @@ def run_align(field, config, filters=None, n_processes=1, overwrite=False,
                     f"the combine")
 
 
+run_combine = _shared.run_combine
+run_combine_shard = _shared.run_combine_shard
+
+
 def run_step(step_name, field, config, filters=None, n_processes=1,
              overwrite=False, tiles=None, epoch=None, **checks):
-    """Run one named step across the field's filters."""
-    if step_name not in _RUNNERS:
-        raise ValueError(
-            f"Unknown step '{step_name}'. Known: {sorted(_RUNNERS)}")
+    """Run one named step across the field's filters. ``checks`` are the
+    combine config-check overrides a standalone resample takes."""
+    names = steps_of(field)[2]
+    if step_name not in names:
+        raise ValueError(f"Unknown step '{step_name}'. Known: {names}")
     filters = list(filters) if filters else list(field.filters)
+    if step_name == 'align':
+        return run_align(field, config, filters=filters,
+                         n_processes=n_processes, overwrite=overwrite)
+    if step_name not in _RUNNERS:
+        # the combine steps are every instrument's
+        return _shared.run_step(step_name, field, config, filters=filters,
+                                n_processes=n_processes, overwrite=overwrite,
+                                tiles=tiles, epoch=epoch, **checks)
     status = _scan_status(field, filters, overwrite=overwrite)
     log(f"=== Step '{step_name}': field={field.name}, filters={filters} ===")
     _shared.activate_config_hashes(config, field)

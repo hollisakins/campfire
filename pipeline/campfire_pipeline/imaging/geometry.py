@@ -50,7 +50,8 @@ def select_overlapping_files(exposure_files, tile_polygon, *, in_shape=None,
         with fits.open(f, ignore_missing_simple=True, memmap=False) as hdul:
             with warnings.catch_warnings():
                 warnings.simplefilter('ignore')
-                wcs = WCS(hdul[1].header, naxis=2)
+                # the file too: an HST header names lookup-table extensions
+                wcs = WCS(hdul[1].header, hdul, naxis=2)
             if in_shape is not None:
                 nx, ny = in_shape
             else:

@@ -178,9 +178,11 @@ def _exposure_fits_wcs(exposure_file):
     """
     from astropy.wcs import WCS
 
-    with warnings.catch_warnings():
+    # the file is passed too: an HST header names lookup-table extensions
+    with warnings.catch_warnings(), \
+            fits.open(exposure_file, memmap=False) as hdul:
         warnings.simplefilter('ignore')
-        return WCS(fits.getheader(exposure_file, 'SCI'))
+        return WCS(hdul['SCI'].header, hdul)
 
 
 def apply_masks_step(exposure_file, field, step_config, overwrite=False,

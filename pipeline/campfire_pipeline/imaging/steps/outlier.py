@@ -246,10 +246,20 @@ def _program_id(path):
     """Program id from the canonical filename.
 
     JWST: ``jw<PPPPP><OOO><VVV>_...``, the 5-digit program id is chars 2-7 of
-    the basename. Roman: ``r<PPPPP><plan><pass>..._...``, chars 1-6.
+    the basename. Roman: ``r<PPPPP><plan><pass>..._...``, chars 1-6. HST:
+    ``<i><ppp><ss>oot_...``, the three-character program code.
     """
     base = os.path.basename(path)
+    if _is_hst(base):
+        return base[1:4]
     return base[1:6] if base.startswith('r') else base[2:7]
+
+
+def _is_hst(base):
+    """Whether a canonical file name is HST's: a nine-character rootname
+    (``ipppssoot``) and the detector, where JWST's and Roman's first part is
+    longer."""
+    return len(base.split('_')[0]) == 9
 
 
 #: What ``[<instrument>.outlier] compare`` may be: the exposures an exposure
@@ -261,12 +271,16 @@ def comparison_group(path, compare):
     """The group of *path* under *compare*: two exposures are compared only
     when theirs are equal. From the canonical filename: JWST
     ``jw<PPPPP><OOO><VVV>_...``, Roman ``r<PPPPP><plan><pass><seg><OOO><VVV>_...``
-    (two, three, three, three and three digits)."""
+    (two, three, three, three and three digits), HST ``<i><ppp><ss>oot_...``
+    (a program's visits hold its exposures directly, so ``observation`` is
+    the visit)."""
     if compare == 'all':
         return 'all'
     if compare == 'program':
         return _program_id(path)
     base = os.path.basename(path)
+    if _is_hst(base) and compare in ('observation', 'visit'):
+        return base[:6]
     roman = base.startswith('r')
     if compare == 'observation':
         return base[:17] if roman else base[:10]

@@ -515,10 +515,11 @@ def config_digest(value, length=12):
 def align_enabled(config, field):
     """Whether *field* is aligned by the ``align`` phase.
 
-    A NIRCam field always is: ``align`` is its only alignment method. MIRI and
-    Roman fields still switch it with ``enabled`` in their own align table.
+    A NIRCam, ACS/WFC or WFC3/IR field always is: ``align`` is its only
+    alignment method. MIRI and Roman fields still switch it with ``enabled``
+    in their own align table.
     """
-    if getattr(field, 'instrument', 'nircam') == 'nircam':
+    if getattr(field, 'instrument', 'nircam') in ('nircam', 'acswfc', 'wfc3ir'):
         return True
     return bool(get_step_config('align', config, field).get(
         'enabled', False))

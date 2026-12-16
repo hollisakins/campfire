@@ -259,8 +259,12 @@ published to PyPI when that PR merges.
   align` fits each visit to the field's reference catalog (the one NIRCam
   uses): the visit's exposures to each other first, then to the catalog with
   a shift, rotation and, where the matches can hold it, scale and skew; it
-  corrects `CRVAL` and the `CD` matrix and keeps the archive's values. The
-  combine commands are not in yet.
+  corrects `CRVAL` and the `CD` matrix and keeps the archive's values.
+  `combine` and `run` are every instrument's (apply_mask, outlier,
+  resample), with NIRCam's settings where `[acswfc.*]` / `[wfc3ir.*]` name
+  none: an HST mosaic is on the field's tiles at 30 mas, pixel for pixel
+  NIRCam's. The outlier pass compares an exposure with those of its
+  program.
 
 - **The exposure adapter is called `Detector`.** `Chip`, `ChipArrays`,
   `JwstChip`, `RomanChip`, `open_chips`, `chip_weight` and
