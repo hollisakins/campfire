@@ -115,7 +115,7 @@ published to PyPI when that PR merges.
   rounding level.** The drizzle read JWST files as datamodels and mapped them
   through a `gwcs` of the tile, and Roman files through the exposure adapter
   onto the tile's plain FITS grid. Every instrument now takes the adapter
-  route (`imaging/jwstchip.py` for JWST files, as the outlier pass already
+  route (`imaging/jwstdetector.py` for JWST files, as the outlier pass already
   did); the datamodel preparation is removed. The mosaic file is written as
   before, with the inputs' headers blended. On RXCJ2211 F444W (24 exposures,
   an 8554 x 12684 tile at 30 mas) the two routes cover the same pixels, the
@@ -227,6 +227,13 @@ published to PyPI when that PR merges.
   found.
 
 ### Infrastructure
+
+- **The exposure adapter is called `Detector`.** `Chip`, `ChipArrays`,
+  `JwstChip`, `RomanChip`, `open_chips`, `chip_weight` and
+  `flag_chips_block` become `Detector`, `DetectorArrays`, `JwstDetector`,
+  `RomanDetector`, `open_detectors`, `detector_weight` and
+  `flag_detectors_block`; `imaging/jwstchip.py` becomes
+  `imaging/jwstdetector.py`. Names only; no output changes.
 - **The block outlier pass runs on NIRCam and MIRI, on request.** Part of
   step 6 of the imaging restructure; the default is unchanged, so no output
   changes. With `[<instrument>.outlier] scope = "block"` the pass Roman uses
@@ -238,11 +245,11 @@ published to PyPI when that PR merges.
   unchanged.
 - **A detector adapter for NIRCam and MIRI files, for the outlier pass.**
   First part of step 6 of the imaging restructure; nothing uses it yet, so no
-  output changes. `imaging/jwstchip.py::JwstChip` hands a JWST datamodel file
+  output changes. `imaging/jwstdetector.py::JwstDetector` hands a JWST datamodel file
   to the shared outlier code as the drizzle's JWST route reads it: the same
   pixels, sky mapping and weights (tested against
   `_prepare_drizzle_input`), with the combine's flags and the flag file's
-  astrometric correction. `open_chips(..., jwst=True)` returns it; without
+  astrometric correction. `open_detectors(..., jwst=True)` returns it; without
   the argument a JWST file still takes the datamodel route.
 - **The phase and per-step commands are built once, for every imaging
   instrument.** Closes the second step of the imaging restructure; no

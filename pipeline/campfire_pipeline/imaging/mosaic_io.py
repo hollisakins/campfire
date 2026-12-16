@@ -5,7 +5,7 @@ Writes the same extension layout the NIRCam route writes through
 ``NEXP`` — so the steps that run on a mosaic afterwards (background
 subtraction, extension splitting, thumbnails, exposure-map backfill) read either
 kind the same way. In place of the JWST ``HDRTAB`` it writes an ``INPUTS``
-table with one row per contributing chip (:meth:`Chip.provenance`).
+table with one row per contributing chip (:meth:`Detector.provenance`).
 
 Header keywords follow the names a JWST i2d carries where one exists. The
 primary has ``PIXAR_SR``, ``PIXAR_A2``, ``PIXFRAC``, ``KERNEL``, ``RESWHT``,
@@ -15,7 +15,7 @@ primary has ``PIXAR_SR``, ``PIXAR_A2``, ``PIXFRAC``, ``KERNEL``, ``RESWHT``,
 ``PIXAR_SR``, ``PIXAR_A2``, ``S_REGION``), because the split files are written
 from the ``SCI`` header and have no primary. The instrument adds its identity,
 times, photometric conversion and calibration versions to both through
-``Chip.mosaic_header`` (``roman/exposure.py``). Exposure time and ``NCOMBINE``
+``Detector.mosaic_header`` (``roman/exposure.py``). Exposure time and ``NCOMBINE``
 count an exposure once, however many chips it has.
 """
 
@@ -55,7 +55,7 @@ def write_mosaic_fits(output_path, *, sci, err, wht, ctx, grid, chips,
                       exp_used=None, bunit='MJy/sr'):
     """Write a drizzled tile as a multi-extension FITS file.
 
-    ``chips`` are the contributing :class:`~campfire_pipeline.imaging.exposure.Chip`
+    ``chips`` are the contributing :class:`~campfire_pipeline.imaging.exposure.Detector`
     objects, in drizzle order (row ``i`` of ``INPUTS`` is context bit ``i``).
     ``ctx`` is the context cube or ``None`` when it was not accumulated, in which
     case a 1x1x1 placeholder is written and marked with ``CFNOCTX``.
@@ -80,7 +80,7 @@ def write_mosaic_fits(output_path, *, sci, err, wht, ctx, grid, chips,
 
     # What the instrument adds: its identity as the archive names it, the
     # times of the inputs, the photometric conversion, the calibration
-    # versions (``Chip.mosaic_header``, optional).
+    # versions (``Detector.mosaic_header``, optional).
     extra_primary, extra_sci = [], []
     if chips and hasattr(type(chips[0]), 'mosaic_header'):
         extra_primary, extra_sci = type(chips[0]).mosaic_header(chips)

@@ -828,7 +828,7 @@ def _resample_blocks(jobs, exposure_files, step_config, reduction_version,
     same order, which is what makes a cell independent of its block.
     """
     from campfire_pipeline.imaging import blocks, skycells
-    from campfire_pipeline.imaging.exposure import open_chips
+    from campfire_pipeline.imaging.exposure import open_detectors
 
     size = int(step_config.get('block_cells', 4))
     pixfrac = step_config.get('pixfrac', 1.0)
@@ -848,7 +848,7 @@ def _resample_blocks(jobs, exposure_files, step_config, reduction_version,
         log(f"resample: block {n}/{len(groups)}: {', '.join(names)} "
             f"({len(inputs)} exposures, "
             f"{blocks.block_bytes(windows) / 2 ** 30:.1f} GiB of arrays)")
-        chips = open_chips(inputs, flags_dir=flags_dir,
+        chips = open_detectors(inputs, flags_dir=flags_dir,
                            good_bits=step_config.get('good_bits',
                                                      '~DO_NOT_USE'))
         prefix = skycells.cell_origin(names[0])[0]

@@ -402,8 +402,8 @@ def test_adapter_dispatch_leaves_jwst_files_alone(tmp_path):
 
     assert seam.adapter_for(roman) is rx
     assert seam.adapter_for(jwst_like) is None
-    assert seam.open_chips([jwst_like]) is None
-    assert seam.open_chips([]) is None
+    assert seam.open_detectors([jwst_like]) is None
+    assert seam.open_detectors([]) is None
 
     Model, update = seam.model_io(roman)
     assert Model is rx.Model and update is rx.update_fits_wcsinfo
@@ -411,8 +411,8 @@ def test_adapter_dispatch_leaves_jwst_files_alone(tmp_path):
     from jwst.datamodels import ImageModel
     assert seam.model_io(jwst_like) == (ImageModel, update_fits_wcsinfo)
 
-    chip, = seam.open_chips([roman])
-    assert seam.is_chip(chip) and not seam.is_chip(object())
+    chip, = seam.open_detectors([roman])
+    assert seam.is_detector(chip) and not seam.is_detector(object())
     assert (chip.key, chip.exposure_id, chip.visit, chip.detector) == (
         f'{VISIT}_0001_wfi12', f'{VISIT}_0001', VISIT, 'wfi12')
     assert chip.filter == 'f087' and chip.shape == (96, 96)
@@ -426,9 +426,9 @@ def test_chip_good_pixels_follow_good_bits(tmp_path):
     dq[0, 1] = j['SATURATED']
     dq[0, 2] = j['JUMP_DET']
     path = write_exposure(tmp_path, 1, 'wfi12', np.ones((96, 96)), dq=dq)
-    good = seam.open_chips([path])[0].load().good
+    good = seam.open_detectors([path])[0].load().good
     assert not good[0, 0] and good[0, 1] and good[0, 2] and good[5, 5]
-    strict = seam.open_chips([path], good_bits='JUMP_DET')[0].load().good
+    strict = seam.open_detectors([path], good_bits='JUMP_DET')[0].load().good
     assert not strict[0, 0] and not strict[0, 1] and strict[0, 2]
 
 
@@ -480,7 +480,7 @@ def test_chips_drizzle_onto_a_tile(tmp_path):
 def test_outlier_pass_flags_a_cosmic_ray_and_spares_the_star(tmp_path):
     from campfire_pipeline.imaging import flags
     from campfire_pipeline.imaging.grid import TileGrid
-    from campfire_pipeline.imaging.outlier import flag_chips_block
+    from campfire_pipeline.imaging.outlier import flag_detectors_block
 
     paths = _dithered_chips(tmp_path, n=4)
     with fits.open(paths[1], mode='update') as hdul:
@@ -488,10 +488,10 @@ def test_outlier_pass_flags_a_cosmic_ray_and_spares_the_star(tmp_path):
     flags_dir = str(tmp_path / 'work')
     for p in paths:
         flags.ensure(flags_dir, p)
-    chips = seam.open_chips(paths, flags_dir=flags_dir)
+    chips = seam.open_detectors(paths, flags_dir=flags_dir)
     grid = TileGrid(crval=(10.0, -45.0), crpix=(0.0, 0.0), shape=(1, 1),
                     rotation=0.0, pixel_scale=0.11)
-    counts = flag_chips_block(chips, paths, flags_dir, grid, snr=(5.0, 4.0),
+    counts = flag_detectors_block(chips, paths, flags_dir, grid, snr=(5.0, 4.0),
                               scale=(1.2, 0.7))
     assert set(counts) == set(paths)
     hit = flags.read_plane(flags_dir, paths[1], 'OUT') != 0
@@ -501,7 +501,7 @@ def test_outlier_pass_flags_a_cosmic_ray_and_spares_the_star(tmp_path):
         assert (flags.read_plane(flags_dir, p, 'OUT') != 0).mean() < 2e-3
     assert flags.has_step(flags_dir, paths[1], 'CFP_OUT')
     # the flags reach the next read of the chip
-    again = seam.open_chips(paths, flags_dir=flags_dir)[1].load().good
+    again = seam.open_detectors(paths, flags_dir=flags_dir)[1].load().good
     assert not again[40, 61] and again[10, 10]
 
 
@@ -802,9 +802,9 @@ def test_a_mosaic_carries_the_fits_time_cards(tmp_path):
         h = hdul[0].header
         del h['EXPMID']
         h['EXPSTART'], h['EXPEND'] = 61001.0, 61001.004
-    chips = [rx.open_chip(a), rx.open_chip(b)]
+    chips = [rx.open_detector(a), rx.open_detector(b)]
     assert chips[1].mid_mjd == pytest.approx(61001.002)
-    _, sci = rx.RomanChip.mosaic_header(chips)
+    _, sci = rx.RomanDetector.mosaic_header(chips)
     cards = {k: v for k, v, _ in sci}
     assert cards['MJD-BEG'] == 61000.0 and cards['MJD-END'] == 61001.004
     assert cards['MJD-AVG'] == pytest.approx((61000.002 + 61001.002) / 2)
