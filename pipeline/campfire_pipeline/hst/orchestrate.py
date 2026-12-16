@@ -4,7 +4,8 @@ The phases are every imaging instrument's. So far the process phase holds
 ``calibrate``, where each RAW exposure under ``raw/<instrument>/`` becomes
 canonical calibrated files in the field's filter directory, one per detector
 (``hst/steps/calibrate.py``), and ``crreject``, which flags cosmic rays by
-comparing the exposures of a visit (``hst/steps/crreject.py``), and ``bkg``,
+comparing the exposures of a visit (``hst/steps/crreject.py``), ``persist``
+(WFC3/IR), which flags persistence (``hst/steps/persist.py``), ``bkg``,
 the shared background chain per detector file (``hst/steps/bkg.py``), and
 ``trails``, which writes satellite trails as region files beside the
 field's masks (``hst/steps/trails.py``), and ``preview``, the shared render
@@ -85,6 +86,15 @@ def _run_calibrate(field, config, filtname, n_processes, overwrite, status,
     status.mark_all([c for c in done if os.path.exists(c)], 'CFP_CAL')
 
 
+def _ready(field, filtname, status, step):
+    """The filter's detector files that the step before *step* has stamped."""
+    cards = steps_of(field)[0]
+    names = [name for name, _ in cards]
+    previous = cards[names.index(step) - 1][1]
+    return [f for f in field.get_exposure_files(filtname)
+            if status.has(f, previous)]
+
+
 def visits_of(files):
     """``{visit: [detector files]}``: a rootname is ``ipppssoot``, and its
     first six characters name the visit."""
@@ -123,10 +133,43 @@ def _run_crreject(field, config, filtname, n_processes, overwrite, status,
                     'CFP_CR')
 
 
+def _run_persist(field, config, filtname, n_processes, overwrite, status,
+                 tiles=None):
+    from campfire_pipeline.common.wfc3_persist import product_path
+    from campfire_pipeline.hst.constants import rootname_of
+    from campfire_pipeline.hst.steps import persist
+
+    cfg = get_step_config('persist', config, field)
+    ready = _ready(field, filtname, status, 'persist')
+    # the detector is one whatever the filter: the exposures an earlier one
+    # can have left charge in are the field's, in every filter
+    everything = [f for filt in field.filters
+                  for f in field.get_exposure_files(filt)
+                  if status.has(f, 'CFP_CAL')]
+    # left under another config: looked at, never rewritten
+    hold = set(_shared.held_exposures(field, ready, status,
+                                      overwrite=overwrite))
+    tasks = []
+    for f in ready:
+        if f in hold:
+            continue
+        product = product_path(field.raw_root, rootname_of(f))
+        earlier = persist.earlier_exposures(f, everything,
+                                            float(cfg['time']))
+        if overwrite or not persist.is_current(f, product, earlier):
+            tasks.append((f, product, earlier))
+    if not tasks:
+        log(f"persist: nothing to do for {filtname}")
+        return
+    log(f"persist: dispatching {len(tasks)} files for {filtname}")
+    dispatch(persist.persist_task, tasks, n_processes=n_processes,
+             step_config=cfg)
+    status.mark_all([t[0] for t in tasks], 'CFP_PERS')
+
+
 def _run_bkg(field, config, filtname, n_processes, overwrite, status,
              tiles=None):
-    ready = [f for f in field.get_exposure_files(filtname)
-             if status.has(f, 'CFP_CR')]
+    ready = _ready(field, filtname, status, 'bkg')
     pending = [f for f in ready if overwrite or not status.has(f, 'CFP_BKG')]
     if not pending:
         log(f"bkg: nothing to do for {filtname}")
@@ -143,8 +186,7 @@ def _run_trails(field, config, filtname, n_processes, overwrite, status,
                 tiles=None):
     from campfire_pipeline.hst.steps.trails import trails_step
     from campfire_pipeline.imaging.steps.apply_masks import reg_file_for
-    ready = [f for f in field.get_exposure_files(filtname)
-             if status.has(f, 'CFP_BKG')]
+    ready = _ready(field, filtname, status, 'trails')
     pending = [f for f in ready if overwrite or not status.has(f, 'CFP_TRL')]
     if not pending:
         log(f"trails: nothing to do for {filtname}")
@@ -164,8 +206,7 @@ def _run_preview(field, config, filtname, n_processes, overwrite, status,
                  tiles=None):
     from campfire_pipeline.hst.steps.preview import preview_step
     from campfire_pipeline.imaging.steps.preview import preview_paths
-    ready = [f for f in field.get_exposure_files(filtname)
-             if status.has(f, 'CFP_TRL')]
+    ready = _ready(field, filtname, status, 'preview')
     pending = [f for f in ready if overwrite
                or not status.has(f, 'CFP_PREV')
                or not all(map(os.path.exists, preview_paths(f)))]
@@ -182,6 +223,7 @@ def _run_preview(field, config, filtname, n_processes, overwrite, status,
 _RUNNERS = {
     'calibrate': _run_calibrate,
     'crreject': _run_crreject,
+    'persist': _run_persist,
     'bkg': _run_bkg,
     'trails': _run_trails,
     'preview': _run_preview,
@@ -205,6 +247,12 @@ def run_process(field, config, filters=None, n_processes=1, overwrite=False,
         for step_name, _ in steps_of(field)[0]:
             _RUNNERS[step_name](field, config, filt, n_processes, overwrite,
                                 status)
+    # persist looks back over every filter's exposures, and the first filters
+    # were done before the later ones were calibrated: go round once more
+    # (it rewrites only the files whose earlier exposures have changed)
+    if len(filters) > 1 and 'persist' in steps_of(field)[2]:
+        for filt in filters:
+            _run_persist(field, config, filt, n_processes, False, status)
 
 
 def run_step(step_name, field, config, filters=None, n_processes=1,
