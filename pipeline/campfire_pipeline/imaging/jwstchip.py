@@ -3,8 +3,7 @@
 ``imaging/exposure.py`` defines what the shared mosaic code needs of one
 detector of one exposure (:class:`~campfire_pipeline.imaging.exposure.Chip`).
 A calibrated NIRCam or MIRI exposure is one such detector, in a JWST
-``ImageModel`` file. :class:`JwstChip` hands it over as the JWST route of the
-drizzle reads it (``imaging/drizzle.py:_prepare_drizzle_input``):
+``ImageModel`` file. :class:`JwstChip` hands it over:
 
 * **sci**: ``SCI`` as it is, MJy/sr, background-subtracted by the ``bkg``
   step.
@@ -12,12 +11,12 @@ drizzle reads it (``imaging/drizzle.py:_prepare_drizzle_input``):
 * **Good pixels**: ``good_bits`` through ``stcal``'s mask builder, on the
   data-quality array with the combine's flags (``imaging/flags.py``), a finite
   ``SCI``, and a pixel center inside the bounding box of the exposure's gwcs:
-  the JWST route gives a pixel outside it no place on the mosaic.
+  a pixel outside it has no place on the mosaic.
 * **Sky positions**: the exposure's gwcs with its full distortion model, and
   the correction of its flag file when there is one.
 
-It is used by the outlier pass (``open_chips(..., jwst=True)``). The mosaic
-drizzle still reads these files as datamodels.
+It is used by the outlier pass and the mosaic drizzle
+(``open_chips(..., jwst=True)``).
 """
 
 import os

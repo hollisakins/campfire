@@ -7,12 +7,13 @@ instrument module supplies those by implementing :class:`Chip`; nothing in
 ``campfire_pipeline.imaging`` then needs to know the instrument's file layout,
 DQ bit meanings, WCS representation or units.
 
-One ``Chip`` is one detector chip of one exposure: one Roman WFI detector file.
+One ``Chip`` is one detector chip of one exposure: one Roman WFI detector
+file, one NIRCam or MIRI exposure file.
 
-NIRCam and MIRI come through here for the outlier pass only
-(``imaging/jwstchip.py``). Their canonical files are JWST datamodels, and the
-mosaic drizzle and the align code read them as such. A file
-says which route it takes in its primary header: ``CFINSTR`` names an
+The mosaic drizzle and the outlier pass read every instrument's files through
+here. NIRCam's and MIRI's canonical files are JWST datamodels
+(``imaging/jwstchip.py`` is their adapter), and the align code reads them as
+such. A file says what it is in its primary header: ``CFINSTR`` names an
 instrument registered in :data:`ADAPTERS`, and a file without it is a JWST
 datamodel (:func:`adapter_for`). The shared align and combine code is written
 against file paths, so the two entry points are path-based:
@@ -88,7 +89,7 @@ class Chip(Protocol):
 
 
 def is_chip(obj) -> bool:
-    """True for a :class:`Chip`; False for a file path (the JWST route)."""
+    """True for a :class:`Chip`; False for anything else (a file path)."""
     return (not isinstance(obj, (str, bytes)) and hasattr(obj, 'load')
             and hasattr(obj, 'pixel_to_world'))
 

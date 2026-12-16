@@ -111,6 +111,19 @@ published to PyPI when that PR merges.
 
 ### Algorithm
 
+- **One route into the mosaic drizzle: NIRCam and MIRI mosaics change at
+  rounding level.** The drizzle read JWST files as datamodels and mapped them
+  through a `gwcs` of the tile, and Roman files through the exposure adapter
+  onto the tile's plain FITS grid. Every instrument now takes the adapter
+  route (`imaging/jwstchip.py` for JWST files, as the outlier pass already
+  did); the datamodel preparation is removed. The mosaic file is written as
+  before, with the inputs' headers blended. On RXCJ2211 F444W (24 exposures,
+  an 8554 x 12684 tile at 30 mas) the two routes cover the same pixels, the
+  exposure maps are identical, and SCI differs by at most 1.2e-4 of a
+  pixel's error (9e-5 MJy/sr), ERR and WHT by at most 7e-5 of their value.
+  One stated difference: a pixel with a non-finite value that is not flagged
+  now has no weight. The golden mosaic reference is regenerated.
+
 - **`--shard K/N` cuts a run into jobs; Roman's `plan`, `--block`,
   `--part`, `--process-jobs` and `--all-blocks` are removed.** Job K of N
   does every N-th unit of the work (`imaging/shard.py`), so N jobs with the
