@@ -26,7 +26,8 @@ interface ImagingInstrumentInfo {
 const INFO: Record<ImagingInstrument, ImagingInstrumentInfo> = {
   nircam: { label: 'NIRCam', telescope: 'JWST' },
   miri: { label: 'MIRI', telescope: 'JWST' },
-  acswfc: { label: 'ACS/WFC', telescope: 'HST', sciExtensions: 2, filterUnitNm: 1 },
+  // one file per chip (<rootname>_wfc1.fits, _wfc2.fits), so one SCI extension
+  acswfc: { label: 'ACS/WFC', telescope: 'HST', filterUnitNm: 1 },
   wfc3ir: { label: 'WFC3/IR', telescope: 'HST' },
 };
 

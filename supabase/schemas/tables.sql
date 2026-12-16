@@ -1577,7 +1577,15 @@ CREATE TABLE IF NOT EXISTS "public"."storage_objects" (
         'miri_mosaic'::"text", 'miri_mosaic_thumbnail'::"text", 'miri_mosaic_quicklook'::"text",
         'miri_expmap'::"text", 'miri_expmap_plot'::"text", 'miri_layout'::"text",
         'miri_mosaic_manifest'::"text", 'miri_align_catalog'::"text",
-        'miri_mask'::"text", 'miri_superbg'::"text"
+        'miri_mask'::"text", 'miri_superbg'::"text",
+        'acswfc_exposure'::"text", 'acswfc_exposure_preview'::"text", 'acswfc_exposure_full'::"text",
+        'acswfc_mosaic'::"text", 'acswfc_mosaic_thumbnail'::"text", 'acswfc_mosaic_quicklook'::"text",
+        'acswfc_expmap'::"text", 'acswfc_expmap_plot'::"text", 'acswfc_layout'::"text",
+        'acswfc_mosaic_manifest'::"text", 'acswfc_align_catalog'::"text", 'acswfc_mask'::"text",
+        'wfc3ir_exposure'::"text", 'wfc3ir_exposure_preview'::"text", 'wfc3ir_exposure_full'::"text",
+        'wfc3ir_mosaic'::"text", 'wfc3ir_mosaic_thumbnail'::"text", 'wfc3ir_mosaic_quicklook'::"text",
+        'wfc3ir_expmap'::"text", 'wfc3ir_expmap_plot'::"text", 'wfc3ir_layout'::"text",
+        'wfc3ir_mosaic_manifest'::"text", 'wfc3ir_align_catalog'::"text", 'wfc3ir_mask'::"text"
     ])))
 );
 
