@@ -8,7 +8,8 @@ from campfire_pipeline.imaging.instrument import Instrument, Step
 
 
 def test_every_instrument_is_found_by_the_name_its_fields_carry():
-    assert instruments.NAMES == ('nircam', 'miri', 'romanwfi')
+    assert instruments.NAMES == ('nircam', 'miri', 'romanwfi', 'acswfc',
+                                 'wfc3ir')
     for name in instruments.NAMES:
         assert instruments.get(name).name == name
     with pytest.raises(ValueError, match='no imaging instrument'):

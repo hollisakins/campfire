@@ -186,6 +186,37 @@ ROMANWFI = Keyset(
 )
 
 
+# --- HST imaging canonical-exposure chain (ACS/WFC and WFC3/IR) --------------
+# One canonical file per detector, written by ``calibrate`` from a RAW exposure
+# and mutated in place by the process steps in this order. The two instruments
+# share the set; a step one of them lacks never stamps its card.
+HST = Keyset(
+    name='hst',
+    keys=[
+        'CFP_CAL',   # calibration at a pinned context, distortion, one file per detector
+        'CFP_TRL',   # satellite trails flagged
+        'CFP_CR',    # cosmic rays flagged (per visit)
+        'CFP_BKG',   # per-exposure background subtracted, variance scale
+        'CFP_PERS',  # persistence flagged (WFC3/IR)
+        'CFP_PREV',  # per-exposure preview PNG
+        'CFP_ALGN',  # astrometric align
+        'CFP_MASK',  # user region masks
+        'CFP_BPIX',  # bad pixel mask (unused; shared flag-file slot)
+        'CFP_OUT',   # outlier detection
+    ],
+    comments={
+        **{k: NIRCAM.comments[k] for k in (
+            'CFP_PREV', 'CFP_ALGN', 'CFP_MASK', 'CFP_BPIX', 'CFP_OUT')},
+        'CFP_CAL':  'campfire: calibration source, version, context',
+        'CFP_TRL':  'campfire: satellite trails flagged',
+        'CFP_CR':   'campfire: cosmic rays flagged',
+        'CFP_BKG':  'campfire: background subtracted, variance scale',
+        'CFP_PERS': 'campfire: persistence flagged',
+    },
+    hashed=True,
+)
+
+
 # Backward-compatible module-level aliases: legacy NIRCam call sites and
 # nircam/status.py reference ``cfp.CFP_KEYS`` / ``cfp.CFP_COMMENTS`` directly.
 CFP_KEYS = NIRCAM.keys
@@ -199,6 +230,7 @@ def iso_now():
 
 # The key set of each instrument, by its name (``field.instrument``).
 KEYSETS = {ks.name: ks for ks in (NIRCAM, NIRSPEC, MIRI, ROMANWFI)}
+KEYSETS.update(acswfc=HST, wfc3ir=HST)
 
 
 def keyset_for(instrument):

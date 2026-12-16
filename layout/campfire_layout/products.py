@@ -591,8 +591,9 @@ _register(ProductSpec(
     lifecycle=LC.EXTERNAL_MAST, scope_keys=("pid", "filt"),
     subdir=lambda s: f"romanwfi/{s.pid}/{s.filt}",
 ))
-# HST raw files, by proposal number and filter. An HST file name carries no
-# proposal number, so the directory is where it is recorded.
+# HST raw files, by program and filter. An HST file name carries its program
+# as a three-character code and no proposal number, so ``pid`` is that code
+# (``raw/acswfc/czg/f814w/jczgn1biq_raw.fits``).
 for _inst in HST:
     _register(ProductSpec(
         name=f"raw_{_inst.value}", instrument=_inst, tree="raw", bucket=None,

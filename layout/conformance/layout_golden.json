@@ -879,11 +879,11 @@
     {
       "product_type": "raw_acswfc",
       "scope": {
-        "pid": "11359",
+        "pid": "bhj",
         "filt": "f814w"
       },
       "filename": "jbhj01xyq_raw.fits",
-      "relpath": "raw/acswfc/11359/f814w/jbhj01xyq_raw.fits",
+      "relpath": "raw/acswfc/bhj/f814w/jbhj01xyq_raw.fits",
       "key_legacy": null,
       "key_canonical": null,
       "bucket": null,
@@ -982,11 +982,11 @@
     {
       "product_type": "raw_wfc3ir",
       "scope": {
-        "pid": "13498",
+        "pid": "czg",
         "filt": "f160w"
       },
       "filename": "iczgs3ygq_raw.fits",
-      "relpath": "raw/wfc3ir/13498/f160w/iczgs3ygq_raw.fits",
+      "relpath": "raw/wfc3ir/czg/f160w/iczgs3ygq_raw.fits",
       "key_legacy": null,
       "key_canonical": null,
       "bucket": null,

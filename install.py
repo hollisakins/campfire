@@ -615,6 +615,10 @@ def resolve_selections(args, state):
         sel["dev"] = (interactive()
                       and confirm("Include dev extras (pytest, black, mypy)?", False))
 
+    # HST imaging: the pipeline's [hst] extra, and hstcal from conda-forge
+    sel["hst"] = "reduction" in sel["profiles"] and bool(
+        args.hst if args.hst is not None else state.get("hst", False))
+
     # Client plotting extras ([all] = plotly + specutils)
     if any(p in sel["profiles"] for p in PY_PROFILES):
         if args.extras:
@@ -721,6 +725,13 @@ def prepare_env(env, sel, args):
     # macOS: the pipeline's workers load jemalloc when the environment has it
     # (pipeline/campfire_pipeline/common/parallel.py).
     mac_pkgs = ["jemalloc"] if conda_pkgs and sys.platform == "darwin" else []
+    # hstcal holds the compiled HST calibration programs; it has no pip
+    # counterpart.
+    hst_pkgs = ["hstcal"] if sel.get("hst") and isinstance(env, CondaEnv) else []
+    if sel.get("hst") and not hst_pkgs:
+        Ui.warn("HST: a venv cannot install hstcal (conda-forge only). The "
+                "calibrate step needs calacs.e and calwf3.e beside the "
+                "environment's python or on PATH.")
 
     if not env.exists():
         if isinstance(env, VenvEnv):
@@ -743,7 +754,7 @@ def prepare_env(env, sel, args):
                                f"({why}).")
         Ui.say(f"Creating {env.describe()} (python={want}"
                + (f", conda-forge {' '.join(conda_pkgs + mac_pkgs)}" if conda_pkgs else "") + ")")
-        env.create(want, conda_pkgs + mac_pkgs)
+        env.create(want, conda_pkgs + mac_pkgs + hst_pkgs)
         return
 
     py = env.python()
@@ -768,6 +779,11 @@ def prepare_env(env, sel, args):
                 for n in ("libjemalloc.2.dylib", "libjemalloc.dylib")):
             Ui.note("Adding jemalloc from conda-forge (faster parallel reduction on macOS).")
             env.conda_install(mac_pkgs)
+        if hst_pkgs and not Ui.dry_run and not all(
+                (Path(env.python()).parent / exe).exists()
+                for exe in ("calacs.e", "calwf3.e")):
+            Ui.note("Adding hstcal from conda-forge (HST calibration programs).")
+            env.conda_install(hst_pkgs)
         return
     Ui.warn(f"{env.describe()} has python {label}, but {why}.")
     if args.recreate_env or confirm("Recreate the environment? (destroys its "
@@ -825,7 +841,7 @@ def build_py_targets(sel):
         if sel["dev"]:
             targets[-1] = "./layout[test]"
     if "reduction" in profiles:
-        targets.append("./pipeline")
+        targets.append("./pipeline[hst]" if sel.get("hst") else "./pipeline")
     if sel["fitsgl"] == "sibling":
         targets.append(str(Path("..") / "fitsgl" / "fitsgl-py") + "[deploy]")
     if "client" in profiles or "deploy" in profiles:
@@ -914,6 +930,15 @@ def doctor(env, sel):
         probe_cli("cfpipe CLI", "cfpipe")
         probe_import("jwst stack", "jwst")
         probe_import("numba", "numba")
+        if sel.get("hst"):
+            probe_import("HST: stwcs", "stwcs")
+            py = env.python() if env else None
+            for exe in ("calacs.e", "calwf3.e"):
+                found = bool(py) and (Path(py).parent / exe).exists()
+                checks.append((f"HST: {exe} (hstcal)", found,
+                               "" if found else
+                               "not in the environment: conda install -c "
+                               "conda-forge hstcal"))
         # The pins are the calibration: an env that drifted from them reduces
         # data with a stack this checkout was not validated against.
         status = stack_status(env)
@@ -1021,6 +1046,8 @@ def build_plan(env, sel):
             plan.append(f"Create {env.describe()} from {env.base_python}")
         else:
             extra = " + conda-forge numba" if "reduction" in sel["profiles"] else ""
+            if sel.get("hst"):
+                extra += " and hstcal"
             plan.append(f"Create {env.describe()} with python {sel['python']}{extra}")
         mode = "editable (-e)" if sel["editable"] else "regular"
         for target in build_py_targets(sel):
@@ -1049,6 +1076,10 @@ def main(argv=None):
     parser.add_argument("--fitsgl", choices=["sibling", "pypi", "git", "skip"],
                         help="FitsGL producer mode for the deploy profile "
                         "('git' is the old name of 'pypi')")
+    parser.add_argument("--hst", action=argparse.BooleanOptionalAction, default=None,
+                        help="HST imaging with the reduction profile: "
+                             "campfire-pipeline[hst] and, in a conda env, "
+                             "hstcal (calacs.e, calwf3.e) from conda-forge")
     parser.add_argument("--dev", action="store_true", default=None,
                         help="include dev extras (pytest, black, mypy)")
     parser.add_argument("--extras", choices=["all", "none"],
@@ -1111,7 +1142,7 @@ def main(argv=None):
             run(["npm", "install"], cwd=REPO_ROOT / "web")
 
         save_state({k: sel[k] for k in
-                    ("profiles", "editable", "dev", "extras", "fitsgl",
+                    ("profiles", "editable", "dev", "extras", "fitsgl", "hst",
                      "env_name", "python", "manager", "venv_path")})
 
         ok = True

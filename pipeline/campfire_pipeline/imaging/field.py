@@ -54,7 +54,11 @@ def _extract_pid(pattern, pid_re=None):
     prefix (``Field.pid_re``); the default is JWST's.
     """
     m = (pid_re or _PID_RE).match(pattern)
-    return str(int(m.group(1))) if m else None
+    if not m:
+        return None
+    # a program that is a code, not a number (HST), names its directory as is
+    code = m.groupdict().get('code')
+    return code if code is not None else str(int(m.group(1)))
 
 
 def _expand_braces(pattern):
@@ -308,7 +312,8 @@ KNOWN_STEPS = frozenset({
 })
 
 # What a field table holds besides its instruments' tables.
-INSTRUMENT_TABLES = frozenset({'nircam', 'miri', 'romanwfi'})
+INSTRUMENT_TABLES = frozenset({'nircam', 'miri', 'romanwfi', 'acswfc',
+                               'wfc3ir'})
 FIELD_KEYS = frozenset({'tiling', 'display_name'}) | INSTRUMENT_TABLES
 
 # Keys of an instrument's table that are not step overrides.
