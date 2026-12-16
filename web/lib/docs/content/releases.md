@@ -9,7 +9,7 @@ Releases are versioned with the year and month (YY.MM). Releases include only pu
 
 ## Data releases and the live archive
 
-The **live archive** is the working database. New reductions are added to it often, and redshift quality, flags, and comments change as objects are inspected. The live archive is best for exploration, TODO MORE
+The **live archive** is the working database. New reductions are added to it often, and redshift quality, flags, and comments change as objects are inspected.
 
 A **data release** is a copy of the public data frozen on a given date. Its data are stable, and it has a DOI. A release is preferrable for use in published work, so that the data you cite can be retrieved again exactly.
 
@@ -20,7 +20,6 @@ A **data release** is a copy of the public data frozen on a given date. Its data
 | [Releases](/releases) in the portal: every published release, with its page, documentation, citation and downloads | No (the downloads need one) |
 | `campfire dr list` | Yes |
 | `GET /api/v1/dr` ([REST API](/docs/api/rest#data-releases)) | Yes |
-%TODO discuss: is it necessary to gate things behind accounts?
 
 ## Getting a release from its page
 
