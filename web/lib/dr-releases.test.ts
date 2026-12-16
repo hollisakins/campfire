@@ -257,6 +257,10 @@ describe('release names', () => {
       miri: { cfpipe_version: '1.0.6', cal_version: null, crds_context: null },
     });
   });
+  it('reads the calibration version of a release frozen before the column was renamed', () => {
+    const counts = { by_component: { 'nircam/cosmos': { cfpipe_version: '1.0.5', jwst_version: '2.0.1' } } };
+    expect(releaseProvenanceByInstrument(counts, 'cosmos').nircam.cal_version).toBe('2.0.1');
+  });
 });
 
 describe('versionedFilename', () => {

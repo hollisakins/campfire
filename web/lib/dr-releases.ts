@@ -421,7 +421,8 @@ export function releaseProvenanceByInstrument(
     const parsed = parseImagingComponent(component);
     if (!parsed || parsed.field !== field || !value || typeof value !== 'object') continue;
     const rec = value as Record<string, unknown>;
-    const p = { cfpipe_version: str(rec.cfpipe_version), cal_version: str(rec.cal_version), crds_context: str(rec.crds_context) };
+    // a release frozen before the column was renamed has `jwst_version` here
+    const p = { cfpipe_version: str(rec.cfpipe_version), cal_version: str(rec.cal_version) ?? str(rec.jwst_version), crds_context: str(rec.crds_context) };
     if (p.cfpipe_version || p.cal_version || p.crds_context) out[parsed.instrument] = p;
   }
   return out;
