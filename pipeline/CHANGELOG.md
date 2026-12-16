@@ -243,8 +243,10 @@ published to PyPI when that PR merges.
   pixels to the sky exactly as the two-detector file does. The raw tree is kept by the program code of
   the rootname (`raw/acswfc/czg/<filter>/`), and HST's reference files have
   a cache of their own (`cache/crds_hst`). The software is the `hst` extra
-  and conda-forge's `hstcal` (`python install.py --hst`). The later steps,
-  align and combine are not in yet.
+  and conda-forge's `hstcal` (`python install.py --hst`). Shared code opens
+  a canonical HST file through the exposure adapter (`hst/exposure.py`), so
+  the shared drizzle reads it. The later process steps, align and the
+  combine commands are not in yet.
 
 - **The exposure adapter is called `Detector`.** `Chip`, `ChipArrays`,
   `JwstChip`, `RomanChip`, `open_chips`, `chip_weight` and
