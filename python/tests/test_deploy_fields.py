@@ -71,10 +71,10 @@ def test_field_config_row_lifts_and_is_lossless():
     cfg = tomllib.loads(textwrap.dedent(_FIELDS_TOML))["cosmos"]
     row = F.field_config_row("cosmos", cfg)
     assert row["field"] == "cosmos"
-    assert row["filters"] == ["f115w", "f444w"]
+    assert row["filters"] == ["f115w", "f444w", "f770w"]     # every instrument's
     assert row["tiles"] == ["A1", "A2", "primer"]     # every grid's
     assert row["fiducial_tiles"] == ["A1", "A2"]      # the default grid's
-    assert row["epochs"] == ["CW"]
+    assert row["epochs"] == ["CW", "y2"]
     assert row["jwst_program_ids"] == [1727, 5893]    # from the files globs
     assert row["file_globs"] == ["jw01727*", "jw05893*"]
     assert row["center_ra"] == pytest.approx(150.1163)
@@ -116,7 +116,9 @@ def test_field_config_row_reads_nircams_table_and_every_grids_tiles():
     }
     row = F.field_config_row("egs", section)
     assert row["tiles"] == ["NE"] and row["fiducial_tiles"] == ["NE"]
-    assert row["filters"] == ["f444w"] and row["epochs"] == ["spam"]
+    # every instrument's, NIRCam's first
+    assert row["filters"] == ["f444w", "f770w"] and row["epochs"] == ["other", "spam"]
+    assert row["file_globs"] == ["jw01345*"]
     assert (row["center_ra"], row["center_dec"]) == (214.9, 52.9)
 
 
@@ -237,7 +239,7 @@ def test_upsert_field_on_deploy_writes_config_area_and_deployment(tmp_path, monk
     assert row["coverage_area_arcmin2"] == 1944.0
     assert row["coverage_area_deg2"] == 0.54
     assert row["expmap_pixel_scale_arcsec"] == 0.5
-    assert row["filters"] == ["f115w", "f444w"]
+    assert row["filters"] == ["f115w", "f444w", "f770w"]     # every instrument's
 
 
 def test_upsert_field_on_deploy_lifts_pixel_scale_without_coverage(tmp_path, monkeypatch):
@@ -491,7 +493,8 @@ def test_jwst_program_numbers_are_every_jwst_instruments(tmp_path, monkeypatch):
         "nircam": {"filters": ["f444w"], "files": ["jw01727*"]},
         "miri": {"filters": ["f770w"], "files": ["jw01727*", "jw02514*"]}})
     assert row["jwst_program_ids"] == [1727, 2514]
-    assert row["file_globs"] == ["jw01727*"]          # still NIRCam's
+    assert row["file_globs"] == ["jw01727*", "jw02514*"]
+    assert row["filters"] == ["f444w", "f770w"]
     assert row["roman_program_ids"] == [] and row["hst_program_ids"] == []
     # a field with MIRI alone
     row = F.field_config_row("x", {"tiling": _TILING,

@@ -260,8 +260,8 @@ def field_config_row(field: str, section: dict) -> dict:
     Lossless: the whole section rides in ``config`` (jsonb); the rest are lifted
     for querying. ``tiles`` are those of every grid, ``fiducial_tiles`` the
     default grid's (the composite set), and the center is the default grid's
-    tangent point. ``filters``, ``file_globs`` and ``epochs`` are NIRCam's, as
-    they were when NIRCam's keys sat in the field table.
+    tangent point. ``filters``, ``file_globs`` and ``epochs`` are those of
+    every instrument of the field.
 
     The tiles of a grid by rule are the ones built, from the field's tiling
     record. On a machine without that record they are unknown, so the row
@@ -282,21 +282,30 @@ def field_config_row(field: str, section: dict) -> dict:
         raise FieldsVersionError(
             f"field '{field}': the section is not version {CONFIG_VERSION} "
             "(no `tiling` table).")
-    nircam = instrument_table(section, "nircam")
+    tables = [instrument_table(section, name) for name in INSTRUMENT_TABLES]
+
+    def every(key):
+        """The values of ``key`` over every instrument's table, in instrument
+        order and once each."""
+        return list(dict.fromkeys(
+            v for t in tables
+            for v in (t.get(key).keys() if isinstance(t.get(key), dict)
+                      else _as_list(t.get(key)))))
     grid = default_grid(section)
     tp = _as_list(field_grids(section)[grid]["tangent_point"]) if grid else []
-    globs = _as_list(nircam.get("files"))
+    globs = every("files")
     pids = sorted({int(m.group(1)) for name in _JWST_TABLES
                    for g in _as_list(instrument_table(section, name).get("files"))
                    for m in [_PID_RE.search(g)] if m})
     roman_pids = sorted({int(m.group(1))
                          for g in _as_list(instrument_table(section, "romanwfi").get("files"))
                          for m in [_ROMAN_PID_RE.match(g)] if m})
-    tiles, epochs = declared_tiles_and_epochs(section)
+    tiles, _ = declared_tiles_and_epochs(section)
+    epochs = every("epochs")
     row = {
         "field": field,
         "display_name": section.get("display_name"),  # None -> RPC derives upper()
-        "filters": _as_list(nircam.get("filters")),
+        "filters": every("filters"),
         "tiles": sorted(tiles),
         "fiducial_tiles": default_grid_tiles(section, field),
         "epochs": sorted(epochs),
