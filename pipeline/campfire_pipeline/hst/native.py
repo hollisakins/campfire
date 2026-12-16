@@ -85,10 +85,15 @@ def set_native_bit(canonical, bit, mask, header_updates=None):
                     f'mask shape {mask.shape} does not match '
                     f'{os.path.basename(canonical)} {native.shape}')
             dq = np.asarray(hdul['DQ'].data, dtype=np.uint32)
-            # unusable for a reason the calibrated DQ does not give
-            # (non-finite pixel, no valid samples)
-            other = ((dq & DQ_DO_NOT_USE) != 0) & (
+            # Unusable for a reason the calibrated DQ does not give: flagged
+            # with nothing in it to say why, or a sample that is not valid
+            # (which a bit cleared here may have been the only word of).
+            sci, err = hdul['SCI'].data, hdul['ERR'].data
+            other = (((dq & DQ_DO_NOT_USE) != 0) & (
                 (native & ~np.int64(camera.tolerated_bits)) == 0)
+                | ~np.isfinite(sci) | ~np.isfinite(err) | (err <= 0))
+            if 'TIME' in hdul:
+                other |= ~(hdul['TIME'].data > 0)
             native = (native & ~np.int64(bit)) | (mask * np.int64(bit))
             hdul[NATIVE_DQ].data = native.astype(np.int16)
             hdul['DQ'].data = dq_from_native(native, camera.tolerated_bits,

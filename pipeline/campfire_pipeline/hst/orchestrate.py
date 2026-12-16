@@ -93,9 +93,13 @@ def _run_crreject(field, config, filtname, n_processes, overwrite, status,
                   tiles=None):
     exposures = [f for f in field.get_exposure_files(filtname)
                  if status.has(f, 'CFP_CAL')]
+    # left under another config: compared with, never rewritten
+    hold = set(_shared.held_exposures(field, exposures, status,
+                                      overwrite=overwrite))
     tasks, lone = [], 0
     for visit, files in visits_of(exposures).items():
-        if not overwrite and all(status.has(f, 'CFP_CR') for f in files):
+        if not overwrite and all(status.has(f, 'CFP_CR') for f in files
+                                 if f not in hold):
             continue
         single = len({os.path.basename(f).rsplit('_', 1)[0]
                       for f in files}) < 2
@@ -114,8 +118,9 @@ def _run_crreject(field, config, filtname, n_processes, overwrite, status,
     from campfire_pipeline.hst.steps.crreject import crreject_step
     dispatch(crreject_step, tasks, n_processes=n_processes, field=field,
              step_config=get_step_config('crreject', config, field),
-             overwrite=overwrite, status=status)
-    status.mark_all([f for files in tasks for f in files], 'CFP_CR')
+             overwrite=overwrite, status=status, hold=hold)
+    status.mark_all([f for files in tasks for f in files if f not in hold],
+                    'CFP_CR')
 
 
 _RUNNERS = {

@@ -141,6 +141,36 @@ def test_a_visit_is_compared_as_one_and_only_flags_come_back(
     assert not [n for n in os.listdir(tmp_path) if n.startswith('.crrej_')]
 
 
+def test_a_held_exposure_is_compared_with_and_not_written(
+        tmp_path, fake_astrodrizzle):
+    files = []
+    for root in ('jtest01aq', 'jtest01bq'):
+        files += list(_exposure(tmp_path, root)[1].values())
+    held = [f for f in files if 'jtest01aq' in f]
+    before = {f: open(f, 'rb').read() for f in held}
+    result = crreject.crreject_step(files, step_config=PARAMS, hold=held)
+    (names, _), = fake_astrodrizzle
+    assert len(names) == 4
+    assert sorted(result) == sorted(set(files) - set(held))
+    assert all(open(f, 'rb').read() == before[f] for f in held)
+
+
+def test_an_invalid_sample_stays_unusable_when_its_flag_is_cleared(tmp_path):
+    _, out = _exposure(tmp_path, 'jtest01aq')
+    path = out[1]
+    with fits.open(path, mode='update') as hdul:
+        # a cosmic-ray flag from the calibration, on a pixel with no error
+        hdul[calibrate.NATIVE_DQ].data[20, 20] = 4096
+        hdul['ERR'].data[20, 20] = 0.0
+        hdul['DQ'].data[20, 20] = 5
+        hdul[calibrate.NATIVE_DQ].data[21, 21] = 4096
+        hdul['DQ'].data[21, 21] = 5
+    native.set_native_bit(path, 4096, np.zeros((64, 128), bool))
+    with fits.open(path) as hdul:
+        assert hdul['DQ'].data[20, 20] & 1
+        assert hdul['DQ'].data[21, 21] == 0
+
+
 def test_no_cosmic_ray_on_a_ccd_is_a_failure(tmp_path, monkeypatch):
     _, out = _exposure(tmp_path, 'jtest01aq')
     monkeypatch.setattr(crreject, 'single_exposure_mask',

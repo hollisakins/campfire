@@ -141,9 +141,10 @@ def _stamp(value):
     return dict(cfp.format(keyset=cfp.HST, CFP_CR=value))
 
 
-def crreject_visit(files, step_config, overwrite=False):
+def crreject_visit(files, step_config, overwrite=False, hold=()):
     """Flag cosmic rays in the detector files of one visit and filter (at
-    least two exposures). Returns ``{path: flagged pixel count}``."""
+    least two exposures). Files in *hold* are compared with and not written.
+    Returns ``{path: flagged pixel count}`` of the files written."""
     files = sorted(files)
     camera = _camera(files[0])
     exposures = {os.path.basename(f).rsplit('_', 1)[0] for f in files}
@@ -218,6 +219,8 @@ def crreject_visit(files, step_config, overwrite=False):
                     f'crreject: no cosmic rays flagged in {empty}; refusing '
                     f'to stamp CFP_CR on a result that cannot be right')
         for f in files:
+            if f in hold:
+                continue
             frac = float(masks[f].mean())
             result[f] = native.set_native_bit(
                 f, CR_BIT, masks[f], header_updates=_stamp(
@@ -287,10 +290,14 @@ def crreject_single(canonical, step_config, overwrite=False):
 
 
 def crreject_step(files, step_config=None, overwrite=False, status=None,
-                  field=None):
-    """The step for one visit and filter: *files* are its detector files."""
+                  field=None, hold=()):
+    """The step for one visit and filter: *files* are its detector files.
+    Those in *hold* were processed under another config and could not be
+    remade (``imaging/orchestrate.held_exposures``): they are compared with
+    and left as they are."""
     exposures = {os.path.basename(f).rsplit('_', 1)[0] for f in files}
     if len(exposures) >= 2:
-        return crreject_visit(files, step_config, overwrite=overwrite)
+        return crreject_visit(files, step_config, overwrite=overwrite,
+                              hold=frozenset(hold))
     return {f: crreject_single(f, step_config, overwrite=overwrite)
-            for f in files}
+            for f in files if f not in hold}
