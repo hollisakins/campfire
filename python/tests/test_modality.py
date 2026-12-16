@@ -35,7 +35,8 @@ def test_products_accept_commas_and_spaces_and_map_to_layout_types():
     assert names == ['exposures', 'expmaps']
     assert IMAGING.pull_types(names, ['nircam']) == ['nircam_exposure', 'nircam_expmap']
     assert IMAGING.pull_types(names) == [
-        'nircam_exposure', 'nircam_expmap', 'miri_exposure', 'miri_expmap']
+        'nircam_exposure', 'nircam_expmap', 'miri_exposure', 'miri_expmap',
+        'acswfc_exposure', 'acswfc_expmap', 'wfc3ir_exposure', 'wfc3ir_expmap']
     assert SPECTROSCOPY.pull_types(['spectra', 'exposures']) == ['nirspec_spec', 'nirspec_spectrum_exposure']
 
 
@@ -45,7 +46,8 @@ def test_an_unknown_product_or_instrument_is_a_usage_error():
     with pytest.raises(click.UsageError, match='no instrument niriss'):
         resolve_instruments(IMAGING, ('niriss',))
     assert resolve_products(IMAGING, ['miri'], (), verb='push') == ['mosaics', 'exposures', 'expmaps']
-    assert resolve_instruments(IMAGING, ()) == ['nircam', 'miri']
+    assert resolve_instruments(IMAGING, ()) == ['nircam', 'miri', 'acswfc', 'wfc3ir']
+    assert resolve_instruments(IMAGING, ('acswfc',)) == ['acswfc']
 
 
 def test_rates_are_pulled_and_pushed():
@@ -286,8 +288,9 @@ def test_mosaics_are_pulled_with_what_they_were_built_from():
     types = IMAGING.pull_types(['mosaics'])
     # downloadable, but indexed on demand: the catalog sync mirrors the FITS only
     assert set(types) <= set(DOWNLOADABLE_PRODUCT_TYPES)
-    assert set(types) & set(FINAL_PRODUCT_TYPES) == {'nircam_mosaic', 'miri_mosaic'}
-    assert mosaic_types() == ('nircam_mosaic', 'miri_mosaic')
+    assert set(types) & set(FINAL_PRODUCT_TYPES) == {
+        'nircam_mosaic', 'miri_mosaic', 'acswfc_mosaic', 'wfc3ir_mosaic'}
+    assert mosaic_types() == ('nircam_mosaic', 'miri_mosaic', 'acswfc_mosaic', 'wfc3ir_mosaic')
     assert set(mosaic_companion_types()) == set(types) - set(mosaic_types())
     # a manifest narrows by tile like its mosaic; a field's alignment catalog
     # names no tile and is never dropped; other products are not narrowed

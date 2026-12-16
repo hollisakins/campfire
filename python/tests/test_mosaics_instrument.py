@@ -213,28 +213,37 @@ def test_field_mosaic_tiles_are_every_instruments(monkeypatch, tmp_path, second_
 # ---------------------------------------------------------------------------
 
 def test_the_product_type_lists_are_what_they_were():
-    assert FINAL_PRODUCT_TYPES == ('nirspec_spec', 'nircam_mosaic', 'miri_mosaic')
+    assert FINAL_PRODUCT_TYPES == ('nirspec_spec', 'nircam_mosaic', 'miri_mosaic',
+                                   'acswfc_mosaic', 'wfc3ir_mosaic')
     # a mosaic's manifest and alignment catalog come with it, and are not mirrored
     assert INTERMEDIATE_PRODUCT_TYPES == (
         'nirspec_spectrum_exposure', 'nirspec_rate', 'nircam_mosaic_manifest',
         'nircam_align_catalog', 'nircam_exposure', 'nircam_expmap',
-        'miri_mosaic_manifest', 'miri_align_catalog', 'miri_exposure', 'miri_expmap')
-    assert IDENTITY_SCI_DQ_TYPES == {'nircam_exposure', 'miri_exposure'}
+        'miri_mosaic_manifest', 'miri_align_catalog', 'miri_exposure', 'miri_expmap',
+        'acswfc_mosaic_manifest', 'acswfc_align_catalog', 'acswfc_exposure', 'acswfc_expmap',
+        'wfc3ir_mosaic_manifest', 'wfc3ir_align_catalog', 'wfc3ir_exposure', 'wfc3ir_expmap')
+    assert IDENTITY_SCI_DQ_TYPES == {'nircam_exposure', 'miri_exposure',
+                                     'acswfc_exposure', 'wfc3ir_exposure'}
     assert reg._EXPOSURE_REF_TYPES == {
-        'nirspec_spectrum_exposure', 'nirspec_rate', 'nircam_exposure', 'miri_exposure'}
+        'nirspec_spectrum_exposure', 'nirspec_rate', 'nircam_exposure', 'miri_exposure',
+        'acswfc_exposure', 'wfc3ir_exposure'}
 
 
 def test_a_vocabulary_entry_joins_every_list(second_instrument):
     """The lists are read from ``modality.IMAGING``: an instrument's entry there
     is the only place its products are spelled out."""
     assert client_product_types(final=True) == (
-        'nirspec_spec', 'nircam_mosaic', 'miri_mosaic', 'testcam_mosaic')
+        'nirspec_spec', 'nircam_mosaic', 'miri_mosaic', 'acswfc_mosaic', 'wfc3ir_mosaic',
+        'testcam_mosaic')
     assert client_product_types(final=False) == (
         'nirspec_spectrum_exposure', 'nirspec_rate', 'nircam_mosaic_manifest',
         'nircam_align_catalog', 'nircam_exposure', 'nircam_expmap',
         'miri_mosaic_manifest', 'miri_align_catalog', 'miri_exposure', 'miri_expmap',
+        'acswfc_mosaic_manifest', 'acswfc_align_catalog', 'acswfc_exposure', 'acswfc_expmap',
+        'wfc3ir_mosaic_manifest', 'wfc3ir_align_catalog', 'wfc3ir_exposure', 'wfc3ir_expmap',
         'testcam_exposure', 'testcam_expmap')
-    assert exposure_types() == ('nircam_exposure', 'miri_exposure', 'testcam_exposure')
+    assert exposure_types() == ('nircam_exposure', 'miri_exposure', 'acswfc_exposure',
+                                'wfc3ir_exposure', 'testcam_exposure')
 
 
 # ---------------------------------------------------------------------------
@@ -283,9 +292,9 @@ def _no_export(monkeypatch):
     monkeypatch.setattr('campfire.db.export.export_catalogs', lambda store, meta_dir: (0, 0))
 
 
-def test_an_index_synced_before_the_set_was_recorded_has_the_miri_mosaics_to_walk():
+def test_an_index_synced_before_the_set_was_recorded_has_the_newer_mosaics_to_walk():
     store, _held = _store()
-    assert _newly_mirrored_types(store) == ['miri_mosaic']
+    assert _newly_mirrored_types(store) == ['miri_mosaic', 'acswfc_mosaic', 'wfc3ir_mosaic']
 
 
 def test_an_existing_index_walks_a_newly_mirrored_kind_once(_no_export, monkeypatch):

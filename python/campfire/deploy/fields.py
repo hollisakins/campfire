@@ -50,7 +50,7 @@ _RULE_TILE_RE = re.compile(r"^([A-Za-z][A-Za-z0-9]*)x\d\dy\d\d$")
 CONFIG_VERSION = 2
 
 #: The per-instrument tables of a field section (``[<field>.<instrument>]``).
-INSTRUMENT_TABLES = ("nircam", "miri", "romanwfi")
+INSTRUMENT_TABLES = ("nircam", "miri", "romanwfi", "acswfc", "wfc3ir")
 
 
 # Keys only a version 1 field table holds.
