@@ -6,7 +6,9 @@ canonical calibrated files in the field's filter directory, one per detector
 (``hst/steps/calibrate.py``), and ``crreject``, which flags cosmic rays by
 comparing the exposures of a visit (``hst/steps/crreject.py``), and ``bkg``,
 the shared background chain per detector file (``hst/steps/bkg.py``), and
-``preview``, the shared render with flagged pixels blanked
+``trails``, which writes satellite trails as region files beside the
+field's masks (``hst/steps/trails.py``), and ``preview``, the shared render
+with flagged pixels blanked
 (``hst/steps/preview.py``).
 
 ``calibrate`` is hashed (``hst/instrument.py``): it stamps a hash of its
@@ -137,12 +139,33 @@ def _run_bkg(field, config, filtname, n_processes, overwrite, status,
     status.mark_all(pending, 'CFP_BKG')
 
 
+def _run_trails(field, config, filtname, n_processes, overwrite, status,
+                tiles=None):
+    from campfire_pipeline.hst.steps.trails import trails_step
+    from campfire_pipeline.imaging.steps.apply_masks import reg_file_for
+    ready = [f for f in field.get_exposure_files(filtname)
+             if status.has(f, 'CFP_BKG')]
+    pending = [f for f in ready if overwrite or not status.has(f, 'CFP_TRL')]
+    if not pending:
+        log(f"trails: nothing to do for {filtname}")
+        return
+    log(f"trails: {len(pending)} files for {filtname}, one after another")
+    cfg = get_step_config('trails', config, field)
+    # in turn: the finder runs on the processes itself, and a worker
+    # process cannot start its own
+    for f in sorted(pending):
+        trails_step(f, reg_file_for(f, field.mask_dir), step_config=cfg,
+                    overwrite=overwrite, status=status,
+                    processes=n_processes)
+    status.mark_all(pending, 'CFP_TRL')
+
+
 def _run_preview(field, config, filtname, n_processes, overwrite, status,
                  tiles=None):
     from campfire_pipeline.hst.steps.preview import preview_step
     from campfire_pipeline.imaging.steps.preview import preview_paths
     ready = [f for f in field.get_exposure_files(filtname)
-             if status.has(f, 'CFP_BKG')]
+             if status.has(f, 'CFP_TRL')]
     pending = [f for f in ready if overwrite
                or not status.has(f, 'CFP_PREV')
                or not all(map(os.path.exists, preview_paths(f)))]
@@ -160,6 +183,7 @@ _RUNNERS = {
     'calibrate': _run_calibrate,
     'crreject': _run_crreject,
     'bkg': _run_bkg,
+    'trails': _run_trails,
     'preview': _run_preview,
 }
 

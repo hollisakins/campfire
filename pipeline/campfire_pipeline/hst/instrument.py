@@ -17,6 +17,8 @@ INSTRUMENTS = {
             # per visit: AstroDrizzle's rejection, on copies in electrons
             Step('crreject', 'CFP_CR', hashed=True),
             Step('bkg', 'CFP_BKG', hashed=True),
+            # writes region files beside the masks, not pixels
+            Step('trails', 'CFP_TRL'),
             Step('preview', 'CFP_PREV'),
         ],
         # every instrument's combine; not run for HST yet (no command

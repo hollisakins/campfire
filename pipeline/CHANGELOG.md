@@ -250,9 +250,11 @@ published to PyPI when that PR merges.
   electrons; an ACS/WFC exposure alone in its visit is cleaned with
   L.A.Cosmic). `bkg` runs the shared background chain per detector file,
   with a level per ACS/WFC amplifier, and fits `VAR_RNOISE` to the measured
-  sky scatter. `preview` writes the review PNGs with flagged pixels blanked.
-  Satellite trails, persistence, align and the combine commands are not in
-  yet.
+  sky scatter. `trails` finds satellite trails (the STScI finder; on
+  WFC3/IR also bands of pixels that lost ramp time) and writes them as
+  region files beside the field's masks. `preview` writes the review PNGs
+  with flagged pixels blanked. Persistence, align and the combine commands
+  are not in yet.
 
 - **The exposure adapter is called `Detector`.** `Chip`, `ChipArrays`,
   `JwstChip`, `RomanChip`, `open_chips`, `chip_weight` and

@@ -934,6 +934,7 @@ def doctor(env, sel):
             probe_import("HST: stwcs", "stwcs")
             probe_import("HST: drizzlepac", "drizzlepac")
             probe_import("HST: astroscrappy", "astroscrappy")
+            probe_import("HST: acstools", "acstools")
             py = env.python() if env else None
             for exe in ("calacs.e", "calwf3.e"):
                 found = bool(py) and (Path(py).parent / exe).exists()
