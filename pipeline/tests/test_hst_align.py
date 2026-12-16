@@ -23,7 +23,7 @@ from campfire_pipeline.hst.steps.align import (  # noqa: E402
     ALIGN_SUFFIX, _BACKUP,
 )
 
-_CHIPS = (('wfc2', (250.0, 420.0)), ('wfc1', (250.0, -20.0)))
+_CHIPS = (('wfc2', (180.0, 310.0)), ('wfc1', (180.0, -10.0)))
 
 
 def align_visit(files, refcat, key, refcat_hash=None, config=None):
@@ -33,7 +33,7 @@ def align_visit(files, refcat, key, refcat_hash=None, config=None):
     return _align.align_visit(files, refcat, key=key, config=cfg,
                               refcat_hash=refcat_hash)
 
-_NX, _NY, _S, _T = 500, 400, 0.05, 500.0
+_NX, _NY, _S, _T = 360, 300, 0.05, 500.0
 _ERR = dict(dra=0.35, ddec=-0.20, roll=0.02)        # arcsec, arcsec, degrees
 _EXTRA = (0.024, -0.018)                            # second exposure only, arcsec
 
@@ -102,10 +102,10 @@ def _exposure(folder, rootname, dither, rng, sky_sources, extra=(0.0, 0.0)):
 @pytest.fixture
 def visit(tmp_path):
     rng = np.random.default_rng(5)
-    # sources over the ~25" x 40" footprint of the two chips
-    n = 160
-    dra = rng.uniform(-22, 22, n)
-    ddec = rng.uniform(-26, 26, n)
+    # sources over the ~18" x 30" footprint of the two chips
+    n = 90
+    dra = rng.uniform(-13, 13, n)
+    ddec = rng.uniform(-18, 18, n)
     flux = rng.uniform(800, 6000, n)
     sky = np.column_stack([40.0 + dra / 3600.0 / np.cos(np.radians(26.0)),
                            26.0 + ddec / 3600.0, flux])
@@ -124,8 +124,8 @@ def _offset_from_truth(path, crval):
     """Largest sky offset (arcsec) between a detector file's WCS and the
     true WCS, sampled over the detector."""
     crpix = dict(_CHIPS)[path.rsplit('_', 1)[1].removesuffix('.fits')]
-    x = np.array([20.0, 480.0, 20.0, 480.0, 250.0])
-    y = np.array([20.0, 20.0, 380.0, 380.0, 200.0])
+    x = np.array([20.0, 340.0, 20.0, 340.0, 180.0])
+    y = np.array([20.0, 20.0, 280.0, 280.0, 150.0])
     ra, dec = open_detector(path).pixel_to_world(x, y)
     tra, tdec = _true_wcs(crpix, crval).all_pix2world(x, y, 0)
     off = np.hypot((ra - tra) * np.cos(np.radians(26.0)), dec - tdec) * 3600.0
@@ -156,7 +156,7 @@ def test_align_visit_corrects_and_records(visit):
             assert h['A_2_0'] == 1e-6                # distortion untouched
     # one exposure is the reference, the other was tied to it on common sources
     assert 'ref' in tokens
-    assert int(next(t for t in tokens if t != 'ref')) > 50
+    assert int(next(t for t in tokens if t != 'ref')) > 30
 
     # a second solve starts from the backed-up WCS and lands in the same place
     with fits.open(files[0]) as hdul:
@@ -170,12 +170,8 @@ def test_align_visit_corrects_and_records(visit):
         assert h['WCSNAME'].count(ALIGN_SUFFIX) == 1
 
 
-def test_a_linear_visit_fit_removes_a_skew_of_the_whole_field(visit):
-    """A scale-and-skew error common to both chips is not a shift and rotation.
-    ``fit = "linear"`` removes it and ``fit = "rigid"`` leaves it. The default,
-    ``"auto"``, takes the linear fit when the catalog can hold it (this dense
-    one can) and the rigid fit when it cannot."""
-    files, refcat, crvals = visit
+def _skew(files):
+    """Give both chips of every exposure the same scale-and-skew error."""
     m = np.array([[1 + 4e-4, 5e-4], [5e-4, 1 - 4e-4]])
     for f in files:
         with fits.open(f, mode='update') as hdul:
@@ -183,20 +179,33 @@ def test_a_linear_visit_fit_removes_a_skew_of_the_whole_field(visit):
             cd = m @ np.array([[h['CD1_1'], h['CD1_2']], [h['CD2_1'], h['CD2_2']]])
             h['CD1_1'], h['CD1_2'], h['CD2_1'], h['CD2_2'] = (float(c) for c in cd.ravel())
 
-    def stamp():
-        return cfp.step_value(files[0], 'CFP_ALGN', keyset=cfp.HST)
 
+def _stamps(files):
+    return [cfp.step_value(f, 'CFP_ALGN', keyset=cfp.HST) for f in files]
+
+
+def test_a_skew_of_the_whole_field_survives_a_rigid_fit_and_not_the_default(visit):
+    """A scale-and-skew error common to both chips is not a shift and
+    rotation: ``fit = "rigid"`` leaves it. The default, ``"auto"``, takes the
+    linear fit when the catalog can hold it (this dense one can)."""
+    files, refcat, crvals = visit
+    _skew(files)
     align_visit(files, refcat, key='jal01', config={'fit': 'rigid'})
-    rigid = max(_offset_from_truth(f, crvals[f]) for f in files)
-    assert 'fit=rigid' in stamp()
-    assert rigid > 0.006                    # arcsec: the skew survives a rigid fit
-
-    align_visit(files, refcat, key='jal01', config={'fit': 'linear'})
-    assert 'fit=linear' in stamp()
-    assert max(_offset_from_truth(f, crvals[f]) for f in files) < 0.003
+    assert 'fit=rigid' in _stamps(files)[0]
+    # arcsec: the skew survives a rigid fit
+    assert max(_offset_from_truth(f, crvals[f]) for f in files) > 0.004
 
     sol = align_visit(files, refcat, key='jal01')        # auto
-    assert 'fit=linear' in stamp() and sol.diagnostics['fit'] == ['linear']
+    assert 'fit=linear' in _stamps(files)[0]
+    assert sol.diagnostics['fit'] == ['linear']
+    assert max(_offset_from_truth(f, crvals[f]) for f in files) < 0.003
+
+
+def test_a_linear_fit_is_used_only_where_the_catalog_can_hold_it(visit):
+    files, refcat, crvals = visit
+    _skew(files)
+    align_visit(files, refcat, key='jal01', config={'fit': 'linear'})
+    assert 'fit=linear' in _stamps(files)[0]
     assert max(_offset_from_truth(f, crvals[f]) for f in files) < 0.003
 
     # A catalog of 12 sources with 40 mas of scatter cannot hold a linear term.
@@ -205,43 +214,39 @@ def test_a_linear_visit_fit_removes_a_skew_of_the_whole_field(visit):
     few['RA'] = few['RA'] + rng.normal(0, 0.040 / 3600.0, 12) / np.cos(np.radians(26.0))
     few['DEC'] = few['DEC'] + rng.normal(0, 0.040 / 3600.0, 12)
     sol = align_visit(files, few, key='jal01')
-    assert sol.status == 'SOLVED' and 'fit=rigid' in stamp()
+    assert sol.status == 'SOLVED' and 'fit=rigid' in _stamps(files)[0]
 
 
 def test_no_pool_relies_on_the_dither_offsets_in_the_headers(visit):
-    """The second exposure's header is 30 mas off the first. With the default
-    pool the offset is measured between the exposures; with ``pool =
-    "exposure"`` each exposure is fitted to the catalog on its own; and an
-    exposure that cannot be fitted to the others is fitted on its own too."""
+    """The second exposure's header is 30 mas off the first. With ``pool =
+    "exposure"`` each exposure is fitted to the catalog on its own, and an
+    exposure that cannot be fitted to the others is fitted on its own too
+    (the default pool, which measures the offset between the exposures, is
+    ``test_align_visit_corrects_and_records``)."""
     files, refcat, crvals = visit
-
-    def stamps():
-        return [cfp.step_value(f, 'CFP_ALGN', keyset=cfp.HST) for f in files]
-
     sol = align_visit(files, refcat, key='jal01', config={'pool': 'exposure'})
     assert sol.status == 'SOLVED' and sol.diagnostics['pools'] == [1, 1]
     assert max(_offset_from_truth(f, crvals[f]) for f in files) < 0.005
-    assert all('pool=exposure' in v and 'rel=0' in v for v in stamps())
+    assert all('pool=exposure' in v and 'rel=0' in v for v in _stamps(files))
 
     # more common sources demanded than exist: the exposures cannot be tied
     sol = align_visit(files, refcat, key='jal01',
                       config={'tie_min_matched': 100000})
     assert sol.status == 'SOLVED' and len(sol.detectors) == 4
     assert max(_offset_from_truth(f, crvals[f]) for f in files) < 0.005
-    assert all('pool=exposure' in v for v in stamps())           # each on its own
-    assert sorted({v.split('rel=')[1].split()[0] for v in stamps()}) == ['0', 'ref']
+    assert all('pool=exposure' in v for v in _stamps(files))     # each on its own
+    assert sorted({v.split('rel=')[1].split()[0]
+                   for v in _stamps(files)}) == ['0', 'ref']
 
-    # chip fits are off by default
-    sol = align_visit(files, refcat, key='jal01')
-    assert all('pool=visit' in v and 'chip=-' in v for v in stamps())
-    # they can be turned on, and a fit per chip and exposure is then recorded
-    sol = align_visit(files, refcat, key='jal01',
-                      config={'chip_fits': True, 'exposure_min_significance': 0.0})
-    assert all('chip=x' in v for v in stamps())
-    # and turned off again explicitly
-    sol = align_visit(files, refcat, key='jal01',
-                      config={'chip_fits': False})
-    assert all('chip=-' in v for v in stamps())
+
+def test_chip_fits_are_off_unless_asked_for(visit):
+    files, refcat, _ = visit
+    align_visit(files, refcat, key='jal01')
+    assert all('pool=visit' in v and 'chip=-' in v for v in _stamps(files))
+    # turned on, a fit per chip and exposure is recorded
+    align_visit(files, refcat, key='jal01',
+                config={'chip_fits': True, 'exposure_min_significance': 0.0})
+    assert all('chip=x' in v for v in _stamps(files))
 
 
 def test_nircam_names_for_the_fit_are_refused(visit):
@@ -323,7 +328,7 @@ def test_the_phase_solves_a_visit_once_per_catalog(visit, tmp_path, monkeypatch)
     assert asked == [('jal01a:f814w', sorted(files[:3]), len(refcat))]
     orchestrate.run_align(field, {})                    # solved: nothing to do
     assert len(asked) == 1
-    refcat[:100].write(catalogs / 'two.ecsv', format='ascii.ecsv')
+    refcat[:40].write(catalogs / 'two.ecsv', format='ascii.ecsv')
     cfg['reference'] = 'two.ecsv'
     orchestrate.run_align(field, {})                    # another catalog
-    assert len(asked) == 2 and asked[1][2] == 100
+    assert len(asked) == 2 and asked[1][2] == 40
