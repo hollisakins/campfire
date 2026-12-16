@@ -1,7 +1,7 @@
 """
 HST imaging CLI, one command group per instrument.
 
-    cfpipe acswfc process    # per-exposure phase (calibrate)
+    cfpipe acswfc process    # per-exposure phase (calibrate -> crreject)
     cfpipe acswfc <step>     # any individual step
     cfpipe acswfc status     # per-exposure CFP_* completion table
     cfpipe wfc3ir ...        # the same for WFC3/IR
@@ -23,7 +23,7 @@ from campfire_pipeline.hst.field import FIELD_CLASSES
 from campfire_pipeline.hst.instrument import INSTRUMENTS
 from campfire_pipeline.imaging.cli import add_commands, common_options
 
-_LABELS = {'calibrate': 'cal', 'align': 'algn'}
+_LABELS = {'calibrate': 'cal', 'crreject': 'cr', 'align': 'algn'}
 
 
 def _group(token):
@@ -60,7 +60,7 @@ def _group(token):
 
     add_commands(main, ns, steps=[s.name for s in instrument.process],
                  commands=('process',), instrument=instrument, archive=False,
-                 help={'process': "Run the process phase (calibrate)."})
+                 help={'process': "Run the process phase (calibrate -> crreject)."})
 
     @main.command()
     @common_options

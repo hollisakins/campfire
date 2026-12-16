@@ -1193,6 +1193,39 @@
     crds_context = "hst_1372.pmap" # HST CRDS context the reference files are selected under
     nthreads = 1 # threads of calacs.e's CTE correction, per exposure
 
+[acswfc.crreject]
+    driz_cr_snr = "3.5 3.0" # S/N thresholds of the two passes (AstroDrizzle driz_cr)
+    driz_cr_scale = "1.2 0.7" # gradient scales of the two passes
+    combine_type = "minmed" # the comparison image: a median that takes the minimum where one input stands out
+    combine_nsigma = "4 3" # how far above the median, in sigma, before the minimum is taken (two passes)
+    combine_grow = 1 # pixels the flags are grown by in the median
+    driz_cr_grow = 1 # pixels the flags are grown by in the exposure
+    driz_cr_ctegrow = 0 # pixels the flags are grown by along the readout direction
+    level = true # take the shape of each exposure's background out of the copies that are compared
+    level_box_size = 154 # box of the leveling fit, pixels
+    level_filter_size = 3 # boxes the leveling fit is median-filtered over
+    level_sigma = 3.0 # clip of the leveling fit
+    level_exclude_percentile = 90.0 # a box with more than this percentage masked is not fitted
+    single_sigclip = 4.5 # an exposure alone in its visit (L.A.Cosmic): detection threshold, sigma
+    single_sigfrac = 0.3 # fraction of the threshold at which neighbors are added
+    single_objlim = 10.0 # contrast over a real source's fine structure
+    single_niter = 4 # passes
+    single_grow = 1 # pixels each flagged region is grown by
+
 # === HST: WFC3/IR ===
 [wfc3ir.calibrate]
     crds_context = "hst_1372.pmap" # HST CRDS context the reference files are selected under
+
+[wfc3ir.crreject]
+    driz_cr_snr = "8.0 5.0" # looser than ACS/WFC: the ramp fit has removed most hits
+    driz_cr_scale = "2.5 0.7" # gradient scales of the two passes
+    combine_type = "minmed" # the comparison image: a median that takes the minimum where one input stands out
+    combine_nsigma = "4 3" # how far above the median, in sigma, before the minimum is taken (two passes)
+    combine_grow = 1 # pixels the flags are grown by in the median
+    driz_cr_grow = 1 # pixels the flags are grown by in the exposure
+    driz_cr_ctegrow = 0 # pixels the flags are grown by along the readout direction
+    level = true # take the shape of each exposure's background out of the copies that are compared
+    level_box_size = 60 # box of the leveling fit, pixels
+    level_filter_size = 3 # boxes the leveling fit is median-filtered over
+    level_sigma = 3.0 # clip of the leveling fit
+    level_exclude_percentile = 90.0 # a box with more than this percentage masked is not fitted

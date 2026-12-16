@@ -245,8 +245,11 @@ published to PyPI when that PR merges.
   a cache of their own (`cache/crds_hst`). The software is the `hst` extra
   and conda-forge's `hstcal` (`python install.py --hst`). Shared code opens
   a canonical HST file through the exposure adapter (`hst/exposure.py`), so
-  the shared drizzle reads it. The later process steps, align and the
-  combine commands are not in yet.
+  the shared drizzle reads it. `crreject` flags cosmic rays by comparing the
+  exposures of a visit (AstroDrizzle's rejection sequence, run on copies in
+  electrons; an ACS/WFC exposure alone in its visit is cleaned with
+  L.A.Cosmic). The later process steps, align and the combine commands are
+  not in yet.
 
 - **The exposure adapter is called `Detector`.** `Chip`, `ChipArrays`,
   `JwstChip`, `RomanChip`, `open_chips`, `chip_weight` and
