@@ -17,7 +17,8 @@
 --      NIRCam's when the field has one and the first other instrument's when
 --      it does not.
 --   5. A release component `acswfc/<field>` freezes that instrument's exposure
---      maps and layout plot (none of NIRCam's), reports its coverage, and the
+--      maps, layout plot, mosaic manifests and alignment catalog (none of
+--      NIRCam's), reports its coverage, and the
 --      frozen field row keeps the map; browsing the release, the field's
 --      layout plot is the frozen one.
 --
@@ -39,11 +40,6 @@ INSERT INTO auth.users (id, email) VALUES
 INSERT INTO user_profiles (user_id, username, full_name, is_admin, is_link_account, can_comment, can_inspect) VALUES
   ('00000000-0000-0000-0000-0000000000f1', 'zzz-fc-admin', 'ZZZ FC Admin', true,  false, true, true),
   ('00000000-0000-0000-0000-0000000000f2', 'zzz-fc-user',  'ZZZ FC User',  false, false, true, false);
-
--- The second instrument's files: the product-type CHECK tracks the layout
--- registry and admits an instrument's products when its layout lands, so it is
--- lifted for this transaction (rolled back with everything else).
-ALTER TABLE storage_objects DROP CONSTRAINT storage_objects_product_type_check;
 
 INSERT INTO deployments (id, field, status, published_at, instrument) VALUES
   (990301, 'zzz_fc', 'published', now(), 'nircam'),
@@ -69,6 +65,8 @@ INSERT INTO storage_objects (backend, bucket, storage_key, content_hash, size_by
   ('osn', 'data', 'data/products/acswfc/zzz_fc/f814w/expmap_zzz_fc_f814w.fits', 'sha256:' || repeat('b4', 32), 700, 'application/fits', 'acswfc_expmap',      'acswfc', 'active', 'zzz_fc', 'f814w', 990302),
   ('osn', 'data', 'data/products/acswfc/zzz_fc/f814w/expmap_zzz_fc_f814w.png',  'sha256:' || repeat('b5', 32), 300, 'image/png',        'acswfc_expmap_plot', 'acswfc', 'active', 'zzz_fc', 'f814w', 990302),
   ('osn', 'data', 'data/products/acswfc/zzz_fc/zzz_fc_layout.png',              'sha256:' || repeat('b6', 32), 300, 'image/png',        'acswfc_layout',      'acswfc', 'active', 'zzz_fc', NULL,    990302),
+  ('osn', 'data', 'data/products/acswfc/zzz_fc/f814w/mosaic_acswfc_f814w_zzz_fc_30mas_main_manifest.json', 'sha256:' || repeat('bb', 32), 90, 'application/json', 'acswfc_mosaic_manifest', 'acswfc', 'active', 'zzz_fc', 'f814w', 990302),
+  ('osn', 'data', 'data/products/acswfc/zzz_fc/astrom_cat_zzz_fc.fits',         'sha256:' || repeat('bc', 32), 800, 'application/fits', 'acswfc_align_catalog', 'acswfc', 'active', 'zzz_fc', NULL,  990302),
   ('osn', 'data', 'data/products/acswfc/zzz_fh/zzz_fh_layout.png',              'sha256:' || repeat('b7', 32), 300, 'image/png',        'acswfc_layout',      'acswfc', 'active', 'zzz_fh', NULL,    990303),
   ('osn', 'data', 'data/products/wfc3ir/zzz_fh/f160w/expmap_zzz_fh_f160w.fits', 'sha256:' || repeat('b8', 32), 700, 'application/fits', 'wfc3ir_expmap',      'wfc3ir', 'active', 'zzz_fh', 'f160w', 990304),
   ('osn', 'data', 'data/products/wfc3ir/zzz_fh/f160w/expmap_zzz_fh_f160w.png',  'sha256:' || repeat('b9', 32), 300, 'image/png',        'wfc3ir_expmap_plot', 'wfc3ir', 'active', 'zzz_fh', 'f160w', 990304),
@@ -236,8 +234,8 @@ BEGIN
   IF got <> 'frozen' THEN RAISE EXCEPTION 'the acswfc freeze should succeed, got % (%)', got, (SELECT error FROM dr_releases WHERE tag = 'DR-zzzfc-a'); END IF;
 
   SELECT string_agg(product_type, ',' ORDER BY product_type) INTO types FROM dr_manifest WHERE tag = 'DR-zzzfc-a';
-  IF types <> 'acswfc_expmap,acswfc_expmap_plot,acswfc_layout,acswfc_mosaic' THEN
-    RAISE EXCEPTION 'acswfc/<field> should hold its mosaic, exposure map, plot and layout, got %', types;
+  IF types <> 'acswfc_align_catalog,acswfc_expmap,acswfc_expmap_plot,acswfc_layout,acswfc_mosaic,acswfc_mosaic_manifest' THEN
+    RAISE EXCEPTION 'acswfc/<field> should hold its mosaic and manifest, alignment catalog, exposure map, plot and layout, got %', types;
   END IF;
   IF EXISTS (SELECT 1 FROM dr_manifest WHERE tag = 'DR-zzzfc-a' AND component <> 'acswfc/zzz_fc') THEN
     RAISE EXCEPTION 'acswfc/<field> made another component';
