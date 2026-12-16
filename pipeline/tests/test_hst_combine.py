@@ -70,6 +70,27 @@ def test_shared_code_reads_a_wcs_that_names_lookup_tables(files):  # noqa: F811
     assert select_overlapping_files([path], away) == []
 
 
+def test_the_footprint_a_tile_is_matched_to_is_the_distorted_one(tmp_path):
+    from astropy.wcs import WCS, Sip
+    w = WCS(naxis=2)
+    w.wcs.ctype = ['RA---TAN-SIP', 'DEC--TAN-SIP']
+    w.wcs.crpix = [1.0, 1.0]
+    w.wcs.crval = [150.0, 2.0]
+    w.wcs.cd = np.array([[-1e-5, 0.0], [0.0, 1e-5]])
+    a = np.zeros((3, 3))
+    a[2, 0] = 1e-2          # 100 px of x at the far edge of 100 px
+    w.sip = Sip(a, np.zeros((3, 3)), None, None, w.wcs.crpix)
+    path = str(tmp_path / 'jtest01aq_wfc1.fits')
+    sci = fits.ImageHDU(np.zeros((100, 100), np.float32),
+                        header=w.to_header(relax=True), name='SCI')
+    fits.HDUList([fits.PrimaryHDU(), sci]).writeto(path)
+    # a tile past the undistorted edge (x = 100 px), inside the real one
+    ra = 150.0 - np.array([130, 180]) * 1e-5 / np.cos(np.radians(2.0))
+    tile = Polygon([(ra[0], 2.0002), (ra[1], 2.0002),
+                    (ra[1], 2.0008), (ra[0], 2.0008)])
+    assert select_overlapping_files([path], tile) == [path]
+
+
 def test_a_changed_lookup_table_changes_what_the_flags_depend_on(
         files, monkeypatch):  # noqa: F811
     path = files[0]
