@@ -15,6 +15,7 @@ import {
 import { CurlScriptGenerator } from '@/components/nircam/CurlScriptGenerator';
 import { FieldSelectorDropdown } from '@/components/nircam/FieldSelectorDropdown';
 import { CoveragePanel } from '@/components/nircam/CoveragePanel';
+import type { FieldCoverageOverlays } from '@/app/api/imaging/coverage/route';
 import { parseFootprints, parseRegions, type FieldRegion, type InstrumentFootprint } from '@/lib/expmap-depth';
 import { FieldLiveChanges, FieldReleaseNote } from '@/components/nircam/FieldReleases';
 import { fetchJson } from '@/lib/fetch-json';
@@ -27,7 +28,6 @@ import {
   getNircamFields,
   getNircamFieldSummary,
   getNircamFieldImages,
-  getFieldCoverageOverlays,
   type NircamFieldImagesResult,
 } from '@/lib/actions/nircam';
 import { getFitsglDatasets } from '@/lib/actions/map';
@@ -171,8 +171,18 @@ export function NircamFieldPageContent({ field, release }: NircamFieldPageConten
   const [summary, setSummary] = useState<NircamFieldSummary | null>(null);
   const [allFields, setAllFields] = useState<NircamFieldCard[]>([]);
   const [products, setProducts] = useState<NircamProductRow[]>([]);
-  // What the coverage panel draws over an exposure map.
-  const [overlays, setOverlays] = useState<{ footprints: Record<string, InstrumentFootprint>; regions: FieldRegion[] }>({ footprints: {}, regions: [] });
+  // What the coverage panel draws over an exposure map: the frozen copy
+  // under a release, the fields row's otherwise.
+  const overlaysQuery = useQuery<FieldCoverageOverlays>({
+    queryKey: ['field-coverage-overlays', field],
+    enabled: !!user && !release,
+    staleTime: 60_000,
+    queryFn: ({ signal }) => fetchJson<FieldCoverageOverlays>(`/api/imaging/coverage?field=${encodeURIComponent(field)}`, { signal }),
+  });
+  const rawOverlays = release ? release.overlays : overlaysQuery.data;
+  const overlays = useMemo((): { footprints: Record<string, InstrumentFootprint>; regions: FieldRegion[] } => ({
+    footprints: parseFootprints(rawOverlays?.footprints), regions: parseRegions(rawOverlays?.regions),
+  }), [rawOverlays]);
   const [fieldImages, setFieldImages] = useState<NircamFieldImagesResult>({
     layoutUrl: null,
     expmapPlots: {},
@@ -231,7 +241,6 @@ export function NircamFieldPageContent({ field, release }: NircamFieldPageConten
     // a release at its own address arrives loaded
     if (release) {
       loadedField.current = field;
-      setOverlays({ footprints: parseFootprints(release.overlays.footprints), regions: parseRegions(release.overlays.regions) });
       setSummary(release.summary);
       setFieldImages(release.fieldImages);
       setProducts(productRows(release.images, release.expmaps));
@@ -253,7 +262,7 @@ export function NircamFieldPageContent({ field, release }: NircamFieldPageConten
       setError(null);
 
       try {
-      const [summaryRes, imagesRes, expmapsRes, imagesUrlsRes, fieldsRes, fitsglDatasets, overlaysRes] =
+      const [summaryRes, imagesRes, expmapsRes, imagesUrlsRes, fieldsRes, fitsglDatasets] =
         await Promise.all([
           getNircamFieldSummary(field),
           getNircamImages(field),
@@ -261,7 +270,6 @@ export function NircamFieldPageContent({ field, release }: NircamFieldPageConten
           getNircamFieldImages(field),
           getNircamFields(),
           readOnly ? Promise.resolve([]) : getFitsglDatasets(field).catch(() => []),
-          getFieldCoverageOverlays(field).catch(() => ({ footprints: {}, regions: [] })),
         ]);
       if (stale) return;
       loadedField.current = field;
@@ -272,7 +280,6 @@ export function NircamFieldPageContent({ field, release }: NircamFieldPageConten
       setSummary(summaryRes.summary);
       setAllFields(fieldsRes.error ? [] : fieldsRes.fields);
       setFieldImages(imagesUrlsRes);
-      setOverlays({ footprints: parseFootprints(overlaysRes.footprints), regions: parseRegions(overlaysRes.regions) });
 
       setProducts(productRows(imagesRes.error ? [] : imagesRes.images, expmapsRes.error ? [] : expmapsRes.expmaps));
       if (imagesRes.error) setError(imagesRes.error);

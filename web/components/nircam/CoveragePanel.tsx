@@ -1,9 +1,11 @@
 'use client';
 
-import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { useQuery } from '@tanstack/react-query';
 import { ChevronRight, ImageIcon, Loader2 } from 'lucide-react';
-import { LazyPlot } from '@/components/plot/LazyPlot';
+import { ResizablePlot } from '@/components/plot/FullscreenPlot';
+import { usePlotView } from '@/components/plot/usePlotView';
+import { fetchJson } from '@/lib/fetch-json';
 import { imagingInstrumentColor } from '@/lib/imaging-instruments';
 import {
   axisTicks, depthExtent, depthHeatmap, exposureTicks, formatExposure, offsetToSky, readDepthMeta,
@@ -49,7 +51,13 @@ type Layer =
 async function loadLayer(field: string, tag: string | null, instrument: string, filter: string): Promise<Layer> {
   const q = new URLSearchParams({ field, instrument, filter });
   if (tag) q.set('tag', tag);
-  const res = await fetch(`/api/imaging/expmap?${q.toString()}`);
+  // the delivery front's copy when there is one, else the bytes from the route
+  let url: string | null = null;
+  try {
+    url = (await fetchJson<{ url: string | null }>(`/api/imaging/expmap?${q.toString()}&resolve=1`)).url;
+  } catch { /* a missing map answers below */ }
+  let res = url ? await fetch(url).catch(() => null) : null;
+  if (!res || !res.ok) res = await fetch(`/api/imaging/expmap?${q.toString()}`);
   if (res.status === 404) return { kind: 'missing' };
   if (!res.ok) throw new Error(`exposure map: ${res.status}`);
   const bytes = new Uint8Array(await res.arrayBuffer());
@@ -72,11 +80,17 @@ async function loadLayer(field: string, tag: string | null, instrument: string, 
 
 function ringTraces(rings: [number, number][][], color: string, width: number, dash?: string) {
   const x: (number | null)[] = [], y: (number | null)[] = [];
-  for (const ring of rings) { for (const [px, py] of ring) { x.push(px); y.push(py); } x.push(null); y.push(null); }
+  for (const ring of rings) {
+    for (const [px, py] of ring) { x.push(px); y.push(py); }
+    if (ring.length > 0) { x.push(ring[0][0]); y.push(ring[0][1]); }   // closed, whether or not it was stored so
+    x.push(null); y.push(null);
+  }
   const base = { type: 'scatter' as const, mode: 'lines' as const, x, y, hoverinfo: 'skip' as const, showlegend: false };
   // a dark line under the coloured one keeps it readable over a bright map
   return [{ ...base, line: { color: WELL, width: width + 2.5 }, opacity: 0.8 }, { ...base, line: { color, width, dash: dash ?? 'solid' } }];
 }
+
+const PLOT_CONFIG = { displayModeBar: false, scrollZoom: true };
 
 type Box = [number, number, number, number];   // xmin, xmax, ymin, ymax (arcsec)
 
@@ -101,12 +115,9 @@ export const CoveragePanel: React.FC<CoveragePanelProps> = ({ field, tag, instru
   const [hidden, setHidden] = useState<Set<string>>(new Set());          // instruments whose footprint is off
   const [shownRegions, setShownRegions] = useState<Set<string>>(new Set());
   const [highlight, setHighlight] = useState<string | null>(null);
-  const [view, setView] = useState<{ x: [number, number]; y: [number, number] } | null>(null);
-  const [resets, setResets] = useState(0);
   const [cursor, setCursor] = useState<{ x: number; y: number } | null>(null);
   const railRef = useRef<HTMLDivElement>(null);
-  // eslint-disable-next-line @typescript-eslint/no-explicit-any
-  const gdRef = useRef<any>(null);
+  const wellRef = useRef<HTMLDivElement>(null);
 
   // Keep the selection valid when the field or its instruments change.
   const signature = instruments.map((i) => `${i.id}:${i.filters.join(',')}`).join('|');
@@ -129,10 +140,16 @@ export const CoveragePanel: React.FC<CoveragePanelProps> = ({ field, tag, instru
   const layer = layerQuery.data ?? null;
   const depth = layer?.kind === 'depth' ? layer : null;
 
-  // The tangent point everything is drawn about: the exposure map's own, else
-  // the field's center, else a footprint's first corner.
+  // The tangent point everything is drawn about: the exposure maps' own (one
+  // per field, kept while another filter loads), else the field's center,
+  // else a footprint's first corner.
+  const [tangent, setTangent] = useState<{ field: string; crval: [number, number] } | null>(null);
+  const crval = depth?.image.meta.crval;
+  if (crval && (tangent?.field !== field || tangent.crval[0] !== crval[0] || tangent.crval[1] !== crval[1])) {
+    setTangent({ field, crval });
+  }
   const anyRing = Object.values(footprints)[0]?.rings[0]?.[0];
-  const frame: [number, number] | null = depth?.image.meta.crval ?? center ?? anyRing ?? null;
+  const frame: [number, number] | null = crval ?? (tangent?.field === field ? tangent.crval : null) ?? center ?? anyRing ?? null;
   const frameKey = frame ? `${frame[0]},${frame[1]}` : '';
 
   const outlines = useMemo(() => {
@@ -157,8 +174,13 @@ export const CoveragePanel: React.FC<CoveragePanelProps> = ({ field, tag, instru
     return Number.isFinite(box[0]) ? squareView(box) : null;
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [outlines, depth ? frameKey : '']);
-  useEffect(() => { setView(null); }, [frameKey, resets]);
-  const shown = view ?? home;
+  // The zoom is React's (usePlotView): the layout below is the home view,
+  // and another tangent point starts from it again.
+  const view = usePlotView({ '*': frameKey });
+  const zx = view.axes.xaxis, zy = view.axes.yaxis;
+  const shown = useMemo(() => (home ? {
+    x: Array.isArray(zx) ? zx : home.x, y: Array.isArray(zy) ? zy : home.y,
+  } : null), [home, zx, zy]);
 
   const heat = useMemo(() => (depth ? depthHeatmap(depth.image) : null), [depth]);
   const range = useMemo((): [number, number] | null => {
@@ -194,11 +216,13 @@ export const CoveragePanel: React.FC<CoveragePanelProps> = ({ field, tag, instru
       data.push(...ringTraces([regionRings[i]], REGION_COLOR, highlight === `region:${r.name}` ? 2.8 : 1.4, 'dash'));
     });
 
-    const xs = axisTicks(shown.x[0], shown.x[1], frame, 'ra');
-    const ys = axisTicks(shown.y[0], shown.y[1], frame, 'dec');
+    // Plotly widens one axis to keep the sky's scale equal on both, so the
+    // ticks run on past the view asked for.
+    const xs = axisTicks(shown.x[0], shown.x[1], frame, 'ra', 1);
+    const ys = axisTicks(shown.y[0], shown.y[1], frame, 'dec', 1);
     const width = Math.abs(shown.x[0] - shown.x[1]);
     const bar = [...[1, 2, 5, 10, 30, 60, 120, 300, 600, 1200, 3600]].reverse().find((b) => b <= width * 0.22) ?? 1;
-    const bx = Math.max(...shown.x) - width * 0.04, by = Math.min(...shown.y) + Math.abs(shown.y[1] - shown.y[0]) * 0.045;
+    const bx = Math.max(...shown.x) - width * 0.04, by = Math.min(...shown.y) + (Math.abs(shown.y[1] - shown.y[0])) * 0.045;
     const axis = {
       showgrid: true, gridcolor: 'rgba(74,74,90,.45)', gridwidth: 0.5, zeroline: false, ticks: 'inside' as const, ticklen: 4,
       tickcolor: '#c9c4d6', linecolor: '#5a5070', showline: true, mirror: true, tickmode: 'array' as const,
@@ -207,33 +231,18 @@ export const CoveragePanel: React.FC<CoveragePanelProps> = ({ field, tag, instru
     const home0 = home ?? shown;
     const layout = {
       paper_bgcolor: WELL, plot_bgcolor: WELL, margin: { l: 78, r: heat ? 8 : 16, t: 10, b: 40 }, dragmode: 'pan' as const, showlegend: false,
-      xaxis: { ...axis, ...xs, range: home0.x, constrain: 'domain' as const, title: { text: 'RA', standoff: 6, font: { family: SANS, size: 11, color: '#8b8398' } } },
-      yaxis: { ...axis, ...ys, range: home0.y, scaleanchor: 'x' as const, scaleratio: 1, constrain: 'domain' as const, title: { text: 'Dec', standoff: 4, font: { family: SANS, size: 11, color: '#8b8398' } } },
+      xaxis: { ...axis, ...xs, range: home0.x, title: { text: 'RA', standoff: 6, font: { family: SANS, size: 11, color: '#8b8398' } } },
+      yaxis: { ...axis, ...ys, range: home0.y, scaleanchor: 'x' as const, scaleratio: 1, title: { text: 'Dec', standoff: 4, font: { family: SANS, size: 11, color: '#8b8398' } } },
       shapes: [{ type: 'line' as const, x0: bx, x1: bx - bar, y0: by, y1: by, line: { color: REGION_COLOR, width: 2 } }],
       annotations: [{ x: bx - bar / 2, y: by, yshift: 9, text: bar >= 60 ? `${bar / 60}′` : `${bar}″`, showarrow: false, font: { family: MONO, size: 10.5, color: REGION_COLOR } }],
-      // the user's zoom and pan hold across redraws of one field; a reset or
-      // another frame starts from the whole field again
-      uirevision: `${frameKey}#${resets}`,
-      autosize: true,
     };
     return { data, layout };
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [shown, home, frameKey, heat, range, outlines, regionRings, hidden, shownRegions, highlight, instruments, regions, resets]);
-
-  // The axes Plotly settled on (after a zoom, a pan or a resize), which the
-  // ticks and the scale bar follow.
-  const syncView = useCallback(() => {
-    const full = gdRef.current?._fullLayout;
-    if (!full?.xaxis?.range || !full?.yaxis?.range) return;
-    const x = full.xaxis.range as [number, number], y = full.yaxis.range as [number, number];
-    setView((v) => {
-      const same = v && [v.x[0] - x[0], v.x[1] - x[1], v.y[0] - y[0], v.y[1] - y[1]].every((d) => Math.abs(d) < 1e-6);
-      return same ? v : { x: [x[0], x[1]], y: [y[0], y[1]] };
-    });
-  }, []);
+  }, [shown, home, frameKey, heat, range, outlines, regionRings, hidden, shownRegions, highlight, instruments, regions]);
 
   const onPointerMove = (e: React.PointerEvent<HTMLDivElement>) => {
-    const gd = gdRef.current, full = gd?._fullLayout;
+    // eslint-disable-next-line @typescript-eslint/no-explicit-any
+    const gd = wellRef.current?.querySelector('.js-plotly-plot') as any, full = gd?._fullLayout;
     if (!full?.xaxis || !full?.yaxis) return;
     const rect = (gd as HTMLElement).getBoundingClientRect();
     const px = e.clientX - rect.left - full.xaxis._offset, py = e.clientY - rect.top - full.yaxis._offset;
@@ -371,20 +380,17 @@ export const CoveragePanel: React.FC<CoveragePanelProps> = ({ field, tag, instru
 
       {/* Plot well */}
       <div className="flex-1 min-w-0 flex flex-col" style={{ background: WELL }}>
-        <div className="relative w-full aspect-square" onPointerMove={onPointerMove} onPointerLeave={() => setCursor(null)}>
+        <div ref={wellRef} className="relative w-full aspect-square" onPointerMove={onPointerMove} onPointerLeave={() => setCursor(null)}>
           {layer?.kind === 'figure' ? (
             // eslint-disable-next-line @next/next/no-img-element
             <img src={layer.url} alt={`${selectedLabel} exposure map`} className="block w-full h-full object-contain" />
           ) : figure ? (
-            <LazyPlot
+            <ResizablePlot
+              className="absolute inset-0"
+              view={view}
               data={figure.data}
               layout={figure.layout}
-              config={{ displayModeBar: false, scrollZoom: true, doubleClick: 'reset', responsive: true }}
-              useResizeHandler
-              style={{ width: '100%', height: '100%' }}
-              onInitialized={(_f, gd) => { gdRef.current = gd; syncView(); }}
-              onUpdate={(_f, gd) => { gdRef.current = gd; }}
-              onRelayout={syncView}
+              config={PLOT_CONFIG}
             />
           ) : null}
           {(layerQuery.isLoading || layer?.kind === 'missing' || layerQuery.isError) && (
@@ -413,7 +419,7 @@ export const CoveragePanel: React.FC<CoveragePanelProps> = ({ field, tag, instru
             </span>
             <button
               type="button"
-              onClick={() => setResets((n) => n + 1)}
+              onClick={view.reset}
               className="font-sans text-[11px] font-medium rounded-md border border-[#332c40] px-2 py-0.5 hover:text-[#f1ecf6] hover:border-[#5a5070] transition-colors"
             >
               Reset view

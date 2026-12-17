@@ -1,9 +1,10 @@
-import { NextRequest } from 'next/server';
+import { NextRequest, NextResponse } from 'next/server';
 import { GetObjectCommand } from '@aws-sdk/client-s3';
 import { getRequestIdentity } from '@/lib/auth/identity';
 import { isImagingInstrument } from '@/lib/imaging-instruments';
 import { parseKey } from '@/lib/layout';
-import { listReleaseMembersIn } from '@/lib/server/dr-files';
+import { frontUrlFor, frontUrlsForResolved } from '@/lib/server/cdn-front';
+import { listReleaseMembersIn, resolveArchived, type ReleaseMember } from '@/lib/server/dr-files';
 import { getBucketNameForBackend, getS3ClientForBackend, type DataBackend } from '@/lib/storage';
 
 export const runtime = 'nodejs';
@@ -12,12 +13,17 @@ const NAME = /^[a-z0-9][a-z0-9_-]{0,63}$/;
 const TAG = /^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$/;
 
 /**
- * GET /api/imaging/expmap?field=<field>&instrument=<token>&filter=<filter>[&tag=<release>]
+ * GET /api/imaging/expmap?field=<field>&instrument=<token>&filter=<filter>[&tag=<release>][&resolve=1]
  *
- * The bytes of one filter's exposure-map image (`<instrument>_expmap_plot`),
- * for the coverage panel of the field's page, which reads its pixels: the
- * object store sends no CORS header, so page JavaScript cannot read a signed
- * link. The file is a few to a few hundred kB.
+ * One filter's exposure-map image (`<instrument>_expmap_plot`), for the
+ * coverage panel of the field's page, which reads its pixels.
+ *
+ * `resolve=1` (the panel's first call) answers JSON `{ url }`: a
+ * content-addressed url on the delivery front, which the browser can read
+ * (CORS) and the edge caches. `url` is null when the front is not configured;
+ * the panel then asks again without `resolve` and the bytes (a few to a few
+ * hundred kB) stream through here, because the object store sends no CORS
+ * header and page JavaScript cannot read a signed link.
  *
  * The key is found server-side as the caller: the live file from
  * `storage_objects`, a release's from its manifest (both under RLS), never
@@ -36,15 +42,15 @@ export async function GET(request: NextRequest) {
   const productType = `${instrument}_expmap_plot`;
 
   let backend: DataBackend = 'osn';
-  let bucket: string | null = null;
   let key: string | null = null;
+  let archived: ReleaseMember | null = null;
   try {
     if (tag) {
       const members = await listReleaseMembersIn(supabase, tag, { components: [`${instrument}/${field}`], productTypes: [productType] });
       const member = members.find((m) => {
         try { return parseKey(m.storageKey).scope.filt === filter; } catch { return false; }
       });
-      if (member) { key = member.archiveKey; backend = member.backend; bucket = member.bucket; }
+      if (member) { key = member.archiveKey; backend = member.backend; archived = member; }
     } else {
       const { data } = await supabase
         .from('storage_objects')
@@ -55,8 +61,20 @@ export async function GET(request: NextRequest) {
     }
     if (!key) return new Response('Not Found', { status: 404 });
 
+    if (q.get('resolve') === '1') {
+      let url: string | null;
+      if (archived) {
+        const resolved = (await resolveArchived([archived])).get(key);
+        url = resolved ? (await frontUrlsForResolved([key], [resolved])).get(key) ?? null : null;
+      } else {
+        url = await frontUrlFor(key);
+      }
+      // A front url is good for at least a presign window (6 h).
+      return NextResponse.json({ url }, { headers: { 'Cache-Control': 'private, max-age=3600', Vary: 'Cookie' } });
+    }
+
     const obj = await getS3ClientForBackend(backend).send(
-      new GetObjectCommand({ Bucket: bucket ?? getBucketNameForBackend(backend), Key: key }),
+      new GetObjectCommand({ Bucket: getBucketNameForBackend(backend), Key: key }),
     );
     if (!obj.Body) return new Response('Not Found', { status: 404 });
     const headers: Record<string, string> = {

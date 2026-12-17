@@ -214,8 +214,10 @@ export function sexagesimal(degrees: number, hours: boolean, decimals: number): 
 
 /** Tick positions (offsets, arcsec) and labels for one axis of the view. RA
  *  ticks step in seconds of time, Dec ticks in arcseconds; both are placed by
- *  the tangent point's local scale, which holds across a field. */
-export function axisTicks(lo: number, hi: number, crval: readonly [number, number], axis: 'ra' | 'dec'): { tickvals: number[]; ticktext: string[] } {
+ *  the tangent point's local scale, which holds across a field. The step
+ *  suits [lo, hi]; `margin` (a fraction of that span) carries the ticks on
+ *  past each end, for a plot that may draw more than it was asked to. */
+export function axisTicks(lo: number, hi: number, crval: readonly [number, number], axis: 'ra' | 'dec', margin = 0): { tickvals: number[]; ticktext: string[] } {
   const cosd = Math.cos(crval[1] * RAD);
   const toDeg = axis === 'ra' ? (x: number) => crval[0] + x / 3600 / cosd : (y: number) => crval[1] + y / 3600;
   const toOffset = axis === 'ra' ? (ra: number) => (ra - crval[0]) * 3600 * cosd : (dec: number) => (dec - crval[1]) * 3600;
@@ -227,7 +229,8 @@ export function axisTicks(lo: number, hi: number, crval: readonly [number, numbe
   const step = steps.find((s) => span / s <= 6) ?? steps[steps.length - 1];
   const decimals = axis === 'ra' && step < 15 ? 1 : 0;
   const tickvals: number[] = [], ticktext: string[] = [];
-  for (let k = Math.ceil(Math.min(a, b) * 3600 / step); k <= Math.floor(Math.max(a, b) * 3600 / step); k++) {
+  const extra = Math.abs(b - a) * margin;
+  for (let k = Math.ceil((Math.min(a, b) - extra) * 3600 / step); k <= Math.floor((Math.max(a, b) + extra) * 3600 / step); k++) {
     const v = (k * step) / 3600;
     tickvals.push(toOffset(v));
     ticktext.push(sexagesimal(v, axis === 'ra', decimals));
