@@ -8,8 +8,9 @@ exposure is an observation there named by its rootname, with a raw plane
 
 ``discover`` is the shared report (``imaging/discover.py``) over
 :func:`search`: the exposures of the instrument whose footprint touches the
-cone, by proposal, each with the ``files`` glob that takes its program (the
-instrument letter and the three-character program code, ``jczg*``).
+cone, by proposal, each with the ``files`` glob that takes its visit
+(``jczgn1*``). An HST program can be a survey of many targets, so a glob of
+the whole program (``jczg*``) would select exposures far from the field.
 
 ``download --field`` fetches the raw files the field's ``files`` select and
 are not on disk, into ``raw/<instrument>/<code>/<filter>/``, and brings the
@@ -82,7 +83,7 @@ def search(field, area, tap=None):
             name=name, program=str(row.get('prpid') or '').strip(),
             filter=filter_of(row),
             date=_mjd_to_iso(row.get('timmin'))[:10],
-            glob=name[:4] + '*'))
+            glob=name[:6] + '*'))
     return found
 
 

@@ -264,7 +264,9 @@ published to PyPI when that PR merges.
   resample), with NIRCam's settings where `[acswfc.*]` / `[wfc3ir.*]` name
   none: an HST mosaic is on the field's tiles, ACS/WFC at 30 mas (pixel for
   pixel NIRCam's) and WFC3/IR at 60 mas. The outlier pass compares an exposure with those of its
-  program. `discover` lists the HST exposures on a field by proposal, and
+  program. `discover` lists the HST exposures on a field by proposal and proposes
+  the globs of the visits it found (an HST program can be a survey of many
+  targets), and
   `download --field` fetches the raw files the field's `files` select.
 
 - **The exposure adapter is called `Detector`.** `Chip`, `ChipArrays`,
