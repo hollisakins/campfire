@@ -17,6 +17,12 @@ pip install campfire-jwst==X.Y.Z
 
 ## Unreleased
 
+- **Deploy: a redeploy prunes stale targets that were only inspected.** The
+  prune step counted the target-level `redshift_quality` / `redshift_inspected`
+  rows in the flag history (left from before inspection moved to objects) as
+  user state, so a target the new reduction dropped (e.g. all shutters stuck
+  closed) stayed live with its old spectrum if anyone had ever inspected it.
+  Comments, DQ flags and other flag history still keep a row.
 - **Reducers: a field's map holds bands at different pixel scales.**
   `campfire fitsgl build` takes each filter at its own scale: one with no
   mosaic at `--pixel-scale` (MIRI and WFC3/IR are combined at 60 mas) joins at

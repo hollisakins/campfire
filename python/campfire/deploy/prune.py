@@ -17,7 +17,10 @@ A row carrying user state is never pruned: a target with comments or flag
 history, a spectrum with DQ flags or flag history. It stays, with a warning;
 ``deploy rename-migrate`` / ``deploy remove`` are the explicit paths for those.
 Object-level inspection is not user state *of the row* (it lives on the
-object, and survives on any object that keeps another member).
+object, and survives on any object that keeps another member). That includes
+the target-level ``redshift_quality`` / ``redshift_inspected`` rows that
+``flag_audit_log`` still holds from before inspection moved to objects
+(``INSPECTION_FIELDS``): counting them kept every once-inspected stale target.
 
 Files are matched on the live registry, not on the catalog rows, so an
 interrupted prune heals on the next deploy: the plan finds what is still
@@ -44,6 +47,9 @@ from campfire_layout.products import get as get_product
 #: to clear an observation on purpose.
 MAX_PRUNE_FRACTION = 0.2
 MIN_PRUNE_ALLOWED = 5
+
+#: ``flag_audit_log.field_name`` values that record inspection, not flags.
+INSPECTION_FIELDS = frozenset({'redshift_quality', 'redshift_inspected'})
 
 PAGE = 1000
 BATCH = 200
@@ -128,7 +134,9 @@ def plan_prune(sb, obs_name: str, targets: list[dict], spectra: list[dict]) -> P
     s_ids = [r['spectrum_id'] for r in stale_s]
     commented = {r['target_id'] for r in _in_batches(sb, 'comments', 'target_id', 'target_id', t_ids,
                                                      is_deleted=False)}
-    t_flagged = {r['target_id'] for r in _in_batches(sb, 'flag_audit_log', 'target_id', 'target_id', t_ids)}
+    t_flagged = {r['target_id'] for r in _in_batches(sb, 'flag_audit_log', 'target_id, field_name',
+                                                     'target_id', t_ids)
+                 if r.get('field_name') not in INSPECTION_FIELDS}
     s_flagged = {r['spectrum_id'] for r in _in_batches(sb, 'flag_audit_log', 'spectrum_id', 'spectrum_id', s_ids)}
     keep_t = {t for t in stale_t if by_name[t]['target_id'] in commented | t_flagged}
     keep_s = {r['spectrum_id'] for r in stale_s if (r.get('dq_flags') or 0) or r['spectrum_id'] in s_flagged}
