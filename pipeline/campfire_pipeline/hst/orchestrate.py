@@ -135,8 +135,6 @@ def _run_crreject(field, config, filtname, n_processes, overwrite, status,
 
 def _run_persist(field, config, filtname, n_processes, overwrite, status,
                  tiles=None):
-    from campfire_pipeline.common.wfc3_persist import product_path
-    from campfire_pipeline.hst.constants import rootname_of
     from campfire_pipeline.hst.steps import persist
 
     cfg = get_step_config('persist', config, field)
@@ -153,11 +151,10 @@ def _run_persist(field, config, filtname, n_processes, overwrite, status,
     for f in ready:
         if f in hold:
             continue
-        product = product_path(field.raw_root, rootname_of(f))
         earlier = persist.earlier_exposures(f, everything,
                                             float(cfg['time']))
-        if overwrite or not persist.is_current(f, product, earlier):
-            tasks.append((f, product, earlier))
+        if overwrite or not persist.is_current(f, earlier):
+            tasks.append((f, earlier))
     if not tasks:
         log(f"persist: nothing to do for {filtname}")
         return
@@ -167,7 +164,7 @@ def _run_persist(field, config, filtname, n_processes, overwrite, status,
     status.mark_all([t[0] for t in tasks], 'CFP_PERS')
     # flags that changed under a fitted background: bkg and what follows it
     # were made without them, and run again
-    stale = [t[0] for t, (_, _, changed) in zip(tasks, results)
+    stale = [t[0] for t, (_, changed) in zip(tasks, results)
              if changed and status.has(t[0], 'CFP_BKG')]
     for f in stale:
         cfp.clear_from(f, 'CFP_BKG', keyset=cfp.HST)

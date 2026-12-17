@@ -53,7 +53,7 @@ class Found:
     program: str    # '1727'
     filter: str     # lower case
     date: str       # 'YYYY-MM-DD', or ''
-    glob: str       # the `files` glob that takes its program
+    glob: str       # a `files` glob that takes it: its program's, or (HST) its visit's
 
 
 @dataclass(frozen=True)
@@ -202,8 +202,8 @@ def _matches(name, globs):
 
 
 def summarize(field, found):
-    """One dict per program found, in program order: ``program``, ``glob``,
-    ``filters`` (sorted), ``n`` (exposures), ``first`` (date) and ``config``:
+    """One dict per program found, in program order: ``program``, ``globs``
+    (those of its exposures found), ``filters`` (sorted), ``n`` (exposures), ``first`` (date) and ``config``:
     ``'files'`` when the field's globs take all of them, ``'skip'`` when
     `skip` leaves all of them out, ``'n of m'`` for some, ``'-'`` for none
     (no `files` glob matches)."""
@@ -224,7 +224,7 @@ def summarize(field, found):
         else:
             config = '-'
         out.append({
-            'program': program, 'glob': rows[0].glob,
+            'program': program, 'globs': sorted({r.glob for r in rows}),
             'filters': sorted({r.filter for r in rows if r.filter}),
             'n': len(rows),
             'first': min((r.date for r in rows if r.date), default=''),
@@ -293,7 +293,8 @@ def report(field, area, found, previous=None):
     if new:
         lines += ['', f"New since the search of {previous['searched']}: "
                   f"{', '.join(new)}."]
-    missing = [p['glob'] for p in programs if p['config'] == '-']
+    missing = [g for p in programs if p['config'] == '-'
+               for g in p['globs']]
     if missing:
         globs = list(field.files) + [g for g in missing
                                      if g not in field.files]
