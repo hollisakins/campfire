@@ -17,6 +17,16 @@ pip install campfire-jwst==X.Y.Z
 
 ## Unreleased
 
+- **Reducers: a field's map holds bands at different pixel scales.**
+  `campfire fitsgl build` takes each filter at its own scale: one with no
+  mosaic at `--pixel-scale` (MIRI and WFC3/IR are combined at 60 mas) joins at
+  the finest scale it has that is 2, 4, ... times coarser, and the map
+  composites it with the 30 mas bands. Nothing is resampled and each band's
+  tiles stay at its own scale. A multi-tile band whose tiles are not on one
+  pixel lattice is left out with a warning. Needs `fitsgl` 0.6.0 or later
+  (the `[fitsgl]` extra now requires it), and a `campfire fitsgl deploy` from
+  this version needs the portal's database at the release that adds
+  `fitsgl_datasets.band_scales`.
 - **`campfire dr release` leaves unwritten documentation pages out of a
   draft.** A docs page that is empty, a stub of under 60 words, or still says
   "coming soon", "work in progress" or "lorem ipsum" is not copied into the

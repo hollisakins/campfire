@@ -71,7 +71,7 @@ async function computeAssetVersions(): Promise<AssetVersions> {
     supabase.from('map_layers').select('field, filter, tile_version'),
     supabase
       .from('fitsgl_datasets')
-      .select('field, prefix, deployed_at, source_hashes, is_default, tiles, bands, pixel_scale')
+      .select('field, prefix, deployed_at, source_hashes, is_default, tiles, bands, pixel_scale, band_scales')
       .eq('kind', 'field'),
     // Shutter geometry only changes with a deployment (see header).
     supabase
@@ -125,6 +125,7 @@ async function computeAssetVersions(): Promise<AssetVersions> {
       p_tiles: ds.tiles,
       p_bands: ds.bands,
       p_pixel_scale: ds.pixel_scale,
+      p_band_scales: ds.band_scales,
     });
     let publicity: string;
     if (pubErr) {

@@ -572,14 +572,14 @@ isOneToOne: false
                   ]
                 },"fitsgl_datasets": {
                   Row: {
-                    "bands": (string)[],"deployed_at": string,"field": string,"fitsgl_json_url": string,"is_default": boolean,"kind": string,"pixel_scale": string,"prefix": string,"schema_version": number,"source_hashes": NonNullable<Json>,"tile": string | null,"tiles": (string)[]
+                    "band_scales": NonNullable<Json>,"bands": (string)[],"deployed_at": string,"field": string,"fitsgl_json_url": string,"is_default": boolean,"kind": string,"pixel_scale": string,"prefix": string,"schema_version": number,"source_hashes": NonNullable<Json>,"tile": string | null,"tiles": (string)[]
                   }
                   ComputedFields: never
                   Insert: {
-                    "bands": (string)[],"deployed_at"?: string,"field": string,"fitsgl_json_url": string,"is_default"?: boolean,"kind": string,"pixel_scale": string,"prefix": string,"schema_version"?: number,"source_hashes": NonNullable<Json>,"tile"?: string | null,"tiles": (string)[]
+                    "band_scales"?: NonNullable<Json>,"bands": (string)[],"deployed_at"?: string,"field": string,"fitsgl_json_url": string,"is_default"?: boolean,"kind": string,"pixel_scale": string,"prefix": string,"schema_version"?: number,"source_hashes": NonNullable<Json>,"tile"?: string | null,"tiles": (string)[]
                   }
                   Update: {
-                    "bands"?: (string)[],"deployed_at"?: string,"field"?: string,"fitsgl_json_url"?: string,"is_default"?: boolean,"kind"?: string,"pixel_scale"?: string,"prefix"?: string,"schema_version"?: number,"source_hashes"?: NonNullable<Json>,"tile"?: string | null,"tiles"?: (string)[]
+                    "band_scales"?: NonNullable<Json>,"bands"?: (string)[],"deployed_at"?: string,"field"?: string,"fitsgl_json_url"?: string,"is_default"?: boolean,"kind"?: string,"pixel_scale"?: string,"prefix"?: string,"schema_version"?: number,"source_hashes"?: NonNullable<Json>,"tile"?: string | null,"tiles"?: (string)[]
                   }
                   Relationships: [
                     
@@ -1757,7 +1757,7 @@ isOneToOne: false
             }[]
                            },
 "fitsgl_dataset_is_public":
-{ Args: { "p_bands": (string)[],"p_field": string,"p_pixel_scale": string,"p_tiles": (string)[] }; Returns: boolean
+{ Args: { "p_band_scales"?: Json,"p_bands": (string)[],"p_field": string,"p_pixel_scale": string,"p_tiles": (string)[] }; Returns: boolean
                            },
 "get_activity_feed":
 { Args: { "p_field_names"?: (string)[],"p_include_comments"?: boolean,"p_include_inspections"?: boolean,"p_include_system"?: boolean,"p_page"?: number,"p_page_size"?: number,"p_user_ids"?: (string)[] }; Returns: {

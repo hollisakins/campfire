@@ -1424,8 +1424,8 @@ ALTER TABLE fitsgl_datasets ENABLE ROW LEVEL SECURITY;
 
 -- Visibility DERIVES from the backing mosaics — the table carries no
 -- deploy_status of its own. A dataset is public iff EVERY mosaic (a mosaics row) it
--- was built from (same field, one of its `tiles`, one of its `bands`, same
--- pixel_scale, full-field epoch) is published — the pyramid in the public tiles
+-- was built from (same field, one of its `tiles`, one of its `bands`, at the
+-- band's pixel scale, full-field epoch) is published — the pyramid in the public tiles
 -- bucket is built from all of them, so a composite mixing published + draft mosaics
 -- must stay hidden until they all publish. The all-published check lives in the
 -- SECURITY DEFINER fitsgl_dataset_is_public() so it can see the draft rows a
@@ -1448,7 +1448,7 @@ CREATE POLICY "authenticated_select_fitsgl_datasets"
     )
     AND (
       (SELECT public.is_admin())
-      OR public.fitsgl_dataset_is_public(field, tiles, bands, pixel_scale)
+      OR public.fitsgl_dataset_is_public(field, tiles, bands, pixel_scale, band_scales)
     )
   );
 
