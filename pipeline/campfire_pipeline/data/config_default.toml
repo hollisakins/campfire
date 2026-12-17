@@ -1313,8 +1313,7 @@
     level_exclude_percentile = 90.0 # a box with more than this percentage masked is not fitted
 
 [wfc3ir.persist]
-    threshold = 0.01 # the archive's prediction: pixels above this (e-/s) are flagged
-    time = 2500.0 # no prediction: a pixel saturated within this many seconds before is flagged
+    time = 2500.0 # a pixel saturated within this many seconds before is flagged
     fluence = 70000.0 # electrons collected at which a pixel counts as saturated
 
 [wfc3ir.bkg]
