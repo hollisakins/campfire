@@ -21,14 +21,17 @@ interface ImagingInstrumentInfo {
   /** Nanometers per unit of the number in a filter name (F150W = 150 x 10 nm,
    *  ACS F814W = 814 x 1 nm). Default 10. */
   filterUnitNm?: number;
+  /** The instrument's colour where instruments are told apart by one (its
+   *  footprint on the coverage panel). Chosen for the dark plot wells. */
+  color: string;
 }
 
 const INFO: Record<ImagingInstrument, ImagingInstrumentInfo> = {
-  nircam: { label: 'NIRCam', telescope: 'JWST' },
-  miri: { label: 'MIRI', telescope: 'JWST' },
+  nircam: { label: 'NIRCam', telescope: 'JWST', color: '#14a6c4' },
+  miri: { label: 'MIRI', telescope: 'JWST', color: '#e25fb3' },
   // one file per chip (<rootname>_wfc1.fits, _wfc2.fits), so one SCI extension
-  acswfc: { label: 'ACS/WFC', telescope: 'HST', filterUnitNm: 1 },
-  wfc3ir: { label: 'WFC3/IR', telescope: 'HST' },
+  acswfc: { label: 'ACS/WFC', telescope: 'HST', filterUnitNm: 1, color: '#8aaa1e' },
+  wfc3ir: { label: 'WFC3/IR', telescope: 'HST', color: '#6b97fb' },
 };
 
 export function isImagingInstrument(token: unknown): token is ImagingInstrument {
@@ -38,6 +41,11 @@ export function isImagingInstrument(token: unknown): token is ImagingInstrument 
 /** Display name of an instrument token; an unknown token reads as itself. */
 export function imagingInstrumentLabel(token: string): string {
   return isImagingInstrument(token) ? INFO[token].label : token;
+}
+
+/** The instrument's colour on a dark plot well; a neutral for an unknown token. */
+export function imagingInstrumentColor(token: string): string {
+  return isImagingInstrument(token) ? INFO[token].color : '#b8aec6';
 }
 
 /** The telescope an instrument is on, or null for an unknown token. */

@@ -235,7 +235,8 @@ _register(ProductSpec(
     lifecycle=LC.CLOUD_PRODUCT, scope_keys=("field", "filt"),
     subdir=_nircam_field_filter_dir, suffix=None, legacy_prefix=None,
 ))
-# Web-ready dark PNG render of the expmap (``expmap_<field>_<filter>.png``),
+# The expmap as an image for the web (``expmap_<field>_<filter>.png``; the map
+# itself since pipeline 2026-12, a dark figure of it before),
 # sibling of the expmap FITS in the filter dir. Prefix-dispatched like the FITS
 # (``expmap_``); the ``.png`` extension tells the two apart in the bijection, so
 # ``suffix`` stays None (there is no clean filename suffix to dispatch on).

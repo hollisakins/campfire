@@ -14,7 +14,8 @@ import {
 } from '@/components/nircam/NircamFilterBar';
 import { CurlScriptGenerator } from '@/components/nircam/CurlScriptGenerator';
 import { FieldSelectorDropdown } from '@/components/nircam/FieldSelectorDropdown';
-import { ExpmapBrowser } from '@/components/nircam/ExpmapBrowser';
+import { CoveragePanel } from '@/components/nircam/CoveragePanel';
+import { parseFootprints, parseRegions, type FieldRegion, type InstrumentFootprint } from '@/lib/expmap-depth';
 import { FieldLiveChanges, FieldReleaseNote } from '@/components/nircam/FieldReleases';
 import { fetchJson } from '@/lib/fetch-json';
 import { releaseLabel, releaseReadable } from '@/lib/dr-releases';
@@ -26,10 +27,10 @@ import {
   getNircamFields,
   getNircamFieldSummary,
   getNircamFieldImages,
+  getFieldCoverageOverlays,
   type NircamFieldImagesResult,
 } from '@/lib/actions/nircam';
 import { getFitsglDatasets } from '@/lib/actions/map';
-import { expmapPlotKey } from '@/lib/nircam-product-keys';
 import type {
   NircamFieldCard,
   NircamFieldSummary,
@@ -170,6 +171,8 @@ export function NircamFieldPageContent({ field, release }: NircamFieldPageConten
   const [summary, setSummary] = useState<NircamFieldSummary | null>(null);
   const [allFields, setAllFields] = useState<NircamFieldCard[]>([]);
   const [products, setProducts] = useState<NircamProductRow[]>([]);
+  // What the coverage panel draws over an exposure map.
+  const [overlays, setOverlays] = useState<{ footprints: Record<string, InstrumentFootprint>; regions: FieldRegion[] }>({ footprints: {}, regions: [] });
   const [fieldImages, setFieldImages] = useState<NircamFieldImagesResult>({
     layoutUrl: null,
     expmapPlots: {},
@@ -228,6 +231,7 @@ export function NircamFieldPageContent({ field, release }: NircamFieldPageConten
     // a release at its own address arrives loaded
     if (release) {
       loadedField.current = field;
+      setOverlays({ footprints: parseFootprints(release.overlays.footprints), regions: parseRegions(release.overlays.regions) });
       setSummary(release.summary);
       setFieldImages(release.fieldImages);
       setProducts(productRows(release.images, release.expmaps));
@@ -249,7 +253,7 @@ export function NircamFieldPageContent({ field, release }: NircamFieldPageConten
       setError(null);
 
       try {
-      const [summaryRes, imagesRes, expmapsRes, imagesUrlsRes, fieldsRes, fitsglDatasets] =
+      const [summaryRes, imagesRes, expmapsRes, imagesUrlsRes, fieldsRes, fitsglDatasets, overlaysRes] =
         await Promise.all([
           getNircamFieldSummary(field),
           getNircamImages(field),
@@ -257,6 +261,7 @@ export function NircamFieldPageContent({ field, release }: NircamFieldPageConten
           getNircamFieldImages(field),
           getNircamFields(),
           readOnly ? Promise.resolve([]) : getFitsglDatasets(field).catch(() => []),
+          getFieldCoverageOverlays(field).catch(() => ({ footprints: {}, regions: [] })),
         ]);
       if (stale) return;
       loadedField.current = field;
@@ -267,6 +272,7 @@ export function NircamFieldPageContent({ field, release }: NircamFieldPageConten
       setSummary(summaryRes.summary);
       setAllFields(fieldsRes.error ? [] : fieldsRes.fields);
       setFieldImages(imagesUrlsRes);
+      setOverlays({ footprints: parseFootprints(overlaysRes.footprints), regions: parseRegions(overlaysRes.regions) });
 
       setProducts(productRows(imagesRes.error ? [] : imagesRes.images, expmapsRes.error ? [] : expmapsRes.expmaps));
       if (imagesRes.error) setError(imagesRes.error);
@@ -389,15 +395,11 @@ export function NircamFieldPageContent({ field, release }: NircamFieldPageConten
   const channels = single === 'nircam' && summary && summary.filters.length > 0
     ? filterChannelSplit(summary.filters)
     : null;
-  // The exposure-map panel: one tab per (instrument, filter); with several
-  // instruments, each one's tabs sit under its name.
-  const expmapTabs = instruments.flatMap((inst) =>
-    filtersOf(inst).map((f) => ({
-      key: expmapPlotKey(inst, f),
-      label: f.toUpperCase(),
-      group: single ? undefined : imagingInstrumentLabel(inst),
-    })));
-  const showExpmaps = expmapTabs.length > 0;
+  // The coverage panel: one section per instrument, listing its filters.
+  const coverageInstruments = instruments.map((inst) => ({
+    id: inst, label: imagingInstrumentLabel(inst), filters: filtersOf(inst),
+  }));
+  const showExpmaps = coverageInstruments.some((i) => i.filters.length > 0);
   // Sky coverage per instrument (each has its own exposures and footprint).
   const coverageRows: [string, React.ReactNode][] = summary
     ? instruments.map((inst): [string, React.ReactNode] => [
@@ -626,9 +628,13 @@ export function NircamFieldPageContent({ field, release }: NircamFieldPageConten
                   release: with no preview it says so, and the layout keeps
                   its two columns. */}
               {showExpmaps && (
-                <ExpmapBrowser
-                  tabs={expmapTabs}
-                  expmapPlots={fieldImages.expmapPlots}
+                <CoveragePanel
+                  field={field}
+                  tag={drTag}
+                  instruments={coverageInstruments}
+                  footprints={overlays.footprints}
+                  regions={overlays.regions}
+                  center={summary?.center_ra != null && summary?.center_dec != null ? [summary.center_ra, summary.center_dec] : null}
                 />
               )}
             </div>

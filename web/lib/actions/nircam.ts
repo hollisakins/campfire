@@ -482,3 +482,28 @@ export async function getNircamFieldImages(field: string): Promise<NircamFieldIm
     return { ...empty, error: 'An unexpected error occurred' };
   }
 }
+
+export interface FieldCoverageOverlays {
+  /** `fields.footprints`: per instrument, the outline of its coverage. */
+  footprints: unknown;
+  /** `fields.regions`: the field's named regions. */
+  regions: unknown;
+}
+
+/**
+ * What the coverage panel of a field's page draws over an exposure map: each
+ * instrument's footprint and the field's named regions, as the fields row
+ * holds them (read as the caller; lib/expmap-depth.ts checks their shape).
+ * Empty for a field the caller cannot see.
+ */
+export async function getFieldCoverageOverlays(field: string): Promise<FieldCoverageOverlays> {
+  const empty: FieldCoverageOverlays = { footprints: {}, regions: [] };
+  const { user, supabase } = await getRequestIdentity();
+  if (!user) return empty;
+  const { data, error } = await supabase.from('fields').select('footprints, regions').eq('field', field).maybeSingle();
+  if (error || !data) {
+    if (error) console.error('Error fetching field coverage overlays:', error);
+    return empty;
+  }
+  return { footprints: data.footprints ?? {}, regions: data.regions ?? [] };
+}

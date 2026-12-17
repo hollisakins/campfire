@@ -535,3 +535,33 @@ def test_hst_proposal_numbers_come_from_the_exposures_on_disk(tmp_path, monkeypa
     row = F.field_config_row("x", section)
     assert row["hst_program_ids"] == [12166, 14096]
     assert row["jwst_program_ids"] == []
+
+
+# --- regions ------------------------------------------------------------------
+
+def _cosmos_section():
+    import tomllib
+    return tomllib.loads(textwrap.dedent(_FIELDS_TOML))["cosmos"]
+
+
+def test_a_fields_regions_are_lifted_into_its_row():
+    section = {**_cosmos_section(), "regions": [
+        {"name": "PRIMER", "center": [150.125, 2.333], "radius_arcmin": 6},
+        {"name": "CANDELS", "polygon": [[150.06, 2.17], [150.2, 2.17], [150.2, 2.48]]}]}
+    row = F.field_config_row("cosmos", section)
+    assert row["regions"] == [
+        {"name": "PRIMER", "center": [150.125, 2.333], "radius_arcmin": 6.0},
+        {"name": "CANDELS", "polygon": [[150.06, 2.17], [150.2, 2.17], [150.2, 2.48]]}]
+    assert F.field_config_row("cosmos", _cosmos_section())["regions"] == []
+
+
+@pytest.mark.parametrize("region", [
+    {"center": [150.0, 2.0], "radius_arcmin": 1},
+    {"name": "a"},
+    {"name": "a", "center": [150.0, 2.0], "radius_arcmin": 1, "polygon": [[1, 1], [2, 1], [2, 2]]},
+    {"name": "a", "center": [150.0, 2.0], "radius_arcmin": 0},
+    {"name": "a", "polygon": [[1, 1], [2, 1]]},
+])
+def test_a_malformed_region_is_refused(region):
+    with pytest.raises(ValueError, match="region"):
+        F.field_regions("cosmos", {"regions": [region]})

@@ -254,6 +254,47 @@ def _as_list(value) -> list:
     return [value] if isinstance(value, str) else list(value)
 
 
+def _is_radec(v) -> bool:
+    return (isinstance(v, (list, tuple)) and len(v) == 2
+            and all(isinstance(x, (int, float)) and not isinstance(x, bool) for x in v)
+            and 0.0 <= v[0] < 360.0 and -90.0 <= v[1] <= 90.0)
+
+
+def field_regions(field: str, section: dict) -> list[dict]:
+    """The named regions of a fields.toml ``[<field>]`` section, as the
+    ``fields.regions`` column holds them: ``{"name", "center", "radius_arcmin"}``
+    for a circle, ``{"name", "polygon"}`` for a polygon, in file order.
+
+    The pipeline checks the same shape when the field loads
+    (``imaging/fieldsfile.py``); a malformed region is refused here too, since
+    this is what the portal draws."""
+    out, seen = [], set()
+    for i, r in enumerate((section or {}).get("regions") or []):
+        name = r.get("name") if isinstance(r, dict) else None
+        if not isinstance(name, str) or not name.strip() or name in seen:
+            raise ValueError(f"field '{field}': region #{i + 1} needs a `name` of its own.")
+        seen.add(name)
+        circle = "center" in r or "radius_arcmin" in r
+        if circle == ("polygon" in r):
+            raise ValueError(f"field '{field}': region '{name}' is a circle (`center`, "
+                             "`radius_arcmin`) or a `polygon`, one of the two.")
+        if circle:
+            radius = r.get("radius_arcmin")
+            if (not _is_radec(r.get("center")) or isinstance(radius, bool)
+                    or not isinstance(radius, (int, float)) or radius <= 0):
+                raise ValueError(f"field '{field}': region '{name}': `center` is [ra, dec] "
+                                 "in degrees and `radius_arcmin` a positive number.")
+            out.append({"name": name, "center": [float(v) for v in r["center"]],
+                        "radius_arcmin": float(radius)})
+        else:
+            poly = r["polygon"]
+            if not isinstance(poly, list) or len(poly) < 3 or not all(_is_radec(p) for p in poly):
+                raise ValueError(f"field '{field}': region '{name}': `polygon` is three or "
+                                 "more [ra, dec] corners in degrees.")
+            out.append({"name": name, "polygon": [[float(p[0]), float(p[1])] for p in poly]})
+    return out
+
+
 def field_config_row(field: str, section: dict) -> dict:
     """Map a fields.toml ``[<field>]`` section to the `fields` config columns.
 
@@ -314,6 +355,7 @@ def field_config_row(field: str, section: dict) -> dict:
         "file_globs": globs,
         "center_ra": tp[0] if len(tp) > 0 else None,
         "center_dec": tp[1] if len(tp) > 1 else None,
+        "regions": field_regions(field, section),
         "config": section,
     }
     hst_pids = hst_program_ids(field, section)
@@ -454,6 +496,35 @@ def instrument_coverage_payload(coverage: dict | None,
     return payload
 
 
+def footprint_payload(coverage: dict | None,
+                      deployment_id: int | None) -> dict | None:
+    """One instrument's entry of ``fields.footprints`` from its
+    ``<field>_layout.json``: the outline of its coverage and the colour range
+    its exposure maps share. None when the file has no outline (one written by
+    a pipeline from before it traced one)."""
+    rings = (coverage or {}).get("footprint")
+    if not rings:
+        return None
+    payload = {"rings": rings}
+    if coverage.get("texp_range_s"):
+        payload["texp_range_s"] = coverage["texp_range_s"]
+    if deployment_id is not None:
+        payload["deployment_id"] = deployment_id
+    return payload
+
+
+def record_field_footprint(client, field: str, instrument: str,
+                           coverage: dict | None, deployment_id: int | None) -> None:
+    """Write one instrument's coverage outline (``set_field_footprint``), after
+    the field's row exists. Every imaging instrument's, NIRCam's included."""
+    payload = footprint_payload(coverage, deployment_id)
+    if payload is not None:
+        client.rpc("set_field_footprint", {
+            "p_field": field, "p_instrument": instrument,
+            "p_footprint": payload,
+        }).execute()
+
+
 def upsert_field_on_deploy(client, products_dir, field: str,
                            deployment_id: int | None,
                            instrument: str = "nircam") -> bool:
@@ -467,7 +538,8 @@ def upsert_field_on_deploy(client, products_dir, field: str,
     ``fields.instrument_coverage`` by the ``set_field_coverage`` RPC, after the
     config upsert has made sure the row exists; the NIRCam columns are not
     touched, so another instrument's deploy can neither erase nor claim
-    NIRCam's coverage.
+    NIRCam's coverage. The outline of the coverage is every instrument's own
+    key of ``fields.footprints`` (:func:`record_field_footprint`).
     """
     section = load_fields_toml().get(field)
     if section is None:
@@ -489,6 +561,7 @@ def upsert_field_on_deploy(client, products_dir, field: str,
         else:
             print(f"  fields: no {field}_layout.json for {instrument} — coverage "
                   f"not recorded (run `cfpipe {instrument} expmap --field {field}`)")
+        record_field_footprint(client, field, instrument, coverage, deployment_id)
         print(f"  fields: upserted '{field}' "
               f"({len(row['filters'])} filters, {_n_tiles(row)} tiles{area_msg})")
         return True
@@ -506,6 +579,7 @@ def upsert_field_on_deploy(client, products_dir, field: str,
     if coverage and coverage.get("pixel_scale_arcsec") is not None:
         row["expmap_pixel_scale_arcsec"] = coverage["pixel_scale_arcsec"]
     upsert_field(client, row)
+    record_field_footprint(client, field, instrument, coverage, deployment_id)
     print(f"  fields: upserted '{field}' "
           f"({len(row['filters'])} filters, {_n_tiles(row)} tiles{area_msg})")
     return True

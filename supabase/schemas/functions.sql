@@ -409,6 +409,42 @@ REVOKE ALL ON FUNCTION public.set_field_coverage(text, text, jsonb) FROM PUBLIC,
 GRANT EXECUTE ON FUNCTION public.set_field_coverage(text, text, jsonb) TO authenticated, service_role;
 
 
+-- Record the outline of one instrument's coverage of a field (campfire
+-- deploy, after that instrument's field deploy), for the coverage panel of
+-- the field's page. Every imaging instrument's, NIRCam's included. Merges one
+-- key of fields.footprints, as set_field_coverage does, and is gated the same
+-- way: SECURITY INVOKER, so the admin write policy of fields decides.
+CREATE OR REPLACE FUNCTION public.set_field_footprint(
+  p_field text, p_instrument text, p_footprint jsonb
+) RETURNS void
+LANGUAGE plpgsql SECURITY INVOKER
+SET search_path = public
+AS $$
+BEGIN
+  IF p_instrument IS NULL OR p_instrument NOT IN ('nircam', 'miri', 'acswfc', 'wfc3ir') THEN
+    RAISE EXCEPTION 'set_field_footprint: % is not an imaging instrument (nircam, miri, acswfc, wfc3ir)', COALESCE(p_instrument, 'NULL')
+      USING ERRCODE = '22023';
+  END IF;
+  IF p_footprint IS NULL OR jsonb_typeof(p_footprint) <> 'object'
+     OR jsonb_typeof(p_footprint -> 'rings') IS DISTINCT FROM 'array' THEN
+    RAISE EXCEPTION 'set_field_footprint: the footprint must be a JSON object with an array of rings' USING ERRCODE = '22023';
+  END IF;
+  UPDATE fields
+     SET footprints = footprints || jsonb_build_object(p_instrument, p_footprint)
+   WHERE field = p_field;
+  IF NOT FOUND THEN
+    RAISE EXCEPTION 'set_field_footprint: no field % (or not permitted)', p_field
+      USING ERRCODE = 'P0002';
+  END IF;
+END;
+$$;
+
+COMMENT ON FUNCTION public.set_field_footprint(text, text, jsonb) IS 'Record the outline of one imaging instrument''s coverage of a field (fields.footprints, one key per instrument), from its <field>_layout.json at deploy. SECURITY INVOKER: the admin write policy of fields is the gate.';
+
+REVOKE ALL ON FUNCTION public.set_field_footprint(text, text, jsonb) FROM PUBLIC, anon;
+GRANT EXECUTE ON FUNCTION public.set_field_footprint(text, text, jsonb) TO authenticated, service_role;
+
+
 -- Landing grid: one row per field the caller can see any mosaic of.
 -- coverage_area_* stay NIRCam's (their meaning before the other instruments);
 -- `coverage` is field_coverage(): every instrument's. The layout plot is the
@@ -13406,8 +13442,8 @@ BEGIN
     ),
     ins_fields AS (
       -- the NIRCam components and the fields of the frozen targets
-      INSERT INTO dr_fields (tag, field, display_name, filters, tiles, fiducial_tiles, epochs, programs, jwst_program_ids, hst_program_ids, roman_program_ids, file_globs, center_ra, center_dec, config, coverage_area_arcmin2, coverage_area_deg2, expmap_pixel_scale_arcsec, instrument_coverage, latest_deployment_id, created_at, config_hash, config_updated_at, retired_at)
-      SELECT p_tag, f.field, f.display_name, f.filters, f.tiles, f.fiducial_tiles, f.epochs, f.programs, f.jwst_program_ids, f.hst_program_ids, f.roman_program_ids, f.file_globs, f.center_ra, f.center_dec, f.config, f.coverage_area_arcmin2, f.coverage_area_deg2, f.expmap_pixel_scale_arcsec, f.instrument_coverage, f.latest_deployment_id, f.created_at, f.config_hash, f.config_updated_at, f.retired_at
+      INSERT INTO dr_fields (tag, field, display_name, filters, tiles, fiducial_tiles, epochs, programs, jwst_program_ids, hst_program_ids, roman_program_ids, file_globs, center_ra, center_dec, config, coverage_area_arcmin2, coverage_area_deg2, expmap_pixel_scale_arcsec, instrument_coverage, footprints, regions, latest_deployment_id, created_at, config_hash, config_updated_at, retired_at)
+      SELECT p_tag, f.field, f.display_name, f.filters, f.tiles, f.fiducial_tiles, f.epochs, f.programs, f.jwst_program_ids, f.hst_program_ids, f.roman_program_ids, f.file_globs, f.center_ra, f.center_dec, f.config, f.coverage_area_arcmin2, f.coverage_area_deg2, f.expmap_pixel_scale_arcsec, f.instrument_coverage, f.footprints, f.regions, f.latest_deployment_id, f.created_at, f.config_hash, f.config_updated_at, f.retired_at
       FROM fields f
       WHERE f.field = ANY (comp.fields)
          OR EXISTS (SELECT 1 FROM pub p WHERE p.target_field = f.field)

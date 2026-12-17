@@ -17,6 +17,14 @@ pip install campfire-jwst==X.Y.Z
 
 ## Unreleased
 
+- **A field's named regions and the outline of its coverage are pushed with
+  it.** `[[<field>.regions]]` of `fields.toml` goes to the cloud with the rest
+  of the field's config (`campfire config push`, and every imaging deploy),
+  and an imaging deploy records the outline of the instrument's coverage from
+  `<field>_layout.json`, for the coverage panel of the field's page. The
+  per-filter exposure-map PNG it uploads is now the map itself; rerun
+  `cfpipe <instrument> expmap` before deploying to get it.
+
 - **`jwst_version` is now `cal_version`.** The column holds the version of
   the calibration software, which is no longer only the `jwst` package. It is
   renamed in the catalog (`spectra`, the public SQL view), the API, the local

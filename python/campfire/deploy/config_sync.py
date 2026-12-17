@@ -229,7 +229,8 @@ _CLOUD_COLS = "config, config_hash, config_updated_at, retired_at"
 # the cloud), each telescope's program numbers (HST's are read from exposures)
 # and the lists gathered over every instrument's table.
 _FIELD_DERIVED = ("programs", "jwst_program_ids", "hst_program_ids",
-                  "roman_program_ids", "filters", "epochs", "file_globs")
+                  "roman_program_ids", "filters", "epochs", "file_globs",
+                  "regions")
 
 
 def fetch_cloud_rows(client, kind: str, names: list[str] | None = None) -> dict[str, dict]:
