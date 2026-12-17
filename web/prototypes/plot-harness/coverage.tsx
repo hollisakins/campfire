@@ -33,7 +33,7 @@ async function depthPng(peak: number): Promise<Uint8Array> {
       raw.set([s >> 16, (s >> 8) & 255, s & 255], r * (1 + 3 * N) + 1 + 3 * c);
     }
   }
-  const idat = new Uint8Array(await new Response(new Blob([raw]).stream().pipeThrough(new CompressionStream('deflate'))).arrayBuffer());
+  const idat = new Uint8Array(await new Response(new Blob([raw as BlobPart]).stream().pipeThrough(new CompressionStream('deflate'))).arrayBuffer());
   const ihdr = new Uint8Array(13);
   const view = new DataView(ihdr.buffer);
   view.setUint32(0, N); view.setUint32(4, N); ihdr.set([8, 2, 0, 0, 0], 8);
@@ -58,7 +58,7 @@ export function mockExpmapRoute(delay: number) {
     const peak = PEAK[`${url.searchParams.get('instrument')}/${url.searchParams.get('filter')}`];
     if (!peak) return new Response('', { status: 404 });
     if (delay) await new Promise((r) => setTimeout(r, delay));
-    return new Response(await depthPng(peak), { headers: { 'Content-Type': 'image/png' } });
+    return new Response(new Blob([(await depthPng(peak)) as BlobPart], { type: 'image/png' }));
   };
 }
 
