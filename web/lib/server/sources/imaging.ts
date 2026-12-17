@@ -49,6 +49,8 @@ export interface ReleaseFieldPayload {
   images: NircamImage[];
   expmaps: NircamExpmap[];
   fieldImages: NircamFieldImagesResult;
+  /** The frozen field row's `footprints` and `regions`, for the coverage panel. */
+  overlays: { footprints: unknown; regions: unknown };
   /** live storage key -> where the release's copy of the FITS downloads from. */
   downloads: Record<string, string>;
 }
@@ -132,7 +134,7 @@ export async function loadReleaseField(supabase: SupabaseClient<Database>, relea
     listReleaseMembersIn(supabase, tag, { components, productTypes: [...PREVIEWS, ...FITS] }),
     Promise.all(instruments.map((i) =>
       listReleaseInventory(supabase, tag, { component: `${i}/${field}`, productTypes: [`${i}_expmap`] }))),
-    supabase.from('dr_fields').select('display_name, center_ra, center_dec, coverage_area_arcmin2, coverage_area_deg2, expmap_pixel_scale_arcsec, instrument_coverage')
+    supabase.from('dr_fields').select('display_name, center_ra, center_dec, coverage_area_arcmin2, coverage_area_deg2, expmap_pixel_scale_arcsec, instrument_coverage, footprints, regions')
       .eq('tag', tag).eq('field', field).maybeSingle(),
   ]);
   const byKey = new Map<string, ReleaseMember | null>(members.map((m) => [m.storageKey, m]));
@@ -259,5 +261,6 @@ export async function loadReleaseField(supabase: SupabaseClient<Database>, relea
       published_at: release.published_at, retired_at: release.retired_at ?? null, notes: release.notes, known_issues: release.known_issues,
     },
     summary, images: withSizes, expmaps, fieldImages, downloads,
+    overlays: { footprints: rec?.footprints ?? {}, regions: rec?.regions ?? [] },
   };
 }

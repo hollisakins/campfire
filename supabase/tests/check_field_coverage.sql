@@ -11,6 +11,8 @@
 --   2. set_field_coverage() merges one instrument's entry and leaves the
 --      other's alone, refuses NIRCam and unknown instruments, and does nothing
 --      for a caller the fields write policy does not admit.
+--   2b. set_field_footprint() records the outline of every instrument's
+--      coverage, NIRCam's included, one key each, under the same gate.
 --   3. (The registry's product-type check is each instrument's to extend,
 --      with its layout; python/tests/test_registry.py holds the two together.)
 --   4. The field summaries return the coverage map, and their layout plot is
@@ -178,6 +180,51 @@ BEGIN
   got := pg_temp.zzz_fc_as('authenticated', admin,
     $q$SELECT public.set_field_coverage('zzz_fh', 'acswfc', '{"area_arcmin2": 30.25, "area_deg2": 0.00840278, "pixel_scale_arcsec": 0.5, "deployment_id": 990303}')::text$q$);
   IF got LIKE 'ERR:%' THEN RAISE EXCEPTION 'coverage of the HST-only field failed: %', got; END IF;
+END $$;
+
+-- ---------------------------------------------------------------------------
+-- 2b. The outline of each instrument's coverage
+-- ---------------------------------------------------------------------------
+DO $$
+DECLARE
+  admin uuid := '00000000-0000-0000-0000-0000000000f1';
+  usr uuid := '00000000-0000-0000-0000-0000000000f2';
+  got text; f jsonb;
+BEGIN
+  IF (SELECT footprints FROM fields WHERE field = 'zzz_fc') <> '{}'::jsonb
+     OR (SELECT regions FROM fields WHERE field = 'zzz_fc') <> '[]'::jsonb THEN
+    RAISE EXCEPTION 'a field starts with no footprints and no regions';
+  END IF;
+  got := pg_temp.zzz_fc_as('authenticated', admin,
+    $q$SELECT public.set_field_footprint('zzz_fc', 'nircam', '{"rings": [[[150.0, 2.0], [150.1, 2.0], [150.1, 2.1]]], "texp_range_s": [400, 3300]}')::text$q$);
+  IF got LIKE 'ERR:%' THEN RAISE EXCEPTION 'an admin should record the NIRCam footprint: %', got; END IF;
+  got := pg_temp.zzz_fc_as('authenticated', admin,
+    $q$SELECT public.set_field_footprint('zzz_fc', 'acswfc', '{"rings": [[[150.0, 2.0], [150.2, 2.0], [150.2, 2.2]]]}')::text$q$);
+  IF got LIKE 'ERR:%' THEN RAISE EXCEPTION 'an admin should record the acswfc footprint: %', got; END IF;
+  SELECT footprints INTO f FROM fields WHERE field = 'zzz_fc';
+  IF f->'nircam'->'texp_range_s' <> '[400, 3300]'::jsonb OR jsonb_array_length(f->'acswfc'->'rings') <> 1 THEN
+    RAISE EXCEPTION 'each instrument keeps its own footprint: %', f;
+  END IF;
+  -- nothing else of the row moves
+  IF (SELECT coverage_area_arcmin2 FROM fields WHERE field = 'zzz_fc') <> 120.5
+     OR (SELECT (instrument_coverage->'acswfc'->>'area_arcmin2')::float8 FROM fields WHERE field = 'zzz_fc') <> 58.2 THEN
+    RAISE EXCEPTION 'recording a footprint changed the coverage';
+  END IF;
+
+  got := pg_temp.zzz_fc_as('authenticated', admin, $q$SELECT public.set_field_footprint('zzz_fc', 'niriss', '{"rings": []}')::text$q$);
+  IF got NOT LIKE 'ERR: set_field_footprint: niriss is not an imaging instrument%' THEN RAISE EXCEPTION 'an unknown instrument should be refused, got %', got; END IF;
+  got := pg_temp.zzz_fc_as('authenticated', admin, $q$SELECT public.set_field_footprint('zzz_fc', 'miri', '{"outline": 1}')::text$q$);
+  IF got NOT LIKE 'ERR: set_field_footprint: the footprint must be%' THEN RAISE EXCEPTION 'a footprint without rings should be refused, got %', got; END IF;
+  got := pg_temp.zzz_fc_as('authenticated', admin, $q$SELECT public.set_field_footprint('zzz_no_such_field', 'miri', '{"rings": []}')::text$q$);
+  IF got NOT LIKE 'ERR: set_field_footprint: no field%' THEN RAISE EXCEPTION 'an unknown field should be an error, got %', got; END IF;
+
+  got := pg_temp.zzz_fc_as('authenticated', usr, $q$SELECT public.set_field_footprint('zzz_fc', 'acswfc', '{"rings": []}')::text$q$);
+  IF got NOT LIKE 'ERR:%' THEN RAISE EXCEPTION 'a non-admin write should be an error, got %', got; END IF;
+  got := pg_temp.zzz_fc_as('anon', NULL, $q$SELECT public.set_field_footprint('zzz_fc', 'acswfc', '{"rings": []}')::text$q$);
+  IF got NOT LIKE 'ERR:%' THEN RAISE EXCEPTION 'anon should not be able to call set_field_footprint, got %', got; END IF;
+  IF (SELECT jsonb_array_length(footprints->'acswfc'->'rings') FROM fields WHERE field = 'zzz_fc') <> 1 THEN
+    RAISE EXCEPTION 'a refused caller changed the footprint';
+  END IF;
 END $$;
 
 -- ---------------------------------------------------------------------------

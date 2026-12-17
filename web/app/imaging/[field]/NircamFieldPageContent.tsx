@@ -14,7 +14,9 @@ import {
 } from '@/components/nircam/NircamFilterBar';
 import { CurlScriptGenerator } from '@/components/nircam/CurlScriptGenerator';
 import { FieldSelectorDropdown } from '@/components/nircam/FieldSelectorDropdown';
-import { ExpmapBrowser } from '@/components/nircam/ExpmapBrowser';
+import { CoveragePanel } from '@/components/nircam/CoveragePanel';
+import type { FieldCoverageOverlays } from '@/app/api/imaging/coverage/route';
+import { parseFootprints, parseRegions, type FieldRegion, type InstrumentFootprint } from '@/lib/expmap-depth';
 import { FieldLiveChanges, FieldReleaseNote } from '@/components/nircam/FieldReleases';
 import { fetchJson } from '@/lib/fetch-json';
 import { releaseLabel, releaseReadable } from '@/lib/dr-releases';
@@ -29,7 +31,6 @@ import {
   type NircamFieldImagesResult,
 } from '@/lib/actions/nircam';
 import { getFitsglDatasets } from '@/lib/actions/map';
-import { expmapPlotKey } from '@/lib/nircam-product-keys';
 import type {
   NircamFieldCard,
   NircamFieldSummary,
@@ -170,6 +171,18 @@ export function NircamFieldPageContent({ field, release }: NircamFieldPageConten
   const [summary, setSummary] = useState<NircamFieldSummary | null>(null);
   const [allFields, setAllFields] = useState<NircamFieldCard[]>([]);
   const [products, setProducts] = useState<NircamProductRow[]>([]);
+  // What the coverage panel draws over an exposure map: the frozen copy
+  // under a release, the fields row's otherwise.
+  const overlaysQuery = useQuery<FieldCoverageOverlays>({
+    queryKey: ['field-coverage-overlays', field],
+    enabled: !!user && !release,
+    staleTime: 60_000,
+    queryFn: ({ signal }) => fetchJson<FieldCoverageOverlays>(`/api/imaging/coverage?field=${encodeURIComponent(field)}`, { signal }),
+  });
+  const rawOverlays = release ? release.overlays : overlaysQuery.data;
+  const overlays = useMemo((): { footprints: Record<string, InstrumentFootprint>; regions: FieldRegion[] } => ({
+    footprints: parseFootprints(rawOverlays?.footprints), regions: parseRegions(rawOverlays?.regions),
+  }), [rawOverlays]);
   const [fieldImages, setFieldImages] = useState<NircamFieldImagesResult>({
     layoutUrl: null,
     expmapPlots: {},
@@ -389,15 +402,11 @@ export function NircamFieldPageContent({ field, release }: NircamFieldPageConten
   const channels = single === 'nircam' && summary && summary.filters.length > 0
     ? filterChannelSplit(summary.filters)
     : null;
-  // The exposure-map panel: one tab per (instrument, filter); with several
-  // instruments, each one's tabs sit under its name.
-  const expmapTabs = instruments.flatMap((inst) =>
-    filtersOf(inst).map((f) => ({
-      key: expmapPlotKey(inst, f),
-      label: f.toUpperCase(),
-      group: single ? undefined : imagingInstrumentLabel(inst),
-    })));
-  const showExpmaps = expmapTabs.length > 0;
+  // The coverage panel: one section per instrument, listing its filters.
+  const coverageInstruments = instruments.map((inst) => ({
+    id: inst, label: imagingInstrumentLabel(inst), filters: filtersOf(inst),
+  }));
+  const showExpmaps = coverageInstruments.some((i) => i.filters.length > 0);
   // Sky coverage per instrument (each has its own exposures and footprint).
   const coverageRows: [string, React.ReactNode][] = summary
     ? instruments.map((inst): [string, React.ReactNode] => [
@@ -626,9 +635,13 @@ export function NircamFieldPageContent({ field, release }: NircamFieldPageConten
                   release: with no preview it says so, and the layout keeps
                   its two columns. */}
               {showExpmaps && (
-                <ExpmapBrowser
-                  tabs={expmapTabs}
-                  expmapPlots={fieldImages.expmapPlots}
+                <CoveragePanel
+                  field={field}
+                  tag={drTag}
+                  instruments={coverageInstruments}
+                  footprints={overlays.footprints}
+                  regions={overlays.regions}
+                  center={summary?.center_ra != null && summary?.center_dec != null ? [summary.center_ra, summary.center_dec] : null}
                 />
               )}
             </div>

@@ -692,7 +692,7 @@ def build_fits_upload_tasks(field, exposures, profile=None):
 _EXPMAP_NONFIDUCIAL_STEMS = ('_uncal', '_canonical')
 
 # The per-filter expmap products deployed together: the coverage FITS and the
-# dark web plot PNG (NIRCam page redesign). product_type is key-derived at
+# depth image for the web, a PNG (the map itself, drawn by the portal). product_type is key-derived at
 # registration, so each just needs its canonical key + content type. The kind
 # is the instrument's (``<instrument>_expmap``, ``<instrument>_expmap_plot``).
 _EXPMAP_DEPLOY = (
@@ -709,7 +709,7 @@ def discover_expmap_tasks(dirs, field, filters, profile=None):
 
     Expmaps are per-``(field, filter)`` coverage maps written into the canonical
     filter directory (``products/<instrument>/<field>/<filter>/expmap_*``), alongside the
-    mosaics/exposures. Deploys both the coverage **FITS** and its dark web **PNG**
+    mosaics/exposures. Deploys both the coverage **FITS** and its depth image for the web (**PNG**)
     plot; only the **fiducial** map (``expmap_<field>_<filter>.{fits,png}``, no stage
     suffix) is shipped — the reducer-only ``_uncal`` quick-look (and any pre-rename
     ``_canonical`` leftover) is skipped so a user gets a single, unqualified map. The

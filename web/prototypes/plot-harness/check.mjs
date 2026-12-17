@@ -183,6 +183,34 @@ const scenarios = {
     if (!same(next.xaxis, [2.9, 5.2])) fail(`x is [${next.xaxis}] on the next spectrum`);
     await boxZoom(); await dblclick(); await expectSame('double-click', next, XY);
   }],
+  'coverage panel: the view holds through layers and footprints': ['?view=coverage', async () => {
+    const heat = () => page.waitForFunction(() => document.querySelector('.js-plotly-plot')._fullData[0]?.type === 'heatmap');
+    await heat(); await settle();
+    const whole = await ranges();
+    await drag([0.4, 0.4], [0.6, 0.55]);                       // the panel drags to pan
+    const panned = await expectChanged('pan', whole, ['xaxis', 'yaxis']);
+    await page.locator('button', { hasText: /^F444W$/ }).click(); await heat(); await settle();
+    await expectSame('another filter', panned, ['xaxis', 'yaxis']);
+    await page.locator('button[aria-label="Camera B footprint"]').click(); await settle();
+    await expectSame('footprint off', panned, ['xaxis', 'yaxis']);
+    await page.locator('button', { hasText: /^Reset view$/ }).click(); await settle();
+    await expectSame('Reset view', whole, ['xaxis', 'yaxis']);
+    await drag([0.4, 0.4], [0.6, 0.55]); await dblclick();
+    await expectSame('double-click', whole, ['xaxis', 'yaxis']);
+  }],
+  'coverage panel: home follows the exposure map that lands late': ['?view=coverage&delay=1200', async () => {
+    // drawn first about the field center, then about the map's tangent point
+    if ((await page.evaluate(() => document.querySelector('.js-plotly-plot')._fullData[0].type)) === 'heatmap') fail('the image was not held back');
+    await drag([0.4, 0.4], [0.6, 0.55]);
+    await page.waitForFunction(() => document.querySelector('.js-plotly-plot')._fullData[0]?.type === 'heatmap');
+    await settle();
+    const landed = await expectChanged('the map landed', home, ['xaxis', 'yaxis']);
+    await drag([0.4, 0.4], [0.6, 0.55]); await dblclick();
+    await expectSame('double-click', landed, ['xaxis', 'yaxis']);
+    await drag([0.4, 0.4], [0.6, 0.55]);
+    await page.locator('button', { hasText: /^Reset view$/ }).click(); await settle();
+    await expectSame('Reset view', landed, ['xaxis', 'yaxis']);
+  }],
   'comparison plot': ['?view=multi', async () => {
     const MX = ['xaxis', 'xaxis2'];
     await boxZoom();

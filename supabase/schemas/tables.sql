@@ -1053,6 +1053,17 @@ CREATE TABLE IF NOT EXISTS "public"."fields" (
     -- rows; field_coverage() returns one map for every instrument, which is
     -- what the readers use.
     "instrument_coverage" "jsonb" NOT NULL DEFAULT '{}'::"jsonb",
+    -- The outline of each imaging instrument's coverage, for the portal's
+    -- coverage panel, keyed by the layout token (NIRCam's included):
+    -- {"nircam": {"rings": [[[ra, dec], ..], ..], "texp_range_s": [lo, hi],
+    -- "deployment_id": ..}}. Deploy-owned, from that instrument's
+    -- <field>_layout.json, written one key at a time by set_field_footprint().
+    -- Its own column because it is large: only the field's page reads it.
+    "footprints" "jsonb" NOT NULL DEFAULT '{}'::"jsonb",
+    -- The field's named regions of the sky, from [[<field>.regions]] of
+    -- fields.toml: [{"name", "center": [ra, dec], "radius_arcmin"} |
+    -- {"name", "polygon": [[ra, dec], ..]}]. Config-owned (the field upsert).
+    "regions" "jsonb" NOT NULL DEFAULT '[]'::"jsonb",
     CONSTRAINT "fields_pkey" PRIMARY KEY ("field")
 );
 
@@ -2206,6 +2217,10 @@ CREATE TABLE IF NOT EXISTS "public"."dr_fields" (
     -- fields.instrument_coverage at the freeze; '{}' on rows frozen before the
     -- column existed (they had NIRCam alone, whose coverage is the typed columns).
     "instrument_coverage" "jsonb" NOT NULL DEFAULT '{}'::"jsonb",
+    -- fields.footprints and fields.regions at the freeze (what the coverage
+    -- panel of the field's page draws); '{}' and '[]' on rows frozen before.
+    "footprints" "jsonb" NOT NULL DEFAULT '{}'::"jsonb",
+    "regions" "jsonb" NOT NULL DEFAULT '[]'::"jsonb",
     CONSTRAINT "dr_fields_pkey" PRIMARY KEY ("tag", "field")
 );
 
