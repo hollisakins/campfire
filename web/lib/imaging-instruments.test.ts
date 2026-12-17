@@ -33,7 +33,7 @@ describe('imaging instruments', () => {
   });
 
   it('stacks SCI extensions only where the detector is several chips', () => {
-    expect(IMAGING_INSTRUMENTS.map(imagingSciExtensions)).toEqual([1, 1, 2, 1]);
+    expect(IMAGING_INSTRUMENTS.map(imagingSciExtensions)).toEqual([1, 1, 1, 1]);
   });
 
   it('an exposure key resolves once the layout registry holds the product in a bucket, and throws until then', () => {

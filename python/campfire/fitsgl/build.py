@@ -330,7 +330,8 @@ def build_fitsgl_toml(field, *, bands, viewer, pixel_scale, single_tile, tile=No
     }
 
 
-_WAVELEN_RE = re.compile(r'f(\d{3,4})[wmn]', re.IGNORECASE)
+# w, m, n; lp and x are HST's long-pass and extremely wide (F850LP, F350LP, F200LP)
+_WAVELEN_RE = re.compile(r'f(\d{3,4})(?:[wmnx]|lp)', re.IGNORECASE)
 
 
 def _filter_unit_nm(instrument: str) -> int:

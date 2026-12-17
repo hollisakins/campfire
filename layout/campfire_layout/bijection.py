@@ -131,6 +131,11 @@ def _reject_unsafe(key: str) -> None:
 # Relpath parsing (for canonical keys + download placement)
 # ---------------------------------------------------------------------------
 
+# Instruments whose field directory holds what MIRI's does: a manifest and an
+# exposure map per filter, the layout plot and the alignment catalog at its root.
+_MIRI_SHAPED = ("miri", "acswfc", "wfc3ir")
+
+
 def parse_relpath(relpath: str) -> ParsedKey:
     """Recover (product_type, scope, filename) from a local relpath."""
     _reject_unsafe(relpath)
@@ -184,12 +189,12 @@ def parse_relpath(relpath: str) -> ParsedKey:
             if fname.endswith(".fits"):
                 return ParsedKey("nircam_exposure", scope, fname)
 
-    if (tree == "products" and len(seg) == 4 and seg[1] == "miri"
+    if (tree == "products" and len(seg) == 4 and seg[1] in _MIRI_SHAPED
             and seg[3].endswith("_layout.png")):
-        return ParsedKey("miri_layout", Scope(field=seg[2]), seg[3])
-    if (tree == "products" and len(seg) == 4 and seg[1] == "miri"
+        return ParsedKey(f"{seg[1]}_layout", Scope(field=seg[2]), seg[3])
+    if (tree == "products" and len(seg) == 4 and seg[1] in _MIRI_SHAPED
             and seg[3].startswith(ALIGN_CATALOG_PREFIX)):
-        return ParsedKey("miri_align_catalog", Scope(field=seg[2]), seg[3])
+        return ParsedKey(f"{seg[1]}_align_catalog", Scope(field=seg[2]), seg[3])
 
     if (tree == "products" and len(seg) == 6 and seg[1] == "romanwfi"
             and seg[2] == "exposures"):
@@ -214,15 +219,16 @@ def parse_relpath(relpath: str) -> ParsedKey:
         ptype = _dispatch(fname, _NIRCAM_FILTER_SUFFIXES)
         if ptype and not (inst == "romanwfi" and "_exposure" in ptype):
             return ParsedKey(f"{inst}_" + ptype.removeprefix("nircam_"), scope, fname)
-        if inst == "miri" and fname.startswith("mosaic") and fname.endswith(MOSAIC_MANIFEST_SUFFIX):
-            return ParsedKey("miri_mosaic_manifest", scope, fname)
+        if (inst in _MIRI_SHAPED and fname.startswith("mosaic")
+                and fname.endswith(MOSAIC_MANIFEST_SUFFIX)):
+            return ParsedKey(f"{inst}_mosaic_manifest", scope, fname)
         if fname.startswith("mosaic"):
             return ParsedKey(f"{inst}_mosaic", scope,
                              _plain_filename(f"{inst}_mosaic", fname))
-        if inst == "miri" and fname.startswith("expmap"):
+        if inst in _MIRI_SHAPED and fname.startswith("expmap"):
             return ParsedKey(
-                "miri_expmap_plot" if fname.endswith(".png") else "miri_expmap",
-                scope, fname)
+                f"{inst}_expmap_plot" if fname.endswith(".png")
+                else f"{inst}_expmap", scope, fname)
         if inst != "romanwfi" and fname.endswith(".fits"):
             return ParsedKey(f"{inst}_exposure", scope, fname)
 

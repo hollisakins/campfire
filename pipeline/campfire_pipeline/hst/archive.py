@@ -8,15 +8,13 @@ exposure is an observation there named by its rootname, with a raw plane
 
 ``discover`` is the shared report (``imaging/discover.py``) over
 :func:`search`: the exposures of the instrument whose footprint touches the
-cone, by proposal, each with the ``files`` glob that takes its program (the
-instrument letter and the three-character program code, ``jczg*``).
+cone, by proposal, each with the ``files`` glob that takes its visit
+(``jczgn1*``). An HST program can be a survey of many targets, so a glob of
+the whole program (``jczg*``) would select exposures far from the field.
 
 ``download --field`` fetches the raw files the field's ``files`` select and
 are not on disk, into ``raw/<instrument>/<code>/<filter>/``, and brings the
-program's ``manifest.ecsv`` up to date (what the inventory reads). For
-WFC3/IR it then asks for the archive's persistence predictions of those
-exposures (``common/wfc3_persist.py``); one the archive does not hand over is
-reported, and the ``persist`` step uses its in-field rule for that exposure.
+program's ``manifest.ecsv`` up to date (what the inventory reads).
 
 A field's membership is its globs: nothing here decides what belongs to it.
 """
@@ -85,7 +83,7 @@ def search(field, area, tap=None):
             name=name, program=str(row.get('prpid') or '').strip(),
             filter=filter_of(row),
             date=_mjd_to_iso(row.get('timmin'))[:10],
-            glob=name[:4] + '*'))
+            glob=name[:6] + '*'))
     return found
 
 
@@ -148,11 +146,10 @@ def _manifest_row(name, row, product):
 
 
 def download_field(field, filters=None, dry_run=False, token=None, workers=4,
-                   tap=None, fetch=None, predictions=None):
+                   tap=None, fetch=None):
     """Download the raw files *field* selects that are not on disk. Returns
     the number of files that failed. *fetch* replaces
-    ``common.query.download_files`` and *predictions*
-    ``wfc3_persist.fetch_predictions``."""
+    ``common.query.download_files``."""
     from campfire_pipeline.common import query
     if fetch is None:
         fetch = query.download_files
@@ -166,7 +163,6 @@ def download_field(field, filters=None, dry_run=False, token=None, workers=4,
     filters = [f.lower() for f in (filters or field.filters)]
     raw_root = Path(field.raw_root)
     failed = 0
-    by_proposal = {}
     for code in codes:
         listed = program_exposures(field, code, tap=tap)
         wanted = {name: row for name, row in listed.items()
@@ -180,8 +176,6 @@ def download_field(field, filters=None, dry_run=False, token=None, workers=4,
             path = raw_root / code / filter_of(wanted[name]) / product['filename']
             files.append(dict(product, _path=path))
             rows.append(_manifest_row(name, wanted[name], product))
-            by_proposal.setdefault(
-                str(wanted[name].get('prpid') or '').strip(), []).append(name)
         todo, present = query._split_existing(files)
         log(f"{field.instrument} program {code}: {len(listed)} exposure(s) in "
             f"the archive, {len(wanted)} selected by the field; "
@@ -197,27 +191,4 @@ def download_field(field, filters=None, dry_run=False, token=None, workers=4,
         failed += fetch(todo, token=token, workers=workers,
                         desc=f'{field.instrument} {code} raw')
         query._write_manifest(field.instrument, raw_root.parent, code, rows)
-    if field.instrument == 'wfc3ir' and by_proposal:
-        failed_predictions(field, by_proposal, dry_run, predictions)
     return failed
-
-
-def failed_predictions(field, by_proposal, dry_run, predictions=None):
-    """Fetch the persistence predictions of the exposures selected and say
-    what the archive did not hand over (not a failure of the download)."""
-    if predictions is None:
-        from campfire_pipeline.common.wfc3_persist import (
-            fetch_predictions as predictions,
-        )
-    result = predictions(by_proposal, field.raw_root, dry_run=dry_run, log=log)
-    if dry_run:
-        return result
-    log(f"persistence predictions: {result['present']} on disk, "
-        f"{result['fetched']} fetched, {len(result['missing'])} not available")
-    reasons = sorted(set(result['missing'].values()))
-    for reason in reasons[:3]:
-        log(f"  {reason}")
-    if result['missing']:
-        log("  persist flags those exposures from the field's own earlier "
-            "exposures")
-    return result

@@ -615,6 +615,9 @@ def create_manifest(mosaic_name, field, filtname, tile, pixel_scale,
         # ``<visit>_..._<detector>.fits``: the first and the last part of the
         # name, for every instrument (a Roman exposure name has fewer parts
         # than a JWST one). The header's DETECTOR wins when it is there.
+        # An HST file is ``<rootname>_<detector>.fits``: its visit is the
+        # first six characters of the rootname, its DETECTOR card names the
+        # camera (``WFC``) and not the chip, and its program is ``PROPOSID``.
         parts = os.path.basename(f).removesuffix('.fits').split('_')
         extra = {
             'visit': parts[0] if len(parts) > 1 else '',
@@ -623,9 +626,13 @@ def create_manifest(mosaic_name, field, filtname, tile, pixel_scale,
         try:
             with fits.open(f, memmap=False) as hdul:
                 hdr = hdul[0].header
-                if hdr.get('DETECTOR'):
+                hst = str(hdr.get('TELESCOP', '')).strip().upper() == 'HST'
+                if hst:
+                    extra['visit'] = parts[0][:6]
+                elif hdr.get('DETECTOR'):
                     extra['detector'] = str(hdr['DETECTOR']).lower()
                 for card, name in (('DATE-OBS', 'date_obs'),
+                                   ('PROPOSID', 'program'),
                                    ('PROGRAM', 'program'),
                                    ('CAL_VER', 'cal_ver'),
                                    ('CRDS_CTX', 'crds_ctx')):

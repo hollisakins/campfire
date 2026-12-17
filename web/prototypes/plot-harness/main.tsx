@@ -5,14 +5,17 @@ import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { SpectrumPlot } from '@/components/spectra/SpectrumPlot';
 import { MultiSpectrumViewer } from '@/components/spectra/MultiSpectrumViewer';
 import { Z_TRUE } from './synthetic';
+import { CoverageHarness, mockExpmapRoute } from './coverage';
 
 const params = new URLSearchParams(location.search);
 const view = params.get('view') ?? 'single';
 const queryClient = new QueryClient();
+if (view === 'coverage') mockExpmapRoute(Number(params.get('delay') ?? 0));
 
 function App() {
   const [path, setPath] = useState('obj1_prism');
   const [hidden, setHidden] = useState(false);
+  if (view === 'coverage') return <CoverageHarness />;
   if (view === 'multi') {
     return (
       <>

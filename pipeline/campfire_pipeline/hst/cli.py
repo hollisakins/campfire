@@ -3,6 +3,7 @@ HST imaging CLI, one command group per instrument.
 
     cfpipe acswfc discover   # what the archive holds on the field
     cfpipe acswfc download   # fetch the raw files the field selects
+    cfpipe acswfc expmap     # exposure maps + field layout
     cfpipe acswfc process    # per-exposure phase (calibrate -> crreject -> [persist] -> bkg -> trails -> preview)
     cfpipe acswfc align      # each visit fitted to the field's reference catalog
     cfpipe acswfc combine    # ensemble phase (apply_mask -> outlier -> resample), on the field's tiles
@@ -72,6 +73,31 @@ def _group(token):
                  commands=('process', 'align', 'combine', 'run'),
                  instrument=instrument,
                  help={'process': "Run the process phase (calibrate -> crreject -> persist (WFC3/IR) -> bkg -> trails -> preview)."})
+
+    @main.command()
+    @common_options
+    @click.option('--filters', multiple=True, default=None, cls=VariadicOption,
+                  help='Filters to map (default: all from field).')
+    @click.option('--pixel-scale', type=float, default=0.5, show_default=True,
+                  help='Output pixel scale in arcsec/pix.')
+    @click.option('--padding', type=float, default=30.0, show_default=True,
+                  help='Sky padding around the union footprint, arcsec.')
+    @click.option('--processes', '-p', default=1, type=int, show_default=True,
+                  help='Per-filter parallelism (one filter per worker).')
+    @click.option('--overwrite', is_flag=True,
+                  help='Rebuild even if the expmap FITS already exists '
+                       '(plots + layout are always re-rendered).')
+    def expmap(config, field, filters, pixel_scale, padding, processes,
+               overwrite):
+        """Build per-filter exposure maps (FITS + light PDF + depth image for the web), the
+        field layout plot + coverage JSON, and footprint regions, from the
+        calibrated exposures."""
+        _, field_obj = _setup(config, field)
+        from campfire_pipeline.imaging.expmap import run_expmap
+        run_expmap(field_obj, filters=_filters(filters, field_obj),
+                   stage='canonical', pixel_scale=pixel_scale,
+                   padding=padding, n_processes=processes,
+                   overwrite=overwrite)
 
     @main.command()
     @common_options

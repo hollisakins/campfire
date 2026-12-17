@@ -33,7 +33,7 @@ export interface ProgramOverview {
 export interface ObservationProvenance {
   crds_context: string | null;
   cfpipe_version: string | null;
-  jwst_version: string | null;
+  cal_version: string | null;
   reduced_at: string | null;
   deployed_at: string | null;
   deployed_by_username: string | null;
@@ -216,7 +216,7 @@ export async function getProgramDetail(programSlug: string): Promise<ProgramDeta
         pointings: (o.pointings as Pointing[] | null) ?? null,
         crds_context: o.crds_context ?? null,
         cfpipe_version: o.cfpipe_version ?? null,
-        jwst_version: o.jwst_version ?? null,
+        cal_version: o.cal_version ?? null,
         reduced_at: o.reduced_at ?? null,
         deployed_at: o.deployed_at ?? null,
         deployed_by_username: o.deployed_by_username ?? null,
@@ -276,7 +276,7 @@ export async function getObservationsOverview(): Promise<ObservationsOverviewRes
         total_size_bytes: Number(o.total_size_bytes) || 0,
         crds_context: o.crds_context ?? null,
         cfpipe_version: o.cfpipe_version ?? null,
-        jwst_version: o.jwst_version ?? null,
+        cal_version: o.cal_version ?? null,
         reduced_at: o.reduced_at ?? null,
         deployed_at: o.deployed_at ?? null,
         deployed_by_username: o.deployed_by_username ?? null,

@@ -70,9 +70,9 @@
     {
       "file": "tables/spectra.ecsv",
       "fits": "tables/spectra.fits",
-      "fits_sha256": "sha256:78c15c5133553924a27f8af403383990b0c9d69b203523a6fd93a63796650d1c",
+      "fits_sha256": "sha256:7892ad515f0787b989236773ec462fee375a4cb8755248c50a827accad83d91b",
       "rows": 4,
-      "sha256": "sha256:725a181590ca4acbe50cb8e5702e65ddbb328e79b75b51a393a0827df29d538c"
+      "sha256": "sha256:5cc84bd5b52f6bc9fd61ba76ed6d125bc158635fe23a467dcf96fed11361a0af"
     },
     {
       "file": "tables/line_fits.ecsv",

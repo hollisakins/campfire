@@ -35,28 +35,37 @@ exposure map — while the reducer-only ``uncal`` quick-look keeps an explicit
 
     <filter>/expmap_{field}_{filter}[_uncal].fits   float32, ``BUNIT='s'``, ``AREA`` header, WCS
     <filter>/expmap_{field}_{filter}[_uncal].pdf    light diagnostic (RA/Dec grid + tiles + colorbar)
-    <filter>/expmap_{field}_{filter}[_uncal].png    dark web plot (same view + tiles, deployable)
+    <filter>/expmap_{field}_{filter}.png            depth image for the web (canonical only, deployable)
     {field}_layout[_uncal].png                      stacked-filter coverage + tile outlines (dark)
-    {field}_layout[_uncal].json                     coverage summary: exact area, per-filter areas
+    {field}_layout[_uncal].json                     coverage summary: exact area, per-filter areas, footprint
     footprints[_uncal].reg                          ds9 fk5 polygons across all filters
 
 The per-filter FITS sits in the canonical filter directory alongside the
 mosaics/exposures so the deployed coverage map carries a real filter in the
 registry (same key shape as every other per-filter NIRCam product).
 
-Both the per-filter ``.pdf`` (light, local diagnostic) and ``.png`` (dark,
-deployable) share the same colorbar ``vmin``/``vmax`` (log-norm across the
-union of nonzero pixels) so the plots show the same colour scale — easy to
-tab through. The PDF carries a title (stage labelled only for ``uncal``);
-the deployable PNGs carry no title at all, since the web page embedding
-them already labels field/filter. The dark PNG matches CAMPFIRE's data
-wells, which stay dark in both app themes. Every plot — per-filter and layout
-— has a square main panel (predictable web layout, WCS aspect preserved),
-tick marks pointing inward, and the tile footprints overlaid so a single
-filter's coverage reads against the tile grid. The ``{field}_layout`` plot
-stacks every per-filter expmap (total exposure across filters) with the same
-tile footprints; the companion ``.json`` records the exact survey area
-(non-zero pixels of the stack × pixel area) for the deploy/DB layer.
+The per-filter ``.pdf`` (light, local diagnostic) plots share one colorbar
+``vmin``/``vmax`` (log-norm across the union of nonzero pixels), so they show
+the same colour scale and are easy to tab through; the layout JSON records
+that range (``texp_range_s``) for the web to draw every filter on it too. The
+PDF carries a title (stage labelled only for ``uncal``). Every plot — per-filter
+and layout — has a square main panel (WCS aspect preserved), tick marks
+pointing inward, and the tile footprints overlaid so a single filter's
+coverage reads against the tile grid. The ``{field}_layout`` plot (dark, to
+match CAMPFIRE's data wells) stacks every per-filter expmap (total exposure
+across filters) with the same tile footprints; the companion ``.json`` records
+the exact survey area (non-zero pixels of the stack × pixel area) and the
+outline of that area (``footprint``: rings of ``[ra, dec]``) for the deploy/DB
+layer.
+
+The per-filter ``.png`` is data, not a figure: the map itself for the web's
+coverage panel, which draws it (``_write_depth_png``). It is the map averaged
+over blocks of whole pixels to at most ``_VIEW_MAX_PIX`` on a side, with the
+exposure time of a pixel, in whole seconds, packed into its colour
+(``R << 16 | G << 8 | B``), stored losslessly. A ``campfire`` text chunk holds
+the JSON that places it on the sky (``crval``, ``crpix``, ``scale_arcsec``),
+so a file says where it is whatever run wrote it. The blocks are counted from
+the tangent point, so they do not move when the field's window grows.
 
 The .reg file only contains polygons for filters that were (re)built in this
 invocation. To regenerate a combined .reg after up-to-date FITS already exist,
@@ -397,6 +406,101 @@ def _render_expmap_figure(path, data, wcs, *, title, cbar_label,
     return True
 
 
+# The longest side, in pixels, of a depth image for the web.
+_VIEW_MAX_PIX = 1024
+# The PNG text chunk that places a depth image on the sky.
+_VIEW_CHUNK = 'campfire'
+
+
+def _view_grid(expmap, wcs, max_pix=_VIEW_MAX_PIX):
+    """The map averaged over ``f`` x ``f`` blocks, and where that puts it.
+
+    ``f`` is the smallest whole number that brings the longest side within
+    ``max_pix``. The blocks are counted from the pixel of the tangent point
+    (``CRPIX``), so the same sky falls in the same block when the window of
+    the field's lattice grows. Returns ``(view, crpix, f)``: ``crpix`` is the
+    tangent point in the view's pixels, FITS convention (1-based, counted
+    from the southern row).
+    """
+    ny, nx = expmap.shape
+    f = max(1, -(-max(ny, nx) // int(max_pix)))
+    px = float(wcs.wcs.crpix[0]) - 1.0
+    py = float(wcs.wcs.crpix[1]) - 1.0
+    left = (-int(round(px))) % f
+    bottom = (-int(round(py))) % f
+    right = (-(nx + left)) % f
+    top = (-(ny + bottom)) % f
+    padded = np.pad(np.asarray(expmap, dtype=np.float64),
+                    ((bottom, top), (left, right)))
+    view = padded.reshape(padded.shape[0] // f, f,
+                          padded.shape[1] // f, f).mean(axis=(1, 3))
+    crpix = [(px + left + 0.5) / f + 0.5, (py + bottom + 0.5) / f + 0.5]
+    return view, crpix, f
+
+
+def _write_depth_png(path, expmap, wcs, *, field_name, filter_name):
+    """Write one filter's depth image for the web (module docstring).
+
+    Rows are stored north first, as an image is. Returns ``False`` (writing
+    nothing) when the map is all zero.
+    """
+    from PIL import Image
+    from PIL.PngImagePlugin import PngInfo
+
+    if not np.any(expmap > 0):
+        log('  expmap is all zero; skipping depth image')
+        return False
+    view, crpix, f = _view_grid(expmap, wcs)
+    seconds = np.clip(np.rint(view), 0, 2 ** 24 - 1).astype(np.uint32)
+    rgb = np.stack([seconds >> 16, (seconds >> 8) & 255, seconds & 255],
+                   axis=-1).astype(np.uint8)
+    scale = float(abs(wcs.wcs.cdelt[1])) * 3600.0 * f
+    meta = PngInfo()
+    meta.add_text(_VIEW_CHUNK, json.dumps({
+        'version': 1,
+        'field': field_name,
+        'filter': filter_name,
+        'unit': 's',
+        'crval': [float(v) for v in wcs.wcs.crval],
+        'crpix': [round(float(v), 6) for v in crpix],
+        'scale_arcsec': round(scale, 9),
+        'texp_max_s': int(seconds.max()),
+    }, separators=(',', ':')))
+    Image.fromarray(rgb[::-1], 'RGB').save(path, 'PNG', pnginfo=meta,
+                                           optimize=True)
+    return True
+
+
+def _footprint_rings(covered, wcs):
+    """The outline of the covered pixels, as rings of ``[ra, dec]``.
+
+    Traced on the map's own pixels (so it holds for a footprint of pixels as
+    for one of ``S_REGION`` polygons), then thinned: a vertex that moves the
+    line by less than a pixel, or a two-thousandth of the map where that is
+    more, is dropped, and so is a ring of under four pixels. A hole in the
+    coverage is a ring of its own.
+    """
+    import contourpy
+    from shapely.geometry import Polygon
+
+    mask = np.pad(np.asarray(covered, dtype=np.float32), 1)
+    if not mask.any():
+        return []
+    tol = max(1.0, max(mask.shape) / 2000.0)
+    rings = []
+    for line in contourpy.contour_generator(z=mask).lines(0.5):
+        if len(line) < 4:
+            continue
+        poly = Polygon(line)
+        if poly.area < 4.0:
+            continue
+        xy = np.asarray(poly.exterior.simplify(tol).coords) - 1.0   # undo the pad
+        ra, dec = wcs.all_pix2world(xy[:, 0], xy[:, 1], 0)
+        rings.append([[round(float(r), 6), round(float(d), 6)]
+                      for r, d in zip(ra, dec)])
+    return rings
+
+
 def _write_region_file(path, per_filter_metas):
     """Write a single ds9 fk5 polygon region file with one color per filter."""
     lines = [
@@ -649,16 +753,16 @@ def _accumulate_filter(args):
 
 def _render_filter_plots(field_name, filter_name, stage, metas, fits_path,
                          out_dir, wcs, vmin, vmax, tile_outlines=None):
-    """Re-read the filter FITS and render the light PDF + dark PNG.
+    """Re-read the filter FITS; render the light PDF and write the depth image.
 
-    Both share the invocation-wide ``vmin``/``vmax`` so tabbing through
-    filters shows the same colour scale. The PDF is the local diagnostic
-    (kept) and carries a title; the fiducial canonical stage is undecorated
-    there too, so only the reducer-only ``uncal`` quick-look labels its
-    stage. The PNG is the deployable web plot and carries no title at all —
-    the web page it's embedded in already says field/filter. ``tile_outlines``
-    (the same footprints drawn on ``<field>_layout.png``) are overlaid on both
-    so a single filter's coverage can be read against the tile grid.
+    The PDF is the local diagnostic and carries a title; the fiducial
+    canonical stage is undecorated there too, so only the reducer-only
+    ``uncal`` quick-look labels its stage. It shares the invocation-wide
+    ``vmin``/``vmax`` so tabbing through filters shows the same colour scale,
+    and has the ``tile_outlines`` (the footprints drawn on
+    ``<field>_layout.png``) overlaid so a single filter's coverage can be read
+    against the tile grid. The depth image is the web's, so only the
+    canonical stage writes one.
     """
     _, pdf_path, png_path = _expmap_paths(out_dir, field_name, filter_name,
                                           stage)
@@ -671,12 +775,12 @@ def _render_filter_plots(field_name, filter_name, stage, metas, fits_path,
                           cbar_label='Exposure time [s]',
                           vmin=vmin, vmax=vmax, dark=False,
                           tile_outlines=tile_outlines)
-    _render_expmap_figure(png_path, expmap, wcs, title=None,
-                          cbar_label='Exposure time [s]',
-                          vmin=vmin, vmax=vmax, dark=True,
-                          tile_outlines=tile_outlines)
-    log(f'[{filter_name}] wrote {os.path.basename(pdf_path)} + '
-        f'{os.path.basename(png_path)}')
+    wrote = os.path.basename(pdf_path)
+    if stage == 'canonical' and _write_depth_png(
+            png_path, expmap, wcs, field_name=field_name,
+            filter_name=filter_name):
+        wrote += f' + {os.path.basename(png_path)}'
+    log(f'[{filter_name}] wrote {wrote}')
     return pdf_path
 
 
@@ -711,14 +815,15 @@ def _collect_tile_outlines(field):
 
 
 def _render_layout(out_dir, field, stage, results, wcs, pixel_scale,
-                   tile_outlines, texp_total):
+                   tile_outlines, texp_total, texp_range=None):
     """Stack every per-filter expmap into the field layout plot + JSON summary.
 
     The stack is the per-pixel sum of exposure across all filters (the
     "stacked exposure map"); the exact survey area is the area of its non-zero
     pixels. Writes ``<field>_layout.png`` (dark, with tile outlines + axes +
     colorbar so it stands alone as a cfpipe product) and ``<field>_layout.json``
-    (coverage area, per-filter areas, filters, total exposure) for the
+    (coverage area and its outline, per-filter areas, filters, total exposure,
+    and ``texp_range``, the per-filter maps' shared colour range) for the
     deploy/DB layer to surface on the web.
     """
     built = [(name, metas, fp)
@@ -770,6 +875,11 @@ def _render_layout(out_dir, field, stage, results, wcs, pixel_scale,
         'per_filter_area_arcmin2': {k: round(v, 6)
                                     for k, v in per_filter_area.items()},
         'texp_total_s': float(texp_total),
+        # The per-filter maps' shared colour range (s), and the outline of the
+        # covered area, for the web's coverage panel.
+        'texp_range_s': ([float(texp_range[0]), float(texp_range[1])]
+                         if texp_range and None not in texp_range else None),
+        'footprint': _footprint_rings(stack > 0, wcs),
     }
     with open(json_path, 'w') as fh:
         json.dump(summary, fh, indent=2)
@@ -908,7 +1018,7 @@ def run_expmap(
     # it skips the full-field layout below.
     tile_outlines = _collect_tile_outlines(field)
 
-    # Phase 3c: per-filter plots (light PDF + dark PNG). Always regenerated
+    # Phase 3c: per-filter plots (light PDF) and depth images. Always regenerated
     # (cheap; the shared norm is invocation-dependent so a cached plot from a
     # prior run with a different filter set would not match the colorbar).
     for filter_name, metas, fits_path, _, _ in results:
@@ -925,7 +1035,8 @@ def run_expmap(
     # area over the complete one, so partial runs skip the layout entirely.
     if set(filter_list) >= set(field.filters):
         _render_layout(out_dir, field, stage, results, wcs, pixel_scale,
-                       tile_outlines, float(sum(m.xposure for m in all_metas)))
+                       tile_outlines, float(sum(m.xposure for m in all_metas)),
+                       texp_range=(global_vmin, global_vmax))
     else:
         missing = sorted(set(field.filters) - set(filter_list))
         log(f'Partial filter run (field filters missing: {missing}); '

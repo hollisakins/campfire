@@ -717,7 +717,7 @@
       "instrument": "acswfc",
       "tree": "products",
       "lifecycle": "cloud-backed-product",
-      "bucket": null,
+      "bucket": "data",
       "scope_keys": [
         "field",
         "filt"
@@ -735,7 +735,7 @@
       "instrument": "acswfc",
       "tree": "products",
       "lifecycle": "cloud-backed-product",
-      "bucket": null,
+      "bucket": "data",
       "scope_keys": [
         "field",
         "filt"
@@ -753,7 +753,7 @@
       "instrument": "acswfc",
       "tree": "products",
       "lifecycle": "cloud-backed-product",
-      "bucket": null,
+      "bucket": "data",
       "scope_keys": [
         "field",
         "filt"
@@ -771,7 +771,7 @@
       "instrument": "acswfc",
       "tree": "products",
       "lifecycle": "cloud-backed-product",
-      "bucket": null,
+      "bucket": "data",
       "scope_keys": [
         "field",
         "filt"
@@ -789,7 +789,7 @@
       "instrument": "acswfc",
       "tree": "products",
       "lifecycle": "cloud-backed-product",
-      "bucket": null,
+      "bucket": "data",
       "scope_keys": [
         "field",
         "filt"
@@ -803,11 +803,65 @@
       "compressed_suffixes": []
     },
     {
+      "name": "acswfc_expmap",
+      "instrument": "acswfc",
+      "tree": "products",
+      "lifecycle": "cloud-backed-product",
+      "bucket": "data",
+      "scope_keys": [
+        "field",
+        "filt"
+      ],
+      "subdir": "acswfc/{field}/{filt}",
+      "filename": null,
+      "suffix": null,
+      "legacy_prefix": null,
+      "mirrored": true,
+      "scheme_invariant": false,
+      "compressed_suffixes": []
+    },
+    {
+      "name": "acswfc_expmap_plot",
+      "instrument": "acswfc",
+      "tree": "products",
+      "lifecycle": "cloud-backed-product",
+      "bucket": "data",
+      "scope_keys": [
+        "field",
+        "filt"
+      ],
+      "subdir": "acswfc/{field}/{filt}",
+      "filename": null,
+      "suffix": null,
+      "legacy_prefix": null,
+      "mirrored": true,
+      "scheme_invariant": false,
+      "compressed_suffixes": []
+    },
+    {
+      "name": "acswfc_mosaic_manifest",
+      "instrument": "acswfc",
+      "tree": "products",
+      "lifecycle": "cloud-backed-product",
+      "bucket": "data",
+      "scope_keys": [
+        "field",
+        "filt"
+      ],
+      "subdir": "acswfc/{field}/{filt}",
+      "filename": null,
+      "suffix": null,
+      "legacy_prefix": null,
+      "mirrored": true,
+      "scheme_invariant": false,
+      "compressed_suffixes": []
+    },
+    {
       "name": "acswfc_mosaic",
       "instrument": "acswfc",
       "tree": "products",
       "lifecycle": "cloud-backed-product",
-      "bucket": null,
+      "bucket": "data",
       "scope_keys": [
         "field",
         "filt"
@@ -823,11 +877,45 @@
       ]
     },
     {
+      "name": "acswfc_align_catalog",
+      "instrument": "acswfc",
+      "tree": "products",
+      "lifecycle": "cloud-backed-product",
+      "bucket": "data",
+      "scope_keys": [
+        "field"
+      ],
+      "subdir": "acswfc/{field}",
+      "filename": null,
+      "suffix": null,
+      "legacy_prefix": null,
+      "mirrored": true,
+      "scheme_invariant": false,
+      "compressed_suffixes": []
+    },
+    {
+      "name": "acswfc_layout",
+      "instrument": "acswfc",
+      "tree": "products",
+      "lifecycle": "cloud-backed-product",
+      "bucket": "data",
+      "scope_keys": [
+        "field"
+      ],
+      "subdir": "acswfc/{field}",
+      "filename": null,
+      "suffix": "_layout.png",
+      "legacy_prefix": null,
+      "mirrored": true,
+      "scheme_invariant": false,
+      "compressed_suffixes": []
+    },
+    {
       "name": "wfc3ir_exposure",
       "instrument": "wfc3ir",
       "tree": "products",
       "lifecycle": "cloud-backed-product",
-      "bucket": null,
+      "bucket": "data",
       "scope_keys": [
         "field",
         "filt"
@@ -845,7 +933,7 @@
       "instrument": "wfc3ir",
       "tree": "products",
       "lifecycle": "cloud-backed-product",
-      "bucket": null,
+      "bucket": "data",
       "scope_keys": [
         "field",
         "filt"
@@ -863,7 +951,7 @@
       "instrument": "wfc3ir",
       "tree": "products",
       "lifecycle": "cloud-backed-product",
-      "bucket": null,
+      "bucket": "data",
       "scope_keys": [
         "field",
         "filt"
@@ -881,7 +969,7 @@
       "instrument": "wfc3ir",
       "tree": "products",
       "lifecycle": "cloud-backed-product",
-      "bucket": null,
+      "bucket": "data",
       "scope_keys": [
         "field",
         "filt"
@@ -899,7 +987,7 @@
       "instrument": "wfc3ir",
       "tree": "products",
       "lifecycle": "cloud-backed-product",
-      "bucket": null,
+      "bucket": "data",
       "scope_keys": [
         "field",
         "filt"
@@ -913,11 +1001,65 @@
       "compressed_suffixes": []
     },
     {
+      "name": "wfc3ir_expmap",
+      "instrument": "wfc3ir",
+      "tree": "products",
+      "lifecycle": "cloud-backed-product",
+      "bucket": "data",
+      "scope_keys": [
+        "field",
+        "filt"
+      ],
+      "subdir": "wfc3ir/{field}/{filt}",
+      "filename": null,
+      "suffix": null,
+      "legacy_prefix": null,
+      "mirrored": true,
+      "scheme_invariant": false,
+      "compressed_suffixes": []
+    },
+    {
+      "name": "wfc3ir_expmap_plot",
+      "instrument": "wfc3ir",
+      "tree": "products",
+      "lifecycle": "cloud-backed-product",
+      "bucket": "data",
+      "scope_keys": [
+        "field",
+        "filt"
+      ],
+      "subdir": "wfc3ir/{field}/{filt}",
+      "filename": null,
+      "suffix": null,
+      "legacy_prefix": null,
+      "mirrored": true,
+      "scheme_invariant": false,
+      "compressed_suffixes": []
+    },
+    {
+      "name": "wfc3ir_mosaic_manifest",
+      "instrument": "wfc3ir",
+      "tree": "products",
+      "lifecycle": "cloud-backed-product",
+      "bucket": "data",
+      "scope_keys": [
+        "field",
+        "filt"
+      ],
+      "subdir": "wfc3ir/{field}/{filt}",
+      "filename": null,
+      "suffix": null,
+      "legacy_prefix": null,
+      "mirrored": true,
+      "scheme_invariant": false,
+      "compressed_suffixes": []
+    },
+    {
       "name": "wfc3ir_mosaic",
       "instrument": "wfc3ir",
       "tree": "products",
       "lifecycle": "cloud-backed-product",
-      "bucket": null,
+      "bucket": "data",
       "scope_keys": [
         "field",
         "filt"
@@ -931,6 +1073,40 @@
       "compressed_suffixes": [
         ".fits"
       ]
+    },
+    {
+      "name": "wfc3ir_align_catalog",
+      "instrument": "wfc3ir",
+      "tree": "products",
+      "lifecycle": "cloud-backed-product",
+      "bucket": "data",
+      "scope_keys": [
+        "field"
+      ],
+      "subdir": "wfc3ir/{field}",
+      "filename": null,
+      "suffix": null,
+      "legacy_prefix": null,
+      "mirrored": true,
+      "scheme_invariant": false,
+      "compressed_suffixes": []
+    },
+    {
+      "name": "wfc3ir_layout",
+      "instrument": "wfc3ir",
+      "tree": "products",
+      "lifecycle": "cloud-backed-product",
+      "bucket": "data",
+      "scope_keys": [
+        "field"
+      ],
+      "subdir": "wfc3ir/{field}",
+      "filename": null,
+      "suffix": "_layout.png",
+      "legacy_prefix": null,
+      "mirrored": true,
+      "scheme_invariant": false,
+      "compressed_suffixes": []
     },
     {
       "name": "tile",
@@ -1231,7 +1407,7 @@
       "instrument": "acswfc",
       "tree": "reference",
       "lifecycle": "user-state",
-      "bucket": null,
+      "bucket": "data",
       "scope_keys": [
         "field"
       ],
@@ -1248,7 +1424,7 @@
       "instrument": "wfc3ir",
       "tree": "reference",
       "lifecycle": "user-state",
-      "bucket": null,
+      "bucket": "data",
       "scope_keys": [
         "field"
       ],

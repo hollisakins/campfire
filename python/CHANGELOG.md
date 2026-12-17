@@ -27,6 +27,38 @@ pip install campfire-jwst==X.Y.Z
   (the `[fitsgl]` extra now requires it), and a `campfire fitsgl deploy` from
   this version needs the portal's database at the release that adds
   `fitsgl_datasets.band_scales`.
+- **A field's named regions and the outline of its coverage are pushed with
+  it.** `[[<field>.regions]]` of `fields.toml` goes to the cloud with the rest
+  of the field's config (`campfire config push`, and every imaging deploy),
+  and an imaging deploy records the outline of the instrument's coverage from
+  `<field>_layout.json`, for the coverage panel of the field's page. The
+  per-filter exposure-map PNG it uploads is now the map itself; rerun
+  `cfpipe <instrument> expmap` before deploying to get it.
+
+- **`jwst_version` is now `cal_version`.** The column holds the version of
+  the calibration software, which is no longer only the `jwst` package. It is
+  renamed in the catalog (`spectra`, the public SQL view), the API, the local
+  mirror, a release's tables and the models (`Spectrum.cal_version`,
+  `SpectrumList.cal_version`, `ProvenanceSummary.cal_versions`), and in the
+  page and Zenodo template placeholders (`{{cal_versions}}`,
+  `{{<instrument>_cal_version}}`). The catalog model is now 2: this client
+  and the server move together, and a local mirror is rebuilt on the first
+  sync. `campfire deploy` still reads a summary written with the old name.
+
+- **A field's program numbers cover every instrument.** `jwst_program_ids`
+  now includes MIRI's programs (it was read from NIRCam's file globs only),
+  and `hst_program_ids` and `roman_program_ids` are new columns of the
+  `fields` table, in the catalog and in a field release. HST's are read from
+  the field's exposures on the machine that pushes the config or deploys. A
+  field's `filters`, `epochs` and file globs are likewise those of every
+  instrument, not NIRCam's alone.
+
+- **HST imaging (ACS/WFC, WFC3/IR) is deployed, pushed, pulled and synced
+  like NIRCam and MIRI.** `--instrument acswfc` and `--instrument wfc3ir` are
+  accepted wherever an imaging instrument is, and a field's HST products are
+  found on disk without it. The catalog sync mirrors HST mosaics; an existing
+  local index walks them once on its next `campfire sync`.
+
 - **`campfire dr release` leaves unwritten documentation pages out of a
   draft.** A docs page that is empty, a stub of under 60 words, or still says
   "coming soon", "work in progress" or "lorem ipsum" is not copied into the

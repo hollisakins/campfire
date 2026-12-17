@@ -311,7 +311,7 @@ class NircamDeployPlan:
     records: list[dict]          # one per exposure: the `exposures` table
     mosaics: list[dict]          # deployable mosaic products (one `mosaics` row each)
     cfpipe_version: Optional[str] = None
-    jwst_version: Optional[str] = None
+    cal_version: Optional[str] = None
     crds_context: Optional[str] = None
     in_fields_toml: bool = True  # whether the field registry row is written
 

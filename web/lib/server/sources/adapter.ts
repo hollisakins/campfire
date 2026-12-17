@@ -279,7 +279,7 @@ export function observationsOf(summary: SourceSummary): ObservationOverview[] {
       total_size_bytes: intOr0(o.total_size_bytes),
       crds_context: str(o.crds_context),
       cfpipe_version: str(o.cfpipe_version),
-      jwst_version: str(o.jwst_version),
+      cal_version: str(o.cal_version),
       reduced_at: str(o.reduced_at),
       ...NO_DEPLOYMENT,
     };
@@ -293,7 +293,7 @@ export function observationStatsOf(summary: SourceSummary, programSlug: string):
       observation: o.observation, program_slug: o.program_slug, program_name: o.program_name ?? o.program_slug,
       field: o.field, target_count: o.target_count, spectrum_count: o.spectrum_count,
       total_size_bytes: o.total_size_bytes, pointings: o.pointings,
-      crds_context: o.crds_context, cfpipe_version: o.cfpipe_version, jwst_version: o.jwst_version,
+      crds_context: o.crds_context, cfpipe_version: o.cfpipe_version, cal_version: o.cal_version,
       reduced_at: o.reduced_at, ...NO_DEPLOYMENT,
     }));
 }

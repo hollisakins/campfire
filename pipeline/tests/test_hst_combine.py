@@ -20,13 +20,16 @@ def _field(token):
     return types.SimpleNamespace(instrument=token, step_overrides={})
 
 
-def test_hst_combines_with_nircams_settings_and_its_own_names():
+def test_hst_combines_with_nircams_settings_its_own_names_and_scale():
     config = _config._load_package_defaults()
     nircam = config['nircam']['resample']
     for token in ('acswfc', 'wfc3ir'):
         resample = _config.get_step_config('resample', config, _field(token))
-        # NIRCam's tiles and scale: a pixel of the two mosaics is the same sky
-        assert resample['pixel_scale'] == nircam['pixel_scale'] == '30mas'
+        # the field's tiles: ACS/WFC at NIRCam's 30 mas, WFC3/IR (a 128 mas
+        # detector pixel) at 60 mas, two by two of those pixels
+        assert resample['pixel_scale'] == {'acswfc': '30mas',
+                                           'wfc3ir': '60mas'}[token]
+        assert nircam['pixel_scale'] == '30mas'
         assert resample['tier_dilate_size'] == nircam['tier_dilate_size']
         assert resample['mosaic_name'] == (
             f'mosaic_{token}_[filter]_[field_name]_[pixel_scale]_[tile]')
@@ -102,3 +105,9 @@ def test_a_changed_lookup_table_changes_what_the_flags_depend_on(
         tables[1].data = tables[1].data + np.float32(0.01)   # the second one
     monkeypatch.setattr(flags, '_CONTENT_MEMO', {})
     assert flags._content_id(path) != before
+
+
+def test_hst_has_the_expmap_command():
+    from campfire_pipeline.hst import cli
+    for group in (cli.acswfc, cli.wfc3ir):
+        assert 'expmap' in group.commands

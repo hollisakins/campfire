@@ -85,5 +85,7 @@ Key: `field`.
 | `tiles` | list of string |  | Tiles of the field (mosaics.tile). |
 | `epochs` | list of string |  | Epochs of the field (mosaics.epoch). |
 | `jwst_program_ids` | list of int64 |  | JWST program numbers (STScI) of the field's imaging. |
+| `hst_program_ids` | list of int64 |  | HST proposal numbers (STScI) of the field's imaging. |
+| `roman_program_ids` | list of int64 |  | Roman program numbers of the field's imaging. |
 | `coverage_area_arcmin2` | float64 | arcmin2 | Area of the sky the field's mosaics cover. |
 

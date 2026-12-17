@@ -225,7 +225,7 @@ OBJECT_EXPORT_COLUMNS = [
     "last_data_change_at", "needs_review",
 ]
 
-# The provenance block (cfpipe_version, crds_context, jwst_version, date_obs,
+# The provenance block (cfpipe_version, crds_context, cal_version, date_obs,
 # reduced_at) is carried verbatim from the FITS primary header through the
 # catalog so a flux value can be traced to its exact pipeline version + CRDS
 # context without opening FITS.
@@ -233,7 +233,7 @@ SPECTRA_EXPORT_COLUMNS = [
     "spectrum_id", "spectrum_name", "target_name", "object_id", "object_name",
     "grating", "filter", "fits_path",
     "file_hash", "science_hash", "file_size", "signal_to_noise", "exposure_time",
-    "cfpipe_version", "crds_context", "jwst_version", "date_obs", "reduced_at",
+    "cfpipe_version", "crds_context", "cal_version", "date_obs", "reduced_at",
     "redshift_auto", "dq_flags",
     "program_slug", "observation", "field", "local_path",
 ]

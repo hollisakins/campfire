@@ -414,6 +414,42 @@ REVOKE ALL ON FUNCTION public.set_field_coverage(text, text, jsonb) FROM PUBLIC,
 GRANT EXECUTE ON FUNCTION public.set_field_coverage(text, text, jsonb) TO authenticated, service_role;
 
 
+-- Record the outline of one instrument's coverage of a field (campfire
+-- deploy, after that instrument's field deploy), for the coverage panel of
+-- the field's page. Every imaging instrument's, NIRCam's included. Merges one
+-- key of fields.footprints, as set_field_coverage does, and is gated the same
+-- way: SECURITY INVOKER, so the admin write policy of fields decides.
+CREATE OR REPLACE FUNCTION public.set_field_footprint(
+  p_field text, p_instrument text, p_footprint jsonb
+) RETURNS void
+LANGUAGE plpgsql SECURITY INVOKER
+SET search_path = public
+AS $$
+BEGIN
+  IF p_instrument IS NULL OR p_instrument NOT IN ('nircam', 'miri', 'acswfc', 'wfc3ir') THEN
+    RAISE EXCEPTION 'set_field_footprint: % is not an imaging instrument (nircam, miri, acswfc, wfc3ir)', COALESCE(p_instrument, 'NULL')
+      USING ERRCODE = '22023';
+  END IF;
+  IF p_footprint IS NULL OR jsonb_typeof(p_footprint) <> 'object'
+     OR jsonb_typeof(p_footprint -> 'rings') IS DISTINCT FROM 'array' THEN
+    RAISE EXCEPTION 'set_field_footprint: the footprint must be a JSON object with an array of rings' USING ERRCODE = '22023';
+  END IF;
+  UPDATE fields
+     SET footprints = footprints || jsonb_build_object(p_instrument, p_footprint)
+   WHERE field = p_field;
+  IF NOT FOUND THEN
+    RAISE EXCEPTION 'set_field_footprint: no field % (or not permitted)', p_field
+      USING ERRCODE = 'P0002';
+  END IF;
+END;
+$$;
+
+COMMENT ON FUNCTION public.set_field_footprint(text, text, jsonb) IS 'Record the outline of one imaging instrument''s coverage of a field (fields.footprints, one key per instrument), from its <field>_layout.json at deploy. SECURITY INVOKER: the admin write policy of fields is the gate.';
+
+REVOKE ALL ON FUNCTION public.set_field_footprint(text, text, jsonb) FROM PUBLIC, anon;
+GRANT EXECUTE ON FUNCTION public.set_field_footprint(text, text, jsonb) TO authenticated, service_role;
+
+
 -- Landing grid: one row per field the caller can see any mosaic of.
 -- coverage_area_* stay NIRCam's (their meaning before the other instruments);
 -- `coverage` is field_coverage(): every instrument's. The layout plot is the
@@ -2593,7 +2629,7 @@ BEGIN
     SELECT s.spectrum_id, s.spectrum_name, s.target_name, o.object_name AS object_name, o.object_id AS object_id,
            s.grating, s.filter, s.fits_path, s.file_hash, s.science_hash, s.file_size,
            s.signal_to_noise, s.exposure_time,
-           s.cfpipe_version, s.crds_context, s.jwst_version, s.date_obs, s.reduced_at,
+           s.cfpipe_version, s.crds_context, s.cal_version, s.date_obs, s.reduced_at,
            s.redshift_auto, s.dq_flags,
            -- program_slug / observation are the trigger-owned row-local copies
            -- of the parent target's (perf T2-A, #504), so they read off the
@@ -2712,7 +2748,7 @@ BEGIN
         'exposure_time', m.exposure_time,
         'cfpipe_version', m.cfpipe_version,
         'crds_context', m.crds_context,
-        'jwst_version', m.jwst_version,
+        'cal_version', m.cal_version,
         'date_obs', m.date_obs,
         'reduced_at', m.reduced_at,
         'redshift_auto', m.redshift_auto,
@@ -5052,7 +5088,7 @@ AS $$
       "spectrum_id": "int", "spectrum_name": "text", "target_name": "text", "grating": "text", "filter": "text",
       "signal_to_noise": "num", "exposure_time": "num", "redshift_auto": "num", "chi2_min": "num",
       "confidence": "num", "dq_flags": "bits", "deploy_status": "text", "program_slug": "text",
-      "observation": "text", "date_obs": "text", "cfpipe_version": "text", "jwst_version": "text",
+      "observation": "text", "date_obs": "text", "cfpipe_version": "text", "cal_version": "text",
       "crds_context": "text", "is_public": "bool", "reduced_at": "ts", "created_at": "ts", "updated_at": "ts"
     },
     "lines": {
@@ -7999,7 +8035,7 @@ RETURNS TABLE(
   observation text, program_slug text, program_name text, field text,
   target_count bigint, spectrum_count bigint, total_size_bytes bigint,
   pointings jsonb,
-  crds_context text, cfpipe_version text, jwst_version text,
+  crds_context text, cfpipe_version text, cal_version text,
   reduced_at timestamptz, deployed_at timestamptz,
   deployed_by_username text, deployed_by_full_name text,
   n_patches_since_full integer, last_patch_at timestamptz
@@ -8036,7 +8072,7 @@ BEGIN
     SELECT mv.observation, mv.program_slug, mv.program_name, mv.field,
       mv.target_count, mv.spectrum_count, mv.total_size_bytes,
       mv.pointings,
-      mv.crds_context, mv.cfpipe_version, mv.jwst_version,
+      mv.crds_context, mv.cfpipe_version, mv.cal_version,
       mv.reduced_at, mv.deployed_at,
       -- Deployer identity stays hidden from share links, as user_profiles
       -- RLS hid it before the reader went SECURITY DEFINER.
@@ -8084,7 +8120,7 @@ BEGIN
     o.pointings,
     full_dep.crds_context,
     full_dep.cfpipe_version,
-    full_dep.jwst_version,
+    full_dep.cal_version,
     full_dep.reduced_at, full_dep.deployed_at,
     CASE WHEN v_link THEN NULL ELSE full_dep.deployed_by_username END,
     CASE WHEN v_link THEN NULL ELSE full_dep.deployed_by_full_name END,
@@ -8094,7 +8130,7 @@ BEGIN
   LEFT JOIN observations o ON o.observation = s.observation
   -- Provenance: the newest full deployment.
   LEFT JOIN LATERAL (
-    SELECT d.crds_context, d.cfpipe_version, d.jwst_version,
+    SELECT d.crds_context, d.cfpipe_version, d.cal_version,
            d.reduced_at, d.deployed_at,
            up.username AS deployed_by_username,
            up.full_name AS deployed_by_full_name
@@ -8137,7 +8173,7 @@ RETURNS TABLE(
   observation text, program_slug text, program_name text, field text,
   cycle integer, gratings text[], pointing_count integer, pointings jsonb,
   target_count bigint, spectrum_count bigint, total_size_bytes bigint,
-  crds_context text, cfpipe_version text, jwst_version text,
+  crds_context text, cfpipe_version text, cal_version text,
   reduced_at timestamptz, deployed_at timestamptz,
   deployed_by_username text, deployed_by_full_name text,
   n_patches_since_full integer, last_patch_at timestamptz
@@ -8174,7 +8210,7 @@ BEGIN
     SELECT mv.observation, mv.program_slug, mv.program_name, mv.field,
       mv.cycle, mv.gratings, mv.pointing_count, mv.pointings,
       mv.target_count, mv.spectrum_count, mv.total_size_bytes,
-      mv.crds_context, mv.cfpipe_version, mv.jwst_version,
+      mv.crds_context, mv.cfpipe_version, mv.cal_version,
       mv.reduced_at, mv.deployed_at,
       -- Deployer identity stays hidden from share links, as user_profiles
       -- RLS hid it before the reader went SECURITY DEFINER.
@@ -8228,7 +8264,7 @@ BEGIN
     COALESCE(s.total_size_bytes, 0)::bigint AS total_size_bytes,
     full_dep.crds_context,
     full_dep.cfpipe_version,
-    full_dep.jwst_version,
+    full_dep.cal_version,
     full_dep.reduced_at, full_dep.deployed_at,
     CASE WHEN v_link THEN NULL ELSE full_dep.deployed_by_username END,
     CASE WHEN v_link THEN NULL ELSE full_dep.deployed_by_full_name END,
@@ -8239,7 +8275,7 @@ BEGIN
   LEFT JOIN stats s ON s.observation = o.observation AND s.program_slug = o.program_slug
   -- Provenance as in get_observation_stats: the newest full deployment.
   LEFT JOIN LATERAL (
-    SELECT d.crds_context, d.cfpipe_version, d.jwst_version,
+    SELECT d.crds_context, d.cfpipe_version, d.cal_version,
            d.reduced_at, d.deployed_at,
            up.username AS deployed_by_username,
            up.full_name AS deployed_by_full_name
@@ -13036,8 +13072,7 @@ REVOKE ALL ON FUNCTION public.dr_cron_unschedule(text) FROM PUBLIC, anon, authen
 -- mosaics: what the field page shows (exposure maps and their renders, the
 -- layout plot, mosaic thumbnails and quick-looks). Each type is prefixed with
 -- its instrument token, which is how the freeze assigns a registry row to its
--- `<instrument>/<field>` component. The HST instruments have the thumbnail
--- pair only (no exposure map or layout plot is built for them).
+-- `<instrument>/<field>` component.
 CREATE OR REPLACE FUNCTION public.dr_field_product_types()
 RETURNS text[]
 LANGUAGE sql IMMUTABLE
@@ -13052,8 +13087,10 @@ AS $$
     'miri_mosaic_manifest', 'miri_align_catalog',
     'acswfc_expmap', 'acswfc_expmap_plot', 'acswfc_layout',
     'acswfc_mosaic_thumbnail', 'acswfc_mosaic_quicklook',
+    'acswfc_mosaic_manifest', 'acswfc_align_catalog',
     'wfc3ir_expmap', 'wfc3ir_expmap_plot', 'wfc3ir_layout',
-    'wfc3ir_mosaic_thumbnail', 'wfc3ir_mosaic_quicklook'
+    'wfc3ir_mosaic_thumbnail', 'wfc3ir_mosaic_quicklook',
+    'wfc3ir_mosaic_manifest', 'wfc3ir_align_catalog'
   ]::text[];
 $$;
 
@@ -13357,8 +13394,8 @@ BEGIN
                           AND p.redshift_auto = o.redshift_auto)
     ),
     ins_spectra AS (
-      INSERT INTO dr_spectra (tag, spectrum_id, grating, fits_path, signal_to_noise, created_at, updated_at, target_name, thumbnail_svg_fnu, thumbnail_svg_flambda, file_hash, science_hash, file_size, exposure_time, crds_context, jwst_version, cfpipe_version, date_obs, reduced_at, redshift_auto, chi2_min, confidence, dq_flags, deploy_status, program_slug, observation, spectrum_name, search_text, is_public, filter)
-      SELECT p_tag, s.spectrum_id, s.grating, s.fits_path, s.signal_to_noise, s.created_at, s.updated_at, s.target_name, s.thumbnail_svg_fnu, s.thumbnail_svg_flambda, s.file_hash, s.science_hash, s.file_size, s.exposure_time, s.crds_context, s.jwst_version, s.cfpipe_version, s.date_obs, s.reduced_at, s.redshift_auto, s.chi2_min, s.confidence, s.dq_flags, s.deploy_status, s.program_slug, s.observation, s.spectrum_name, s.search_text, s.is_public, s.filter
+      INSERT INTO dr_spectra (tag, spectrum_id, grating, fits_path, signal_to_noise, created_at, updated_at, target_name, thumbnail_svg_fnu, thumbnail_svg_flambda, file_hash, science_hash, file_size, exposure_time, crds_context, cal_version, cfpipe_version, date_obs, reduced_at, redshift_auto, chi2_min, confidence, dq_flags, deploy_status, program_slug, observation, spectrum_name, search_text, is_public, filter)
+      SELECT p_tag, s.spectrum_id, s.grating, s.fits_path, s.signal_to_noise, s.created_at, s.updated_at, s.target_name, s.thumbnail_svg_fnu, s.thumbnail_svg_flambda, s.file_hash, s.science_hash, s.file_size, s.exposure_time, s.crds_context, s.cal_version, s.cfpipe_version, s.date_obs, s.reduced_at, s.redshift_auto, s.chi2_min, s.confidence, s.dq_flags, s.deploy_status, s.program_slug, s.observation, s.spectrum_name, s.search_text, s.is_public, s.filter
       FROM spectra s JOIN pub p ON p.spectrum_id = s.spectrum_id
       RETURNING 1
     ),
@@ -13410,8 +13447,8 @@ BEGIN
     ),
     ins_fields AS (
       -- the NIRCam components and the fields of the frozen targets
-      INSERT INTO dr_fields (tag, field, display_name, filters, tiles, fiducial_tiles, epochs, programs, jwst_program_ids, file_globs, center_ra, center_dec, config, coverage_area_arcmin2, coverage_area_deg2, expmap_pixel_scale_arcsec, instrument_coverage, latest_deployment_id, created_at, config_hash, config_updated_at, retired_at)
-      SELECT p_tag, f.field, f.display_name, f.filters, f.tiles, f.fiducial_tiles, f.epochs, f.programs, f.jwst_program_ids, f.file_globs, f.center_ra, f.center_dec, f.config, f.coverage_area_arcmin2, f.coverage_area_deg2, f.expmap_pixel_scale_arcsec, f.instrument_coverage, f.latest_deployment_id, f.created_at, f.config_hash, f.config_updated_at, f.retired_at
+      INSERT INTO dr_fields (tag, field, display_name, filters, tiles, fiducial_tiles, epochs, programs, jwst_program_ids, hst_program_ids, roman_program_ids, file_globs, center_ra, center_dec, config, coverage_area_arcmin2, coverage_area_deg2, expmap_pixel_scale_arcsec, instrument_coverage, footprints, regions, latest_deployment_id, created_at, config_hash, config_updated_at, retired_at)
+      SELECT p_tag, f.field, f.display_name, f.filters, f.tiles, f.fiducial_tiles, f.epochs, f.programs, f.jwst_program_ids, f.hst_program_ids, f.roman_program_ids, f.file_globs, f.center_ra, f.center_dec, f.config, f.coverage_area_arcmin2, f.coverage_area_deg2, f.expmap_pixel_scale_arcsec, f.instrument_coverage, f.footprints, f.regions, f.latest_deployment_id, f.created_at, f.config_hash, f.config_updated_at, f.retired_at
       FROM fields f
       WHERE f.field = ANY (comp.fields)
          OR EXISTS (SELECT 1 FROM pub p WHERE p.target_field = f.field)
@@ -13654,7 +13691,7 @@ BEGIN
                                        -- from here)
                                        || COALESCE((SELECT jsonb_strip_nulls(jsonb_build_object(
                                                              'cfpipe_version', d.cfpipe_version,
-                                                             'jwst_version', d.jwst_version,
+                                                             'cal_version', d.cal_version,
                                                              'crds_context', d.crds_context))
                                                     FROM deployments d
                                                     WHERE t.component = d.instrument || '/' || d.field AND d.status = 'published'
@@ -14731,7 +14768,7 @@ BEGIN
              'file_hash', s.file_hash, 'science_hash', s.science_hash, 'file_size', s.file_size,
              'signal_to_noise', s.signal_to_noise, 'exposure_time', s.exposure_time,
              'cfpipe_version', s.cfpipe_version, 'crds_context', s.crds_context,
-             'jwst_version', s.jwst_version, 'date_obs', s.date_obs, 'reduced_at', s.reduced_at,
+             'cal_version', s.cal_version, 'date_obs', s.date_obs, 'reduced_at', s.reduced_at,
              'redshift_auto', s.redshift_auto, 'chi2_min', s.chi2_min, 'confidence', s.confidence,
              'dq_flags', s.dq_flags, 'program_slug', s.program_slug, 'observation', s.observation,
              -- the frozen target's field: an objectless spectrum has no object row
@@ -18882,6 +18919,24 @@ REVOKE ALL ON FUNCTION public.snapshot_neighbors(text, text, jsonb, text, text, 
 GRANT EXECUTE ON FUNCTION public.snapshot_neighbors(text, text, jsonb, text, text, text, text) TO authenticated, service_role;
 
 
+-- The name of the calibration-version column of a frozen schema's `spectra`:
+-- `cal_version`, or `jwst_version` in a release or snapshot frozen before the
+-- rename. A frozen schema keeps the columns of its day, so its readers ask.
+CREATE OR REPLACE FUNCTION public.frozen_cal_version_column(p_schema text)
+RETURNS text
+LANGUAGE sql STABLE
+SET search_path = public, pg_temp
+AS $$
+  SELECT CASE WHEN EXISTS (
+    SELECT 1 FROM pg_attribute a
+     WHERE a.attrelid = to_regclass(format('%I.spectra', p_schema))
+       AND a.attname = 'jwst_version' AND NOT a.attisdropped)
+    THEN 'jwst_version' ELSE 'cal_version' END;
+$$;
+
+REVOKE ALL ON FUNCTION public.frozen_cal_version_column(text) FROM PUBLIC, anon;
+GRANT EXECUTE ON FUNCTION public.frozen_cal_version_column(text) TO authenticated, service_role;
+
 -- release_summary(tag): what the portal's filter menus and its program and
 -- observation pages show of a published release, counted from the release's
 -- own tables: {"programs", "observations", "fields", "gratings", "totals"}. A release that carries a programs / observations table names
@@ -18906,9 +18961,9 @@ BEGIN
   v_has_programs := to_regclass(format('%I.programs', v_schema)) IS NOT NULL;
   v_has_observations := to_regclass(format('%I.observations', v_schema)) IS NOT NULL;
   v_has_pointings := to_regclass(format('%I.pointings', v_schema)) IS NOT NULL;
-  EXECUTE format($q$
+  EXECUTE format(replace($q$
     WITH s AS (
-      SELECT program_slug, observation, field, grating, target_name, file_size, crds_context, cfpipe_version, jwst_version, reduced_at
+      SELECT program_slug, observation, field, grating, target_name, file_size, crds_context, cfpipe_version, __cal__ AS cal_version, reduced_at
       FROM %1$I.spectra
     ),
     obs AS (
@@ -18917,7 +18972,7 @@ BEGIN
              count(DISTINCT s.target_name) AS target_count, count(*) AS spectrum_count,
              COALESCE(sum(s.file_size), 0) AS total_size_bytes,
              max(s.crds_context) AS crds_context, max(s.cfpipe_version) AS cfpipe_version,
-             max(s.jwst_version) AS jwst_version, max(s.reduced_at) AS reduced_at
+             max(s.cal_version) AS cal_version, max(s.reduced_at) AS reduced_at
       FROM s GROUP BY s.observation
     ),
     prog AS (
@@ -18936,7 +18991,7 @@ BEGIN
       'observations', (SELECT COALESCE(jsonb_agg(jsonb_build_object(
           'observation', o.observation, 'program_slug', o.program_slug, 'field', o.field, 'gratings', o.gratings,
           'target_count', o.target_count, 'spectrum_count', o.spectrum_count, 'total_size_bytes', o.total_size_bytes,
-          'crds_context', o.crds_context, 'cfpipe_version', o.cfpipe_version, 'jwst_version', o.jwst_version,
+          'crds_context', o.crds_context, 'cfpipe_version', o.cfpipe_version, 'cal_version', o.cal_version,
           'reduced_at', o.reduced_at) || %4$s || %6$s ORDER BY o.observation), '[]'::jsonb) FROM obs o %5$s),
       'fields', (SELECT COALESCE(jsonb_agg(DISTINCT s.field), '[]'::jsonb) FROM s),
       'gratings', (SELECT COALESCE(jsonb_agg(DISTINCT s.grating), '[]'::jsonb) FROM s),
@@ -18946,7 +19001,7 @@ BEGIN
           'n_targets', (SELECT count(DISTINCT target_name) FROM s), 'n_spectra', (SELECT count(*) FROM s),
           'total_size_bytes', (SELECT COALESCE(sum(file_size), 0) FROM s),
           'latest_cfpipe_version', (SELECT max(cfpipe_version) FROM s))
-    )$q$,
+    )$q$, '__cal__', public.frozen_cal_version_column(v_schema)),
     v_schema,
     CASE WHEN v_has_programs THEN '(to_jsonb(pt) - ''program_slug'')' ELSE '''{}''::jsonb' END,
     CASE WHEN v_has_programs THEN format('LEFT JOIN %I.programs pt ON pt.program_slug = p.program_slug', v_schema) ELSE '' END,
@@ -18982,10 +19037,10 @@ DECLARE
   v_out jsonb;
 BEGIN
   IF v_schema IS NULL THEN RETURN NULL; END IF;
-  EXECUTE format($q$
+  EXECUTE format(replace($q$
     WITH s AS (
       SELECT sp.program_slug, sp.observation, t.field, sp.grating, sp.target_name, sp.file_size,
-             sp.crds_context, sp.cfpipe_version, sp.jwst_version, sp.reduced_at
+             sp.crds_context, sp.cfpipe_version, sp.__cal__ AS cal_version, sp.reduced_at
       FROM %1$I.spectra sp JOIN %1$I.targets t ON t.target_name = sp.target_name
     ),
     obs AS (
@@ -18994,7 +19049,7 @@ BEGIN
              count(DISTINCT s.target_name) AS target_count, count(*) AS spectrum_count,
              COALESCE(sum(s.file_size), 0) AS total_size_bytes,
              max(s.crds_context) AS crds_context, max(s.cfpipe_version) AS cfpipe_version,
-             max(s.jwst_version) AS jwst_version, max(s.reduced_at) AS reduced_at
+             max(s.cal_version) AS cal_version, max(s.reduced_at) AS reduced_at
       FROM s GROUP BY s.observation
     ),
     prog AS (
@@ -19019,7 +19074,7 @@ BEGIN
       'observations', (SELECT COALESCE(jsonb_agg(jsonb_build_object(
           'observation', o.observation, 'program_slug', o.program_slug, 'field', o.field, 'gratings', o.gratings,
           'target_count', o.target_count, 'spectrum_count', o.spectrum_count, 'total_size_bytes', o.total_size_bytes,
-          'crds_context', o.crds_context, 'cfpipe_version', o.cfpipe_version, 'jwst_version', o.jwst_version,
+          'crds_context', o.crds_context, 'cfpipe_version', o.cfpipe_version, 'cal_version', o.cal_version,
           'reduced_at', o.reduced_at, 'jwst_program_id', ot.jwst_program_id, 'pointings', ot.pointings,
           'n_pointings', CASE WHEN jsonb_typeof(ot.pointings) = 'array' THEN jsonb_array_length(ot.pointings) END)
           ORDER BY o.observation), '[]'::jsonb)
@@ -19032,7 +19087,7 @@ BEGIN
           'n_targets', (SELECT count(DISTINCT target_name) FROM s), 'n_spectra', (SELECT count(*) FROM s),
           'total_size_bytes', (SELECT COALESCE(sum(file_size), 0) FROM s),
           'latest_cfpipe_version', (SELECT max(cfpipe_version) FROM s))
-    )$q$, v_schema) INTO v_out;
+    )$q$, '__cal__', public.frozen_cal_version_column(v_schema)), v_schema) INTO v_out;
   RETURN v_out;
 END;
 $$;

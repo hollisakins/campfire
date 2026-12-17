@@ -45,3 +45,5 @@ export const spectrum1dQueryOptions = (_client: unknown, fitsPath: string) => ({
   queryFn: async () => spectrum(fitsPath),
   staleTime: Infinity,
 });
+const address = { key: 'live', route: (livePath: string) => livePath };
+export const useSidecarAddress = () => address;

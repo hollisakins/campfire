@@ -224,6 +224,14 @@ def config_row(kind: str, name: str, section: dict) -> dict:
 
 _CLOUD_COLS = "config, config_hash, config_updated_at, retired_at"
 
+# Columns of a `fields` row that are worked out from the config and from what
+# is on this machine, outside the config hash: the program slugs (resolved in
+# the cloud), each telescope's program numbers (HST's are read from exposures)
+# and the lists gathered over every instrument's table.
+_FIELD_DERIVED = ("programs", "jwst_program_ids", "hst_program_ids",
+                  "roman_program_ids", "filters", "epochs", "file_globs",
+                  "regions")
+
 
 def fetch_cloud_rows(client, kind: str, names: list[str] | None = None) -> dict[str, dict]:
     """``{name: row}`` of config-relevant columns for *kind* (RLS-scoped —
@@ -231,7 +239,7 @@ def fetch_cloud_rows(client, kind: str, names: list[str] | None = None) -> dict[
     ``programs`` so push can tell when only the slug backfill changed."""
     cols = f"{_PK[kind]}, {_CLOUD_COLS}"
     if kind == "fields":
-        cols += ", programs"
+        cols += ", " + ", ".join(_FIELD_DERIVED)
     q = client.table(_TABLES[kind]).select(cols)
     if names:
         q = q.in_(_PK[kind], names)
@@ -307,24 +315,30 @@ def push_kind(client, kind: str, sections: dict[str, dict],
             continue
         chash = cloud_hash(crow)
         if chash == row["config_hash"]:
-            # Config is in sync, but the programs slug backfill (#454) rides
-            # outside the config hash: an unchanged field whose resolution
-            # improved still needs a write — a narrow one, so the config
-            # mirror and its updated_at stamp stay untouched. This is the
-            # MAIN backfill path: pre-existing fields rarely change their TOML.
-            new_programs = row.get("programs")
-            if (kind == "fields" and new_programs
-                    and sorted(crow.get("programs") or []) != new_programs):
+            # Config is in sync, but the derived columns ride outside the
+            # config hash: the programs slug backfill (#454), and the program
+            # numbers and lists that change when exposures arrive or when the
+            # client learns to fill a column. An unchanged field whose derived
+            # values differ still needs a write: a narrow one, so the config
+            # mirror and its updated_at stamp stay untouched. A column the row
+            # leaves out (unknown here) and unresolved slugs are left alone.
+            changed = {}
+            if kind == "fields":
+                changed = {
+                    col: row[col] for col in _FIELD_DERIVED
+                    if col in row and (row[col] or col != "programs")
+                    and list(crow.get(col) or []) != list(row[col])}
+            if changed:
+                what = ", ".join(changed)
                 if dry_run:
-                    print(f"  would update programs for {name} "
-                          f"-> {new_programs}")
+                    print(f"  would update {what} for {name}")
                     continue
                 client.table(_TABLES[kind]).upsert(
-                    {_PK[kind]: name, "programs": new_programs},
+                    {_PK[kind]: name, **changed},
                     on_conflict=_PK[kind]).execute()
                 pushed[name] = row["config_hash"]
                 n += 1
-                print(f"  ~ {name} (programs -> {', '.join(new_programs)})")
+                print(f"  ~ {name} ({what})")
                 continue
             pushed[name] = row["config_hash"]
             print(f"  = {name} (in sync)")

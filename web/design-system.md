@@ -99,6 +99,11 @@ dusk panels). `--surface-2` is the most-elevated surface in both modes (consiste
 
 ---
 
+### Imaging instruments  *(identity on dark plot wells; `lib/imaging-instruments.ts`)*
+One color per instrument, for marks that tell instruments apart (the footprints of the coverage
+panel): NIRCam `#14a6c4`, MIRI `#e25fb3`, ACS/WFC `#8aaa1e`, WFC3/IR `#6b97fb`. A new instrument
+takes a new hue checked against these on `#0d0b12`; text beside a mark stays in the text tokens.
+
 ## 6. Typography
 - **UI / body:** **Inter** (variable), loaded via `next/font` as `--font-sans`, used through
   `font-sans` (Tailwind). The CSS var name is font-agnostic so swaps don't touch components.

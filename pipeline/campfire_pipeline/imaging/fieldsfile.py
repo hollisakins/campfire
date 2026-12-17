@@ -40,6 +40,15 @@ field. A field has a ``tiling`` table and one table per instrument::
     [cosmos.miri]
     ...
 
+    [[cosmos.regions]]              # named regions of the sky, drawn on the
+    name = "PRIMER"                 # portal's coverage panel: a circle, or
+    center = [150.125, 2.333]       # a polygon of [ra, dec] corners
+    radius_arcmin = 6.0
+
+    [[cosmos.regions]]
+    name = "CANDELS"
+    polygon = [[150.06, 2.17], [150.20, 2.17], [150.20, 2.48], [150.06, 2.48]]
+
 A grid is one tangent plane: its tiles share its ``tangent_point`` and
 ``rotation``. Tile names are unique across a field's grids. The default grid
 is the one FitsGL composites and the one a reference catalog is extracted on.
@@ -85,6 +94,68 @@ To convert a version 1 fields.toml by hand:
 
 class ConfigVersionError(ValueError):
     """The fields file is not of the version this pipeline reads."""
+
+
+def _is_radec(v):
+    return (isinstance(v, (list, tuple)) and len(v) == 2
+            and all(isinstance(x, (int, float)) and not isinstance(x, bool)
+                    for x in v)
+            and 0.0 <= v[0] < 360.0 and -90.0 <= v[1] <= 90.0)
+
+
+def regions(name, fc):
+    """A field's named regions, checked: ``[{'name', 'center', 'radius_arcmin'}
+    | {'name', 'polygon'}, ...]`` in file order (``[]`` when it names none).
+
+    The pipeline does nothing with them: they are the field's, pushed with the
+    rest of its config and drawn on the portal's coverage panel. They are
+    checked here so that a slip is caught where the file is edited.
+    """
+    raw = fc.get('regions', [])
+    if not isinstance(raw, list):
+        raise ValueError(
+            f"Field '{name}': `regions` is a list of tables "
+            f"([[{name}.regions]]).")
+    out, seen = [], set()
+    for i, r in enumerate(raw):
+        where = f"Field '{name}': region #{i + 1}"
+        if not isinstance(r, dict) or not isinstance(r.get('name'), str) \
+                or not r['name'].strip():
+            raise ValueError(f"{where} needs a `name`.")
+        where = f"Field '{name}': region '{r['name']}'"
+        if r['name'] in seen:
+            raise ValueError(f"{where} is named twice.")
+        seen.add(r['name'])
+        unknown = sorted(set(r) - {'name', 'center', 'radius_arcmin', 'polygon'})
+        if unknown:
+            raise ValueError(
+                f"{where} has unknown key(s) {unknown}. A region is a `name` "
+                "with `center` and `radius_arcmin`, or with `polygon`.")
+        circle = 'center' in r or 'radius_arcmin' in r
+        if circle == ('polygon' in r):
+            raise ValueError(
+                f"{where} is a circle (`center`, `radius_arcmin`) or a "
+                "`polygon`, one of the two.")
+        if circle:
+            radius = r.get('radius_arcmin')
+            if not _is_radec(r.get('center')) or isinstance(radius, bool) \
+                    or not isinstance(radius, (int, float)) or radius <= 0:
+                raise ValueError(
+                    f"{where}: `center` is [ra, dec] in degrees and "
+                    "`radius_arcmin` a positive number.")
+            out.append({'name': r['name'],
+                        'center': [float(r['center'][0]), float(r['center'][1])],
+                        'radius_arcmin': float(radius)})
+        else:
+            poly = r['polygon']
+            if not isinstance(poly, list) or len(poly) < 3 \
+                    or not all(_is_radec(p) for p in poly):
+                raise ValueError(
+                    f"{where}: `polygon` is three or more [ra, dec] corners "
+                    "in degrees.")
+            out.append({'name': r['name'],
+                        'polygon': [[float(p[0]), float(p[1])] for p in poly]})
+    return out
 
 
 def read(path):

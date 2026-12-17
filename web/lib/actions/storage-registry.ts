@@ -212,7 +212,7 @@ export interface StorageDeployment {
   field: string | null;
   status: string;
   cfpipe_version: string | null;
-  jwst_version: string | null;
+  cal_version: string | null;
   crds_context: string | null;
   deployed_at: string | null;
   published_at: string | null;
@@ -263,7 +263,7 @@ export async function getStorageObjectDetail(
       const { data: dep } = await supabase
         .from('deployments')
         .select(
-          'id, observation, field, status, cfpipe_version, jwst_version, crds_context, deployed_at, published_at, revoked_at',
+          'id, observation, field, status, cfpipe_version, cal_version, crds_context, deployed_at, published_at, revoked_at',
         )
         .eq('id', object.deployment_id)
         .single();

@@ -40,7 +40,7 @@ export const ProvenanceCell: React.FC<ProvenanceCellProps> = ({ provenance, comp
   const {
     crds_context,
     cfpipe_version,
-    jwst_version,
+    cal_version,
     reduced_at,
     deployed_at,
     deployed_by_username,
@@ -98,7 +98,7 @@ export const ProvenanceCell: React.FC<ProvenanceCellProps> = ({ provenance, comp
             <dt>cfpipe</dt>
             <dd className="font-mono text-text-primary">{cfpipe_version ?? '—'}</dd>
             <dt>jwst</dt>
-            <dd className="font-mono text-text-primary">{jwst_version ?? '—'}</dd>
+            <dd className="font-mono text-text-primary">{cal_version ?? '—'}</dd>
             <dt>CRDS</dt>
             <dd className="font-mono text-text-primary">{crds_context ?? '—'}</dd>
             <dt>Reduced</dt>

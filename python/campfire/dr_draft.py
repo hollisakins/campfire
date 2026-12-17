@@ -231,7 +231,7 @@ def _by_wavelength(name: str) -> tuple:
 #: and their order are the template's; this module supplies the values.
 PAGE_TEMPLATES = {'nirspec': 'release_page_spectroscopy.md', 'imaging': 'release_page_imaging.md'}
 
-_SOFTWARE = (('campfire-pipeline', 'cfpipe_version'), ('jwst', 'jwst_version'), ('CRDS context', 'crds_context'))
+_SOFTWARE = (('campfire-pipeline', 'cfpipe_version'), ('jwst', 'cal_version'), ('CRDS context', 'crds_context'))
 _GRADES = (('n_secure', 4), ('n_probable', 3), ('n_tentative', 2), ('n_impossible', 1))
 
 
@@ -240,7 +240,7 @@ def _nirspec_values(client, release: dict) -> dict:
     Public programs only: the page is public."""
     tag = release['tag']
     spectra = _rows(client, 'dr_spectra',
-                    'spectrum_id,program_slug,observation,is_public,grating,cfpipe_version,jwst_version,crds_context', tag)
+                    'spectrum_id,program_slug,observation,is_public,grating,cfpipe_version,cal_version,crds_context', tag)
     programs = public_programs(client, tag, spectra)
     held = {p['program_slug'] for p in programs}
     public = [s for s in spectra if (s.get('program_slug') or '(none)') in held]
@@ -268,7 +268,7 @@ def _nirspec_values(client, release: dict) -> dict:
         'program_ids': ', '.join(str(i) for i in sorted({i for p in programs for i in p['jwst_program_ids']})),
         'software': f"- {software}." if software else '',
         'pipeline_versions': versions('cfpipe_version') if any(s.get('cfpipe_version') for s in public) else '',
-        'jwst_versions': versions('jwst_version') if any(s.get('jwst_version') for s in public) else '',
+        'cal_versions': versions('cal_version') if any(s.get('cal_version') for s in public) else '',
         'crds_contexts': versions('crds_context') if any(s.get('crds_context') for s in public) else '',
         # the release's own metadata pages, not the live ones
         'metadata_url': f"/releases/{tag}/browse/metadata",
@@ -310,7 +310,7 @@ def _imaging_values(client, release: dict) -> dict:
             f'{inst}_area': f"{float(comp['area_arcmin2']):,.0f}" if comp.get('area_arcmin2') else '',
             f'{inst}_table': '\n'.join(_table(header, rows)),
             f'{inst}_pipeline_version': f"`{comp['cfpipe_version']}`" if comp.get('cfpipe_version') else '',
-            f'{inst}_jwst_version': f"`{comp['jwst_version']}`" if comp.get('jwst_version') else '',
+            f'{inst}_cal_version': f"`{comp['cal_version']}`" if comp.get('cal_version') else '',
             f'{inst}_crds_context': f"`{comp['crds_context']}`" if comp.get('crds_context') else '',
         })
     instruments = release_instruments(release)
@@ -339,14 +339,14 @@ def _imaging_values(client, release: dict) -> dict:
 #: (``nircam_n_filters``, ``miri_area``, ...): empty for an instrument the
 #: release does not hold, so the paragraph about it is left out.
 INSTRUMENT_FIELDS = ('n_filters', 'filters', 'n_tiles', 'n_mosaics', 'area', 'table',
-                     'pipeline_version', 'jwst_version', 'crds_context')
+                     'pipeline_version', 'cal_version', 'crds_context')
 
 #: The placeholders a template of each scope may name (besides the Zenodo
 #: record's own, ``dr_record.RECORD_FIELDS``).
 PAGE_FIELDS = {
     'nirspec': ('release_name', 'version', 'tag', 'n_spectra', 'n_objects', 'n_programs', 'n_observations', 'gratings',
                 'n_inspected', 'n_secure', 'n_probable', 'n_tentative', 'n_impossible', 'program_ids',
-                'pipeline_versions', 'jwst_versions', 'crds_contexts', 'software', 'metadata_url', 'what_changed',
+                'pipeline_versions', 'cal_versions', 'crds_contexts', 'software', 'metadata_url', 'what_changed',
                 'method_docs'),
     'imaging': ('release_name', 'version', 'tag', 'field', 'instruments', 'filters', 'n_filters', 'program_ids',
                 *(f"{inst}_{name}" for inst in IMAGING_INSTRUMENTS for name in INSTRUMENT_FIELDS),
