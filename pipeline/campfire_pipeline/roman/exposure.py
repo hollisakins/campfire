@@ -43,8 +43,8 @@ shared code asks ``imaging/exposure.py`` for:
   ``meta.wcsinfo.instance``, ``save``, ``close``, ``extra_fits``. With
   :func:`update_fits_wcsinfo` it lets ``nircam/align`` solve and write a
   Roman exposure exactly as it does a NIRCam one.
-* :class:`RomanChip` (``open_chip``), the read-only
-  :class:`~campfire_pipeline.imaging.exposure.Chip` the drizzle and the
+* :class:`RomanDetector` (``open_detector``), the read-only
+  :class:`~campfire_pipeline.imaging.exposure.Detector` the drizzle and the
   outlier pass read.
 """
 
@@ -267,6 +267,10 @@ class Model:
     #: ``save`` takes the stamps and extra extensions, so ``atomic_save``
     #: writes the file once (``common.io.atomic_save``).
     SAVE_TAKES_UPDATES = True
+    #: Extensions the class writes itself; any other is carried through. An
+    #: instrument that keeps its WCS elsewhere (``hst/exposure.py``) names
+    #: its own and overrides :meth:`_get_wcs` and :meth:`_wcs_hdus`.
+    CORE = _CORE
 
     def __init__(self, path, hdul=None):
         """The canonical exposure at *path*: read from it, or, with *hdul*,
@@ -281,7 +285,9 @@ class Model:
         self._cache = {}
         self._wcs = None
         self._wcs_changed = False
-        extra = [h.name for h in self._hdul[1:] if h.name not in _CORE]
+        # in file order, once each: an extension name may repeat
+        extra = list(dict.fromkeys(
+            h.name for h in self._hdul[1:] if h.name not in self.CORE))
         self._extra_names = extra
         self.extra_fits = _ExtraFits(extra, self.primary)
         self._primary_keys = {c[0] for c in self.extra_fits.PRIMARY.header}
@@ -329,6 +335,11 @@ class Model:
             self._wcs = gwcs_from_hdu(self._hdul[GWCS_EXTNAME])
         return self._wcs
 
+    def _wcs_hdus(self):
+        """The extensions that hold the WCS, as :meth:`save` writes them."""
+        return [gwcs_to_hdu(self._wcs) if self._wcs_changed
+                else self._hdul[GWCS_EXTNAME].copy()]
+
     def save(self, path, header_updates=None, extra_hdus=None):
         """Write the exposure to *path* in one write: *header_updates* go to
         the primary header, and each of *extra_hdus* replaces the extension of
@@ -354,12 +365,13 @@ class Model:
             hdu = fits.ImageHDU(np.asarray(self._get(attr), dtype=dtype),
                                 header=header.copy(), name=ext)
             hdus.append(hdu)
-        hdus.append(gwcs_to_hdu(self._wcs) if self._wcs_changed
-                    else self._hdul[GWCS_EXTNAME].copy())
+        hdus.extend(self._wcs_hdus())
         replaced = {h.name for h in extra_hdus or ()}
-        for name in self._extra_names:
-            if hasattr(self.extra_fits, name) and name not in replaced:
-                hdus.append(self._hdul[name].copy())
+        for hdu in self._hdul[1:]:
+            if (hdu.name in self._extra_names
+                    and hasattr(self.extra_fits, hdu.name)
+                    and hdu.name not in replaced):
+                hdus.append(hdu.copy())
         hdus.extend(extra_hdus or ())
         fits.HDUList(hdus).writeto(path, overwrite=True)
 
@@ -407,9 +419,9 @@ def _flag_map(names):
 
 
 @dataclass
-class RomanChip:
+class RomanDetector:
     """One detector of one exposure, read-only
-    (:class:`~campfire_pipeline.imaging.exposure.Chip`)."""
+    (:class:`~campfire_pipeline.imaging.exposure.Detector`)."""
 
     path: str
     key: str
@@ -456,7 +468,7 @@ class RomanChip:
         return self._load_wcs()(x, y, with_bounding_box=False)
 
     def load(self):
-        from campfire_pipeline.imaging.exposure import ChipArrays
+        from campfire_pipeline.imaging.exposure import DetectorArrays
 
         with fits.open(self.path, memmap=False) as hdul:
             sci = np.asarray(hdul['SCI'].data, dtype=np.float32)
@@ -474,7 +486,7 @@ class RomanChip:
                 planes=(flags.PLANES if self.flag_planes is None
                         else self.flag_planes))
         good = good_pixels(dq, self.good_bits) & np.isfinite(sci)
-        return ChipArrays(sci=sci, var_rnoise=var_rnoise,
+        return DetectorArrays(sci=sci, var_rnoise=var_rnoise,
                           var_poisson=var_poisson, var_flat=var_flat,
                           good=good)
 
@@ -542,8 +554,8 @@ def _mid_mjd(header):
     return (float(start) + float(end)) / 2
 
 
-def open_chip(path, flags_dir=None, good_bits='~DO_NOT_USE'):
-    """The :class:`RomanChip` of a canonical file (headers only; the arrays
+def open_detector(path, flags_dir=None, good_bits='~DO_NOT_USE'):
+    """The :class:`RomanDetector` of a canonical file (headers only; the arrays
     and the WCS are read when asked for)."""
     with fits.open(path, memmap=False) as hdul:
         p = hdul[0].header
@@ -555,7 +567,7 @@ def open_chip(path, flags_dir=None, good_bits='~DO_NOT_USE'):
         pixar_a2 = s.get('PIXAR_A2')
         if pixar_a2 is None:
             pixar_a2 = float(s['PIXAR_SR']) * _ARCSEC2_PER_SR
-        return RomanChip(
+        return RomanDetector(
             path=str(path), key=root,
             filter=str(p.get('FILTER', '')).lower(),
             detector=str(p.get('DETECTOR', '')).lower(),

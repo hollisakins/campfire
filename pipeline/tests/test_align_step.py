@@ -288,13 +288,15 @@ def test_an_interrupted_tie_leaves_no_record(tie_env, monkeypatch):
 
 # --- the reference catalog build -----------------------------------------------
 
-def test_reference_tiles_are_the_fiducial_set(tmp_path):
+def test_reference_tiles_are_the_default_grids(tmp_path):
     tile = {'crval': [150.0, 2.0], 'rotation': 0.0,
             '30mas': {'crpix': [50, 50], 'naxis': [100, 100]}}
     f = _field(tmp_path, tiles={'A1': dict(tile), 'A2': dict(tile),
                                 'wide': dict(tile)})
+    # a field built without a fields file has no grids: every tile
     assert orchestrate._reference_tiles(f) == ['A1', 'A2', 'wide']
-    f.fiducial_tiles = ['A1', 'A2']
+    f.grids = {'cw': {'tiles': ['A1', 'A2']}, 'wide': {'tiles': ['wide']}}
+    f.default_grid = 'cw'
     assert orchestrate._reference_tiles(f) == ['A1', 'A2']
 
 

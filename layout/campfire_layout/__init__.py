@@ -54,6 +54,7 @@ from .paths import (
     nircam_work_dir,
     raw_dir,
     raw_path,
+    field_reference_dir,
     reference_dir,
     roots,
     shared_reference_dir,
@@ -76,7 +77,7 @@ __all__ = [
     # paths
     "Roots", "roots", "base_root", "campfire_root", "campfire_scratch", "scratch_work_dir", "dir_for", "local_path", "local_relpath",
     "nircam_work_dir", "imaging_work_dir", "dr_dir", "dr_relpath", "is_dr_tag",
-    "reference_dir", "shared_reference_dir", "raw_dir", "raw_path", "cache_path",
+    "reference_dir", "field_reference_dir", "shared_reference_dir", "raw_dir", "raw_path", "cache_path",
     "glob_pattern",
     # keys
     "bucket_for", "key_prefix", "storage_key", "archive_key", "archive_hex", "ARCHIVE_ROOT",

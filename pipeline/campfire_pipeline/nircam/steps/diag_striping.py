@@ -49,7 +49,7 @@ Algorithm:
 
 Disabled by default. Enable per field with::
 
-    [field.diag_striping]
+    [field.nircam.diag_striping]
         enabled = true
         theta_min = 25.0
         theta_max = 35.0

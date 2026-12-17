@@ -258,7 +258,7 @@ async function fetchFieldDataset(
 } | 'withheld' | null> {
   const { data: rows, error } = await supabase
     .from('fitsgl_datasets')
-    .select('prefix, field, kind, tiles, bands, pixel_scale, fitsgl_json_url, is_default, deployed_at')
+    .select('prefix, field, kind, tiles, bands, pixel_scale, band_scales, fitsgl_json_url, is_default, deployed_at')
     .eq('field', field)
     .eq('kind', 'field');
   if (error) throw new Error(`fitsgl_datasets query failed for field ${field}: ${error.message}`);
@@ -273,6 +273,7 @@ async function fetchFieldDataset(
     p_tiles: ds.tiles,
     p_bands: ds.bands,
     p_pixel_scale: ds.pixel_scale,
+    p_band_scales: ds.band_scales,
   });
   if (pubErr) {
     throw new Error(`fitsgl_dataset_is_public failed for field ${field}: ${pubErr.message}`);

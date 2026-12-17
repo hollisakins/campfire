@@ -33,11 +33,13 @@ describe('imaging instruments', () => {
   });
 
   it('stacks SCI extensions only where the detector is several chips', () => {
-    expect(IMAGING_INSTRUMENTS.map(imagingSciExtensions)).toEqual([1, 1, 2, 1]);
+    expect(IMAGING_INSTRUMENTS.map(imagingSciExtensions)).toEqual([1, 1, 1, 1]);
   });
 
-  it('an exposure key resolves once the layout registry holds the product, and throws until then', () => {
-    const registered = new Set((products.products as { name: string }[]).map((p) => p.name));
+  it('an exposure key resolves once the layout registry holds the product in a bucket, and throws until then', () => {
+    // a product registered without a bucket is local only: it has no key
+    const registered = new Set((products.products as { name: string; bucket: string | null }[])
+      .filter((p) => p.bucket).map((p) => p.name));
     const key = (type: string) =>
       storageKey(type as 'nircam_exposure', { field: 'cosmos', filt: 'f000w' }, 'x.fits', 'canonical');
     expect(key('nircam_exposure')).toContain('/nircam/cosmos/');

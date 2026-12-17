@@ -138,7 +138,8 @@ def nircam_work_dir(scope: Scope, *, root: Optional[Path] = None) -> Path:
 # The imaging instruments: one tree shape (``<inst>/<field>/<filter>/``), one
 # combine work tree, raw files by ``(pid, filter)``.
 _IMAGING = (Instrument.NIRCAM.value, Instrument.MIRI.value,
-            Instrument.ROMANWFI.value)
+            Instrument.ROMANWFI.value, Instrument.ACSWFC.value,
+            Instrument.WFC3IR.value)
 
 
 def imaging_work_dir(instrument, scope: Scope, *, root: Optional[Path] = None) -> Path:
@@ -167,6 +168,14 @@ def reference_dir(instrument, scope: Scope, *, root: Optional[Path] = None) -> P
     else:
         raise LayoutError(f"unknown instrument '{inst}'")
     return roots(root).campfire_root / PurePosixPath(rel)
+
+
+def field_reference_dir(field: str, *, root: Optional[Path] = None) -> Path:
+    """Reference dir of a field itself, shared by its instruments
+    (``reference/fields/<field>``): the resolved tiling record."""
+    if not field or "/" in field or field in (".", ".."):
+        raise LayoutError(f"not a field name: {field!r}")
+    return roots(root).campfire_root / "reference" / "fields" / field
 
 
 def shared_reference_dir(instrument, *, root: Optional[Path] = None) -> Path:
@@ -214,6 +223,8 @@ def raw_path(instrument, scope: Scope, filename: str, *, root: Optional[Path] = 
 # layout contract and relocating them would change behavior for no benefit.)
 _CACHE_KINDS = {
     "crds": "crds",
+    # HST's reference files: another server and context series than JWST's
+    "crds_hst": "crds_hst",
     "templates": "templates",
     "wisps": "wisps",
     "spike_models": "spike_models",

@@ -355,7 +355,7 @@ export async function getNircamFieldSummary(field: string): Promise<NircamFieldS
     }
 
     const row = ((data ?? []) as (Omit<NircamFieldSummary,
-      'cfpipe_version' | 'jwst_version' | 'crds_context'> & { layout_key: string | null })[])[0];
+      'cfpipe_version' | 'cal_version' | 'crds_context'> & { layout_key: string | null })[])[0];
     if (!row) return { summary: null, isAuthenticated: true };
 
     // layout_key is presigned separately by getNircamFieldImages; strip it.
@@ -366,12 +366,12 @@ export async function getNircamFieldSummary(field: string): Promise<NircamFieldS
     // instrument (the deployments log is readable by all authenticated
     // users; one deploy is one instrument's products of the field). Fail
     // open — a missing row just leaves the provenance rows off the overview.
-    let provenance: ImagingProvenance = { cfpipe_version: null, jwst_version: null, crds_context: null };
+    let provenance: ImagingProvenance = { cfpipe_version: null, cal_version: null, crds_context: null };
     const byInstrument: Record<string, ImagingProvenance> = {};
     try {
       const { data: deps } = await supabase
         .from('deployments')
-        .select('instrument, cfpipe_version, jwst_version, crds_context')
+        .select('instrument, cfpipe_version, cal_version, crds_context')
         .eq('field', field)
         .eq('status', 'published')
         .order('deployed_at', { ascending: false })
@@ -381,7 +381,7 @@ export async function getNircamFieldSummary(field: string): Promise<NircamFieldS
         // newest first: the first row seen for an instrument is its latest
         if (!(inst in byInstrument)) {
           byInstrument[inst] = {
-            cfpipe_version: d.cfpipe_version, jwst_version: d.jwst_version, crds_context: d.crds_context,
+            cfpipe_version: d.cfpipe_version, cal_version: d.cal_version, crds_context: d.crds_context,
           };
         }
       }

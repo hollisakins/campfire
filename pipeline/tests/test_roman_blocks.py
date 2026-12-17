@@ -9,7 +9,7 @@ import pytest
 from astropy.io import fits
 
 from campfire_pipeline.imaging import blocks, skycells
-from campfire_pipeline.imaging.exposure import open_chips
+from campfire_pipeline.imaging.exposure import open_detectors
 
 from test_roman import tan_gwcs, write_exposure
 
@@ -28,7 +28,7 @@ def _chips(directory, n=7, seed=11):
         paths.append(write_exposure(
             directory, i + 1, 'wfi07', sci, sigma=0.05,
             wcs=tan_gwcs(ra=ra0, dec=dec0, crpix=crpix, shape=(96, 96))))
-    return open_chips(sorted(paths))
+    return open_detectors(sorted(paths))
 
 
 # windows of the region grid around the tangent point (pixel 242499.5)
@@ -202,7 +202,7 @@ def test_distorted_inputs_need_their_edges_left_out(tmp_path):
         paths.append(write_exposure(
             tmp_path, i + 1, 'wfi07', 1.0 + rng.normal(0, 0.05, (96, 96)),
             sigma=0.05, wcs=_bowed_gwcs(ra0, dec0, crpix)))
-    chips = open_chips(sorted(paths))
+    chips = open_detectors(sorted(paths))
     grid = skycells.region_grid(REGION)
     alone, = blocks.drizzle_block(chips, grid, [A])
     _same(alone, blocks.drizzle_block(chips, grid, [C, B, A])[2])

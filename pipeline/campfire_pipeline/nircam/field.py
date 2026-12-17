@@ -2,8 +2,6 @@
 NIRCam's field: the shared :class:`campfire_pipeline.imaging.field.Field` with
 what only NIRCam has.
 
-- Its table in ``fields.toml`` is the field table itself (``[<field>]``), not a
-  sub-table.
 - Its reference directories: stacked bad-pixel masks, user masks, the field's
   reference catalog, and the wisp templates and custom flats that every field
   shares.
@@ -36,11 +34,8 @@ class Field(_base.Field):
     instrument: ClassVar[str] = 'nircam'
     known_steps: ClassVar[frozenset] = KNOWN_STEPS
 
-    @classmethod
-    def _instrument_table(cls, name, fc):
-        """NIRCam's ``filters``, ``files``, ``skip``, ``epochs`` and step
-        overrides are in the field table itself."""
-        return fc
+    def native_pixel_scale(self, filter_name):
+        return 0.063 if filter_name.lower() in LW_FILTERS else 0.031
 
     def _setup_reference_dirs(self, scope, campfire_root):
         """Resolve and create this instrument's reference directories."""

@@ -235,7 +235,8 @@ _register(ProductSpec(
     lifecycle=LC.CLOUD_PRODUCT, scope_keys=("field", "filt"),
     subdir=_nircam_field_filter_dir, suffix=None, legacy_prefix=None,
 ))
-# Web-ready dark PNG render of the expmap (``expmap_<field>_<filter>.png``),
+# The expmap as an image for the web (``expmap_<field>_<filter>.png``; the map
+# itself since pipeline 2026-12, a dark figure of it before),
 # sibling of the expmap FITS in the filter dir. Prefix-dispatched like the FITS
 # (``expmap_``); the ``.png`` extension tells the two apart in the bijection, so
 # ``suffix`` stays None (there is no clean filename suffix to dispatch on).
@@ -414,6 +415,48 @@ _register(ProductSpec(
     subdir=_romanwfi_field_filter_dir, suffix="_quicklook.png", legacy_prefix=None,
 ))
 
+# --- HST imaging products/ (ACS/WFC, WFC3/IR) -----------------------------------
+#
+# Each HST detector is an instrument with MIRI's shape and MIRI's products:
+# exposures, mosaics, exposure maps and manifests of a field under
+# products/<instrument>/<field>/<filter>/, the layout plot and the alignment
+# catalog in the field root. Dispatched as MIRI's are.
+HST = (Instrument.ACSWFC, Instrument.WFC3IR)
+
+for _inst in HST:
+    _hst_dir = (lambda s, _i=_inst.value: f"{_i}/{s.field}/{s.filt}")
+    _hst_field_dir = (lambda s, _i=_inst.value: f"{_i}/{s.field}")
+    for _kind, _suffix in (("exposure", ".fits"),
+                           ("exposure_preview", "_preview.png"),
+                           ("exposure_full", "_full.png"),
+                           ("mosaic_thumbnail", "_thumb.png"),
+                           ("mosaic_quicklook", "_quicklook.png"),
+                           ("expmap", None),
+                           ("expmap_plot", None),
+                           ("mosaic_manifest", None)):
+        _register(ProductSpec(
+            name=f"{_inst.value}_{_kind}", instrument=_inst, tree="products",
+            bucket="data", lifecycle=LC.CLOUD_PRODUCT,
+            scope_keys=("field", "filt"), subdir=_hst_dir, suffix=_suffix,
+            legacy_prefix=None,
+        ))
+    _register(ProductSpec(
+        name=f"{_inst.value}_mosaic", instrument=_inst, tree="products",
+        bucket="data", lifecycle=LC.CLOUD_PRODUCT, scope_keys=("field", "filt"),
+        subdir=_hst_dir, suffix=None, legacy_prefix=None,
+        compressed_suffixes=(".fits",),
+    ))
+    _register(ProductSpec(
+        name=f"{_inst.value}_align_catalog", instrument=_inst, tree="products",
+        bucket="data", lifecycle=LC.CLOUD_PRODUCT, scope_keys=("field",),
+        subdir=_hst_field_dir, suffix=None, legacy_prefix=None,
+    ))
+    _register(ProductSpec(
+        name=f"{_inst.value}_layout", instrument=_inst, tree="products",
+        bucket="data", lifecycle=LC.CLOUD_PRODUCT, scope_keys=("field",),
+        subdir=_hst_field_dir, suffix="_layout.png", legacy_prefix=None,
+    ))
+
 # --- Map tiles (separate 'tiles' bucket, scheme-invariant, stays on R2) ---------
 
 _register(ProductSpec(
@@ -520,6 +563,14 @@ _register(ProductSpec(
     subdir=lambda s: f"romanwfi/{s.field}/align", legacy_prefix=None,
 ))
 
+for _inst in HST:
+    _register(ProductSpec(
+        name=f"{_inst.value}_mask", instrument=_inst, tree="reference",
+        bucket="data", lifecycle=LC.USER_STATE, scope_keys=("field",),
+        subdir=(lambda s, _i=_inst.value: f"{_i}/{s.field}/masks"),
+        legacy_prefix=None,
+    ))
+
 # --- shared calibration references (detector/filter-scoped, deduped by hash) -----
 
 _register(ProductSpec(
@@ -556,6 +607,15 @@ _register(ProductSpec(
     lifecycle=LC.EXTERNAL_MAST, scope_keys=("pid", "filt"),
     subdir=lambda s: f"romanwfi/{s.pid}/{s.filt}",
 ))
+# HST raw files, by program and filter. An HST file name carries its program
+# as a three-character code and no proposal number, so ``pid`` is that code
+# (``raw/acswfc/czg/f814w/jczgn1biq_raw.fits``).
+for _inst in HST:
+    _register(ProductSpec(
+        name=f"raw_{_inst.value}", instrument=_inst, tree="raw", bucket=None,
+        lifecycle=LC.EXTERNAL_MAST, scope_keys=("pid", "filt"),
+        subdir=(lambda s, _i=_inst.value: f"{_i}/{s.pid}/{s.filt}"),
+    ))
 
 
 # ---------------------------------------------------------------------------

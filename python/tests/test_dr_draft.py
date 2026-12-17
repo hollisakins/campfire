@@ -10,7 +10,7 @@ from .fakes import FakePostgrest
 FIELD = {'tag': 'cosmos-v1.3', 'scope': 'imaging', 'field': 'cosmos', 'version_label': 'v1.3', 'state': 'ready',
          'components': ['nircam/cosmos'],
          'counts': {'by_component': {'nircam/cosmos': {'area_arcmin2': 148.4, 'cfpipe_version': '1.0.3',
-                                                      'jwst_version': '2.0.1', 'crds_context': 'jwst_1464.pmap'}}}}
+                                                      'cal_version': '2.0.1', 'crds_context': 'jwst_1464.pmap'}}}}
 NIRSPEC = {'tag': 'nirspec-v1.0', 'scope': 'nirspec', 'field': None, 'version_label': 'v1.0', 'state': 'ready',
            'components': ['nirspec'],
            'counts': {'spectra': 5, 'objects': 4, 'public': {'spectra': 3, 'objects': 2, 'programs': 2}}}
@@ -20,7 +20,7 @@ def _client():
     images = [{'tag': 'cosmos-v1.3', 'filter': f, 'tile': 'A1', 'pixel_scale': '30mas', 'extension': e, 'epoch': ''}
               for f in ('f444w', 'f200w') for e in ('sci', 'err')]
     spectra = [{'tag': 'nirspec-v1.0', 'spectrum_id': i + 1, 'spectrum_name': f's{i}', 'program_slug': p, 'observation': o,
-                'is_public': p != 'ember', 'grating': g, 'cfpipe_version': '1.0.3', 'jwst_version': '2.0.1',
+                'is_public': p != 'ember', 'grating': g, 'cfpipe_version': '1.0.3', 'cal_version': '2.0.1',
                 'crds_context': 'jwst_1464.pmap'}
                for i, (p, o, g) in enumerate([('glass', 'obs1', 'PRISM'), ('glass', 'obs2', 'PRISM'),
                                               ('jades', 'obs3', 'G395M'), ('ember', 'obs4', 'G140M'),
@@ -65,7 +65,7 @@ def test_a_field_draft_has_a_part_for_each_instrument():
     assert text.index('| F770W | B2 | 60mas | sci |') < text.index('| F1000W | B2 | 60mas | sci |')
     assert 'nircam-software=`1.0.3` `2.0.1` `jwst_1464.pmap`' in text
     values = dr_draft.page_values(client, both)
-    assert values['miri_pipeline_version'] == '`1.0.5`' and values['miri_jwst_version'] == ''
+    assert values['miri_pipeline_version'] == '`1.0.5`' and values['miri_cal_version'] == ''
     assert 'miri-software' not in text                       # a version is missing: the paragraph is left out
     assert '- MIRI: campfire-pipeline `1.0.5`.' in values['software']      # the one-block form says what is known
     # each instrument's reduction page is copied; one without a page yet copies nothing
@@ -129,7 +129,7 @@ def test_many_software_versions_are_a_range():
     client.tables['dr_programs'].append({'tag': 'nirspec-v1.0', 'program_slug': 'ember', 'program_name': 'EMBER'})
     values = dr_draft.page_values(client, NIRSPEC)
     assert values['pipeline_versions'] == '`v0.2` to `9.9` (5 versions)'      # by number: 0.10.0 after 0.6.1
-    assert values['jwst_versions'] == '`2.0.1`'
+    assert values['cal_versions'] == '`2.0.1`'
 
 
 def test_the_default_page_is_a_template_and_its_unused_values_are_there_to_use():
@@ -148,7 +148,7 @@ def test_the_default_page_is_a_template_and_its_unused_values_are_there_to_use()
 def test_write_draft_copies_the_site_docs_and_never_overwrites(tmp_path):
     site = tmp_path / 'site'
     (site / 'reduction').mkdir(parents=True)
-    (site / 'reduction' / 'nircam.md').write_text('# NIRCam Pipeline\n\nHow.\n', encoding='utf-8')
+    (site / 'reduction' / 'nircam.md').write_text('# NIRCam Pipeline\n\n' + 'How the mosaics are made. ' * 30, encoding='utf-8')
     out = tmp_path / 'cosmos-v1.3-page'
 
     made = dr_draft.write_draft(_client(), FIELD, out, what_changed='x', docs_source=site)
@@ -164,6 +164,28 @@ def test_write_draft_copies_the_site_docs_and_never_overwrites(tmp_path):
     # without a checkout there are no docs to copy, and the draft is still written
     bare = dr_draft.write_draft(_client(), FIELD, tmp_path / 'bare', docs_source=tmp_path / 'nowhere')
     assert bare['created'] and bare['docs'] == [] and not (tmp_path / 'bare' / 'docs').exists()
+
+
+def test_a_docs_page_that_is_not_written_is_left_out_and_named(tmp_path):
+    """A release freezes its docs as its method documentation: a stub or a page with a placeholder
+    is not copied, and the draft names it, as it names a page that does not exist."""
+    site = tmp_path / 'site'
+    (site / 'reduction').mkdir(parents=True)
+    written = '# NIRCam Pipeline\n\n' + 'How the mosaics are made. ' * 30
+    (site / 'reduction' / 'nircam.md').write_text(written, encoding='utf-8')
+    both = {**FIELD, 'components': ['miri/cosmos', 'nircam/cosmos']}
+    made = dr_draft.write_draft(_client(), both, tmp_path / 'a', docs_source=site)
+    assert made['docs'] == [('reduction-nircam', 'NIRCam Pipeline')]
+    assert made['missing_docs'] == [('reduction/miri.md', 'no such page')]
+    for text, reason in (('# FITS File Reference\n\n*Documentation coming soon.*\n', 'contains "coming soon"'),
+                         (written + '\n[work in progress]\n', 'contains "work in progress"'),
+                         ('# Title\n\nA line.\n', 'a stub'), ('   \n', 'empty')):
+        assert dr_draft.unwritten_reason(text) == reason
+        (site / 'reduction' / 'nircam.md').write_text(text, encoding='utf-8')
+        out = tmp_path / reason.replace(' ', '-').replace('"', '')
+        made = dr_draft.write_draft(_client(), FIELD, out, docs_source=site)
+        assert made['docs'] == [] and made['missing_docs'] == [('reduction/nircam.md', reason)] and not (out / 'docs').exists()
+    assert dr_draft.unwritten_reason(written) is None
 
 
 def test_the_release_page_step_drafts_asks_and_pushes(tmp_path, monkeypatch):

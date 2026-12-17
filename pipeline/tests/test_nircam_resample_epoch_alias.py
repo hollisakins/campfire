@@ -93,6 +93,18 @@ def test_stale_full_mosaic_is_not_aliased(setup):
     assert not (d / f'{ALIAS}_manifest.json').exists()
 
 
+def test_an_epoch_with_outlier_flags_of_its_own_is_drizzled(setup, monkeypatch):
+    # the same exposures, compared with others: not the full mosaic's pixels
+    tmp_path, state, run = setup
+    run()
+    assert os.path.islink(tmp_path / f'{ALIAS}_i2d.fits')
+    monkeypatch.setattr(resample_mod, '_same_outlier_flags',
+                        lambda *a: False)
+    with pytest.raises(_Drizzled):
+        run()
+    assert not os.path.lexists(tmp_path / f'{ALIAS}_i2d.fits')
+
+
 def test_partial_epoch_clears_links_then_drizzles(setup):
     d, state, run = setup
     run()

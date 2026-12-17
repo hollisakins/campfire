@@ -323,10 +323,10 @@
      "description": "Version of the CAMPFIRE pipeline that reduced it."
     },
     {
-     "name": "jwst_version",
+     "name": "cal_version",
      "type": "string",
      "unit": null,
-     "description": "Version of the jwst calibration package."
+     "description": "Version of the calibration software (the jwst package for JWST data)."
     },
     {
      "name": "crds_context",

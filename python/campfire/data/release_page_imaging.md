@@ -31,7 +31,7 @@ Placeholders, written {{name}}:
   {{nircam_table}}    a table of the mosaics (filter, tile, pixel
                                scale, files)
   {{nircam_pipeline_version}}  campfire-pipeline version
-  {{nircam_jwst_version}}      jwst version
+  {{nircam_cal_version}}      jwst version
   {{nircam_crds_context}}      CRDS context
 
   One block for every instrument at once (not used below):
@@ -71,9 +71,9 @@ MIRI mosaics in {{miri_n_filters}} filters ({{miri_filters}}) on {{miri_n_tiles}
 
 ## Reduction
 
-NIRCam was reduced with campfire-pipeline {{nircam_pipeline_version}}, jwst {{nircam_jwst_version}} and CRDS context {{nircam_crds_context}}.
+NIRCam was reduced with campfire-pipeline {{nircam_pipeline_version}}, jwst {{nircam_cal_version}} and CRDS context {{nircam_crds_context}}.
 
-MIRI was reduced with campfire-pipeline {{miri_pipeline_version}}, jwst {{miri_jwst_version}} and CRDS context {{miri_crds_context}}.
+MIRI was reduced with campfire-pipeline {{miri_pipeline_version}}, jwst {{miri_cal_version}} and CRDS context {{miri_crds_context}}.
 
 TODO: one or two sentences on what is specific to this reduction.
 

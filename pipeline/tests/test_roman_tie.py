@@ -23,7 +23,9 @@ VISITS = ('r0034201001001001001', 'r0034201002001001001')
 
 def _fields_toml(enabled=True):
     return f"""
-[deep]
+config_version = 2
+
+[deep.tiling.main]
 tangent_point = [10.0, -45.0]
 
 [deep.romanwfi]

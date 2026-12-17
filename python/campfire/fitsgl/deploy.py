@@ -185,8 +185,12 @@ def compute_source_hashes(mosaics, hash_by_key):
 
 
 def dataset_row(*, field, tile, prefix, pixel_scale, fitsgl_json, bands, tiles,
-                source_hashes, is_default):
-    """Assemble the ``fitsgl_datasets`` upsert row (conflict target = ``prefix``)."""
+                source_hashes, is_default, band_scales=None):
+    """Assemble the ``fitsgl_datasets`` upsert row (conflict target = ``prefix``).
+
+    ``pixel_scale`` is the dataset's reference scale; ``band_scales`` names the
+    scale of each band built at another one (``{filter: scale}``), which is how
+    the database finds that band's backing mosaics."""
     return {
         'prefix': prefix,
         'field': field,
@@ -194,6 +198,7 @@ def dataset_row(*, field, tile, prefix, pixel_scale, fitsgl_json, bands, tiles,
         'tile': tile,
         'tiles': sorted(tiles),
         'pixel_scale': pixel_scale,
+        'band_scales': {b: s for b, s in (band_scales or {}).items() if s != pixel_scale},
         'fitsgl_json_url': fitsgl_json,
         'bands': list(bands),
         'source_hashes': source_hashes,
@@ -378,7 +383,7 @@ def run_deploy(field, *, config, client, tile=None, pixel_scale='30mas',
     bucket's CORS rule as it is: setting it is a bucket-config operation that an
     object-only token is denied, and the rule only needs setting once per bucket.
     """
-    from campfire.fitsgl.build import resolve_fitsgl_dir
+    from campfire.fitsgl.build import band_scales, resolve_fitsgl_dir
 
     out_root = resolve_fitsgl_dir(out_dir)
     name = dataset_name(field, tile)
@@ -395,7 +400,7 @@ def run_deploy(field, *, config, client, tile=None, pixel_scale='30mas',
     if not mosaics:
         scope = f"tile {tile}" if tile is not None else f"fiducial tiles of '{field}'"
         click.echo(
-            f"Error: no {pixel_scale} mosaics found for {scope} on this machine. Deploy "
+            f"Error: no {pixel_scale} (or coarser) mosaics found for {scope} on this machine. Deploy "
             f"from the same machine that built the dataset (source_hashes are read from "
             f"the mosaics), or rebuild after fixing the fiducial/pixel-scale."
         )
@@ -454,6 +459,7 @@ def run_deploy(field, *, config, client, tile=None, pixel_scale='30mas',
         field=field, tile=tile, prefix=prefix, pixel_scale=pixel_scale,
         fitsgl_json=json_url, bands=bands, tiles=tiles,
         source_hashes=source_hashes, is_default=(tile is None),
+        band_scales=band_scales(mosaics),
     )
     client.table('fitsgl_datasets').upsert(row, on_conflict='prefix').execute()
 

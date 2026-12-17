@@ -231,7 +231,7 @@ def _by_wavelength(name: str) -> tuple:
 #: and their order are the template's; this module supplies the values.
 PAGE_TEMPLATES = {'nirspec': 'release_page_spectroscopy.md', 'imaging': 'release_page_imaging.md'}
 
-_SOFTWARE = (('campfire-pipeline', 'cfpipe_version'), ('jwst', 'jwst_version'), ('CRDS context', 'crds_context'))
+_SOFTWARE = (('campfire-pipeline', 'cfpipe_version'), ('jwst', 'cal_version'), ('CRDS context', 'crds_context'))
 _GRADES = (('n_secure', 4), ('n_probable', 3), ('n_tentative', 2), ('n_impossible', 1))
 
 
@@ -240,7 +240,7 @@ def _nirspec_values(client, release: dict) -> dict:
     Public programs only: the page is public."""
     tag = release['tag']
     spectra = _rows(client, 'dr_spectra',
-                    'spectrum_id,program_slug,observation,is_public,grating,cfpipe_version,jwst_version,crds_context', tag)
+                    'spectrum_id,program_slug,observation,is_public,grating,cfpipe_version,cal_version,crds_context', tag)
     programs = public_programs(client, tag, spectra)
     held = {p['program_slug'] for p in programs}
     public = [s for s in spectra if (s.get('program_slug') or '(none)') in held]
@@ -268,7 +268,7 @@ def _nirspec_values(client, release: dict) -> dict:
         'program_ids': ', '.join(str(i) for i in sorted({i for p in programs for i in p['jwst_program_ids']})),
         'software': f"- {software}." if software else '',
         'pipeline_versions': versions('cfpipe_version') if any(s.get('cfpipe_version') for s in public) else '',
-        'jwst_versions': versions('jwst_version') if any(s.get('jwst_version') for s in public) else '',
+        'cal_versions': versions('cal_version') if any(s.get('cal_version') for s in public) else '',
         'crds_contexts': versions('crds_context') if any(s.get('crds_context') for s in public) else '',
         # the release's own metadata pages, not the live ones
         'metadata_url': f"/releases/{tag}/browse/metadata",
@@ -310,7 +310,7 @@ def _imaging_values(client, release: dict) -> dict:
             f'{inst}_area': f"{float(comp['area_arcmin2']):,.0f}" if comp.get('area_arcmin2') else '',
             f'{inst}_table': '\n'.join(_table(header, rows)),
             f'{inst}_pipeline_version': f"`{comp['cfpipe_version']}`" if comp.get('cfpipe_version') else '',
-            f'{inst}_jwst_version': f"`{comp['jwst_version']}`" if comp.get('jwst_version') else '',
+            f'{inst}_cal_version': f"`{comp['cal_version']}`" if comp.get('cal_version') else '',
             f'{inst}_crds_context': f"`{comp['crds_context']}`" if comp.get('crds_context') else '',
         })
     instruments = release_instruments(release)
@@ -339,14 +339,14 @@ def _imaging_values(client, release: dict) -> dict:
 #: (``nircam_n_filters``, ``miri_area``, ...): empty for an instrument the
 #: release does not hold, so the paragraph about it is left out.
 INSTRUMENT_FIELDS = ('n_filters', 'filters', 'n_tiles', 'n_mosaics', 'area', 'table',
-                     'pipeline_version', 'jwst_version', 'crds_context')
+                     'pipeline_version', 'cal_version', 'crds_context')
 
 #: The placeholders a template of each scope may name (besides the Zenodo
 #: record's own, ``dr_record.RECORD_FIELDS``).
 PAGE_FIELDS = {
     'nirspec': ('release_name', 'version', 'tag', 'n_spectra', 'n_objects', 'n_programs', 'n_observations', 'gratings',
                 'n_inspected', 'n_secure', 'n_probable', 'n_tentative', 'n_impossible', 'program_ids',
-                'pipeline_versions', 'jwst_versions', 'crds_contexts', 'software', 'metadata_url', 'what_changed',
+                'pipeline_versions', 'cal_versions', 'crds_contexts', 'software', 'metadata_url', 'what_changed',
                 'method_docs'),
     'imaging': ('release_name', 'version', 'tag', 'field', 'instruments', 'filters', 'n_filters', 'program_ids',
                 *(f"{inst}_{name}" for inst in IMAGING_INSTRUMENTS for name in INSTRUMENT_FIELDS),
@@ -386,12 +386,55 @@ def draft_page(client, release: dict, *, what_changed: str | None = None, docs: 
             f"Edit freely: this is the release's public page. Delete this comment. -->\n\n" + body)
 
 
+#: What marks a page as not written yet. A release freezes its docs as its
+#: method documentation, so an unwritten page is left out and said, never copied.
+_UNWRITTEN = ('coming soon', 'work in progress', 'lorem ipsum')
+_MIN_WORDS = 60
+
+
+def unwritten_reason(text: str) -> str | None:
+    """Why a docs page is not fit to freeze with a release, or None: it is
+    empty, a stub of a few lines, or still carries a placeholder."""
+    body = (text or '').strip()
+    if not body:
+        return 'empty'
+    low = body.lower()
+    for mark in _UNWRITTEN:
+        if mark in low:
+            return f'contains "{mark}"'
+    if len(body.split()) < _MIN_WORDS:
+        return 'a stub'
+    return None
+
+
+def missing_site_docs(scope: str, *, source: Path | None = None, instruments: list[str] = ()) -> list[tuple[str, str]]:
+    """The docs pages a *scope* release should carry and cannot: ``[(path,
+    reason)]``, a page that does not exist or is not written
+    (:func:`unwritten_reason`). Empty without a checkout (nothing is copied
+    then, and the draft says so)."""
+    source = source if source is not None else site_docs_dir()
+    if source is None:
+        return []
+    out = []
+    for rel, _name in release_docs(scope, list(instruments)):
+        src = source / rel
+        if not src.is_file():
+            out.append((rel, 'no such page'))
+            continue
+        reason = unwritten_reason(src.read_text(encoding='utf-8'))
+        if reason:
+            out.append((rel, reason))
+    return out
+
+
 def copy_site_docs(scope: str, directory: Path, *, source: Path | None = None,
                    instruments: list[str] = ()) -> list[tuple[str, str]]:
     """Copy the site docs a *scope* release keeps into ``directory/docs``
     (an imaging release: the reduction page of each of its *instruments*).
     Returns ``[(slug, title)]`` of what was copied (empty without a checkout,
-    or when none of the pages exist)."""
+    or when none of the pages exist). A page that is not written yet
+    (:func:`unwritten_reason`) is not copied: :func:`missing_site_docs`
+    names it, and ``dr release`` says so."""
     from .dr_page import DOCS_DIR, doc_slug, doc_title
     source = source if source is not None else site_docs_dir()
     if source is None:
@@ -402,7 +445,7 @@ def copy_site_docs(scope: str, directory: Path, *, source: Path | None = None,
         if not src.is_file():
             continue
         text = src.read_text(encoding='utf-8')
-        if not text.strip():
+        if unwritten_reason(text):
             continue
         out = directory / DOCS_DIR
         out.mkdir(parents=True, exist_ok=True)
@@ -420,9 +463,11 @@ def write_draft(client, release: dict, directory: str | Path, *, what_changed: s
     d = Path(directory)
     readme = d / README
     if readme.exists():
-        return {'directory': d, 'created': False, 'docs': []}
+        return {'directory': d, 'created': False, 'docs': [], 'missing_docs': []}
     d.mkdir(parents=True, exist_ok=True)
     scope = release.get('scope') or ('imaging' if release.get('field') else 'nirspec')
-    docs = copy_site_docs(scope, d, source=docs_source, instruments=release_instruments(release))
+    instruments = release_instruments(release)
+    docs = copy_site_docs(scope, d, source=docs_source, instruments=instruments)
     readme.write_text(draft_page(client, release, what_changed=what_changed, docs=docs), encoding='utf-8')
-    return {'directory': d, 'created': True, 'docs': docs}
+    return {'directory': d, 'created': True, 'docs': docs,
+            'missing_docs': missing_site_docs(scope, source=docs_source, instruments=instruments)}

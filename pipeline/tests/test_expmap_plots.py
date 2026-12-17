@@ -1,5 +1,5 @@
-"""Tests for expmap plot outputs: the dark web PNG, the field layout plot,
-per-filter ``AREA`` header, and the coverage/area JSON summary.
+"""Tests for expmap plot outputs: the depth image for the web, the field layout
+plot, per-filter ``AREA`` header, and the coverage/area JSON summary.
 
 Pure numpy / matplotlib / astropy — no CRDS/jwst. Exercises the new plot and
 survey-area code paths on synthetic exposure maps built from a couple of
@@ -125,15 +125,20 @@ def test_render_figure_square_inticks_and_zorder(tmp_path, monkeypatch):
     real_close(fig)
 
 
-def test_render_filter_plots_forward_tiles(tmp_path, monkeypatch):
-    # Per-filter maps now carry the tile outlines too (both the light PDF and
-    # the dark PNG), matching the layout plot.
+def _filter_fits(tmp_path, stage='canonical'):
     metas, wcs, _shape, arr = _synthetic_expmap()
     fdir = tmp_path / 'f444w'
     fdir.mkdir()
-    fp = fdir / 'expmap_cosmos_f444w.fits'
-    em._write_fits(str(fp), arr, wcs, field_name='cosmos',
-                   filter_name='f444w', stage='canonical', metas=metas)
+    fp, _pdf, png = em._expmap_paths(str(tmp_path), 'cosmos', 'f444w', stage)
+    em._write_fits(fp, arr, wcs, field_name='cosmos',
+                   filter_name='f444w', stage=stage, metas=metas)
+    return metas, wcs, arr, fp, png
+
+
+def test_render_filter_plots_forward_tiles(tmp_path, monkeypatch):
+    # The per-filter PDF carries the tile outlines, matching the layout plot;
+    # the web's image of the filter is the depth image, not a second figure.
+    metas, wcs, _arr, fp, png = _filter_fits(tmp_path)
 
     calls = []
 
@@ -145,13 +150,93 @@ def test_render_filter_plots_forward_tiles(tmp_path, monkeypatch):
     monkeypatch.setattr(em, '_render_expmap_figure', _fake_render)
     tiles = [('A1', [[150.0, 2.0], [150.01, 2.0],
                      [150.01, 2.01], [150.0, 2.01]])]
-    em._render_filter_plots('cosmos', 'f444w', 'canonical', metas, str(fp),
+    em._render_filter_plots('cosmos', 'f444w', 'canonical', metas, fp,
                             str(tmp_path), wcs, 1.0, 10.0, tile_outlines=tiles)
 
-    # both renders (light PDF dark=False, dark PNG dark=True) get the tiles
-    assert len(calls) == 2
-    assert sorted(dark for dark, _ in calls) == [False, True]
-    assert all(passed == tiles for _, passed in calls)
+    assert calls == [(False, tiles)]
+    assert _read_depth(png)[1]['filter'] == 'f444w'
+
+
+def test_the_uncal_quick_look_writes_no_depth_image(tmp_path, monkeypatch):
+    metas, wcs, _arr, fp, png = _filter_fits(tmp_path, stage='uncal')
+    monkeypatch.setattr(em, '_render_expmap_figure', lambda *a, **k: True)
+    em._render_filter_plots('cosmos', 'f444w', 'uncal', metas, fp,
+                            str(tmp_path), wcs, 1.0, 10.0)
+    assert not list(tmp_path.rglob('*.png'))
+
+
+def _read_depth(path):
+    """A depth image as the web reads it: seconds (south row first), its JSON."""
+    from PIL import Image
+    with Image.open(path) as im:
+        meta = json.loads(im.text[em._VIEW_CHUNK])
+        rgb = np.asarray(im.convert('RGB'), dtype=np.uint32)
+    seconds = (rgb[..., 0] << 16) | (rgb[..., 1] << 8) | rgb[..., 2]
+    return seconds[::-1], meta
+
+
+def test_a_depth_image_is_the_map_with_its_place_on_the_sky(tmp_path):
+    _metas, wcs, _shape, arr = _synthetic_expmap()
+    out = tmp_path / 'depth.png'
+    assert em._write_depth_png(str(out), arr, wcs, field_name='cosmos',
+                               filter_name='f444w')
+    seconds, meta = _read_depth(out)
+    # small enough to be stored pixel for pixel, in whole seconds
+    assert seconds.shape == arr.shape
+    assert np.array_equal(seconds, np.rint(arr).astype(np.uint32))
+    assert meta['unit'] == 's' and meta['texp_max_s'] == 1500
+    assert meta['crval'] == pytest.approx(list(wcs.wcs.crval))
+    assert meta['crpix'] == pytest.approx(list(wcs.wcs.crpix))
+    assert meta['scale_arcsec'] == pytest.approx(0.5)
+
+
+def test_a_large_map_is_averaged_over_blocks_counted_from_the_tangent_point():
+    _metas, wcs, _shape, arr = _synthetic_expmap()
+    wcs = wcs.deepcopy()
+    wcs.wcs.crpix = [41.0, 57.0]        # a field's lattice: a whole pixel
+    view, crpix, f = em._view_grid(arr, wcs, max_pix=64)
+    assert f == -(-max(arr.shape) // 64) and max(view.shape) <= 64 + 1
+    # the exposure time summed over the sky is kept
+    assert view.sum() * f * f == pytest.approx(arr.sum())
+    # the tangent point's pixel is the first of a block, in x and in y
+    for c in crpix:
+        assert ((c - 0.5) * f) % f == pytest.approx(0.5)
+    # the same sky lands in the same blocks when the window grows
+    grown = np.pad(arr, ((3, 0), (5, 0)))
+    wider = wcs.deepcopy()
+    wider.wcs.crpix = [wcs.wcs.crpix[0] + 5, wcs.wcs.crpix[1] + 3]
+    view2, crpix2, f2 = em._view_grid(grown, wider,
+                                      max_pix=-(-max(grown.shape) // f))
+    assert f2 == f
+    dy = int(round(crpix2[1] - crpix[1]))
+    dx = int(round(crpix2[0] - crpix[0]))
+    assert crpix2[1] - crpix[1] == pytest.approx(dy)
+    assert crpix2[0] - crpix[0] == pytest.approx(dx)
+    assert np.allclose(view2[dy:dy + view.shape[0], dx:dx + view.shape[1]], view)
+
+
+def test_an_empty_map_has_no_depth_image(tmp_path):
+    _metas, wcs, shape, _arr = _synthetic_expmap()
+    out = tmp_path / 'zero.png'
+    assert em._write_depth_png(str(out), np.zeros(shape, np.float32), wcs,
+                               field_name='cosmos', filter_name='f444w') is False
+    assert not out.exists()
+
+
+def test_the_footprint_outlines_the_covered_pixels():
+    from shapely.geometry import Point, Polygon
+
+    _metas, wcs, _shape, arr = _synthetic_expmap()
+    rings = em._footprint_rings(arr > 0, wcs)
+    assert len(rings) == 1                      # two overlapping squares, no hole
+    outline = Polygon(rings[0])
+    pix_deg2 = proj_plane_pixel_area(wcs)
+    cosd = np.cos(np.deg2rad(2.01))
+    assert outline.area * cosd == pytest.approx(
+        np.count_nonzero(arr > 0) * pix_deg2, rel=0.02)
+    assert outline.contains(Point(150.015, 2.012))      # in both exposures
+    assert not outline.contains(Point(150.028, 2.001))  # in neither
+    assert em._footprint_rings(np.zeros((8, 8), bool), wcs) == []
 
 
 def test_run_expmap_passes_tiles_to_filter_plots(tmp_path, monkeypatch):
@@ -194,13 +279,18 @@ def test_render_figure_all_zero_writes_nothing(tmp_path):
 
 
 _FIELDS_TOML = """
-    [cosmos]
-    filters = ["f200w", "f444w"]
-    files = ["jw01727*"]
-    tangent_point = [150.02, 2.01]
+config_version = 2
 
-    [cosmos.A1]
-    "30mas" = { crpix = [500, 500], naxis = [1000, 1000] }
+[cosmos.nircam]
+filters = ["f200w", "f444w"]
+files = ["jw01727*"]
+
+[cosmos.tiling.main]
+tangent_point = [150.02, 2.01]
+
+[cosmos.tiling.main.tiles.A1.30mas]
+crpix = [500, 500]
+naxis = [1000, 1000]
 """
 
 
@@ -223,7 +313,8 @@ def test_render_layout_stack_and_area(tmp_path):
     assert len(tile_outlines) == 1  # A1
 
     em._render_layout(str(tmp_path), field, 'canonical', results, wcs,
-                      0.5, tile_outlines, texp_total=3000.0)
+                      0.5, tile_outlines, texp_total=3000.0,
+                      texp_range=(500.0, 1500.0))
 
     png = tmp_path / 'cosmos_layout.png'
     js = tmp_path / 'cosmos_layout.json'
@@ -241,6 +332,10 @@ def test_render_layout_stack_and_area(tmp_path):
     single = int(np.count_nonzero(arr > 0))
     expect = single * proj_plane_pixel_area(wcs) * 3600
     assert summary['coverage_area_arcmin2'] == pytest.approx(expect, rel=1e-6)
+    # what the web's coverage panel draws with
+    assert summary['texp_range_s'] == [500.0, 1500.0]
+    assert summary['footprint'] == em._footprint_rings(arr > 0, wcs)
+    assert len(summary['footprint']) == 1
 
 
 def test_render_layout_backfills_area_when_header_missing(tmp_path):

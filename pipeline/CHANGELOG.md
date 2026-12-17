@@ -27,6 +27,229 @@ published to PyPI when that PR merges.
 
 ## Unreleased
 
+### Calibration
+
+- **One outlier pass for every instrument; NIRCam and MIRI outlier flags
+  change.** NIRCam and MIRI now run the block pass Roman runs
+  (`imaging/outlier.py`): each exposure drizzled once onto a north-up grid
+  at the detector's scale, a median, and a test against the noise expected
+  at the median's value, scaled to the scatter measured on the exposure. The
+  per-visit and per-filter passes, `scope`, `cross_program_overlap` and the
+  per-visit outlier manifests are gone (a config that still sets `scope` to
+  anything but `"block"`, or `cross_program_overlap`, is refused with what
+  to set instead). `compare` says what an exposure is compared with:
+  `"observation"` by default for NIRCam and MIRI, `"program"` for Roman.
+  The first `combine` after this flags every NIRCam and MIRI exposure again
+  and rebuilds the mosaics whose flags changed. Measured on RXCJ2211
+  against the per-visit pass: 0.06% of pixels flagged where it flagged
+  0.25% (F444W; two thirds of those were below the model); the same pixels
+  at 8 sigma and above off sources; 76% (F444W) and 85% (F200W) of the 5
+  to 8 sigma ones where it found 97% and 88%; none in the cores of bright
+  stars; and a region `grow_large_regions` grew in production (25 pixels,
+  grown by 498) is flagged in pieces too small to grow. Pixels within
+  about three pixels of the outer edge of a stack are not tested.
+- **Outlier flags belong to a selection: an epoch has its own.**
+  `combine --epoch <name>` (and `outlier --epoch`) flags the epoch's
+  exposures against each other only, so a source that varies between
+  epochs is not rejected, and writes those flags to
+  `<rootname>_flags_<epoch>.fits` beside the exposure's flag file; the
+  epoch's mosaics are drizzled with them. The full field's flags are no
+  longer overwritten by an epoch run, nor an epoch's by a full one.
+- **`--tiles` and `--grid` no longer change outlier flags.** They choose
+  which exposures are flagged and which mosaics are built; an exposure is
+  compared with every overlapping exposure of the selection whatever the
+  run builds, so an exposure at a tile's edge gets the same flags
+  whichever tiles are named.
+- **Extended wavelength coverage for G140M and G235M is on by default**
+  (`[nirspec.stage2].extend_g140m_g235m = true`, was `false`). G140M/F070LP,
+  G140M/F100LP and G235M/F170LP spectra are extracted past their nominal red
+  limits unless a config sets it to `false`. The CRDS guard is unchanged: the
+  extension refuses to run when the flats or the photometric calibration
+  resolve to versions other than those it was derived against.
+- **NIRCam `VAR_RNOISE` is a line in the read variance, not one factor on
+  it.** The background step wrote `factor * read variance`, the factor set
+  so block sums of it matched the sky's. It now writes `a * read variance +
+  b`, fitted per exposure to the sigma-clipped scatter of sky pixels grouped
+  by read variance (`imaging/bkg_chain.py:variance_model`); `CFP_BKG`
+  records `var_factor` (`a`) and `var_add` (`b`). Where the sky dominates,
+  one factor scaled the read-noise pattern up with the sky: on RXCJ2211
+  F444W it stated 1.3 to 2.0 times the measured sigma for pixels above
+  twice the typical read variance (5% of pixels), where the line is within
+  16%. **Drizzle weights and the mosaics' error arrays change**: such
+  pixels gain weight (more than 1.25 times on 8.5% of an F444W exposure's
+  pixels, 2.3% of an F200W one's), and the sigma stated for a typical pixel
+  falls 12% (F444W) to 22% (F200W), to the pixel-to-pixel scatter the block
+  sums overstated. The step's config hash changes, so exposures take the
+  bkg step again. `[nircam.bkg.variance] model = "scale"` keeps the factor.
+  MIRI and Roman are unchanged.
+- **The block outlier pass counts `snr` in measured sigma.** Part of step 6
+  of the imaging restructure. The background noise the test compares
+  against is each exposure's stated background variance scaled to the
+  pixel-to-pixel scatter measured on the exposure
+  (`imaging/outlier.py:noise_scale`), so `snr` means the same for every
+  instrument. On NIRCam the stated read-noise variance ran 12% (F444W) and
+  22% (F200W) above the scatter on RXCJ2211, and the pass flagged half as
+  many pixels as it does now. **Roman WFI outlier flags change**: every
+  exposure is flagged again at the next combine. NIRCam and MIRI are
+  unchanged unless `scope = "block"` is set. The block pass also takes
+  `grow_large_regions` (and its `grow_*` settings) and `plot`, as the
+  per-visit pass does; `CFP_OUT` records what was grown.
+- **The block outlier pass protects stars that moved.** Brought from the
+  HST work. A star of the catalog the field is aligned to is not flagged
+  inside `protect_radius` (0.4 arcsec) of its position on each exposure's
+  date, when its proper motion carries it `protect_min_motion` (0.15 native
+  pixel) or more between the first and last exposure of its comparison
+  group that contain it. The motion is the only gate, so exposures taken
+  within days protect nothing; `protect_stars = false` turns it off. Both
+  values were measured on HST, not on NIRCam, MIRI or Roman, and the rule
+  protects a star's core, not its diffraction spikes. The catalog and the
+  two values enter an exposure's `OUTSET` digest. For every instrument
+  on the block pass: **Roman WFI is protected too**, from the field's own
+  catalog (`RomanField.align_catalog`), so a Roman star that moved that far
+  within its program keeps the core pixels the pass used to flag. NIRCam
+  and MIRI only with `scope = "block"`.
+
+### Algorithm
+
+- **The exposure map's web image is now the map itself, not a figure of it.**
+  `expmap` wrote two plots of each filter's map: a light PDF and a dark PNG
+  for the web. The PNG, at the same path, is now data that the portal draws:
+  the map at no more than 1024 pixels on a side, the exposure time of each
+  pixel in whole seconds stored in its colour, with its place on the sky in a
+  text chunk of the file. `<field>_layout.json` gains the outline of the
+  covered area (`footprint`) and the colour range the filters share
+  (`texp_range_s`). The PDF, the layout plot and the FITS map are unchanged,
+  and the `uncal` quick-look no longer writes a PNG. NIRCam, MIRI, ACS/WFC
+  and WFC3/IR alike. A field shows the new image on the portal once `expmap`
+  has been rerun and it is redeployed.
+
+- **A field can name regions of the sky.** `[[<field>.regions]]` tables in
+  `fields.toml` give a `name` with a circle (`center`, `radius_arcmin`) or a
+  `polygon` of `[ra, dec]` corners. The pipeline checks them when the field
+  loads and does nothing else with them; the portal draws them on the
+  field's coverage panel.
+
+- **The observation summary's `jwst_version` is now `cal_version`.** The
+  column and the metadata key of `<obs>_summary.ecsv` hold the version of the
+  calibration software (`CAL_VER`), under a name that does not say which
+  telescope's. Summaries already on disk are still read by `campfire deploy`;
+  anything else that reads the column by name needs the new one.
+
+- **One route into the mosaic drizzle: NIRCam and MIRI mosaics change at
+  rounding level.** The drizzle read JWST files as datamodels and mapped them
+  through a `gwcs` of the tile, and Roman files through the exposure adapter
+  onto the tile's plain FITS grid. Every instrument now takes the adapter
+  route (`imaging/jwstdetector.py` for JWST files, as the outlier pass already
+  did); the datamodel preparation is removed. The mosaic file is written as
+  before, with the inputs' headers blended. On RXCJ2211 F444W (24 exposures,
+  an 8554 x 12684 tile at 30 mas) the two routes cover the same pixels, the
+  exposure maps are identical, and SCI differs by at most 1.2e-4 of a
+  pixel's error (9e-5 MJy/sr), ERR and WHT by at most 7e-5 of their value.
+  One stated difference: a pixel with a non-finite value that is not flagged
+  now has no weight. The golden mosaic reference is regenerated.
+
+- **`--shard K/N` cuts a run into jobs; Roman's `plan`, `--block`,
+  `--part`, `--process-jobs` and `--all-blocks` are removed.** Job K of N
+  does every N-th unit of the work (`imaging/shard.py`), so N jobs with the
+  same N can run at once. `cfpipe romanwfi process --shard` replaces
+  `--part`. `combine --shard` is new for every instrument: its units are a
+  Roman region field's blocks of sky cells (it replaces `--block`; a block
+  whose cells are all current is skipped), and otherwise the field's tiles.
+  The shards of a field of tiles (NIRCam, MIRI) share its flag files and
+  write none: such a shard drizzles only, and stops when an exposure has no
+  current flag file or, on its tiles, no current outlier flags (run
+  `outlier` once for the field first). A Roman field of tiles has none.
+  What `plan` listed is under `cfpipe romanwfi status --by tile`: the
+  blocks, in the order the shards count them, with the cells that are
+  current. To redo one block, `combine --tiles <block>`. No output changes.
+
+- **`--tiles` is an option of the combine only.** `process` and the
+  per-step commands of the process phase (`detector1`, `bkg`, ...) no
+  longer take `--tiles`, for NIRCam, MIRI and Roman, and `run --process
+  --tiles` processes the whole field and builds the named tiles: the
+  ensemble steps of the process phase (persistence, the super-background)
+  work on the whole selection, so a run narrowed to a tile gave them a
+  partial one. To process part of a field, narrow `files` or `--filters`
+  (Roman: `--part`).
+
+- **`fields.toml` is version 2 (breaking).** The file opens with
+  `config_version = 2`. A field's tiles are in named grids under
+  `[<field>.tiling.<grid>]`, each one tangent plane (`tangent_point`,
+  `rotation`, `tiles.<tile>`), or a grid on the Roman sky map
+  (`skymap = "roman"`, `region`); with more than one grid, `default` names
+  the main one. NIRCam's filters, files, skip, epochs, rgb, wcs_shift and step
+  overrides move to `[<field>.nircam]`, like MIRI's and Roman's.
+  `fiducial_tiles` and per-tile `fiducial`, `tangent_point` and `rotation` are
+  gone: the default grid's tiles are the composite set, and a tile on another
+  plane is another grid. A version 1 file is refused with notes on converting
+  it by hand; unknown keys in a field table are errors. Mosaics and config
+  hashes are unchanged.
+- **A grid can be made by rule.** `[<field>.tiling.<grid>]` with `scheme = 1`,
+  a `tangent_point`, `pixel_scale`, `naxis` and `overlap` places tiles
+  `<grid>x<ix>y<iy>` a fixed step apart, `x50y50` centered on the tangent
+  point (`imaging/gridrule.py`). A tile exists when it is named:
+  `--tiles cosx50y50`, or a block `cosx49-51y49-51`. Half a tile and the step
+  must be multiples of 4 pixels, so the tiles at 2 and 4 times the pixel scale
+  are exact binnings; a pixel scale at which the tiles would not sit on whole
+  pixels is refused. A grid of one tile can give the tile's numbers directly
+  (`[<field>.tiling.<grid>.30mas]`); the tile takes the grid's name. For a
+  grid by list, `resample` now warns when its tiles are not whole pixels
+  apart at the scale being drizzled (COSMOS `A6`–`B10` and EGS at 60 mas);
+  those mosaics are unchanged. New tiles only.
+- **A field keeps a record of its resolved tiling.** `resample` writes each
+  grid's definition and the numbers of every tile it builds to
+  `$CAMPFIRE_ROOT/reference/fields/<field>/tiling.toml`
+  (`imaging/tilingrecord.py`) and holds later runs against it. If a grid by
+  rule or on the Roman sky map, or one of their tiles, no longer resolves to
+  what was recorded, the run stops before anything is built: the tile's name
+  would otherwise come to mean other pixels. An edit to a grid by list in
+  `fields.toml` is followed and reported. No mosaic changes.
+- **`combine` builds the default grid; `--grid` builds another.** With no
+  tile named, `combine`, `run`, `resample`, `check` and `rgb` act on the tiles
+  of the field's default grid, where they used to take every tile the field
+  declares. `--grid <grid>` (on `combine`, `run` and `resample`) stands for
+  another grid's tiles and scopes the run as `--tiles` with those names does.
+  A grid by rule has the tiles built on it before, so its first tiles are
+  named with `--tiles`. **Command change** for a field with more than one
+  grid (COSMOS `primer`): its other grids are built with `--grid` or
+  `--tiles`. No mosaic changes.
+- **A grid by rule takes its tiles from the data.** With no tile named,
+  `combine` on a grid by rule builds the tiles its selected exposures on disk
+  touch, after the ones built before; step 4 needed them named. Which tiles
+  an exposure touches comes from the new inventory (`imaging/inventory.py`):
+  one row per exposure of a field's instrument, from the download manifests'
+  `s_region` (NIRCam, MIRI) or the Level 2 index (Roman), saying whether the
+  field selects it and whether it is on disk. `tiling.toml` now lists a tile
+  once it has exposures, not when it is named. New tiles only.
+- **`cfpipe <instrument> status --by tile`** shows a field tile by tile:
+  for each tile of the default grid (`--grid` for another) and each filter,
+  how many selected exposures touch it and how far they have come (`not on
+  disk`, `raw only`, `to build`, `built`), then the command to run next.
+  `--check` also tests each built mosaic against the current exposures and
+  config, marks it `stale` and says why (slow); `--epoch` shows an epoch's
+  exposures and mosaics. `status` without `--by tile` is unchanged.
+- **`cfpipe nircam check` is removed.** `cfpipe nircam status --by tile
+  --check` reports the stale mosaics, their reasons, and the exposures
+  processed under a different config.
+- **`cfpipe <instrument> discover --field <field> --radius <arcmin>`**, for
+  NIRCam, MIRI and Roman: a cone search of the archive (`--center RA DEC`;
+  default the tangent point of the field's default grid). It lists the
+  programs with imaging there (filters, exposures, first date), says which
+  the field's `files` take, marks a program not in the last search `NEW`,
+  and prints the `files` line that would take the rest. It works before any
+  file is downloaded and changes nothing. The last search is kept in
+  `reference/fields/<field>/discover.json`, and `discover --field <field>`
+  alone repeats it.
+- **`cfpipe <instrument> download --field <field>`**, for NIRCam, MIRI and
+  Roman: downloads the raw files the field's `files` select (less `skip`,
+  in its filters) that are not on disk, program by program, and updates the
+  download manifests. `cfpipe download` is by `--program` only now:
+  **`cfpipe download --field`, `--discover` and `--download-discovered`
+  (Roman) are removed**; use `cfpipe romanwfi download --field` and
+  `cfpipe romanwfi discover`. A Roman field whose `files` name no program
+  downloads the programs it has on disk and those its last `discover`
+  found.
+
 ### Infrastructure
 - **MSA shutter outlines no longer require an N-shutter nod pattern.**
   `slits.get_exposure_table` refused exposures whose `nod_type` was not
@@ -35,6 +258,75 @@ published to PyPI when that PR merges.
   cutout outlines. The geometry only reads each row's `shutter_state`, so the
   check now asks that every row mark the source shutter instead. No change for
   existing observations.
+
+- **HST imaging starts: `cfpipe acswfc` and `cfpipe wfc3ir` calibrate from
+  RAW.** Each HST detector is an imaging instrument with a config tree, a
+  table in a field (`[<field>.acswfc]`, `[<field>.wfc3ir]`: `filters`, and
+  `files` as rootname globs) and directories of its own. `process` so far is
+  one step, `calibrate`: `calacs.e` or `calwf3.e` under a pinned HST CRDS
+  context (`[<instrument>.calibrate].crds_context`, hashed), the distortion
+  model from `stwcs.updatewcs` with the archive's astrometry database off,
+  and one canonical file per detector, so an ACS/WFC exposure becomes
+  `<rootname>_wfc1.fits` and `<rootname>_wfc2.fits` and WFC3/IR
+  `<rootname>_ir.fits`. The file has the layout of Roman's canonical file
+  (`SCI` in MJy/sr, `ERR`, `VAR_RNOISE` / `VAR_POISSON`, a JWST-convention
+  `DQ`), with HST's own WCS and its 16-bit `DQ` kept as `DQ_HST`, and maps
+  pixels to the sky exactly as the two-detector file does. The raw tree is kept by the program code of
+  the rootname (`raw/acswfc/czg/<filter>/`), and HST's reference files have
+  a cache of their own (`cache/crds_hst`). The software is the `hst` extra
+  and conda-forge's `hstcal` (`python install.py --hst`). Shared code opens
+  a canonical HST file through the exposure adapter (`hst/exposure.py`), so
+  the shared drizzle reads it. `crreject` flags cosmic rays by comparing the
+  exposures of a visit (AstroDrizzle's rejection sequence, run on copies in
+  electrons; an ACS/WFC exposure alone in its visit is cleaned with
+  L.A.Cosmic; where at most `thin_depth` = 2 exposures of a visit cover a
+  pixel, the dither's edges and the chip gap, L.A.Cosmic's flags are added
+  to the comparison's). `bkg` runs the shared background chain per detector file,
+  with a level per ACS/WFC amplifier, and fits `VAR_RNOISE` to the measured
+  sky scatter. `trails` finds satellite trails (the STScI finder; on
+  WFC3/IR also bands of pixels that lost ramp time) and writes them as
+  region files beside the field's masks. `preview` writes the review PNGs
+  with flagged pixels blanked. On WFC3/IR, `persist` flags persistence
+  before `bkg`: the pixels the field's earlier exposures saturated (STScI's
+  persistence predictions are not used: the archive no longer serves them). `cfpipe <instrument>
+  align` fits each visit to the field's reference catalog (the one NIRCam
+  uses): the visit's exposures to each other first, then to the catalog with
+  a shift, rotation and, where the matches can hold it, scale and skew; it
+  corrects `CRVAL` and the `CD` matrix and keeps the archive's values.
+  `combine` and `run` are every instrument's (apply_mask, outlier,
+  resample), with NIRCam's settings where `[acswfc.*]` / `[wfc3ir.*]` name
+  none: an HST mosaic is on the field's tiles, ACS/WFC at 30 mas (pixel for
+  pixel NIRCam's) and WFC3/IR at 60 mas. The outlier pass compares an exposure with those of its
+  program. `cfpipe <instrument> expmap` builds the exposure maps and
+  field layout, as for MIRI; a mosaic's manifest names each HST input's
+  chip, visit and proposal. `discover` lists the HST exposures on a field by proposal and proposes
+  the globs of the visits it found (an HST program can be a survey of many
+  targets), and
+  `download --field` fetches the raw files the field's `files` select.
+
+- **The exposure adapter is called `Detector`.** `Chip`, `ChipArrays`,
+  `JwstChip`, `RomanChip`, `open_chips`, `chip_weight` and
+  `flag_chips_block` become `Detector`, `DetectorArrays`, `JwstDetector`,
+  `RomanDetector`, `open_detectors`, `detector_weight` and
+  `flag_detectors_block`; `imaging/jwstchip.py` becomes
+  `imaging/jwstdetector.py`. Names only; no output changes.
+- **The block outlier pass runs on NIRCam and MIRI, on request.** Part of
+  step 6 of the imaging restructure; the default is unchanged, so no output
+  changes. With `[<instrument>.outlier] scope = "block"` the pass Roman uses
+  stacks on one north-up grid of the field at the detector's pixel scale
+  (`Field.outlier_grid`; 31 and 63 mas for NIRCam, 110 mas for MIRI), each
+  exposure drizzled once. `compare = "all" | "program" | "observation" |
+  "visit"` says what an exposure is compared with; without it
+  `cross_program_overlap` decides as before. Roman's pass and flags are
+  unchanged.
+- **A detector adapter for NIRCam and MIRI files, for the outlier pass.**
+  First part of step 6 of the imaging restructure; nothing uses it yet, so no
+  output changes. `imaging/jwstdetector.py::JwstDetector` hands a JWST datamodel file
+  to the shared outlier code as the drizzle's JWST route reads it: the same
+  pixels, sky mapping and weights (tested against
+  `_prepare_drizzle_input`), with the combine's flags and the flag file's
+  astrometric correction. `open_detectors(..., jwst=True)` returns it; without
+  the argument a JWST file still takes the datamodel route.
 - **The phase and per-step commands are built once, for every imaging
   instrument.** Closes the second step of the imaging restructure; no
   output changes. `imaging/cli.py::add_commands` makes `process`, `align`,

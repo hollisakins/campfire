@@ -5,7 +5,7 @@ For each tile in the field, locates the per-filter NIRCam mosaic i2d
 cubes produced by `cfpipe nircam combine` and combines them into a
 trilogy-style RGB PNG (one native-resolution image plus one downsampled
 preview). Filter→color mapping and stretch tunables come from the
-optional ``[<field>.rgb]`` block in fields.toml; reused trilogy stretch
+optional ``[<field>.nircam.rgb]`` block in fields.toml; reused trilogy stretch
 core lives in ``campfire_pipeline.nircam.trilogy``.
 
 This step does not produce a tile pyramid — that's the deploy layer's
@@ -82,22 +82,22 @@ def _load_sci_wht(path):
 
 
 def _validate_rgb_config(field):
-    """Pull ``[<field>.rgb]`` off the Field and check it against ``field.filters``."""
+    """Pull ``[<field>.nircam.rgb]`` off the Field and check it against ``field.filters``."""
     rgb_block = field.rgb
     if not rgb_block:
         raise ValueError(
-            f"No [{field.name}.rgb] block defined in fields.toml"
+            f"No [{field.name}.nircam.rgb] block defined in fields.toml"
         )
     channels = rgb_block.get('channels')
     if not channels:
         raise ValueError(
-            f"[{field.name}.rgb] is missing a `channels` table "
+            f"[{field.name}.nircam.rgb] is missing a `channels` table "
             f"(map of filter → [r,g,b] weights)"
         )
     missing = [f for f in channels if f not in field.filters]
     if missing:
         raise ValueError(
-            f"[{field.name}.rgb.channels] references filters not declared in "
+            f"[{field.name}.nircam.rgb.channels] references filters not declared in "
             f"`filters`: {missing}. Add them to the field's `filters` list "
             f"or remove from the rgb channels."
         )
@@ -106,7 +106,7 @@ def _validate_rgb_config(field):
         arr = np.asarray(weights, dtype=np.float64)
         if arr.shape != (3,):
             raise ValueError(
-                f"[{field.name}.rgb.channels.{filt}] must be a 3-element "
+                f"[{field.name}.nircam.rgb.channels.{filt}] must be a 3-element "
                 f"[r,g,b] list (got shape {arr.shape})"
             )
         filter_channels[filt] = {'color': arr}
@@ -214,7 +214,8 @@ def run_rgb(
         resample pixel scale, so the RGB subcommand picks the same
         scale ``cfpipe nircam combine`` produced).
     tiles
-        Optional iterable of tile names; defaults to ``field.tiles.keys()``.
+        Optional iterable of tile names; defaults to the default grid's
+        tiles (``Field.grid_tiles``).
     pixel_scale
         Optional override (e.g. ``'30mas'``). Falls back to the
         resample step config (``[nircam.resample].pixel_scale``).
@@ -232,16 +233,13 @@ def run_rgb(
         pixel_scale = resample_cfg.get('pixel_scale', '60mas')
     pixel_scale_str = _resolve_pixel_scale_str(pixel_scale)
 
-    tile_names = list(tiles) if tiles else list(field.tiles.keys())
+    tile_names = list(tiles) if tiles else field.grid_tiles()
     if not tile_names:
-        log(f"Field '{field.name}' has no tiles defined; nothing to do.")
+        log(f"Field '{field.name}' has no tiles to render on its default "
+            "grid; name them with --tiles.")
         return
-    unknown = [t for t in tile_names if t not in field.tiles]
-    if unknown:
-        raise ValueError(
-            f"Unknown tiles for field '{field.name}': {unknown}. "
-            f"Available: {list(field.tiles.keys())}"
-        )
+    for t in tile_names:
+        field._tile(t)                   # ValueError for an unknown tile
 
     log(
         f"RGB: field={field.name}, tiles={tile_names}, "

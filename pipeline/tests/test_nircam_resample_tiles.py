@@ -29,13 +29,18 @@ def test_resample_registered_exactly_once():
     assert list(nircam_cli.main.commands.keys()).count('resample') == 1
 
 
-@pytest.mark.parametrize('command', ['resample', 'combine', 'run', 'check',
-                                     'process', 'bkg', 'outlier',
-                                     'apply_mask'])
+@pytest.mark.parametrize('command', ['resample', 'combine', 'run',
+                                     'outlier', 'apply_mask'])
 def test_tiles_flag_present(command):
-    # every per-step command scopes to tiles, as MIRI's and Roman's do
-    # (imaging/cli.py)
+    # the combine and each of its steps scope to tiles (imaging/cli.py)
     assert '--tiles' in _help(CliRunner(), command)
+
+
+@pytest.mark.parametrize('command', ['process', 'bkg', 'detector1'])
+def test_tiles_flag_absent_on_the_process_phase(command):
+    # its steps work on the whole selection
+    assert 'tiles' not in [
+        p.name for p in nircam_cli.main.commands[command].params]
 
 
 def test_tiles_flag_absent_on_align():
@@ -51,9 +56,9 @@ def test_a_single_step_command_passes_its_tiles_to_the_step(monkeypatch):
     monkeypatch.setattr(nircam_cli, 'run_step',
                         lambda step, *a, **k: seen.update(step=step, **k))
     result = CliRunner().invoke(nircam_cli.main, [
-        'bkg', '--field', 'x', '--tiles', 'A1'])
+        'outlier', '--field', 'x', '--tiles', 'A1'])
     assert result.exit_code == 0, result.output
-    assert seen['step'] == 'bkg' and seen['tiles'] == ['A1']
+    assert seen['step'] == 'outlier' and seen['tiles'] == ['A1']
     assert seen['filters'] == ['f200w'] and seen['epoch'] is None
 
 

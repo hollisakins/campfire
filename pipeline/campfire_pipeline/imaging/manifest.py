@@ -353,7 +353,7 @@ def build_mosaic_name(filtname, field_name, pixel_scale, tile, epoch=None,
     is retired (D3).
 
     ``epoch`` (optional) appends a trailing ``_<epoch>`` segment, marking a
-    mosaic built from an exposure subset (fields.toml ``[<field>.epochs.<name>]``).
+    mosaic built from an exposure subset (fields.toml ``[<field>.<instrument>.epochs.<name>]``).
     An empty/None epoch yields today's version-free full-field name unchanged, so
     normal mosaics and their deploy identity stay byte-for-byte compatible.
     """
@@ -615,6 +615,9 @@ def create_manifest(mosaic_name, field, filtname, tile, pixel_scale,
         # ``<visit>_..._<detector>.fits``: the first and the last part of the
         # name, for every instrument (a Roman exposure name has fewer parts
         # than a JWST one). The header's DETECTOR wins when it is there.
+        # An HST file is ``<rootname>_<detector>.fits``: its visit is the
+        # first six characters of the rootname, its DETECTOR card names the
+        # camera (``WFC``) and not the chip, and its program is ``PROPOSID``.
         parts = os.path.basename(f).removesuffix('.fits').split('_')
         extra = {
             'visit': parts[0] if len(parts) > 1 else '',
@@ -623,9 +626,13 @@ def create_manifest(mosaic_name, field, filtname, tile, pixel_scale,
         try:
             with fits.open(f, memmap=False) as hdul:
                 hdr = hdul[0].header
-                if hdr.get('DETECTOR'):
+                hst = str(hdr.get('TELESCOP', '')).strip().upper() == 'HST'
+                if hst:
+                    extra['visit'] = parts[0][:6]
+                elif hdr.get('DETECTOR'):
                     extra['detector'] = str(hdr['DETECTOR']).lower()
                 for card, name in (('DATE-OBS', 'date_obs'),
+                                   ('PROPOSID', 'program'),
                                    ('PROGRAM', 'program'),
                                    ('CAL_VER', 'cal_ver'),
                                    ('CRDS_CTX', 'crds_ctx')):
@@ -848,8 +855,8 @@ def get_stale_tiles(field, filtname, stage_config, tiles=None, epoch=None):
     stage_config : dict
         Stage-3 configuration dict.
     tiles : str, list of str, or None
-        Tile name(s) to probe. ``None`` (the default) checks every tile in
-        the field.
+        Tile name(s) to probe. ``None`` (the default) checks the tiles of
+        the field's default grid (``tilingrecord.grid_tiles``).
     epoch : str, optional
         Probe the named epoch's mosaics (subset inputs + epoch-labelled
         manifest name), matching what ``resample --epoch`` builds. ``None``
@@ -874,7 +881,8 @@ def get_stale_tiles(field, filtname, stage_config, tiles=None, epoch=None):
             pixel_scale = f'{int(pixel_scale * 1000)}mas'
 
     if tiles is None:
-        tiles = list(field.tiles.keys())
+        from campfire_pipeline.imaging import tilingrecord
+        tiles = tilingrecord.grid_tiles(field)
     elif isinstance(tiles, str):
         tiles = [tiles]
 
@@ -906,9 +914,11 @@ def get_stale_tiles(field, filtname, stage_config, tiles=None, epoch=None):
         tile_polygon = Polygon(field.get_tile_corners(tile))
         selected = select_overlapping_files(candidate_files, tile_polygon)
 
+        from campfire_pipeline.imaging import flags as _flags
         changed, reasons = check_inputs_changed(
             manifest_path, selected,
-            flags_dir=field.filter_dir(filtname, work=True))
+            flags_dir=_flags.for_epoch(
+                field.filter_dir(filtname, work=True), epoch))
 
         if not changed:
             if check_config_changed(manifest_path, stage_config, pixel_scale):

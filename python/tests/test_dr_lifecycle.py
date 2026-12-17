@@ -598,6 +598,52 @@ def test_tiling_ignores_everything_but_the_grids():
     assert D.tiling_of(base) != D.tiling_of({**base, 'B1': {'corners': [[0, 0]]}})
 
 
+def test_the_same_tiles_declared_in_grids_are_the_same_tiling():
+    tile = {'30mas': {'crpix': [1, 1], 'naxis': [5, 5]}}
+    old = {'tangent_point': [150.1, 2.2], 'filters': ['f444w'],
+           'fiducial_tiles': ['A1'],
+           'A1': {**tile, 'rotation': 20, 'fiducial': True},
+           'primer': {**tile, 'tangent_point': [150.12, 2.33]}}
+    new = {'tiling': {'default': 'cw',
+                      'cw': {'tangent_point': [150.1, 2.2], 'rotation': 20,
+                             'tiles': {'A1': tile}},
+                      'primer': {'tangent_point': [150.12, 2.33],
+                                 'tiles': {'primer': tile}}},
+           'nircam': {'filters': ['f444w']}}
+    assert D.tiling_of(old) == D.tiling_of(new)
+    moved = {'tiling': {**new['tiling'],
+                        'cw': {**new['tiling']['cw'], 'rotation': 21}}}
+    assert D.tiling_of(moved) != D.tiling_of(new)
+    # a grid of one tile given directly is that tile
+    direct = {'tiling': {**new['tiling'],
+                         'primer': {'tangent_point': [150.12, 2.33], **tile}}}
+    assert D.tiling_of(direct) == D.tiling_of(new)
+
+    # a tile an older config kept in an instrument's table is the same tile
+    inner = {'tangent_point': [150.1, 2.2], 'miri': {'B2': tile}}
+    assert D.tiling_of(inner) == D.tiling_of(
+        {'tiling': {'main': {'tangent_point': [150.1, 2.2], 'tiles': {'B2': tile}}}})
+    cells = {'tiling': {'cells': {'skymap': 'roman', 'region': '149p03'}}}
+    assert D.tiling_of(cells) == D.tiling_of({'region': '149p03'})
+    assert D.tiling_of(cells) != D.tiling_of(
+        {'tiling': {'cells': {'skymap': 'roman', 'region': '261p72'}}})
+
+
+def test_a_grid_by_rule_is_part_of_the_tiling():
+    rule = {'scheme': 1, 'tangent_point': [150.1, 2.2], 'pixel_scale': '30mas',
+            'naxis': [20000, 20000], 'overlap': 400}
+    a = {'tiling': {'cos': rule}, 'nircam': {'filters': ['f444w']}}
+    assert D.tiling_of(a) == {'grid:cos': {
+        **rule, 'rotation': 0.0, 'overlap': [400, 400]}}
+    # another spelling of the same rule is the same tiling
+    spelled = {**rule, 'rotation': 0, 'overlap': [400, 400],
+               'tangent_point': (150.1, 2.2)}
+    assert D.tiling_of({'tiling': {'cos': spelled}}) == D.tiling_of(a)
+    assert D.tiling_of(a) != D.tiling_of({'tiling': {'cos': {**rule, 'rotation': 5}}})
+    assert D.tiling_of(a) == D.tiling_of({**a, 'nircam': {'filters': ['f200w']}})
+    assert D.tiling_of(a) != D.tiling_of({'tiling': {'cos': {**rule, 'overlap': 800}}})
+
+
 # ---------------------------------------------------------------------------
 # dr retire: a field release keeps its record and gives up its mosaics
 # ---------------------------------------------------------------------------

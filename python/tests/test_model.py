@@ -24,7 +24,7 @@ def test_models_and_versions():
     assert model.models() == {'spectroscopy': 1, 'imaging-field': 1}
     assert model.model_version('spectroscopy') == 1
     assert model.model_tag('imaging-field') == 'imaging-field/1'
-    assert model.catalog_version() == (1, 0)
+    assert model.catalog_version() == (2, 0)
     with pytest.raises(KeyError):
         model.model_version('nope')
 

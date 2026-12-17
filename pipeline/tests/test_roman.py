@@ -157,8 +157,9 @@ def test_dq_remap_to_the_jwst_convention():
 # --- field table and config ----------------------------------------------------
 
 FIELDS_TOML = """
-[deep]
-tangent_point = [10.01, -45.28]
+config_version = 2
+
+[deep.nircam]
 filters = ["f444w"]
 files = ["jw01180*"]
 
@@ -167,6 +168,13 @@ filters = ["f087", "f158"]
 files = ["r0034201001001001001*"]
 skip = ["r0034201001001001001_0003_wfi13*"]
 
+[roman_only.romanwfi]
+filters = "f087"
+files = "r00342*"
+
+[deep.tiling.main]
+tangent_point = [10.01, -45.28]
+
 [deep.romanwfi.outlier]
 snr = "4.0 3.0"
 
@@ -174,16 +182,12 @@ snr = "4.0 3.0"
 enabled = true
 absolute = "deep_gaia.ecsv"
 
-[deep.t1.55mas]
-crpix = [500.5, 500.5]
-naxis = [1000, 1000]
-
-[roman_only]
+[roman_only.tiling.main]
 tangent_point = [10.0, 2.0]
 
-[roman_only.romanwfi]
-filters = "f087"
-files = "r00342*"
+[deep.tiling.main.tiles.t1.55mas]
+crpix = [500.5, 500.5]
+naxis = [1000, 1000]
 """
 
 
@@ -207,7 +211,7 @@ def test_roman_field_reads_its_sub_table(fields_file):
 
 def test_a_roman_field_cannot_override_the_shared_process_steps(tmp_path):
     p = tmp_path / 'f.toml'
-    base = ('[x]\ntangent_point = [1, 2]\n[x.romanwfi]\nfilters = ["f087"]\n'
+    base = ('config_version = 2\n[x.tiling.main]\ntangent_point = [1, 2]\n[x.romanwfi]\nfilters = ["f087"]\n'
             'files = ["r00342*"]\n')
     p.write_text(base + '[x.romanwfi.bkg]\nn_iterations = 3\n')
     with pytest.raises(ValueError, match=r'every field shares'):
@@ -219,12 +223,12 @@ def test_a_roman_field_cannot_override_the_shared_process_steps(tmp_path):
 
 def test_a_bare_glob_is_limited_by_the_region_or_the_tiles(tmp_path):
     p = tmp_path / 'f.toml'
-    p.write_text('[x]\ntangent_point = [1, 2]\n[x.romanwfi]\nfilters = ["f087"]\n'
+    p.write_text('config_version = 2\n[x.tiling.main]\ntangent_point = [1, 2]\n[x.romanwfi]\nfilters = ["f087"]\n'
                  'files = ["*"]\n')
-    with pytest.raises(ValueError, match=r'region. or tiles'):
+    with pytest.raises(ValueError, match=r'region.\) or tiles'):
         RomanField.load('x', str(p))
-    p.write_text('[x]\ntangent_point = [1, 2]\n[x.romanwfi]\nfilters = ["f087"]\n'
-                 'files = ["*"]\n[x.t1.55mas]\ncrpix = [50.5, 50.5]\n'
+    p.write_text('config_version = 2\n[x.tiling.main]\ntangent_point = [1, 2]\n[x.romanwfi]\nfilters = ["f087"]\n'
+                 'files = ["*"]\n[x.tiling.main.tiles.t1.55mas]\ncrpix = [50.5, 50.5]\n'
                  'naxis = [100, 100]\n')
     f = RomanField.load('x', str(p))
     assert len(f.membership_areas()) == 1             # the tile
@@ -240,10 +244,10 @@ def test_nircam_field_ignores_the_roman_table(fields_file):
 def test_roman_only_field_and_missing_table(fields_file, tmp_path):
     f = RomanField.load('roman_only', fields_file)
     assert f.filters == ['f087'] and f.files == ['r00342*']
-    with pytest.raises(KeyError):
+    with pytest.raises(ValueError, match=r'\[roman_only\.nircam\]'):
         Field.load('roman_only', fields_file)
     p = tmp_path / 'other.toml'
-    p.write_text('[x]\ntangent_point = [1, 2]\nfilters = ["f444w"]\n'
+    p.write_text('config_version = 2\n[x.tiling.main]\ntangent_point = [1, 2]\n[x.nircam]\nfilters = ["f444w"]\n'
                  'files = ["jw01180*"]\n')
     with pytest.raises(ValueError, match=r'\[x\.romanwfi\]'):
         RomanField.load('x', str(p))
@@ -251,7 +255,7 @@ def test_roman_only_field_and_missing_table(fields_file, tmp_path):
 
 def test_a_jwst_glob_is_refused(tmp_path):
     p = tmp_path / 'bad.toml'
-    p.write_text('[x]\ntangent_point = [1, 2]\n[x.romanwfi]\n'
+    p.write_text('config_version = 2\n[x.tiling.main]\ntangent_point = [1, 2]\n[x.romanwfi]\n'
                  'filters = ["f087"]\nfiles = ["jw01180*"]\n')
     with pytest.raises(ValueError):
         RomanField.load('x', str(p))
@@ -289,7 +293,7 @@ def test_step_config_routing(fields_file):
     assert b['striping']['rows'] is True             # the Roman default
     o = get_step_config('outlier', cfg, f)
     assert o['snr'] == '4.0 3.0'                     # the field's override
-    assert o['scope'] == 'block'                     # the Roman default
+    assert o['compare'] == 'program'                 # the Roman default
     a = get_step_config('align', cfg, f)
     assert a['enabled'] is True and a['absolute'] == 'deep_gaia.ecsv'
     assert a['tie']['detector_shift'] == 'all'       # [romanwfi.align.tie]
@@ -309,7 +313,7 @@ def test_align_is_on_unless_the_field_disables_it(fields_file, tmp_path):
     assert orchestrate.align_enabled(
         RomanField.load('roman_only', fields_file), cfg)
     off = tmp_path / 'off.toml'
-    off.write_text('[plain]\ntangent_point = [10.0, -45.0]\n'
+    off.write_text('config_version = 2\n[plain.tiling.main]\ntangent_point = [10.0, -45.0]\n'
                    '[plain.romanwfi]\nfilters = ["f087"]\nfiles = ["r00342*"]\n'
                    '[plain.romanwfi.align]\nenabled = false\n')
     assert not orchestrate.align_enabled(RomanField.load('plain', str(off)), cfg)
@@ -398,8 +402,8 @@ def test_adapter_dispatch_leaves_jwst_files_alone(tmp_path):
 
     assert seam.adapter_for(roman) is rx
     assert seam.adapter_for(jwst_like) is None
-    assert seam.open_chips([jwst_like]) is None
-    assert seam.open_chips([]) is None
+    assert seam.open_detectors([jwst_like]) is None
+    assert seam.open_detectors([]) is None
 
     Model, update = seam.model_io(roman)
     assert Model is rx.Model and update is rx.update_fits_wcsinfo
@@ -407,8 +411,8 @@ def test_adapter_dispatch_leaves_jwst_files_alone(tmp_path):
     from jwst.datamodels import ImageModel
     assert seam.model_io(jwst_like) == (ImageModel, update_fits_wcsinfo)
 
-    chip, = seam.open_chips([roman])
-    assert seam.is_chip(chip) and not seam.is_chip(object())
+    chip, = seam.open_detectors([roman])
+    assert seam.is_detector(chip) and not seam.is_detector(object())
     assert (chip.key, chip.exposure_id, chip.visit, chip.detector) == (
         f'{VISIT}_0001_wfi12', f'{VISIT}_0001', VISIT, 'wfi12')
     assert chip.filter == 'f087' and chip.shape == (96, 96)
@@ -422,9 +426,9 @@ def test_chip_good_pixels_follow_good_bits(tmp_path):
     dq[0, 1] = j['SATURATED']
     dq[0, 2] = j['JUMP_DET']
     path = write_exposure(tmp_path, 1, 'wfi12', np.ones((96, 96)), dq=dq)
-    good = seam.open_chips([path])[0].load().good
+    good = seam.open_detectors([path])[0].load().good
     assert not good[0, 0] and good[0, 1] and good[0, 2] and good[5, 5]
-    strict = seam.open_chips([path], good_bits='JUMP_DET')[0].load().good
+    strict = seam.open_detectors([path], good_bits='JUMP_DET')[0].load().good
     assert not strict[0, 0] and not strict[0, 1] and strict[0, 2]
 
 
@@ -475,7 +479,8 @@ def test_chips_drizzle_onto_a_tile(tmp_path):
 
 def test_outlier_pass_flags_a_cosmic_ray_and_spares_the_star(tmp_path):
     from campfire_pipeline.imaging import flags
-    from campfire_pipeline.imaging.outlier import flag_visit_chips
+    from campfire_pipeline.imaging.grid import TileGrid
+    from campfire_pipeline.imaging.outlier import flag_detectors_block
 
     paths = _dithered_chips(tmp_path, n=4)
     with fits.open(paths[1], mode='update') as hdul:
@@ -483,8 +488,10 @@ def test_outlier_pass_flags_a_cosmic_ray_and_spares_the_star(tmp_path):
     flags_dir = str(tmp_path / 'work')
     for p in paths:
         flags.ensure(flags_dir, p)
-    chips = seam.open_chips(paths, flags_dir=flags_dir)
-    counts = flag_visit_chips(chips, paths, flags_dir, snr=(5.0, 4.0),
+    chips = seam.open_detectors(paths, flags_dir=flags_dir)
+    grid = TileGrid(crval=(10.0, -45.0), crpix=(0.0, 0.0), shape=(1, 1),
+                    rotation=0.0, pixel_scale=0.11)
+    counts = flag_detectors_block(chips, paths, flags_dir, grid, snr=(5.0, 4.0),
                               scale=(1.2, 0.7))
     assert set(counts) == set(paths)
     hit = flags.read_plane(flags_dir, paths[1], 'OUT') != 0
@@ -494,96 +501,9 @@ def test_outlier_pass_flags_a_cosmic_ray_and_spares_the_star(tmp_path):
         assert (flags.read_plane(flags_dir, p, 'OUT') != 0).mean() < 2e-3
     assert flags.has_step(flags_dir, paths[1], 'CFP_OUT')
     # the flags reach the next read of the chip
-    again = seam.open_chips(paths, flags_dir=flags_dir)[1].load().good
+    again = seam.open_detectors(paths, flags_dir=flags_dir)[1].load().good
     assert not again[40, 61] and again[10, 10]
 
-
-
-@pytest.mark.parametrize('processes', [1, 2])
-def test_one_pass_flags_as_the_visit_pass_does(tmp_path, processes):
-    from campfire_pipeline.imaging import flags
-    from campfire_pipeline.imaging.outlier import (flag_chips_once,
-                                                   flag_visit_chips)
-
-    paths = _dithered_chips(tmp_path, n=4)
-    with fits.open(paths[1], mode='update') as hdul:
-        hdul['SCI'].data[40:42, 60:63] += 3.0             # 150 sigma
-    planes = {}
-    for scope in ('visit', 'once'):
-        flags_dir = str(tmp_path / scope)
-        for p in paths:
-            flags.ensure(flags_dir, p)
-        chips = seam.open_chips(paths, flags_dir=flags_dir)
-        if scope == 'visit':
-            flag_visit_chips(chips, paths, flags_dir, snr=(5.0, 4.0),
-                             scale=(1.2, 0.7))
-        else:
-            # two of the four flagged: the other two are only compared with
-            counts = flag_chips_once(chips, paths[:2], flags_dir,
-                                     snr=(5.0, 4.0), scale=(1.2, 0.7),
-                                     processes=processes)
-            assert set(counts) == set(paths[:2])
-            assert not flags.has_step(flags_dir, paths[2], 'CFP_OUT')
-            assert not [n for n in os.listdir(flags_dir)
-                        if n.startswith('.outlier_')]     # scratch removed
-        planes[scope] = [flags.read_plane(flags_dir, p, 'OUT') != 0
-                         for p in paths[:2]]
-    hit = planes['once'][1]
-    assert hit[40:42, 60:63].all() and hit.sum() < 40
-    assert planes['once'][0].mean() < 2e-3
-    # the same grid here (one detector), so the same flags
-    for a, b in zip(planes['visit'], planes['once']):
-        assert np.array_equal(a, b)
-
-
-def test_filter_scope_flags_once_and_then_skips(tmp_path):
-    from campfire_pipeline.imaging import flags
-    from campfire_pipeline.nircam.steps.outlier import outlier_filter_campfire
-
-    (tmp_path / 'f158').mkdir()
-    paths = _dithered_chips(tmp_path / 'f158', n=4)
-    work, prod = tmp_path / 'work', tmp_path / 'prod'
-
-    class _Field:
-        name = 'f'
-
-        def filter_dir(self, filtname, work=False):
-            return str(tmp_path / ('work' if work else 'prod'))
-
-    prod.mkdir()
-    for p in paths:
-        flags.ensure(str(work), p)
-    chips = seam.open_chips(paths)
-    sregions = []
-    for c in chips:
-        ra, dec = c.pixel_to_world(np.array([0, 95, 95, 0.]), np.array([0, 0, 95, 95.]))
-        sregions.append('POLYGON ICRS ' + ' '.join(
-            f'{a} {d}' for a, d in zip(np.asarray(ra), np.asarray(dec))))
-    visits = {'v1': paths[:2], 'v2': paths[2:]}
-    cfg = {'scope': 'filter', 'snr': '5.0 4.0', 'scale': '1.2 0.7'}
-    outlier_filter_campfire(visits, paths, sregions, _Field(), cfg)
-    assert all(flags.has_step(str(work), p, 'CFP_OUT') for p in paths)
-    assert sorted(os.listdir(prod)) == ['outlier_v1_manifest.json',
-                                        'outlier_v2_manifest.json']
-    stamps = [flags.read_header(str(work), p)['CFP_OUT'] for p in paths]
-    outlier_filter_campfire(visits, paths, sregions, _Field(), cfg)  # up to date
-    assert [flags.read_header(str(work), p)['CFP_OUT'] for p in paths] == stamps
-
-
-def test_filter_scope_needs_chip_inputs(tmp_path):
-    from campfire_pipeline.nircam.steps.outlier import outlier_filter_campfire
-
-    class _Field:
-        name = 'f'
-
-        def filter_dir(self, filtname, work=False):
-            return str(tmp_path / ('work' if work else 'prod'))
-
-    files = [str(tmp_path / 'f444w' / 'jw01234001001_02101_00001_nrcalong_cal.fits')]
-    sreg = ['POLYGON ICRS 10 10 10.1 10 10.1 10.1 10 10.1']
-    with pytest.raises(ValueError, match='scope = "filter"'):
-        outlier_filter_campfire({'v1': files}, files, sreg, _Field(),
-                                {'scope': 'filter'}, overwrite=True)
 
 
 # --- readout pattern and the bkg step -----------------------------------------
@@ -882,9 +802,9 @@ def test_a_mosaic_carries_the_fits_time_cards(tmp_path):
         h = hdul[0].header
         del h['EXPMID']
         h['EXPSTART'], h['EXPEND'] = 61001.0, 61001.004
-    chips = [rx.open_chip(a), rx.open_chip(b)]
+    chips = [rx.open_detector(a), rx.open_detector(b)]
     assert chips[1].mid_mjd == pytest.approx(61001.002)
-    _, sci = rx.RomanChip.mosaic_header(chips)
+    _, sci = rx.RomanDetector.mosaic_header(chips)
     cards = {k: v for k, v, _ in sci}
     assert cards['MJD-BEG'] == 61000.0 and cards['MJD-END'] == 61001.004
     assert cards['MJD-AVG'] == pytest.approx((61000.002 + 61001.002) / 2)
@@ -1332,23 +1252,19 @@ def test_cell_names_expand_relative_to_a_region():
 
 
 REGION_TOML = """
-[nep]
-region = "261p72"
+config_version = 2
+
 [nep.romanwfi]
 filters = ["f158"]
 files = ["r01084*"]
-[nep.x68y60.55mas]          # a tile of the field shadows the cell name
-crpix = [500.5, 500.5]
-naxis = [1000, 1000]
 
-[261p72]
 [261p72.romanwfi]
 filters = ["f158"]
 files = ["r01084*"]
 
-[cosmos]
-tangent_point = [150.1, 2.2]
-region = "149p03"
+[cosmos.tiling]
+default = "main"
+
 [cosmos.romanwfi]
 filters = ["f158"]
 files = ["r01049*"]
@@ -1356,6 +1272,21 @@ files = ["r01049*"]
 [nowhere.romanwfi]
 filters = ["f158"]
 files = ["r01049*"]
+
+[nep.tiling.cells]
+skymap = "roman"
+region = "261p72"
+
+[cosmos.tiling.main]
+tangent_point = [150.1, 2.2]
+
+[cosmos.tiling.cells]
+skymap = "roman"
+region = "149p03"
+
+[nep.tiling.cells.tiles.x68y60.55mas]
+crpix = [500.5, 500.5]
+naxis = [1000, 1000]
 """
 
 
@@ -1395,15 +1326,15 @@ def test_a_region_keeps_an_explicit_tangent_point(region_fields):
 
 
 def test_a_field_needs_a_tangent_point_or_a_region(region_fields, tmp_path):
-    with pytest.raises(ValueError, match='tangent_point. or a .region'):
+    with pytest.raises(ValueError, match=r'needs a \[nowhere.tiling\] table'):
         RomanField.load('nowhere', region_fields)
     p = tmp_path / 'bad.toml'
-    p.write_text('[x]\nregion = "999p99"\n[x.romanwfi]\nfilters = ["f158"]\n'
+    p.write_text('config_version = 2\n[x.tiling.cells]\nskymap = "roman"\nregion = "999p99"\n[x.romanwfi]\nfilters = ["f158"]\n'
                  'files = ["r01049*"]\n')
     with pytest.raises(ValueError, match='not a projection region'):
         RomanField.load('x', str(p))
     # without a region, a relative name says what is missing
-    p.write_text('[x]\ntangent_point = [1, 2]\n[x.romanwfi]\n'
+    p.write_text('config_version = 2\n[x.tiling.main]\ntangent_point = [1, 2]\n[x.romanwfi]\n'
                  'filters = ["f158"]\nfiles = ["r01049*"]\n')
     with pytest.raises(ValueError, match='relative to a region'):
         RomanField.load('x', str(p)).resolve_tiles(['x68y60'])
@@ -1507,9 +1438,9 @@ _OUT_NEP = 'POLYGON ICRS 263.5 74.5 263.6 74.5 263.6 74.6 263.5 74.6'
 
 def test_membership_is_globs_filters_imaging_and_footprint(tmp_path, monkeypatch):
     p = tmp_path / 'fields.toml'
-    p.write_text('[nep]\nregion = "261p72"\n[nep.romanwfi]\nfilters = ["f158"]\n'
+    p.write_text('config_version = 2\n[nep.tiling.cells]\nskymap = "roman"\nregion = "261p72"\n[nep.romanwfi]\nfilters = ["f158"]\n'
                  'files = ["*"]\nskip = ["*_wfi13*"]\n'
-                 '[one]\nregion = "261p72"\n[one.romanwfi]\nfilters = ["f158"]\n'
+                 '[one.tiling.cells]\nskymap = "roman"\nregion = "261p72"\n[one.romanwfi]\nfilters = ["f158"]\n'
                  'files = ["r01084*"]\n')
     monkeypatch.setenv('CAMPFIRE_ROOT', str(tmp_path / 'root'))
     names = {
@@ -1544,12 +1475,12 @@ def test_membership_is_globs_filters_imaging_and_footprint(tmp_path, monkeypatch
 
 def test_a_bare_glob_needs_a_region(tmp_path):
     p = tmp_path / 'fields.toml'
-    p.write_text('[x]\ntangent_point = [1, 2]\n[x.romanwfi]\nfilters = ["f158"]\n'
+    p.write_text('config_version = 2\n[x.tiling.main]\ntangent_point = [1, 2]\n[x.romanwfi]\nfilters = ["f158"]\n'
                  'files = ["*"]\n')
-    with pytest.raises(ValueError, match='need a `region` or tiles'):
+    with pytest.raises(ValueError, match=r'need a grid on the Roman sky map'):
         RomanField.load('x', str(p))
     # a skip glob may be anything
-    p.write_text('[x]\ntangent_point = [1, 2]\n[x.romanwfi]\nfilters = ["f158"]\n'
+    p.write_text('config_version = 2\n[x.tiling.main]\ntangent_point = [1, 2]\n[x.romanwfi]\nfilters = ["f158"]\n'
                  'files = ["r01084*"]\nskip = ["*_wfi13*"]\n')
     assert RomanField.load('x', str(p)).skip == ['*_wfi13*']
 
@@ -1595,7 +1526,7 @@ def _field_download_setup(tmp_path, monkeypatch, files):
     from campfire_pipeline.common import query
     from campfire_pipeline.roman import download
     p = tmp_path / 'fields.toml'
-    p.write_text(f'[nep]\nregion = "261p72"\n[nep.romanwfi]\nfilters = ["f158"]\n'
+    p.write_text(f'config_version = 2\n[nep.tiling.cells]\nskymap = "roman"\nregion = "261p72"\n[nep.romanwfi]\nfilters = ["f158"]\n'
                  f'files = {files}\n')
     root = tmp_path / 'root'
     f = RomanField.load('nep', str(p))
@@ -1627,8 +1558,8 @@ def test_a_field_without_a_region_downloads_only_what_touches_its_tiles(
     f, raw, fetched, _ = _field_download_setup(tmp_path, monkeypatch,
                                                '["r01084*"]')
     p = tmp_path / 'fields.toml'
-    p.write_text('[deep]\ntangent_point = [263.55, 73.25]\n'
-                 '[deep.t1]\nrotation = 0\n[deep.t1.30mas]\n'
+    p.write_text('config_version = 2\n[deep.tiling.main]\ntangent_point = [263.55, 73.25]\n'
+                 '[deep.tiling.main.tiles.t1.30mas]\n'
                  'crpix = [3001, 3001]\nnaxis = [6000, 6000]\n'
                  '[deep.romanwfi]\nfilters = ["f158"]\nfiles = ["r01084*"]\n')
     f = RomanField.load('deep', str(p))
@@ -1686,7 +1617,7 @@ def test_exposures_are_the_shared_canonicals_of_the_field_level2_files(
     of its Level 2 files: nothing in its own directory (mosaics, an old
     per-field canonical) and no other field's exposure."""
     p = tmp_path / 'fields.toml'
-    p.write_text('[nep]\nregion = "261p72"\n[nep.romanwfi]\nfilters = ["f158"]\n'
+    p.write_text('config_version = 2\n[nep.tiling.cells]\nskymap = "roman"\nregion = "261p72"\n[nep.romanwfi]\nfilters = ["f158"]\n'
                  'files = ["*", "r01084*"]\n')
     f = RomanField.load('nep', str(p))
     f.setup_workspace(str(tmp_path / 'root'))
@@ -1803,36 +1734,20 @@ def test_field_download_with_a_bare_glob_refreshes_programs_on_disk(
     download.download_roman_field(f, str(raw), client=client, workers=1)
     assert client.calls == [{'program': '1084'}]       # 1095 is not on disk
     assert fetched == []
-    # discovery reports 1095 and, asked to, downloads it
+    # once `discover` has found 1095 on the field, it is downloaded too
+    from campfire_pipeline.imaging import discover
+    discover.save_record(f, {'searched': '2026-12-15', 'center': [0, 0],
+                             'radius': 30.0, 'programs': ['1084', '1095']})
     client.calls.clear()
-    download.download_roman_field(f, str(raw), client=client, discover_new=True,
-                                  download_discovered=True, workers=1)
-    assert list(client.calls[0]) == ['dec']             # one range, the band
+    download.download_roman_field(f, str(raw), client=client, workers=1)
+    assert client.calls == [{'program': '1084'}, {'program': '1095'}]
     assert [x.name for x in fetched] == [
         'r0109501001001001001_0001_wfi01_f158_cal.asdf']
 
 
-def test_discovery_reports_programs_the_globs_leave_out(tmp_path, monkeypatch,
-                                                        capsys):
-    from campfire_pipeline.roman import download
-    f, raw, fetched, _ = _field_download_setup(tmp_path, monkeypatch,
-                                               '["r01084*"]')
-    _fake_l2_reader(monkeypatch)
-    rows = [('r0108401001001001001_0001_wfi01_f158', 'F158', 1.0, _IN_NEP, '-',
-             'WFI_IMAGE', ''),
-            ('r0109501001001001001_0001_wfi01_f158', 'F158', 1.0, _IN_NEP, '-',
-             'WFI_IMAGE', '')]
-    download.download_roman_field(f, str(raw), client=_FieldMissions(rows),
-                                  discover_new=True, download_discovered=True,
-                                  workers=1)
-    out = capsys.readouterr().out
-    assert 'program 1095: f158 1  (not in `files`)' in out
-    assert [x.name for x in fetched] == [
-        'r0108401001001001001_0001_wfi01_f158_cal.asdf']
-
-
-def test_region_search_takes_the_narrower_range_and_splits_at_the_cap(monkeypatch):
+def test_box_search_takes_the_narrower_range_and_splits_at_the_cap(monkeypatch):
     from astropy.table import Table
+    from campfire_pipeline.imaging import skycells
     from campfire_pipeline.roman import download
 
     class Client:
@@ -1846,7 +1761,8 @@ def test_region_search_takes_the_narrower_range_and_splits_at_the_cap(monkeypatc
 
     def cols(prefix, **kw):
         c = Client(**kw)
-        download.search_region(prefix, client=c)
+        download.search_box(skycells.region_box(prefix), client=c,
+                            pad_deg=download.REGION_PAD_DEG)
         return c.calls
 
     assert list(cols('261p72')[0]) == ['dec']           # high Dec: the band

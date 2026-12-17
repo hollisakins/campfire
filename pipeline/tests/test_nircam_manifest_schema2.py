@@ -328,3 +328,20 @@ def test_an_input_names_its_detector_for_every_instrument(tmp_path):
         == ['nrcalong', 'nrcalong', 'wfi07', 'wfi07']
     assert by_name[os.path.basename(jwst)]['visit'] == 'jw01727028001'
     assert by_name[os.path.basename(roman)]['visit'] == 'r0003201001001001004'
+
+
+def test_an_hst_input_names_its_chip_visit_and_proposal(tmp_path):
+    # an HST header's DETECTOR is the camera, its program card PROPOSID, and
+    # its visit the first six characters of the rootname
+    field = _make_field(tmp_path)
+    d = field.filter_dir('f444w')
+    acs = _plain_exposure(os.path.join(d, 'jczgn1biq_wfc2.fits'),
+                          TELESCOP='HST', DETECTOR='WFC', PROPOSID=14096)
+    ir = _plain_exposure(os.path.join(d, 'iczgn2cbq_ir.fits'),
+                         TELESCOP='HST', DETECTOR='IR', PROPOSID=14096)
+    m = M.create_manifest(_NAME, field, 'f444w', 'A1', '30mas', [acs, ir],
+                          {'resample': {}})
+    by_name = {i['filename']: i for i in m['inputs']}
+    a, b = by_name['jczgn1biq_wfc2.fits'], by_name['iczgn2cbq_ir.fits']
+    assert (a['detector'], a['visit'], a['program']) == ('wfc2', 'jczgn1', '14096')
+    assert (b['detector'], b['visit'], b['program']) == ('ir', 'iczgn2', '14096')

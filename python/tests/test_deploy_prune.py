@@ -170,6 +170,26 @@ def test_flag_history_on_a_spectrum_keeps_it():
     assert plan.empty and plan.kept == [f'{OBS}_125699']
 
 
+def test_legacy_target_inspection_history_does_not_keep_a_target():
+    # target-level redshift_quality / redshift_inspected rows predate object-level
+    # inspection: the inspection lives on the object, so the stale target goes.
+    sb = _sb_two_sources(flag_audit_log=[
+        {'target_id': 2, 'spectrum_id': None, 'field_name': 'redshift_quality'},
+        {'target_id': 2, 'spectrum_id': None, 'field_name': 'redshift_inspected'}])
+    plan = pr.plan_prune(sb, OBS, *_records((100, 'PRISM', 'CLEAR')))
+    assert [t['target_name'] for t in plan.targets] == [f'{OBS}_125699']
+    assert [s['spectrum_id'] for s in plan.spectra] == [12]
+    assert plan.kept == []
+
+
+@pytest.mark.parametrize('field', ['dq_flags', 'object_flags', 'spectral_features'])
+def test_target_flag_history_still_keeps_a_target(field):
+    sb = _sb_two_sources(flag_audit_log=[{'target_id': 2, 'spectrum_id': None, 'field_name': field}])
+    plan = pr.plan_prune(sb, OBS, *_records((100, 'PRISM', 'CLEAR')))
+    assert plan.targets == [] and plan.spectra == []
+    assert plan.kept == [f'{OBS}_125699']
+
+
 def test_a_summary_that_drops_most_targets_is_refused():
     srcs = list(range(100, 130))
     sb = FakeSB(targets=[_t(i, s) for i, s in enumerate(srcs)],

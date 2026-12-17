@@ -67,16 +67,19 @@ def test_every_profile_has_a_vocabulary_entry_and_its_layout_kinds():
 
 
 def test_a_registered_profile_is_all_an_instrument_needs(second_instrument):
-    assert nc.imaging_instruments() == ('nircam', 'miri', second_instrument)
+    assert nc.imaging_instruments() == ('nircam', 'miri', 'acswfc', 'wfc3ir', second_instrument)
     profile = nc.imaging_profile(second_instrument)
     assert profile.kind('exposure_preview') == 'testcam_exposure_preview'
     assert profile.png_glob('full') == 'tc*_cal_full.png'
     assert profile.stage_from_header({}) == 'zero'
     assert profile.stage_from_header({'CFP_ONE': 1, 'CFP_TWO': 1}) == 'two'
     # its settings of a field are its own table of the field's section
-    section = {'align': {'enabled': True}, 'testcam': {'filters': ['f770w']}}
+    section = {'nircam': {'align': {'enabled': True}},
+               'testcam': {'filters': ['f770w']}}
     assert profile.field_config(section) == {'filters': ['f770w']}
-    assert nc.imaging_profile('nircam').field_config(section) is section
+    assert nc.imaging_profile('nircam').field_config(section) == {
+        'align': {'enabled': True}}
+    assert nc.imaging_profile('miri').field_config(section) == {}
     assert nc.imaging_profile(None).instrument == 'nircam'
     with pytest.raises(ValueError, match='unknown imaging instrument'):
         nc.imaging_profile('nope')
@@ -150,14 +153,14 @@ def test_nircam_discovery_is_what_it_was(tmp_path):
 
 def test_the_alignment_guard_reads_the_instruments_own_config(monkeypatch, tmp_path,
                                                              second_instrument):
-    """The field's own ``align`` table is NIRCam's; another instrument is held
-    to the ``align`` table of its own settings, and to nothing without one."""
+    """An instrument is held to the ``align`` table of its own settings, and
+    to nothing without one."""
     import campfire.deploy.fields as fields
     monkeypatch.setenv('CAMPFIRE_ROOT', str(tmp_path))
     exposures = {('f770w', 'tc01a_cal'): {'cfp_algn': None}}
     profile = nc.imaging_profile(second_instrument)
 
-    section = {'align': {'enabled': True, 'absolute': 'gaia.ecsv'}}
+    section = {'nircam': {'align': {'enabled': True, 'absolute': 'gaia.ecsv'}}}
     monkeypatch.setattr(fields, 'load_fields_toml', lambda: {'cosmos': section})
     nc.check_alignment('cosmos', exposures, profile)            # no table of its own
     with pytest.raises(RuntimeError, match='does not exist'):   # NIRCam is held to it
@@ -307,3 +310,49 @@ def test_a_redeploy_updates_its_own_row_and_keeps_the_review():
     assert rows['miri']['stage'] == 'two' and rows['miri']['review_status'] == 'approved'
     assert rows['miri']['mask_regions'] == {'version': 1, 'polygons': []}
     assert rows['nircam']['stage'] == 'bkg'
+
+
+# ---------------------------------------------------------------------------
+# HST (ACS/WFC, WFC3/IR)
+# ---------------------------------------------------------------------------
+
+def test_hst_exposures_are_one_per_chip_named_for_it(tmp_path):
+    """The header's DETECTOR is the camera (WFC), so the chip comes from the
+    name; the visit is the first six characters of the rootname."""
+    acs = nc.imaging_profile('acswfc')
+    filter_dir = tmp_path / 'f814w'
+    _exposure(filter_dir / 'jczgn1biq_wfc1.fits', DETECTOR='WFC', CFP_CAL='x', CFP_CR='x')
+    _exposure(filter_dir / 'jczgn1biq_wfc2.fits', DETECTOR='WFC', CFP_CAL='x', CFP_CR='x',
+              CFP_BKG='x', CFP_TRL='x', CFP_PREV='x', CFP_ALGN='x')
+    _exposure(filter_dir / 'jczgn1biq_wfc1_flags.fits')
+    _exposure(filter_dir / 'mosaic_acswfc_f814w_rxcj2211_30mas_main_sci.fits')
+    found = nc.discover_exposures({'products': tmp_path}, ['f814w'], acs)
+    assert {k[1]: (v['stage'], v['visit'], v['detector']) for k, v in found.items()} == {
+        'jczgn1biq_wfc1': ('crreject', 'jczgn1', 'wfc1'),
+        'jczgn1biq_wfc2': ('align', 'jczgn1', 'wfc2')}
+    assert acs.png_glob('preview') == 'j*_wfc[12]_preview.png'
+
+    ir = nc.imaging_profile('wfc3ir')
+    _exposure(tmp_path / 'f160w' / 'iczgn2cbq_ir.fits', DETECTOR='IR', CFP_CAL='x',
+              CFP_CR='x', CFP_PERS='x')
+    found = nc.discover_exposures({'products': tmp_path}, ['f160w'], ir)
+    assert [(v['stage'], v['visit'], v['detector']) for v in found.values()] == [
+        ('persistence', 'iczgn2', 'ir')]
+
+
+def test_hst_products_are_keyed_like_miris(tmp_path):
+    acs = nc.imaging_profile('acswfc')
+    filter_dir = tmp_path / 'f814w'
+    filter_dir.mkdir()
+    for name in ('expmap_rxcj2211_f814w.fits', 'expmap_rxcj2211_f814w.png',
+                 'expmap_rxcj2211_f814w.pdf'):
+        (filter_dir / name).write_bytes(b'x')
+    (tmp_path / 'rxcj2211_layout.png').write_bytes(b'x')
+    dirs = {'products': tmp_path}
+    assert [t.r2_key for t in nc.discover_expmap_tasks(dirs, 'rxcj2211', ['f814w'], acs)] == [
+        'data/products/acswfc/rxcj2211/f814w/expmap_rxcj2211_f814w.fits',
+        'data/products/acswfc/rxcj2211/f814w/expmap_rxcj2211_f814w.png']
+    assert [t.r2_key for t in nc.discover_layout_tasks(dirs, 'rxcj2211', acs)] == [
+        'data/products/acswfc/rxcj2211/rxcj2211_layout.png']
+    assert (acs.catalog_instrument, acs.filter_unit_nm) == ('nircam', 1)
+    assert nc.imaging_profile('wfc3ir').filter_unit_nm == 10

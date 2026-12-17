@@ -34,7 +34,7 @@ const COLUMN_DEFS: ColumnDefinition[] = [
   { id: 'spectrum_count', label: 'Spectra', defaultVisible: true },
   { id: 'total_size_bytes', label: 'Size', defaultVisible: true },
   { id: 'reduction', label: 'Reduction', defaultVisible: true },
-  { id: 'jwst_version', label: 'JWST', defaultVisible: false },
+  { id: 'cal_version', label: 'Calibration', defaultVisible: false },
   { id: 'crds_context', label: 'CRDS', defaultVisible: false },
   { id: 'reduced_by', label: 'Reduced by', defaultVisible: false },
 ];
@@ -188,9 +188,9 @@ export const ObservationsTable: React.FC<ObservationsTableProps> = ({
         cell: ({ row }) => <ProvenanceCell provenance={row.original} />,
       },
       {
-        id: 'jwst_version',
-        accessorKey: 'jwst_version',
-        header: 'JWST',
+        id: 'cal_version',
+        accessorKey: 'cal_version',
+        header: 'Calibration',
         enableSorting: true,
         cell: ({ getValue }) => (
           <span className="text-xs font-mono text-text-secondary">

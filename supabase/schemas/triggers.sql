@@ -335,7 +335,7 @@ BEGIN
        OR OLD.file_size IS DISTINCT FROM NEW.file_size
        OR OLD.exposure_time IS DISTINCT FROM NEW.exposure_time
        OR OLD.crds_context IS DISTINCT FROM NEW.crds_context
-       OR OLD.jwst_version IS DISTINCT FROM NEW.jwst_version
+       OR OLD.cal_version IS DISTINCT FROM NEW.cal_version
        OR OLD.cfpipe_version IS DISTINCT FROM NEW.cfpipe_version
        OR OLD.date_obs IS DISTINCT FROM NEW.date_obs
        OR OLD.redshift_auto IS DISTINCT FROM NEW.redshift_auto

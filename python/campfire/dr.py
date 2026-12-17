@@ -696,25 +696,90 @@ def frozen_field_config(client, tag: str, field: str):
     return rows[0].get('config') if rows else None
 
 
+def _is_tile_table(value) -> bool:
+    return isinstance(value, dict) and (
+        'corners' in value
+        or any(isinstance(v, dict) and re.fullmatch(r'\d+mas', str(k))
+               for k, v in value.items()))
+
+
+def _tile_on_plane(tile: dict, tangent_point, rotation) -> dict:
+    """A tile table with the tangent plane it is on, the same for both shapes
+    of a field's config."""
+    body = {k: v for k, v in tile.items()
+            if k not in ('tangent_point', 'rotation', 'fiducial')}
+    return {**body,
+            'tangent_point': [float(x) for x in tangent_point or []] or None,
+            'rotation': float(rotation or 0)}
+
+
+def _rule_resolved(grid: dict) -> dict:
+    """A grid by rule as the pipeline resolves it (``imaging/gridrule.py``):
+    the default rotation filled in, and ``naxis`` and ``overlap`` as pairs,
+    so two spellings of one rule compare equal."""
+    def pair(value):
+        return list(value) if isinstance(value, (list, tuple)) else [value, value]
+    out = {k: v for k, v in grid.items() if not isinstance(v, dict)}
+    out['rotation'] = float(grid.get('rotation') or 0)
+    out['tangent_point'] = [float(x) for x in grid.get('tangent_point') or []] or None
+    for key in ('naxis', 'overlap'):
+        if key in grid:
+            out[key] = pair(grid[key])
+    return out
+
+
 def tiling_of(config) -> dict:
-    """The part of a field's config that defines its pixel grids: the tangent
-    point and every tile table (a table with ``corners`` or a ``<N>mas``
-    sub-table). A change here means files of the two releases are not on the
-    same grid, which the versioning rule calls a major."""
+    """The part of a field's config that defines its pixel grids: every tile,
+    with the tangent point and rotation it is drizzled on. A change here means
+    files of the two releases are not on the same grid, which the versioning
+    rule calls a major.
+
+    Releases frozen before fields.toml version 2 hold the older shape (tiles
+    and ``tangent_point`` in the field table, per-tile ``rotation``). Both
+    shapes reduce to ``{tile: table + plane}``, so re-declaring the same tiles
+    in grids is not a change. The Roman sky map's own cells are fixed by the
+    region, which is kept as ``region``. A grid of one tile given directly is
+    that tile, named as the grid. A grid by rule has no tile tables: what
+    defines its pixels is the rule, kept as resolved under ``grid:<name>``.
+    """
     if not isinstance(config, dict):
         return {}
-    out = {'tangent_point': config.get('tangent_point')}
+    out = {}
+    tiling = config.get('tiling')
+    if isinstance(tiling, dict):                      # version 2
+        for gname, grid in tiling.items():
+            if not isinstance(grid, dict):
+                continue
+            if 'skymap' in grid and grid.get('region'):
+                out['region'] = grid['region']
+            if 'scheme' in grid:
+                out[f'grid:{gname}'] = _rule_resolved(grid)
+                continue
+            tiles = grid.get('tiles')
+            if not isinstance(tiles, dict) and _is_tile_table(grid):
+                tiles = {gname: {k: v for k, v in grid.items()
+                                 if isinstance(v, dict)}}
+            for name, tile in (tiles or {}).items():
+                if isinstance(tile, dict):
+                    out[name] = _tile_on_plane(
+                        tile, grid.get('tangent_point'), grid.get('rotation'))
+        return out
+    if config.get('region'):
+        out['region'] = config['region']
+    field_tp = config.get('tangent_point')
     for key, value in config.items():
-        if isinstance(value, dict) and (
-                'corners' in value
-                or any(isinstance(v, dict) and re.fullmatch(r'\d+mas', str(k))
-                       for k, v in value.items())):
-            out[key] = value
+        if _is_tile_table(value):
+            out[key] = _tile_on_plane(value, value.get('tangent_point', field_tp),
+                                      value.get('rotation'))
         elif isinstance(value, dict) and key in IMAGING.instruments:
-            # an instrument's own section: its tiles, under its name
-            inner = tiling_of(value)
-            if any(k != 'tangent_point' or v is not None for k, v in inner.items()):
-                out[key] = inner
+            # a tile kept in an instrument's table, on the field's tangent
+            # point: named as it is in a grid, where tile names are the
+            # field's (a tile of the field table itself takes precedence)
+            for name, tile in value.items():
+                if _is_tile_table(tile) and not _is_tile_table(config.get(name)):
+                    out[name] = _tile_on_plane(
+                        tile, tile.get('tangent_point', field_tp),
+                        tile.get('rotation'))
     return out
 
 

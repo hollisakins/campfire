@@ -79,7 +79,7 @@ fitsgl = [
     # FitsGL producer (build + deploy the FITS tile-pyramid datasets that back
     # the map/cutout service — epic #337). For local co-development, install
     # it editable from a side-by-side checkout first (see python/README.md).
-    "fitsgl[deploy]>=0.2.0",
+    "fitsgl[deploy]>=0.6.0",
 ]
 dev = [
     "pytest>=7.0",

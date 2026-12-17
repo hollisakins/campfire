@@ -1,10 +1,7 @@
 """Roman WFI view of a field in ``fields.toml``.
 
-As for MIRI, the field's table owns the tangent point and the tiles, and the
-instrument's exposures and step overrides live in a sub-table::
-
-    [hlwas]
-    tangent_point = [9.6, -45.2]
+As for MIRI, the field's ``tiling`` holds the grids and tiles, and the
+instrument's exposures and step overrides live in its own table::
 
     [hlwas.romanwfi]
     filters = ["f158", "f129"]
@@ -15,14 +12,18 @@ instrument's exposures and step overrides live in a sub-table::
     enabled = true
     absolute = "hlwas_gaia.ecsv"
 
-    [hlwas.t1.60mas]             # a tile, shared with the other instruments
+    [hlwas.tiling.main]          # a grid, shared with the other instruments
+    tangent_point = [9.6, -45.2]
+    [hlwas.tiling.main.tiles.t1.60mas]
     crpix = [...]
     naxis = [...]
 
-A field can instead sit on a projection region of the Roman sky map::
+A field can instead have a grid on a projection region of the Roman sky map
+(a field named after a region, ``261p72``, has it without a ``tiling``)::
 
-    [nep]
-    region = "261p72"            # or name the field 261p72; no tangent_point
+    [nep.tiling.cells]
+    skymap = "roman"
+    region = "261p72"
 
 Its tiles are then the region's sky cells, named relatively on the command
 line (``--tiles x68y60``, or a block ``x66-70y58-62``; ``Field.resolve_tiles``).
@@ -37,10 +38,10 @@ name), that match a `files` glob and no `skip` glob, are science imaging
 field's region when it has one. How a file was downloaded doesn't matter. A
 glob need not name a program; ``files = ["*"]`` takes everything that
 overlaps, and is accepted only on a field with a region. MAST is never
-queried here: ``cfpipe download --field`` brings the files up to date.
+queried here: ``cfpipe romanwfi download --field`` brings the files up to date.
 
 :class:`RomanField` is the shared :class:`~campfire_pipeline.imaging.field.Field`
-reading that sub-table; file selection, flag files, epochs and tile geometry
+reading that table; file selection, flag files, epochs and tile geometry
 are inherited. It aligns to a catalog in the field's NIRCam ``astrom_cats``
 directory, so the instruments of a field share one; its alignment is kept
 with the field, in ``reference/romanwfi/<field>/align/`` (``roman/align.py``),
@@ -108,8 +109,8 @@ class RomanField(Field):
         if bare and f.region is None and not f.tiles:
             raise ValueError(
                 f"Field '{name}': `files` entries that don't start with "
-                f"{cls.pid_hint} ({bare}) need a `region` or tiles to limit "
-                "them.")
+                f"{cls.pid_hint} ({bare}) need a grid on the Roman sky map "
+                "(a `region`) or tiles to limit them.")
         shared = sorted(PROCESS_STEPS & set(f.step_overrides))
         if shared:
             raise ValueError(
@@ -118,19 +119,6 @@ class RomanField(Field):
                 "canonical exposures, which every field shares. Set them in "
                 f"[{INSTRUMENT}.<step>] in your config.")
         return f
-
-    @classmethod
-    def _instrument_table(cls, name, fc):
-        table = fc.get(INSTRUMENT)
-        if not isinstance(table, dict):
-            raise ValueError(
-                f"Field '{name}' has no [{name}.{INSTRUMENT}] table in "
-                f"fields.toml (it needs `filters` and `files`).")
-        for key in ('filters', 'files'):
-            if key not in table:
-                raise ValueError(
-                    f"Field '{name}': [{name}.{INSTRUMENT}] is missing `{key}`.")
-        return table
 
     def l2_index(self, processes=1):
         """``{name: row}`` of every Level 2 file on disk
@@ -151,7 +139,7 @@ class RomanField(Field):
                     else '')
                 log(f'WARNING: {len(bad)} Level 2 file(s) cannot be read and '
                     f'are left out:\n  {shown}\nRe-download them with '
-                    f'`cfpipe download --instrument romanwfi --field '
+                    f'`cfpipe romanwfi download --field '
                     f'{self.name}`, which replaces unreadable files.')
         return self._l2_rows
 
@@ -287,6 +275,55 @@ class RomanField(Field):
             filter_name, skip=skip, with_step=with_step, status=status,
             work=work, epoch=epoch) if f in inputs]
 
+    def inventory_rows(self):
+        """The inventory rows (``imaging/inventory.py``) of every Level 2
+        file on disk, from the disk index: selected when the field's
+        ``files``, ``skip`` and region take it (:meth:`_field_l2_files`)."""
+        from shapely.geometry import Polygon
+
+        from campfire_pipeline.imaging.inventory import Exposure
+        from campfire_pipeline.roman import download
+        from campfire_pipeline.roman.disk_index import SUFFIX
+        from campfire_pipeline.roman.exposure import parse_l2_name
+
+        selected = {p for filt in self.filters
+                    for p in self._field_l2_files(filt)}
+        rows = []
+        for name, row in sorted(self.l2_index().items()):
+            parts = parse_l2_name(name + SUFFIX)
+            if parts is None:
+                continue
+            corners = download.footprint(row['footprint'])
+            rows.append(Exposure(
+                name=name, filter=parts['filter'],
+                program=str(parts['program']).lstrip('0') or '0',
+                path=row['path'], selected=row['path'] in selected,
+                footprint=Polygon(corners) if corners else None))
+        return rows
+
+    def archive_search(self, area):
+        from campfire_pipeline.roman import download
+        return download.search_area(area)
+
+    def native_pixel_scale(self, filter_name):
+        return 0.11
+
+    def outlier_grid(self, filter_name):
+        # the pass stacks on the sky map's projection regions
+        return None
+
+    def align_catalog(self, align_cfg):
+        # the field's own catalog, which has a default name (roman/refcat.py)
+        from campfire_pipeline.roman import refcat
+        path = refcat.catalog_path(self, align_cfg)
+        if not os.path.exists(path):
+            raise FileNotFoundError(path)
+        return path
+
+    def canonical_path(self, exposure):
+        from campfire_pipeline.roman.disk_index import SUFFIX
+        return self.exposure_path(exposure.name + SUFFIX)
+
     def get_l2_files(self, filter_name, skip=None, tiles=None):
         """The field's Level 2 files of one filter (:meth:`_field_l2_files`);
         a block view's are the block's: what its inputs are compared with,
@@ -416,7 +453,8 @@ class RomanField(Field):
             wcs_maps=wcs_maps, **kwargs)
         self._apply_masks(filter_name, kept)
         if status is not None:
-            status.load_flags(kept, self.filter_dir(filter_name, work=True))
+            status.load_flags(kept, self.flags_dir(filter_name,
+                                                   kwargs.get('epoch')))
         return kept
 
     #: Worker processes of the running combine (``orchestrate.run_combine``).

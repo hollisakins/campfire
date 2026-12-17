@@ -32,7 +32,9 @@ from campfire_pipeline.roman.field import RomanField
 
 VISIT = 'r0034201001001001001'
 FIELDS_TOML = f"""
-[deep]
+config_version = 2
+
+[deep.tiling.main]
 tangent_point = [10.01, -45.28]
 
 [deep.romanwfi]

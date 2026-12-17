@@ -21,24 +21,38 @@ from tests.fakes import FakePostgrest
 
 
 _FIELDS_TOML = """
-    [cosmos]
+    config_version = 2
+
+    [cosmos.tiling]
+    default = "cw"
+    [cosmos.tiling.cw]
+    tangent_point = [150.1163, 2.2009]
+    rotation = 20
+    [cosmos.tiling.cw.tiles.A1]
+    "30mas" = { crpix = [1000, 1000], naxis = [2000, 2000] }
+    [cosmos.tiling.cw.tiles.A2]
+    "30mas" = { crpix = [3000, 1000], naxis = [2000, 2000] }
+    [cosmos.tiling.primer]
+    tangent_point = [150.12, 2.33]
+    [cosmos.tiling.primer.tiles.primer]
+    "30mas" = { crpix = [1000, 1000], naxis = [2000, 2000] }
+
+    [cosmos.nircam]
     filters = ["f115w", "f444w"]
     files = ["jw01727*", "jw05893*"]
-    tangent_point = [150.1163, 2.2009]
-    fiducial_tiles = ["A1", "A2"]
-
-    [cosmos.A1]
-    "30mas" = { crpix = [1000, 1000], naxis = [2000, 2000] }
-    [cosmos.A2]
-    rotation = 20
-    "30mas" = { crpix = [3000, 1000], naxis = [2000, 2000] }
-    [cosmos.epochs.CW]
+    [cosmos.nircam.epochs.CW]
     files = ["jw05893*"]
+    [cosmos.miri]
+    filters = ["f770w"]
+    files = ["jw01727*"]
+    [cosmos.miri.epochs.y2]
+    files = ["jw01727002*"]
 
-    [uds]
+    [uds.tiling.main]
+    tangent_point = [34.4, -5.2]
+    [uds.nircam]
     filters = ["f444w"]
     files = ["jw01837*"]
-    tangent_point = [34.4, -5.2]
 """
 
 
@@ -57,10 +71,10 @@ def test_field_config_row_lifts_and_is_lossless():
     cfg = tomllib.loads(textwrap.dedent(_FIELDS_TOML))["cosmos"]
     row = F.field_config_row("cosmos", cfg)
     assert row["field"] == "cosmos"
-    assert row["filters"] == ["f115w", "f444w"]
-    assert row["tiles"] == ["A1", "A2"]               # dict sub-tables, minus epochs
-    assert row["fiducial_tiles"] == ["A1", "A2"]
-    assert row["epochs"] == ["CW"]
+    assert row["filters"] == ["f115w", "f444w", "f770w"]     # every instrument's
+    assert row["tiles"] == ["A1", "A2", "primer"]     # every grid's
+    assert row["fiducial_tiles"] == ["A1", "A2"]      # the default grid's
+    assert row["epochs"] == ["CW", "y2"]
     assert row["jwst_program_ids"] == [1727, 5893]    # from the files globs
     assert row["file_globs"] == ["jw01727*", "jw05893*"]
     assert row["center_ra"] == pytest.approx(150.1163)
@@ -73,41 +87,95 @@ def test_field_config_row_lifts_and_is_lossless():
 
 
 def test_field_config_row_coerces_string_scalars():
-    row = F.field_config_row("x", {"filters": "f444w", "fiducial_tiles": "A1",
-                                    "files": "jw01727*"})
+    row = F.field_config_row("x", {
+        "tiling": {"cells": {"skymap": "roman", "region": "149p03"}},
+        "nircam": {"filters": "f444w", "files": "jw01727*"}})
     assert row["filters"] == ["f444w"]
-    assert row["fiducial_tiles"] == ["A1"]
+    assert row["tiles"] == [] and row["fiducial_tiles"] == []
     assert row["jwst_program_ids"] == [1727]
+    # a grid on the Roman sky map has no tangent point of its own
     assert row["center_ra"] is None and row["center_dec"] is None
 
 
-def test_field_config_row_excludes_step_override_tables():
-    # Step-override sub-tables (jhat/align/…) are dicts but carry no WCS, so they
-    # must NOT be counted as tiles. Only NE (a `<N>mas` WCS table) is a tile.
+def test_field_config_row_refuses_a_version_1_section():
+    with pytest.raises(F.FieldsVersionError, match="not version 2"):
+        F.field_config_row("x", {"filters": ["f444w"], "files": ["jw01727*"],
+                                 "tangent_point": [1, 2]})
+
+
+def test_field_config_row_reads_nircams_table_and_every_grids_tiles():
     section = {
-        "filters": "f444w", "files": "jw01345*",
-        "jhat": {"refcat": "egs_ref.ecsv"},
-        "align": {"enabled": True, "refcat": "egs_ref.ecsv"},
-        "NE": {"rotation": -49.7, "30mas": {"crpix": [1, 2], "naxis": [3, 4]}},
-        "epochs": {"spam": {"files": ["jw08559*"]}},
+        "tiling": {"main": {"tangent_point": [214.9, 52.9], "rotation": -49.7,
+                            "tiles": {"NE": {"30mas": {"crpix": [1, 2],
+                                                       "naxis": [3, 4]}}}}},
+        "nircam": {"filters": "f444w", "files": "jw01345*",
+                   "align": {"enabled": True, "refcat": "egs_ref.ecsv"},
+                   "epochs": {"spam": {"files": ["jw08559*"]}}},
+        "miri": {"filters": ["f770w"], "files": ["jw01345*"],
+                 "epochs": {"other": {"files": ["jw01345002*"]}}},
     }
     row = F.field_config_row("egs", section)
-    assert row["tiles"] == ["NE"]
-    assert row["epochs"] == ["spam"]
+    assert row["tiles"] == ["NE"] and row["fiducial_tiles"] == ["NE"]
+    # every instrument's, NIRCam's first
+    assert row["filters"] == ["f444w", "f770w"] and row["epochs"] == ["other", "spam"]
+    assert row["file_globs"] == ["jw01345*"]
+    assert (row["center_ra"], row["center_dec"]) == (214.9, 52.9)
 
 
-# --- declared_tiles_and_epochs ----------------------------------------------
+# --- grids, tiles and epochs -------------------------------------------------
 
-def test_declared_tiles_and_epochs():
-    section = {
-        "jhat": {"refcat": "x"},                          # step table -> not a tile
-        "A1": {"30mas": {"crpix": [1, 1], "naxis": [2, 2]}},   # WCS tile
-        "legacy": {"corners": [[0, 0], [1, 1]]},               # explicit-corners tile
-        "epochs": {"cy1": {"files": ["jw01*"]}, "spam": {"files": ["jw08*"]}},
-    }
-    tiles, epochs = F.declared_tiles_and_epochs(section)
-    assert tiles == {"A1", "legacy"}
-    assert epochs == {"cy1", "spam"}
+def _cosmos():
+    import tomllib
+    return tomllib.loads(textwrap.dedent(_FIELDS_TOML))["cosmos"]
+
+
+def test_declared_tiles_are_every_grids_and_epochs_the_instruments():
+    tiles, epochs = F.declared_tiles_and_epochs(_cosmos())
+    assert tiles == {"A1", "A2", "primer"} and epochs == {"CW"}
+    assert F.declared_tiles_and_epochs(_cosmos(), "miri")[1] == {"y2"}
+    assert F.declared_tiles_and_epochs(_cosmos(), "romanwfi")[1] == set()
+
+
+def test_the_default_grid_is_the_named_one_or_the_only_one():
+    section = _cosmos()
+    assert F.default_grid(section) == "cw"
+    assert F.default_grid_tiles(section) == ["A1", "A2"]
+    grids = F.field_grids(section)
+    assert list(grids) == ["cw", "primer"] and grids["cw"]["rotation"] == 20
+    assert grids["primer"]["rotation"] == 0 and grids["cw"]["region"] is None
+    only = {"tiling": {"main": {"tangent_point": [1, 2]}}}
+    assert F.default_grid(only) == "main" and F.default_grid_tiles(only) == []
+    assert F.default_grid({}) is None and F.default_grid_tiles({}) == []
+
+
+# --- the file's version ------------------------------------------------------
+
+def test_the_version_is_checked_and_is_not_a_field(tmp_path, monkeypatch):
+    _write_root(tmp_path, monkeypatch)
+    assert sorted(F.load_fields_toml()) == ["cosmos", "uds"]
+
+
+def test_a_version_1_file_is_refused(tmp_path, monkeypatch):
+    _write_root(tmp_path, monkeypatch, """
+        [cosmos]
+        filters = ["f444w"]
+        files = ["jw01727*"]
+        tangent_point = [150.1, 2.2]
+    """)
+    with pytest.raises(F.FieldsVersionError, match="version 1"):
+        F.load_fields_toml()
+    _write_root_text = "config_version = 3\n"
+    (tmp_path / "config" / "fields.toml").write_text(_write_root_text)
+    with pytest.raises(F.FieldsVersionError, match="Update campfire-jwst"):
+        F.load_fields_toml()
+
+
+def test_a_section_is_told_from_version_1_by_its_shape():
+    assert F.is_version_2(_cosmos())
+    assert F.is_version_2({"romanwfi": {"filters": ["f158"]}})   # a region-named field
+    assert not F.is_version_2({"filters": ["f444w"], "tangent_point": [1, 2]})
+    assert not F.is_version_2({"A1": {"30mas": {"crpix": [1, 1], "naxis": [2, 2]}}})
+    assert not F.is_version_2(None)
 
 
 # --- scope_mosaics_to_fields_toml -------------------------------------------
@@ -171,7 +239,7 @@ def test_upsert_field_on_deploy_writes_config_area_and_deployment(tmp_path, monk
     assert row["coverage_area_arcmin2"] == 1944.0
     assert row["coverage_area_deg2"] == 0.54
     assert row["expmap_pixel_scale_arcsec"] == 0.5
-    assert row["filters"] == ["f115w", "f444w"]
+    assert row["filters"] == ["f115w", "f444w", "f770w"]     # every instrument's
 
 
 def test_upsert_field_on_deploy_lifts_pixel_scale_without_coverage(tmp_path, monkeypatch):
@@ -313,3 +381,187 @@ def test_discover_mosaic_thumbnail_tasks_empty_when_absent(tmp_path):
     (fdir / f"{base}_i2d.fits").write_bytes(b"\x00")  # no _thumb.png
     mosaics = [{"path": fdir / f"{base}_i2d.fits", "mosaic_name": base}]
     assert nc.discover_mosaic_thumbnail_tasks(mosaics, "cosmos") == []
+
+
+# --- grids by rule and of one tile ------------------------------------------
+
+_RULE_TOML = """
+    config_version = 2
+
+    [cosmos.tiling]
+    default = "cos"
+    [cosmos.tiling.cos]
+    scheme = 1
+    tangent_point = [150.1163, 2.2009]
+    pixel_scale = "30mas"
+    naxis = [20000, 20000]
+    overlap = 400
+    [cosmos.tiling.cw]
+    tangent_point = [150.1163, 2.2009]
+    rotation = 20
+    [cosmos.tiling.cw.tiles.A1]
+    "30mas" = { crpix = [1000, 1000], naxis = [2000, 2000] }
+    [cosmos.tiling.primer]
+    tangent_point = [150.12, 2.33]
+    [cosmos.tiling.primer.30mas]
+    crpix = [1000, 1000]
+    naxis = [2000, 2000]
+
+    [cosmos.nircam]
+    filters = ["f444w"]
+    files = ["jw01727*"]
+"""
+
+_RECORD = """
+    version = 1
+    default = "cos"
+    [grids.cos]
+    kind = "rule"
+    [grids.cos.tiles.cosx50y50.30mas]
+    crpix = [10000.5, 10000.5]
+    naxis = [20000, 20000]
+    [grids.cos.tiles.cosx51y50.30mas]
+    crpix = [-9599.5, 10000.5]
+    naxis = [20000, 20000]
+    [grids.cw]
+    kind = "list"
+    [grids.cw.tiles.A1.30mas]
+    crpix = [1000, 1000]
+    naxis = [2000, 2000]
+"""
+
+
+def _write_record(root, field="cosmos", body=_RECORD):
+    d = root / "reference" / "fields" / field
+    d.mkdir(parents=True)
+    (d / "tiling.toml").write_text(textwrap.dedent(body))
+
+
+def test_a_grid_by_rule_and_a_grid_of_one_tile_are_read(tmp_path, monkeypatch):
+    _write_root(tmp_path, monkeypatch, _RULE_TOML)
+    section = F.load_fields_toml()["cosmos"]
+    grids = F.field_grids(section)
+    assert {n: g["kind"] for n, g in grids.items()} == {
+        "cos": "rule", "cw": "list", "primer": "single"}
+    assert grids["cos"]["tiles"] == {} and list(grids["primer"]["tiles"]) == ["primer"]
+    assert F.declared_tiles_and_epochs(section)[0] == {"A1", "primer"}
+    assert F.grid_of_tile(section, "cosx49y51") == "cos"
+    assert F.grid_of_tile(section, "primer") == "primer"
+    assert F.grid_of_tile(section, "cwx49y51") is None      # cw is not by rule
+    assert F.grid_of_tile(section, "cosx4y5") is None
+    assert F.tile_is_declared(section, "A1") and not F.tile_is_declared(section, "full")
+
+
+def test_scope_mosaics_keeps_the_tiles_of_a_grid_by_rule(tmp_path, monkeypatch, capsys):
+    _write_root(tmp_path, monkeypatch, _RULE_TOML)
+    mosaics = [_mos("cosx50y50"), _mos("A1"), _mos("primer"), _mos("zzzx50y50")]
+    kept = nc.scope_mosaics_to_fields_toml(mosaics, "cosmos")
+    assert [m["tile"] for m in kept] == ["cosx50y50", "A1", "primer"]
+    assert "tile 'zzzx50y50'" in capsys.readouterr().out
+
+
+def test_a_rule_grids_tiles_come_from_the_tiling_record(tmp_path, monkeypatch):
+    root = _write_root(tmp_path, monkeypatch, _RULE_TOML)
+    section = F.load_fields_toml()["cosmos"]
+    # no record: the built tiles are unknown, so the row leaves both tile
+    # columns to the cloud
+    assert F.read_tiling_record("cosmos") is None
+    assert F.default_grid_tiles(section, "cosmos") == []
+    row = F.field_config_row("cosmos", section)
+    assert "tiles" not in row and "fiducial_tiles" not in row
+    assert F._n_tiles(row) == "?"
+    _write_record(root)
+    assert F.read_tiling_record("cosmos") == {
+        "cos": ["cosx50y50", "cosx51y50"], "cw": ["A1"]}
+    assert F.default_grid_tiles(section, "cosmos") == ["cosx50y50", "cosx51y50"]
+    row = F.field_config_row("cosmos", section)
+    assert row["fiducial_tiles"] == ["cosx50y50", "cosx51y50"]
+    assert row["tiles"] == ["A1", "cosx50y50", "cosx51y50", "primer"]
+    assert (row["center_ra"], row["center_dec"]) == (150.1163, 2.2009)
+
+
+# --- program numbers, per telescope ------------------------------------------
+
+_TILING = {"main": {"tangent_point": [1.0, 2.0], "rotation": 0.0,
+                    "tiles": {"t": {"30mas": {"crpix": [1, 2], "naxis": [3, 4]}}}}}
+
+
+def test_jwst_program_numbers_are_every_jwst_instruments(tmp_path, monkeypatch):
+    monkeypatch.setenv("CAMPFIRE_ROOT", str(tmp_path))
+    row = F.field_config_row("x", {
+        "tiling": _TILING,
+        "nircam": {"filters": ["f444w"], "files": ["jw01727*"]},
+        "miri": {"filters": ["f770w"], "files": ["jw01727*", "jw02514*"]}})
+    assert row["jwst_program_ids"] == [1727, 2514]
+    assert row["file_globs"] == ["jw01727*", "jw02514*"]
+    assert row["filters"] == ["f444w", "f770w"]
+    assert row["roman_program_ids"] == [] and row["hst_program_ids"] == []
+    # a field with MIRI alone
+    row = F.field_config_row("x", {"tiling": _TILING,
+                                   "miri": {"filters": ["f770w"], "files": ["jw01207*"]}})
+    assert row["jwst_program_ids"] == [1207]
+
+
+def test_roman_program_numbers_come_from_its_globs(tmp_path, monkeypatch):
+    monkeypatch.setenv("CAMPFIRE_ROOT", str(tmp_path))
+    row = F.field_config_row("x", {
+        "tiling": _TILING,
+        "romanwfi": {"filters": ["f158"], "files": ["r00342*", "r0003201*", "*"]}})
+    assert row["roman_program_ids"] == [32, 342]      # `*` names no program
+    assert row["jwst_program_ids"] == []
+
+
+def test_hst_proposal_numbers_come_from_the_exposures_on_disk(tmp_path, monkeypatch):
+    from astropy.io import fits
+    monkeypatch.setenv("CAMPFIRE_ROOT", str(tmp_path))
+    section = {"tiling": _TILING,
+               "acswfc": {"filters": ["f606w"], "files": ["jczgn*", "jbkz69*"]},
+               "wfc3ir": {"filters": ["f160w"], "files": ["iczgn*"]}}
+    # the instruments are configured but nothing is reduced here: unknown, so
+    # the column is left to the cloud
+    assert "hst_program_ids" not in F.field_config_row("x", section)
+
+    def exposure(inst, filt, name, proposal):
+        d = tmp_path / "products" / inst / "x" / filt
+        d.mkdir(parents=True, exist_ok=True)
+        hdr = fits.Header()
+        hdr["PROPOSID"] = proposal
+        fits.PrimaryHDU(header=hdr).writeto(d / name)
+
+    exposure("acswfc", "f606w", "jczgn3a1q_wfc1.fits", 14096)
+    exposure("acswfc", "f606w", "jbkz69cqq_wfc2.fits", 12166)
+    exposure("wfc3ir", "f160w", "iczgn2cbq_ir.fits", 14096)
+    exposure("acswfc", "f606w", "mosaic_acswfc_f606w_x_30mas_t_sci.fits", 99999)
+    row = F.field_config_row("x", section)
+    assert row["hst_program_ids"] == [12166, 14096]
+    assert row["jwst_program_ids"] == []
+
+
+# --- regions ------------------------------------------------------------------
+
+def _cosmos_section():
+    import tomllib
+    return tomllib.loads(textwrap.dedent(_FIELDS_TOML))["cosmos"]
+
+
+def test_a_fields_regions_are_lifted_into_its_row():
+    section = {**_cosmos_section(), "regions": [
+        {"name": "PRIMER", "center": [150.125, 2.333], "radius_arcmin": 6},
+        {"name": "CANDELS", "polygon": [[150.06, 2.17], [150.2, 2.17], [150.2, 2.48]]}]}
+    row = F.field_config_row("cosmos", section)
+    assert row["regions"] == [
+        {"name": "PRIMER", "center": [150.125, 2.333], "radius_arcmin": 6.0},
+        {"name": "CANDELS", "polygon": [[150.06, 2.17], [150.2, 2.17], [150.2, 2.48]]}]
+    assert F.field_config_row("cosmos", _cosmos_section())["regions"] == []
+
+
+@pytest.mark.parametrize("region", [
+    {"center": [150.0, 2.0], "radius_arcmin": 1},
+    {"name": "a"},
+    {"name": "a", "center": [150.0, 2.0], "radius_arcmin": 1, "polygon": [[1, 1], [2, 1], [2, 2]]},
+    {"name": "a", "center": [150.0, 2.0], "radius_arcmin": 0},
+    {"name": "a", "polygon": [[1, 1], [2, 1]]},
+])
+def test_a_malformed_region_is_refused(region):
+    with pytest.raises(ValueError, match="region"):
+        F.field_regions("cosmos", {"regions": [region]})

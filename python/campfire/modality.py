@@ -114,6 +114,12 @@ IMAGING = Modality("imaging", "im", {
         "exposures": ProductKind(("miri_exposure",)),
         "expmaps": ProductKind(("miri_expmap",)),
     },
+    **{inst: {
+        "mosaics": ProductKind((f"{inst}_mosaic",), final=True,
+                               companions=(f"{inst}_mosaic_manifest", f"{inst}_align_catalog")),
+        "exposures": ProductKind((f"{inst}_exposure",)),
+        "expmaps": ProductKind((f"{inst}_expmap",)),
+    } for inst in ("acswfc", "wfc3ir")},
 })
 
 MODALITIES = {m.name: m for m in (SPECTROSCOPY, IMAGING)}

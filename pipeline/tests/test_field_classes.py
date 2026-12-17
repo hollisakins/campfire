@@ -29,8 +29,16 @@ def test_miri_and_roman_fields_are_not_nircam_fields():
 def test_the_shared_field_names_no_instrument():
     assert BaseField.instrument is None
     assert BaseField.known_steps == frozenset()
-    with pytest.raises(NotImplementedError):
-        BaseField._instrument_table('f', {})
+
+
+def test_each_instrument_reads_its_own_table_of_a_field():
+    fc = {'nircam': {'filters': ['f444w'], 'files': ['jw01727*']},
+          'miri': {'filters': ['f770w']}}
+    assert NircamField._instrument_table('f', fc) is fc['nircam']
+    with pytest.raises(ValueError, match=r'\[f\.miri\] is missing `files`'):
+        MiriField._instrument_table('f', fc)
+    with pytest.raises(ValueError, match=r'no \[f\.romanwfi\] table'):
+        RomanField._instrument_table('f', fc)
 
 
 def test_only_nircam_has_two_channels():

@@ -294,6 +294,7 @@ CREATE TABLE IF NOT EXISTS "public"."fitsgl_datasets" (
     "tile" "text",
     "tiles" "text"[] NOT NULL,
     "pixel_scale" "text" NOT NULL,
+    "band_scales" "jsonb" DEFAULT '{}'::"jsonb" NOT NULL,
     "fitsgl_json_url" "text" NOT NULL,
     "bands" "text"[] NOT NULL,
     "source_hashes" "jsonb" NOT NULL,
@@ -325,7 +326,7 @@ CREATE TABLE IF NOT EXISTS "public"."spectra" (
     -- (CMPFRVER) is the single pipeline-version string; reduced_at (CMPFRTIM)
     -- is the actual reduction time, distinct from the row's created_at/updated_at.
     "crds_context" "text",
-    "jwst_version" "text",
+    "cal_version" "text",
     "cfpipe_version" "text",
     "date_obs" "text",
     "reduced_at" timestamp with time zone,
@@ -891,7 +892,7 @@ CREATE TABLE IF NOT EXISTS "public"."deployments" (
     "deployed_by" "uuid",
     "deployed_at" timestamp with time zone DEFAULT "now"(),
     "cfpipe_version" "text",
-    "jwst_version" "text",
+    "cal_version" "text",
     "crds_context" "text",
     "config_snapshot" "jsonb",
     "n_targets" integer,
@@ -1015,7 +1016,13 @@ CREATE TABLE IF NOT EXISTS "public"."fields" (
     "fiducial_tiles" "text"[] NOT NULL DEFAULT '{}',
     "epochs" "text"[] NOT NULL DEFAULT '{}',
     "programs" "text"[] NOT NULL DEFAULT '{}',
+    -- Program numbers of the field's imaging, per telescope (the number
+    -- spaces overlap): JWST's and Roman's from the file globs of the field's
+    -- instruments, HST's from its exposures' headers (an HST name carries a
+    -- program code, not the proposal number).
     "jwst_program_ids" integer[] NOT NULL DEFAULT '{}',
+    "hst_program_ids" integer[] NOT NULL DEFAULT '{}',
+    "roman_program_ids" integer[] NOT NULL DEFAULT '{}',
     "file_globs" "text"[] NOT NULL DEFAULT '{}',
     "center_ra" double precision,
     "center_dec" double precision,
@@ -1047,6 +1054,17 @@ CREATE TABLE IF NOT EXISTS "public"."fields" (
     -- rows; field_coverage() returns one map for every instrument, which is
     -- what the readers use.
     "instrument_coverage" "jsonb" NOT NULL DEFAULT '{}'::"jsonb",
+    -- The outline of each imaging instrument's coverage, for the portal's
+    -- coverage panel, keyed by the layout token (NIRCam's included):
+    -- {"nircam": {"rings": [[[ra, dec], ..], ..], "texp_range_s": [lo, hi],
+    -- "deployment_id": ..}}. Deploy-owned, from that instrument's
+    -- <field>_layout.json, written one key at a time by set_field_footprint().
+    -- Its own column because it is large: only the field's page reads it.
+    "footprints" "jsonb" NOT NULL DEFAULT '{}'::"jsonb",
+    -- The field's named regions of the sky, from [[<field>.regions]] of
+    -- fields.toml: [{"name", "center": [ra, dec], "radius_arcmin"} |
+    -- {"name", "polygon": [[ra, dec], ..]}]. Config-owned (the field upsert).
+    "regions" "jsonb" NOT NULL DEFAULT '[]'::"jsonb",
     CONSTRAINT "fields_pkey" PRIMARY KEY ("field")
 );
 
@@ -1577,7 +1595,15 @@ CREATE TABLE IF NOT EXISTS "public"."storage_objects" (
         'miri_mosaic'::"text", 'miri_mosaic_thumbnail'::"text", 'miri_mosaic_quicklook'::"text",
         'miri_expmap'::"text", 'miri_expmap_plot'::"text", 'miri_layout'::"text",
         'miri_mosaic_manifest'::"text", 'miri_align_catalog'::"text",
-        'miri_mask'::"text", 'miri_superbg'::"text"
+        'miri_mask'::"text", 'miri_superbg'::"text",
+        'acswfc_exposure'::"text", 'acswfc_exposure_preview'::"text", 'acswfc_exposure_full'::"text",
+        'acswfc_mosaic'::"text", 'acswfc_mosaic_thumbnail'::"text", 'acswfc_mosaic_quicklook'::"text",
+        'acswfc_expmap'::"text", 'acswfc_expmap_plot'::"text", 'acswfc_layout'::"text",
+        'acswfc_mosaic_manifest'::"text", 'acswfc_align_catalog'::"text", 'acswfc_mask'::"text",
+        'wfc3ir_exposure'::"text", 'wfc3ir_exposure_preview'::"text", 'wfc3ir_exposure_full'::"text",
+        'wfc3ir_mosaic'::"text", 'wfc3ir_mosaic_thumbnail'::"text", 'wfc3ir_mosaic_quicklook'::"text",
+        'wfc3ir_expmap'::"text", 'wfc3ir_expmap_plot'::"text", 'wfc3ir_layout'::"text",
+        'wfc3ir_mosaic_manifest'::"text", 'wfc3ir_align_catalog'::"text", 'wfc3ir_mask'::"text"
     ])))
 );
 
@@ -1918,7 +1944,7 @@ CREATE TABLE IF NOT EXISTS "public"."dr_spectra" (
     "file_size" bigint,
     "exposure_time" double precision,
     "crds_context" "text",
-    "jwst_version" "text",
+    "cal_version" "text",
     "cfpipe_version" "text",
     "date_obs" "text",
     "reduced_at" timestamp with time zone,
@@ -2175,6 +2201,8 @@ CREATE TABLE IF NOT EXISTS "public"."dr_fields" (
     "epochs" "text"[] NOT NULL,
     "programs" "text"[] NOT NULL,
     "jwst_program_ids" integer[] NOT NULL,
+    "hst_program_ids" integer[] NOT NULL DEFAULT '{}',
+    "roman_program_ids" integer[] NOT NULL DEFAULT '{}',
     "file_globs" "text"[] NOT NULL,
     "center_ra" double precision,
     "center_dec" double precision,
@@ -2190,6 +2218,10 @@ CREATE TABLE IF NOT EXISTS "public"."dr_fields" (
     -- fields.instrument_coverage at the freeze; '{}' on rows frozen before the
     -- column existed (they had NIRCam alone, whose coverage is the typed columns).
     "instrument_coverage" "jsonb" NOT NULL DEFAULT '{}'::"jsonb",
+    -- fields.footprints and fields.regions at the freeze (what the coverage
+    -- panel of the field's page draws); '{}' and '[]' on rows frozen before.
+    "footprints" "jsonb" NOT NULL DEFAULT '{}'::"jsonb",
+    "regions" "jsonb" NOT NULL DEFAULT '[]'::"jsonb",
     CONSTRAINT "dr_fields_pkey" PRIMARY KEY ("tag", "field")
 );
 

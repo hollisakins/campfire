@@ -37,6 +37,39 @@ from campfire_pipeline.common.io import log
 from campfire_pipeline.imaging.geometry import select_overlapping_files
 
 
+_OFF_GRID_WARNED = set()
+
+
+def _warn_off_grid(field, tiles, pixel_scale_str):
+    """Say, once per grid and pixel scale, which tiles of a grid by list do
+    not share one pixel grid at this scale (``Field.off_grid_tiles``). Each
+    tile is still correct alone; a grid by rule cannot get here."""
+    grid_of = getattr(field, 'grid_of', None)
+    if grid_of is None:              # a field with no grids
+        return
+    for grid in dict.fromkeys(grid_of(t) for t in tiles):
+        key = (field.name, grid, pixel_scale_str)
+        if grid is None or key in _OFF_GRID_WARNED:
+            continue
+        _OFF_GRID_WARNED.add(key)
+        try:
+            off = field.off_grid_tiles(grid, pixel_scale_str)
+        except ValueError:
+            continue
+        if not off:
+            continue
+        log('!' * 72)
+        log(f"WARNING: grid '{grid}' of field '{field.name}' is not one "
+            f"pixel grid at {pixel_scale_str}.")
+        log(f"  {len(off)} tile(s) sit a fraction of a pixel from "
+            f"'{field.grids[grid]['tiles'][0]}': "
+            + ', '.join(f'{t} ({dx:+.2f}, {dy:+.2f})'
+                        for t, (dx, dy) in off.items()))
+        log("  Each mosaic is correct alone, but these tiles cannot be cut "
+            "from or added to the others without resampling.")
+        log('!' * 72)
+
+
 def _resolve_pixel_scale(value):
     """Return ``(scale_arcsec_float, scale_str)`` from a config value."""
     if isinstance(value, str):
@@ -77,6 +110,21 @@ def _clear_alias(outdir, name):
     m = load_manifest(manifest_path)
     if m is not None and m.get('alias_of'):
         os.remove(manifest_path)
+
+
+def _same_outlier_flags(paths, epoch_flags, base_flags):
+    """Whether each exposure's outlier flags for an epoch were derived from
+    what the full field's were: the same digest of the exposures it was
+    compared with (``OUTSET``) under the same config."""
+    from campfire_pipeline.common import cfp
+    from campfire_pipeline.imaging import flags as _flags
+    cards = (_flags.SET_CARD, cfp.hash_key('CFP_OUT'))
+    for path in paths:
+        own = _flags.read_header(epoch_flags, path) or {}
+        full = _flags.read_header(base_flags, path) or {}
+        if any(own.get(card) != full.get(card) for card in cards):
+            return False
+    return True
 
 
 def _write_alias(outdir, name, full_name, epoch, epoch_def=None):
@@ -177,13 +225,14 @@ def resample_step(filtname, exposure_files, field, step_config,
         as ``CMPFRVER``.
     overwrite : bool
     tiles : str, list of str, or None
-        Tile name(s) to drizzle. ``None`` (the default) resamples every tile
-        in the field. Tile selection is a runtime CLI parameter (``--tiles``),
+        Tile name(s) to drizzle. ``None`` (the default) resamples the tiles
+        of the field's default grid (``tilingrecord.grid_tiles``). Tile
+        selection is a runtime CLI parameter (``--tiles``),
         not a config key — passing a subset only limits which mosaics are
         built; each tile is drizzled from the same exposure set it would use
         in a whole-field run.
     epoch : str, optional
-        Epoch name (fields.toml ``[<field>.epochs.<name>]``) for a subset
+        Epoch name (fields.toml ``[<field>.<instrument>.epochs.<name>]``) for a subset
         mosaic. Appended as a trailing filename segment and recorded in the
         manifest. ``None`` (the default) builds the full-field mosaics with no
         epoch segment.
@@ -212,12 +261,21 @@ def resample_step(filtname, exposure_files, field, step_config,
     if mode != 'tile':
         raise NotImplementedError(f"resample mode {mode!r} not supported")
 
+    from campfire_pipeline.imaging import tilingrecord
     if tiles is None:
-        tiles = list(field.tiles.keys())
+        # No tiles named: the field's default grid.
+        tiles = tilingrecord.grid_tiles(field)
+        if not tiles and getattr(field, 'grids', None):
+            raise ValueError(tilingrecord.no_tiles_message(field))
     elif isinstance(tiles, str):
         tiles = [tiles]
+    _warn_off_grid(field, tiles, pixel_scale_str)
+    # Tile names must still mean the pixels their mosaics were built on. A
+    # tile joins the record below, once it is known to have exposures.
+    tilingrecord.check(field, tiles, add=False)
 
-    flags_dir = field.filter_dir(filtname, work=True)
+    from campfire_pipeline.imaging import flags as _flags
+    flags_dir = _flags.for_epoch(field.filter_dir(filtname, work=True), epoch)
 
     default_scale = (pixel_scale, pixel_scale_str)
     # Sky cells of an instrument read through an exposure adapter (Roman WFI)
@@ -264,6 +322,7 @@ def resample_step(filtname, exposure_files, field, step_config,
         if not selected:
             log(f"  no exposures overlap {tile}; skipping")
             return None
+        tilingrecord.check(field, [tile])
 
         # A sky cell keeps its separate files alone unless the config says
         # otherwise (keep_i2d, keep_pre_bkgsub): the i2d holds the same
@@ -300,9 +359,19 @@ def resample_step(filtname, exposure_files, field, step_config,
             full_inputs = (load_manifest(full_manifest) or {}).get('inputs', [])
             same_names = ({i['filename'] for i in full_inputs}
                           == {os.path.basename(f) for f in selected})
+            # ... and the epoch's outlier flags must be the full field's:
+            # derived from the same exposures (an exposure of the tile can
+            # be compared with one outside it that the epoch leaves out)
+            base_flags = field.filter_dir(filtname, work=True)
+            if same_names and not _same_outlier_flags(
+                    selected, flags_dir, base_flags):
+                log(f"  epoch {epoch} has every {tile} exposure, with "
+                    f"outlier flags of its own; drizzling it")
+                same_names = False
             if same_names:
+                # against the full field's own flags, which it was made with
                 stale, _ = check_inputs_changed(
-                    full_manifest, selected, flags_dir=flags_dir)
+                    full_manifest, selected, flags_dir=base_flags)
                 stale = stale or check_config_changed(
                     full_manifest, {'resample': step_config}, pixel_scale_str)
                 if stale or not has_mosaic(full_name):
@@ -759,7 +828,7 @@ def _resample_blocks(jobs, exposure_files, step_config, reduction_version,
     same order, which is what makes a cell independent of its block.
     """
     from campfire_pipeline.imaging import blocks, skycells
-    from campfire_pipeline.imaging.exposure import open_chips
+    from campfire_pipeline.imaging.exposure import open_detectors
 
     size = int(step_config.get('block_cells', 4))
     pixfrac = step_config.get('pixfrac', 1.0)
@@ -779,7 +848,7 @@ def _resample_blocks(jobs, exposure_files, step_config, reduction_version,
         log(f"resample: block {n}/{len(groups)}: {', '.join(names)} "
             f"({len(inputs)} exposures, "
             f"{blocks.block_bytes(windows) / 2 ** 30:.1f} GiB of arrays)")
-        chips = open_chips(inputs, flags_dir=flags_dir,
+        chips = open_detectors(inputs, flags_dir=flags_dir,
                            good_bits=step_config.get('good_bits',
                                                      '~DO_NOT_USE'))
         prefix = skycells.cell_origin(names[0])[0]

@@ -14,32 +14,36 @@ from campfire_pipeline.nircam.field import Field
 from campfire_pipeline.nircam.status import StepStatus
 
 FIELDS_TOML = """
-[goodss]
-tangent_point = [53.15, -27.81]
+config_version = 2
+
+[goodss.nircam]
 filters = ["f444w"]
 files = ["jw01180*"]
-
-[goodss.bkg]
-subtract_2d = false
 
 [goodss.miri]
 filters = ["f770w", "f2100w"]
 files = ["jw01207*"]
 skip = ["jw01207001001_05101_00001*"]
 
-[goodss.miri.superbg]
-min_pool = 8
-
-[goodss.t1.60mas]
-crpix = [500.5, 500.5]
-naxis = [1000, 1000]
-
-[miri_only]
-tangent_point = [10.0, 2.0]
-
 [miri_only.miri]
 filters = "f770w"
 files = "jw01207*"
+
+[goodss.tiling.main]
+tangent_point = [53.15, -27.81]
+
+[goodss.nircam.bkg]
+subtract_2d = false
+
+[goodss.miri.superbg]
+min_pool = 8
+
+[miri_only.tiling.main]
+tangent_point = [10.0, 2.0]
+
+[goodss.tiling.main.tiles.t1.60mas]
+crpix = [500.5, 500.5]
+naxis = [1000, 1000]
 """
 
 
@@ -73,11 +77,11 @@ def test_nircam_field_ignores_the_miri_table(fields_file):
 def test_miri_only_field_and_missing_table(fields_file):
     f = MiriField.load('miri_only', fields_file)
     assert f.filters == ['f770w'] and f.tiles == {}
-    with pytest.raises(KeyError):
-        Field.load('miri_only', fields_file)     # no NIRCam filters
+    with pytest.raises(ValueError, match=r'\[miri_only\.nircam\]'):
+        Field.load('miri_only', fields_file)     # no NIRCam table
     p = fields_file.replace('fields.toml', 'other.toml')
     with open(p, 'w') as fh:
-        fh.write('[x]\ntangent_point = [1, 2]\nfilters = ["f444w"]\n'
+        fh.write('config_version = 2\n[x.tiling.main]\ntangent_point = [1, 2]\n[x.nircam]\nfilters = ["f444w"]\n'
                  'files = ["jw01180*"]\n')
     with pytest.raises(ValueError, match=r'\[x\.miri\]'):
         MiriField.load('x', p)

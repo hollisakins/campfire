@@ -100,8 +100,8 @@ def _resolve_refcat(step_config, refcat_dir, filtname):
     if refcat_dict is None and refcat_single is None:
         raise ValueError(
             "jhat config missing 'refcat'/'refcat_dict'. Define either "
-            "[<field>.jhat].refcat = \"<file>\" (one catalog for all filters) "
-            "or [<field>.jhat.refcat_dict] mapping filter names to refcat "
+            "[<field>.nircam.jhat].refcat = \"<file>\" (one catalog for all filters) "
+            "or [<field>.nircam.jhat.refcat_dict] mapping filter names to refcat "
             "filenames in fields.toml."
         )
 
@@ -255,7 +255,7 @@ def jhat_step(exposure_file, field, step_config, overwrite=False, status=None):
                 showplots=0,
                 # Off by default; jhat's plotters are also no-op'd above unless
                 # this is set (see _disable_jhat_plots). Re-enable diagnostics
-                # per-field via [<field>.jhat].saveplots = true.
+                # per-field via [<field>.nircam.jhat].saveplots = true.
                 saveplots=step_config.get('saveplots', False),
                 savephottable=step_config.get('savephottable', True),
             )

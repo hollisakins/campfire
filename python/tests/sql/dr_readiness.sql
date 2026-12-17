@@ -60,8 +60,8 @@ DECLARE
   lease jsonb;
 BEGIN
   -- a live lease, and a stale one, to show up in the report
-  PERFORM public.begin_deploy_scope('observation', 'zzz_dr_obs', NULL, 'host-live', p_model_major => 1);
-  PERFORM public.begin_deploy_scope('field', 'zzz_dr_field', NULL, 'host-stale', p_model_major => 1);
+  PERFORM public.begin_deploy_scope('observation', 'zzz_dr_obs', NULL, 'host-live', p_model_major => (SELECT major FROM public.catalog_model_version()));
+  PERFORM public.begin_deploy_scope('field', 'zzz_dr_field', NULL, 'host-stale', p_model_major => (SELECT major FROM public.catalog_model_version()));
   UPDATE deploy_scope_state SET heartbeat_at = now() - interval '2 hours', in_progress_since = now() - interval '3 hours'
    WHERE scope_type = 'field' AND scope_key = 'zzz_dr_field';
 

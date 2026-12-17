@@ -3,10 +3,23 @@
 import click
 
 
-def resolve_tiles(field, tiles):
-    """``--tiles`` as full tile names (``Field.resolve_tiles``), or ``None``
-    for none; a name the field can't resolve is a usage error."""
+def resolve_tiles(field, tiles, grid=None):
+    """``--tiles`` as full tile names (``Field.resolve_tiles``), or the
+    tiles of ``--grid`` (``Field.grid_tiles``), or ``None`` for neither; a
+    name the field can't resolve is a usage error, as is a grid with no
+    tiles to build."""
     try:
+        if grid:
+            if tiles:
+                raise click.UsageError(
+                    "--grid and --tiles both choose the tiles to build; "
+                    "give one.")
+            names = field.grid_tiles(grid)
+            if not names:
+                from campfire_pipeline.imaging import tilingrecord
+                raise click.UsageError(
+                    tilingrecord.no_tiles_message(field, grid))
+            return names
         return field.resolve_tiles(list(tiles) if tiles else None)
     except ValueError as e:
         raise click.UsageError(str(e))

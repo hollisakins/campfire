@@ -29,7 +29,8 @@ def fitsgl_group():
               help='Build a single-tile standalone dataset instead of the fiducial '
                    'composite (the only path for off-grid tiles like PRIMER).')
 @click.option('--pixel-scale', default='30mas', show_default=True,
-              help='Mosaic pixel scale to build. All bands must share it to co-grid.')
+              help='Reference pixel scale. A filter without a mosaic at it joins at its '
+                   'finest 2x, 4x, ... coarser scale (MIRI at 60mas).')
 @click.option('--processes', type=int, default=None,
               help='Per-level worker pool size (default: auto, one per level up to CPU count).')
 @click.option('--out-dir', default=None,
@@ -57,7 +58,7 @@ def build_cmd(field, tile, pixel_scale, processes, out_dir, overwrite):
 @click.option('--tile', default=None,
               help='Deploy a single-tile standalone dataset instead of the composite.')
 @click.option('--pixel-scale', default='30mas', show_default=True,
-              help='Pixel scale of the built dataset (recorded on the fitsgl_datasets row).')
+              help='Reference pixel scale the dataset was built at.')
 @click.option('--viewer-origin', default='*', show_default=True,
               help='CORS Allow-Origin set on the tiles bucket. Default "*" (public, '
                    'derived data; also covers preview deploys with dynamic origins).')

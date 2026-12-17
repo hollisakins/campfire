@@ -3,7 +3,8 @@
 ``CATALOG_MODEL_MAJOR`` is the version of the live catalog's tables (the rows
 ``campfire sync`` mirrors and ``campfire deploy`` writes) that this client
 reads and writes. 0 is the tables as they were before the primary data model,
-1 the tables under its names.
+1 the tables under its names, 2 those with ``spectra.cal_version`` (it was
+``jwst_version``).
 A rename, a removal or a change of meaning is a new major; an added column or
 table is a new minor, which an older client simply ignores, so only the major
 is compared.
@@ -20,7 +21,7 @@ from typing import Optional
 from ._version import __version__
 from .exceptions import UPGRADE_HINT, CampfireError
 
-CATALOG_MODEL_MAJOR = 1
+CATALOG_MODEL_MAJOR = 2
 
 
 class CatalogModelMismatch(CampfireError):

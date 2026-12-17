@@ -49,6 +49,8 @@ def main():
     ap.add_argument("--scale", type=int, default=30, help="pixel scale in mas")
     ap.add_argument("--margin", type=float, default=5.0, help="margin in arcsec")
     ap.add_argument("--filters", nargs="*", help="default: the field's filters")
+    ap.add_argument("--grid", help="grid name for the printed block "
+                    "(default: the field's default grid)")
     ap.add_argument("--tangent-point", nargs=2, type=float, metavar=("RA", "DEC"),
                     help="default: the field's tangent_point")
     ap.add_argument("--fields-file", default=None)
@@ -92,11 +94,11 @@ def main():
           f"{naxis[0]} x {naxis[1]} px = {gpix:.2f} Gpix at {a.scale} mas")
     if gpix > GPIX_WARN:
         print(f"# WARNING: above {GPIX_WARN} Gpix; consider splitting into a grid of tiles")
-    print(f"[{a.field}.{a.tile}]")
+    grid = a.grid or field.default_grid
+    print(f"[{a.field}.tiling.{grid}]")
+    print(f"    tangent_point = [{crval[0]}, {crval[1]}]")
     print(f"    rotation = {a.rotation:g}")
-    if a.tangent_point:
-        print(f"    tangent_point = [{crval[0]}, {crval[1]}]")
-    print(f"    [{a.field}.{a.tile}.{a.scale}mas]")
+    print(f"    [{a.field}.tiling.{grid}.tiles.{a.tile}.{a.scale}mas]")
     print(f"        crpix = [{crpix[0]}, {crpix[1]}]")
     print(f"        naxis = [{naxis[0]}, {naxis[1]}]")
 

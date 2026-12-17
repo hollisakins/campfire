@@ -17,7 +17,7 @@ in ``WCS_BAK``, so ``align`` must solve from the wcs_shift-corrected WCS and lea
 ``steps/wcs_shift.py``.
 
 The reference catalog and config knobs arrive already resolved — refcat
-resolution / loading and ``[<field>.align]`` parsing live in the field-level
+resolution / loading and ``[<field>.<instrument>.align]`` parsing live in the field-level
 orchestration.
 
 **Diagnostics on disk.** align's self-reported residual is measured on the very
@@ -141,7 +141,7 @@ _ALGN_DIAG_KEYWORDS = {
     'hist_binsize_arcsec': 'ALGNHBIN',
 }
 
-# Solve/detection knobs threaded from [<field>.align]; the orchestration passes
+# Solve/detection knobs threaded from [<field>.<instrument>.align]; the orchestration passes
 # a resolved dict, these are the fallbacks. Per-filter PSF FWHM
 # (``psf_fwhm_by_filter``) is resolved per member below, not passed through
 # these keys. ``pool_modules`` is an orchestration key (it decides how detectors
@@ -600,7 +600,7 @@ def align_exposure_group(members, refcat, *, key=None, config=None,
     key : str, optional
         Exposure key; defaults to the shared exposure token.
     config : dict, optional
-        Resolved ``[<field>.align]`` knobs (solve + detection).
+        Resolved ``[<field>.<instrument>.align]`` knobs (solve + detection).
     overwrite, status :
         Standard step idempotency controls.
 

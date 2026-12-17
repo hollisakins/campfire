@@ -3,21 +3,23 @@
 The shared drizzle and outlier code needs, per detector chip of an exposure:
 calibrated pixels in a defined unit, a variance model, a good-pixel mask, a way
 to map pixels to the sky, and a little identity and timing metadata. An
-instrument module supplies those by implementing :class:`Chip`; nothing in
+instrument module supplies those by implementing :class:`Detector`; nothing in
 ``campfire_pipeline.imaging`` then needs to know the instrument's file layout,
 DQ bit meanings, WCS representation or units.
 
-One ``Chip`` is one detector chip of one exposure: one Roman WFI detector file.
+One ``Detector`` is one detector chip of one exposure: one Roman WFI detector
+file, one NIRCam or MIRI exposure file.
 
-NIRCam and MIRI do not come through here. Their canonical files are JWST
-datamodels and the shared code reads them as such, as it always has. A file
-says which route it takes in its primary header: ``CFINSTR`` names an
+The mosaic drizzle and the outlier pass read every instrument's files through
+here. NIRCam's and MIRI's canonical files are JWST datamodels
+(``imaging/jwstdetector.py`` is their adapter), and the align code reads them as
+such. A file says what it is in its primary header: ``CFINSTR`` names an
 instrument registered in :data:`ADAPTERS`, and a file without it is a JWST
 datamodel (:func:`adapter_for`). The shared align and combine code is written
 against file paths, so the two entry points are path-based:
 
-* :func:`open_chips` turns a list of paths into chips for the drizzle and the
-  outlier pass (``None`` for JWST files);
+* :func:`open_detectors` turns a list of paths into chips for the drizzle and the
+  outlier pass (``None`` for JWST files, unless asked for with ``jwst=True``);
 * :func:`model_io` returns the class the align, mask and preview code opens an
   exposure with, and the function that refreshes its FITS WCS keywords:
   ``jwst.datamodels.ImageModel`` and ``update_fits_wcsinfo`` for a JWST file,
@@ -44,7 +46,7 @@ import numpy as np
 
 
 @dataclass
-class ChipArrays:
+class DetectorArrays:
     """Pixel arrays of one chip, all of the chip's shape ``(ny, nx)``."""
     sci: np.ndarray           # float32 surface brightness
     var_rnoise: np.ndarray    # float32, background-limited variance
@@ -54,7 +56,7 @@ class ChipArrays:
 
 
 @runtime_checkable
-class Chip(Protocol):
+class Detector(Protocol):
     """What the mosaic code needs to know about one chip of one exposure."""
 
     key: str                  # stable identity, unique within a mosaic's inputs
@@ -66,7 +68,7 @@ class Chip(Protocol):
     shape: tuple              # (ny, nx)
     pixel_area_arcsec2: float  # nominal native pixel area
 
-    def load(self) -> ChipArrays:
+    def load(self) -> DetectorArrays:
         """Read the pixel arrays. Called once per drizzle pass."""
 
     def pixel_to_world(self, x, y):
@@ -80,19 +82,19 @@ class Chip(Protocol):
     # two lists of ``(keyword, value, comment)`` the mosaic writer adds to the
     # primary and the SCI header: the instrument's identity as its archive
     # names it, the times of the inputs, the photometric conversion and the
-    # calibration versions (``roman/exposure.RomanChip.mosaic_header``).
+    # calibration versions (``roman/exposure.RomanDetector.mosaic_header``).
     #
     # Optional attribute ``exposure_id``: chips that share it are one
     # exposure, counted once in a mosaic's exposure time (default: ``path``).
 
 
-def is_chip(obj) -> bool:
-    """True for a :class:`Chip`; False for a file path (the JWST route)."""
+def is_detector(obj) -> bool:
+    """True for a :class:`Detector`; False for anything else (a file path)."""
     return (not isinstance(obj, (str, bytes)) and hasattr(obj, 'load')
             and hasattr(obj, 'pixel_to_world'))
 
 
-def chip_weight(arrays: ChipArrays, weight_type: str,
+def detector_weight(arrays: DetectorArrays, weight_type: str,
                 exptime: Optional[float] = None) -> np.ndarray:
     """Per-pixel drizzle weight of a chip, zero wherever the pixel is unusable.
 
@@ -121,11 +123,14 @@ def chip_weight(arrays: ChipArrays, weight_type: str,
 # --- which route a canonical file takes --------------------------------------
 
 # CFINSTR token -> module that reads that instrument's canonical files. The
-# module provides ``open_chip(path, flags_dir=None, good_bits=...)``, a
+# module provides ``open_detector(path, flags_dir=None, good_bits=...)``, a
 # ``Model`` class with the part of the ``ImageModel`` interface the shared
 # code uses (``roman/exposure.py`` lists it) and ``update_fits_wcsinfo``.
 ADAPTERS = {
     'romanwfi': 'campfire_pipeline.roman.exposure',
+    # HST: ``open_detector`` only so far (hst/exposure.py)
+    'acswfc': 'campfire_pipeline.hst.exposure',
+    'wfc3ir': 'campfire_pipeline.hst.exposure',
 }
 ADAPTER_KEY = 'CFINSTR'
 
@@ -146,10 +151,11 @@ def adapter_for(path):
     return importlib.import_module(module)
 
 
-def open_chips(paths, flags_dir=None, good_bits='~DO_NOT_USE'):
-    """Chips for canonical files *paths*, or ``None`` when they are JWST
-    datamodel files. The first file decides: the inputs of one drizzle or one
-    outlier pass are one instrument's.
+def open_detectors(paths, flags_dir=None, good_bits='~DO_NOT_USE', jwst=False):
+    """Detectors for canonical files *paths*, or ``None`` when they are JWST
+    datamodel files and *jwst* is not set; with it they are
+    ``imaging/jwstdetector.JwstDetector``. The first file decides: the inputs of one
+    drizzle or one outlier pass are one instrument's.
 
     With ``flags_dir`` a chip is read as the combine sees the exposure
     (``imaging/flags.py``): its good-pixel mask without the masked, bad-pixel
@@ -161,8 +167,10 @@ def open_chips(paths, flags_dir=None, good_bits='~DO_NOT_USE'):
         return None
     adapter = adapter_for(paths[0])
     if adapter is None:
-        return None
-    return [adapter.open_chip(p, flags_dir=flags_dir, good_bits=good_bits)
+        if not jwst:
+            return None
+        from campfire_pipeline.imaging import jwstdetector as adapter
+    return [adapter.open_detector(p, flags_dir=flags_dir, good_bits=good_bits)
             for p in paths]
 
 

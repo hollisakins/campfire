@@ -206,10 +206,10 @@ cfpipe download --instrument romanwfi --program 1049 --filters f158 \
 # files = ["*"], that it has on disk), within its region; new files are
 # downloaded and files MAST has reprocessed since are replaced, wherever they
 # sit under raw/romanwfi/
-cfpipe download --instrument romanwfi --field nep --dry-run
-# Which programs have imaging in the field's region (a slow search, minutes);
-# --download-discovered also fetches those the `files` globs admit
-cfpipe download --instrument romanwfi --field nep --discover --dry-run
+cfpipe romanwfi download --field nep --dry-run
+# Which programs have imaging within 60 arcmin of the field's tangent point,
+# and the `files` line that would add them (a slow search, minutes)
+cfpipe romanwfi discover --field nep --radius 60
 
 # A cell name read off an archive coadd made before romancal 1.2.0 is in the
 # version 1 sky map, a different cell: say so (mosaics are always version 2)
@@ -244,20 +244,29 @@ also detects the sources (`[romanwfi.detect]`) and stores them with the
 exposure; `detect` runs on its own only when those settings change. Process
 steps are shared, so a field cannot override them.
 
-A field on a projection region (`region = "270p65"`) can be run as many
-jobs. `cfpipe romanwfi plan --field <field> --out jobs --process-jobs 40 -p 48`
-lists its sky cells with coverage in blocks and writes two lists of commands,
-one per line: `process --part K/N` (the parts share no exposure) and
-`combine --block <block>` (one block of cells each, with a work directory of
-its own). Run the process list, then `align` once, then the combine list;
-the lines of a list can run at once. A block job only reads exposures: it
-stops, naming them, when one it needs is not processed or not aligned. It
-gives the cells a single combine of the field would. `--process-jobs` is
-only for running `process` on several nodes; one `process` command is the
-default. A later `plan` leaves out the blocks whose cells are all current
-(`--all-blocks` lists them too): each cell's manifest records what it was
-made from, and the plan compares that with the Level 2 files, maps, masks
-and config of now, without the exposures.
+A run can be cut into jobs with `--shard K/N` on `process` and `combine`:
+job K of N does every N-th unit of the work, starting at the K-th, so the N
+jobs share nothing and can run at once (a scheduler array of N tasks, each
+with its own K). Run the process shards, then `align` once, then the combine
+shards. The units of `process` are the exposures. Those of `combine` are,
+for a field on a projection region (`region = "270p65"`), its blocks of sky
+cells, each combined in a work directory of its own; `cfpipe romanwfi status
+--field <field> --by tile` lists them in the order the shards count them,
+with the cells that are current. A combine shard only reads exposures: it
+stops, naming them, when one it needs is not processed or not aligned, and
+it gives the cells a single combine of the field would. It skips a block
+whose cells are all current: each cell's manifest records what it was made
+from, which is compared with the Level 2 files, maps, masks and config of
+now, without the exposures. To redo one block, name it: `combine --tiles
+x67-69y59-61`.
+
+For a field of tiles (NIRCam, MIRI) the units of `combine --shard` are the
+tiles. Those shards share the field's flag files and write none of them:
+run the flag steps once for the field first (`cfpipe <instrument> outlier
+--field <field>`), and a shard stops if an exposure has no current flag
+file or, on its tiles, no current outlier flags. NIRCam's and MIRI's
+`process` takes no `--shard`: steps of theirs work on a whole filter at
+once. A Roman field of tiles (on a JWST field) has no combine shards.
 
 A sky cell is written as `_sci`, `_err`, `_wht`, `_srcmask` and `_exp`
 files, without the `_i2d.fits` they are cut from or the copy from before
@@ -319,6 +328,36 @@ mosaics. A Roman field's user masks go to its flag files, not the exposures.
 
 Files already on disk go under `raw/romanwfi/{PID}/{filter}/` with their
 Level 2 names, the program number without leading zeros.
+
+### HST (ACS/WFC, WFC3/IR)
+
+HST imaging is being built: each detector is an instrument (`cfpipe acswfc`,
+`cfpipe wfc3ir`), and so far `process` calibrates RAW exposures. It needs the
+`hst` extra and conda-forge's `hstcal` (`python install.py --hst`).
+
+```bash
+# RAW files go under $CAMPFIRE_ROOT/raw/acswfc/{program code}/{filter}/, the
+# code being characters 2-4 of the rootname (jczgn1biq_raw.fits -> czg)
+cfpipe acswfc process --field rxcj2211 --processes 4
+cfpipe acswfc status --field rxcj2211
+```
+
+A field selects exposures by rootname globs that start with the instrument
+letter and the program code:
+
+```toml
+[rxcj2211.acswfc]
+filters = ["f814w"]
+files = ["jczgn*"]
+```
+
+`calibrate` runs `calacs.e` / `calwf3.e` under the HST CRDS context of
+`[<instrument>.calibrate].crds_context`, writes the distortion model, and
+writes one canonical file per detector: `<rootname>_wfc1.fits` and
+`<rootname>_wfc2.fits` for ACS/WFC, `<rootname>_ir.fits` for WFC3/IR, in
+MJy/sr with variance planes and a JWST-convention `DQ`. An ACS
+exposure takes about ten minutes on one thread (the charge-transfer
+correction).
 
 ### General Commands
 
@@ -409,7 +448,7 @@ The package ships with calibration reference data in `campfire_pipeline/data/`:
 - `inoue14_igm.hdf5` — IGM absorption model (Inoue+14)
 - `jades_dr4_empirical_wavecorr.asdf` — empirical wavelength correction
 - `extended_jwst_nirspec_photom_0015.fits` — SPURS-derived calibration for the
-  opt-in extended-wavelength reduction (`[nirspec.stage2].extend_g140m_g235m`),
+  extended-wavelength reduction (`[nirspec.stage2].extend_g140m_g235m`, on by default),
   which extracts G140M/F100LP and G235M/F170LP out to 5.3 um. `Generate_Extended_Cals.py`
   is the maintainer-only tool for re-deriving this calibration if the CRDS flats change
   (see `docs/extended-wavelength-integration.md`).
@@ -418,7 +457,7 @@ The package ships with calibration reference data in `campfire_pipeline/data/`:
 
 ```
 campfire_pipeline/
-├── cli.py                  # cfpipe unified CLI (mounts nirspec, nircam, miri)
+├── cli.py                  # cfpipe unified CLI (mounts nirspec, nircam, miri, romanwfi, acswfc, wfc3ir)
 ├── config.py               # Config loading, env setup
 ├── common/                 # Instrument-agnostic utilities
 │   ├── io.py               #   Logging, file discovery
