@@ -13031,8 +13031,7 @@ REVOKE ALL ON FUNCTION public.dr_cron_unschedule(text) FROM PUBLIC, anon, authen
 -- mosaics: what the field page shows (exposure maps and their renders, the
 -- layout plot, mosaic thumbnails and quick-looks). Each type is prefixed with
 -- its instrument token, which is how the freeze assigns a registry row to its
--- `<instrument>/<field>` component. The HST instruments have the thumbnail
--- pair only (no exposure map or layout plot is built for them).
+-- `<instrument>/<field>` component.
 CREATE OR REPLACE FUNCTION public.dr_field_product_types()
 RETURNS text[]
 LANGUAGE sql IMMUTABLE
@@ -13047,8 +13046,10 @@ AS $$
     'miri_mosaic_manifest', 'miri_align_catalog',
     'acswfc_expmap', 'acswfc_expmap_plot', 'acswfc_layout',
     'acswfc_mosaic_thumbnail', 'acswfc_mosaic_quicklook',
+    'acswfc_mosaic_manifest', 'acswfc_align_catalog',
     'wfc3ir_expmap', 'wfc3ir_expmap_plot', 'wfc3ir_layout',
-    'wfc3ir_mosaic_thumbnail', 'wfc3ir_mosaic_quicklook'
+    'wfc3ir_mosaic_thumbnail', 'wfc3ir_mosaic_quicklook',
+    'wfc3ir_mosaic_manifest', 'wfc3ir_align_catalog'
   ]::text[];
 $$;
 
