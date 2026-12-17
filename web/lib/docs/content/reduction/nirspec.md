@@ -6,7 +6,7 @@ The spectrum and line-fit files, and every column in them, are described in the 
 
 ## Software versions
 
-Since pipeline version 1.0.0, the pipeline runs `jwst` 3.0.0 with the CRDS context `jwst_1614.pmap`. These versions are recorded for every spectrum, in the `cfpipe_version`, `jwst_version` and `crds_context` columns of the `spectra` table; the same values are in the primary header of each spectrum file (`CMPFRVER`, `CAL_VER`, `CRDS_CTX`), with the name of every reference file used.
+Since pipeline version 1.0.0, the pipeline runs `jwst` 3.0.0 with the CRDS context `jwst_1614.pmap`. These versions are recorded for every spectrum, in the `cfpipe_version`, `cal_version` and `crds_context` columns of the `spectra` table; the same values are in the primary header of each spectrum file (`CMPFRVER`, `CAL_VER`, `CRDS_CTX`), with the name of every reference file used.
 
 ## Overview
 

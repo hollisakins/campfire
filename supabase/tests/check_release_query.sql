@@ -63,7 +63,7 @@ BEGIN
        {"name": "grating", "type": "string"}, {"name": "signal_to_noise", "type": "float64"}, {"name": "dq_flags", "type": "int64"},
        {"name": "program_slug", "type": "string"}, {"name": "observation", "type": "string"}, {"name": "field", "type": "string"},
        {"name": "target_name", "type": "string"}, {"name": "file_size", "type": "int64"}, {"name": "crds_context", "type": "string"},
-       {"name": "cfpipe_version", "type": "string"}, {"name": "jwst_version", "type": "string"}, {"name": "reduced_at", "type": "string"}]},
+       {"name": "cfpipe_version", "type": "string"}, {"name": "cal_version", "type": "string"}, {"name": "reduced_at", "type": "string"}]},
     {"name": "lines", "key": ["spectrum_id", "line"], "columns": [
        {"name": "spectrum_id", "type": "int64"}, {"name": "line", "type": "string"}, {"name": "snr", "type": "float64"},
        {"name": "flux", "type": "float64"}, {"name": "flux_err", "type": "float64"}, {"name": "flags", "type": "int64"}]},

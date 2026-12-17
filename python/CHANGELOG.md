@@ -17,6 +17,16 @@ pip install campfire-jwst==X.Y.Z
 
 ## Unreleased
 
+- **`jwst_version` is now `cal_version`.** The column holds the version of
+  the calibration software, which is no longer only the `jwst` package. It is
+  renamed in the catalog (`spectra`, the public SQL view), the API, the local
+  mirror, a release's tables and the models (`Spectrum.cal_version`,
+  `SpectrumList.cal_version`, `ProvenanceSummary.cal_versions`), and in the
+  page and Zenodo template placeholders (`{{cal_versions}}`,
+  `{{<instrument>_cal_version}}`). The catalog model is now 2: this client
+  and the server move together, and a local mirror is rebuilt on the first
+  sync. `campfire deploy` still reads a summary written with the old name.
+
 - **A field's program numbers cover every instrument.** `jwst_program_ids`
   now includes MIRI's programs (it was read from NIRCam's file globs only),
   and `hst_program_ids` and `roman_program_ids` are new columns of the

@@ -56,7 +56,7 @@ The imaging tables are `mosaics` (one row per filter of one instrument on one ti
 
 ## Versions
 
-Each product records the software it was made with. For a spectrum, the `spectra` table gives the version of `campfire-pipeline` (`cfpipe_version`), the version of the JWST calibration pipeline (`jwst_version`) and the CRDS context of its reference files (`crds_context`); the same version of `campfire-pipeline` is in the FITS header as `CMPFRVER`. For a mosaic, the manifest gives the `campfire-pipeline` version that built it and, for each input exposure, the calibration software version and the CRDS context. These change when data are reduced again.
+Each product records the software it was made with. For a spectrum, the `spectra` table gives the version of `campfire-pipeline` (`cfpipe_version`), the version of the JWST calibration pipeline (`cal_version`) and the CRDS context of its reference files (`crds_context`); the same version of `campfire-pipeline` is in the FITS header as `CMPFRVER`. For a mosaic, the manifest gives the `campfire-pipeline` version that built it and, for each input exposure, the calibration software version and the CRDS context. These change when data are reduced again.
 
 ## Getting the data
 

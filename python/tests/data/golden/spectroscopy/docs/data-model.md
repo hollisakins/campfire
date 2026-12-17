@@ -61,7 +61,7 @@ Key: `spectrum_id`.
 | `date_obs` | string |  | Date of the observation. |
 | `reduced_at` | timestamp |  | Time the spectrum was reduced (UTC). |
 | `cfpipe_version` | string |  | Version of the CAMPFIRE pipeline that reduced it. |
-| `jwst_version` | string |  | Version of the jwst calibration package. |
+| `cal_version` | string |  | Version of the calibration software (the jwst package for JWST data). |
 | `crds_context` | string |  | CRDS calibration context. |
 | `file_size` | int64 | byte | Size of the spec.fits file. |
 | `file_hash` | string |  | sha256 of the spec.fits as reduced (including all header info). |

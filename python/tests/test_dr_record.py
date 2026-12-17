@@ -62,7 +62,7 @@ FIELD = {'tag': 'a2744-v0.3', 'scope': 'imaging', 'field': 'a2744', 'version_lab
 SPEC_FACTS = {'n_spectra': '1,234', 'n_objects': '1,100', 'n_programs': '12', 'n_observations': '30',
               'gratings': '1,000 PRISM and 234 G395M', 'n_inspected': '900', 'n_secure': '700', 'n_probable': '100',
               'n_tentative': '60', 'n_impossible': '40', 'program_ids': '1345, 2565', 'what_changed': '',
-              'pipeline_versions': '`1.0.3`', 'jwst_versions': '`2.0.1`', 'crds_contexts': '`jwst_1464.pmap`', 'method_docs': '[NIRSpec Pipeline](docs/reduction)'}
+              'pipeline_versions': '`1.0.3`', 'cal_versions': '`2.0.1`', 'crds_contexts': '`jwst_1464.pmap`', 'method_docs': '[NIRSpec Pipeline](docs/reduction)'}
 
 
 def test_a_spectroscopy_record_says_what_the_release_is():

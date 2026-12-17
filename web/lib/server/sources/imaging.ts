@@ -247,7 +247,7 @@ export async function loadReleaseField(supabase: SupabaseClient<Database>, relea
     extensions: uniq(images.map((i) => i.extension)),
     epochs: uniq(images.map((i) => i.epoch ?? '')),
     cfpipe_version: first ? provenance[first].cfpipe_version : null,
-    jwst_version: first ? provenance[first].jwst_version : null,
+    cal_version: first ? provenance[first].cal_version : null,
     crds_context: first ? provenance[first].crds_context : null,
     provenance_by_instrument: provenance,
   };

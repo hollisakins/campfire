@@ -770,7 +770,7 @@ def _provenance_from_header(path):
 
 
 def _read_field_provenance(dirs, field, filters, *, prefer_mosaic=True, profile=None):
-    """Best-effort ``(cfpipe_version, jwst_version, crds_context)`` for a field.
+    """Best-effort ``(cfpipe_version, cal_version, crds_context)`` for a field.
 
     Prefer the local ``i2d`` mosaic header (the combined science product) — the
     i2d is no longer uploaded to the cloud, but ``discover_mosaics`` still
@@ -1045,7 +1045,7 @@ def _build_nircam_plan(field, filters, *, draft, products=None, tiles=None,
     # Batch-level provenance (audit B2). Without mosaics in the selection they
     # are not part of this deployment, so a stale on-disk i2d must not supply
     # it: read the exposures instead.
-    cfpipe_version, jwst_version, crds_context = _read_field_provenance(
+    cfpipe_version, cal_version, crds_context = _read_field_provenance(
         dirs, field, filters, prefer_mosaic='mosaics' in want, profile=profile)
 
     from campfire.deploy.fields import load_fields_toml
@@ -1073,7 +1073,7 @@ def _build_nircam_plan(field, filters, *, draft, products=None, tiles=None,
         records=records,
         mosaics=mosaics,
         cfpipe_version=cfpipe_version,
-        jwst_version=jwst_version,
+        cal_version=cal_version,
         crds_context=crds_context,
         in_fields_toml=in_fields_toml,
         draft=draft,
@@ -1144,7 +1144,7 @@ def _execute_nircam_plan(plan, client, store, config, *, steal_lease=False, chan
     deployment_id = insert_deployment(
         client, field=field, instrument=instrument, deployed_by=user_id,
         status='draft' if draft else 'published', n_targets=len(plan.records),
-        cfpipe_version=plan.cfpipe_version, jwst_version=plan.jwst_version,
+        cfpipe_version=plan.cfpipe_version, cal_version=plan.cal_version,
         crds_context=plan.crds_context, changelog=changelog)
     status_word = 'draft, admin-only' if draft else 'published, public'
     print(f"Deployment #{deployment_id} opened ({status_word})")

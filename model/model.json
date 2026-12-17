@@ -1,8 +1,8 @@
 {
  "_comment": "The CAMPFIRE data model: every table of the live catalog (the views of schema catalog) and of a data release, with its columns, types, units and descriptions. Source of truth; scripts/sync_model.py generates supabase/schemas/catalog.sql and python/campfire/model.json from it (--check fails on drift). catalog_version is the live catalog's (major, minor) (catalog_model_version(), catalog.model_version). types maps each model type to its SQL type in a release schema (release_sql), the SQL types a catalog view may give it (live_sql) and its ECSV datatype; a list is written to ECSV as a comma-separated string. A table: description, key, models (the data models that hold it), surfaces ('catalog': a view in schema catalog; 'release': a table of a release), catalog (the view's distinct_on, from, where, group_by and order_by, as SQL) and release (how a release builds it: an export stream, or the builder that makes its rows, with explode (one row per entry of a nested map), group (one row per distinct key), wide (a <key>_<field> column per key of a nested map) and drop (wire keys left out; any other wire key the model does not read fails the build); python/campfire/model.py applies them) or, on a table of the catalog alone, wire (how the mirror shapes the sync stream's rows: explode, as above). A column: name, type, unit (null: dimensionless or not applicable), description, kind (direct: a column of one table; join: a column of a joined table; computed) and sql (its expression in the view), optional values / bits (an enumeration / a bitmask), references (the table and column it refers to), surfaces (when narrower than its table's) and release.from (the export key it is read from, when that differs from its name).",
  "catalog_version": {
-  "major": 1,
-  "minor": 1
+  "major": 2,
+  "minor": 0
  },
  "types": {
   "int64": {
@@ -587,12 +587,12 @@
      "sql": "s.cfpipe_version"
     },
     {
-     "name": "jwst_version",
+     "name": "cal_version",
      "type": "string",
      "unit": null,
-     "description": "Version of the jwst calibration package.",
+     "description": "Version of the calibration software (the jwst package for JWST data).",
      "kind": "direct",
-     "sql": "s.jwst_version"
+     "sql": "s.cal_version"
     },
     {
      "name": "crds_context",

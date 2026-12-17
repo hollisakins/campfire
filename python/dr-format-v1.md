@@ -236,7 +236,7 @@ name, null when the spectrum's target had no active object), `grating`,
 `filter` (the NIRSpec filter, #683;
 null in releases frozen before the column was backfilled), `fits_path`, `file_hash`,
 `science_hash`, `file_size`, `signal_to_noise`, `exposure_time`,
-`cfpipe_version`, `crds_context`, `jwst_version`, `date_obs`, `reduced_at`,
+`cfpipe_version`, `crds_context`, `cal_version`, `date_obs`, `reduced_at`,
 `redshift_auto`, `chi2_min`, `confidence`, `dq_flags`, `program_slug`,
 `observation`, `field`.
 

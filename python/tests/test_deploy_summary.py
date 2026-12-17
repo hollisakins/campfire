@@ -36,7 +36,7 @@ def _spectra_table() -> Table:
     t['fits_filename'] = ['a_spec.fits', 'b_spec.fits']
     t['cfpipe_version'] = ['0.5.0', '0.5.0']
     t['crds_context'] = ['jwst_1210.pmap', 'jwst_1322.pmap']
-    t['jwst_version'] = ['1.14.0', '1.14.0']
+    t['cal_version'] = ['1.14.0', '1.14.0']
     t['date_obs'] = ['2024-01-01', '2024-01-02']
     t['reduced_at'] = ['2026-06-01T00:00:00+00:00', '2026-06-02T00:00:00+00:00']
     # t1 has a zero-noise division -> inf SNR; t2 is finite
@@ -92,7 +92,7 @@ def test_get_spectra_records_carries_provenance():
     assert r1['cfpipe_version'] == '0.5.0'
     assert r1['crds_context'] == 'jwst_1210.pmap'
     assert r2['crds_context'] == 'jwst_1322.pmap'
-    assert r1['jwst_version'] == '1.14.0'
+    assert r1['cal_version'] == '1.14.0'
     assert r1['date_obs'] == '2024-01-01'
     assert r1['reduced_at'] == '2026-06-01T00:00:00+00:00'
     assert 'reduction_version' not in r1
@@ -108,6 +108,23 @@ def test_get_spectra_records_reads_legacy_reduction_version():
     r1, _ = get_spectra_records(t, 'obs1')
     assert r1['cfpipe_version'] == 'v0.3-legacy'
     assert 'reduction_version' not in r1
+
+
+def test_get_spectra_records_reads_legacy_jwst_version():
+    """A summary written before the rename (column and meta key
+    ``jwst_version``) still fills ``cal_version``."""
+    from campfire.deploy.summary import meta_cal_version_of
+    t = _spectra_table()
+    t.rename_column('cal_version', 'jwst_version')
+    r1, _ = get_spectra_records(t, 'obs1')
+    assert r1['cal_version'] == '1.14.0' and 'jwst_version' not in r1
+    # the observation-level value: the old meta key alone, then the new one preferred
+    t.remove_column('jwst_version')
+    t.meta['jwst_version'] = '1.13.0'
+    assert meta_cal_version_of(t) == '1.13.0'
+    assert get_spectra_records(t, 'obs1')[0]['cal_version'] == '1.13.0'
+    t.meta['cal_version'] = '1.14.0'
+    assert meta_cal_version_of(t) == '1.14.0'
 
 
 def test_get_unique_objects_names_the_target():

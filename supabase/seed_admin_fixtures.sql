@@ -227,7 +227,7 @@ BEGIN
   base := 'data/products/miri/' || f || '/';
 
   INSERT INTO public.deployments (field, instrument, status, deployed_by, deployed_at, published_at, completed_at,
-                                  cfpipe_version, jwst_version, crds_context, changelog)
+                                  cfpipe_version, cal_version, crds_context, changelog)
   VALUES (f, 'miri', 'published', admin, now(), now(), now(), '1.0.5', '1.20.2', 'jwst_1413.pmap',
           'Seed fixture: first MIRI mosaics of the field (F770W, F1000W).')
   RETURNING id INTO d1;
@@ -274,7 +274,7 @@ BEGIN
       -- MIRI F770W re-reduced under a new deployment: new bytes for its
       -- mosaics, nothing of NIRCam's touched
       INSERT INTO public.deployments (field, instrument, status, deployed_by, deployed_at, published_at, completed_at,
-                                      cfpipe_version, jwst_version, crds_context, changelog)
+                                      cfpipe_version, cal_version, crds_context, changelog)
       -- (stamped at the transaction's time, like the freeze below, so the
       -- field page does not list it as a change since v0.3)
       VALUES (f, 'miri', 'published', admin, now(), now(), now(), '1.0.5', '1.20.2', 'jwst_1413.pmap',

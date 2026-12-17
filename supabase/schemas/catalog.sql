@@ -115,7 +115,7 @@ SELECT s.spectrum_id,
        s.date_obs,
        s.reduced_at,
        s.cfpipe_version,
-       s.jwst_version,
+       s.cal_version,
        s.crds_context,
        s.file_size,
        s.file_hash,
@@ -145,7 +145,7 @@ COMMENT ON COLUMN "catalog"."spectra"."dq_flags" IS 'Data quality flags of the s
 COMMENT ON COLUMN "catalog"."spectra"."date_obs" IS 'Date of the observation.';
 COMMENT ON COLUMN "catalog"."spectra"."reduced_at" IS 'Time the spectrum was reduced (UTC).';
 COMMENT ON COLUMN "catalog"."spectra"."cfpipe_version" IS 'Version of the CAMPFIRE pipeline that reduced it.';
-COMMENT ON COLUMN "catalog"."spectra"."jwst_version" IS 'Version of the jwst calibration package.';
+COMMENT ON COLUMN "catalog"."spectra"."cal_version" IS 'Version of the calibration software (the jwst package for JWST data).';
 COMMENT ON COLUMN "catalog"."spectra"."crds_context" IS 'CRDS calibration context.';
 COMMENT ON COLUMN "catalog"."spectra"."file_size" IS 'Size of the spec.fits file. [byte]';
 COMMENT ON COLUMN "catalog"."spectra"."file_hash" IS 'sha256 of the spec.fits as reduced (including all header info).';
@@ -627,7 +627,7 @@ FROM (VALUES ('objects'::text, 'object_id'::text, 1::integer, 'int64'::text, NUL
              ('spectra', 'date_obs', 17, 'string', NULL, 'Date of the observation.', false, ARRAY['catalog', 'release'], NULL, NULL),
              ('spectra', 'reduced_at', 18, 'timestamp', NULL, 'Time the spectrum was reduced (UTC).', false, ARRAY['catalog', 'release'], NULL, NULL),
              ('spectra', 'cfpipe_version', 19, 'string', NULL, 'Version of the CAMPFIRE pipeline that reduced it.', false, ARRAY['catalog', 'release'], NULL, NULL),
-             ('spectra', 'jwst_version', 20, 'string', NULL, 'Version of the jwst calibration package.', false, ARRAY['catalog', 'release'], NULL, NULL),
+             ('spectra', 'cal_version', 20, 'string', NULL, 'Version of the calibration software (the jwst package for JWST data).', false, ARRAY['catalog', 'release'], NULL, NULL),
              ('spectra', 'crds_context', 21, 'string', NULL, 'CRDS calibration context.', false, ARRAY['catalog', 'release'], NULL, NULL),
              ('spectra', 'file_size', 22, 'int64', 'byte', 'Size of the spec.fits file.', false, ARRAY['catalog', 'release'], NULL, NULL),
              ('spectra', 'file_hash', 23, 'string', NULL, 'sha256 of the spec.fits as reduced (including all header info).', false, ARRAY['catalog', 'release'], NULL, NULL),
@@ -817,7 +817,7 @@ GRANT SELECT ON TABLE "catalog"."model_columns" TO "anon", "authenticated", "ser
 
 CREATE OR REPLACE VIEW "catalog"."model_version" AS
 SELECT v.major, v.minor
-FROM (VALUES (1::integer, 1::integer)) AS v(major, minor);
+FROM (VALUES (2::integer, 0::integer)) AS v(major, minor);
 ALTER VIEW "catalog"."model_version" OWNER TO "postgres";
 COMMENT ON VIEW "catalog"."model_version" IS 'Version of the live catalog''s tables as (major, minor): the same as public.catalog_model_version().';
 REVOKE ALL ON TABLE "catalog"."model_version" FROM PUBLIC, "anon", "authenticated";
@@ -832,7 +832,7 @@ CREATE OR REPLACE FUNCTION public.catalog_model_version()
 RETURNS TABLE (major integer, minor integer)
 LANGUAGE sql IMMUTABLE
 SET search_path = public, pg_temp
-AS $$ SELECT 1, 1 $$;
+AS $$ SELECT 2, 0 $$;
 
 COMMENT ON FUNCTION public.catalog_model_version() IS 'Version of the live catalog tables as (major, minor), from model/model.json (catalog.model_version reports the same). A new major is a breaking change (rename, removal, changed meaning); a minor adds columns or tables. Major 0 is the tables before the primary data model; major 1 the tables under its names.';
 

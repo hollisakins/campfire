@@ -325,7 +325,7 @@ CREATE TABLE IF NOT EXISTS "public"."spectra" (
     -- (CMPFRVER) is the single pipeline-version string; reduced_at (CMPFRTIM)
     -- is the actual reduction time, distinct from the row's created_at/updated_at.
     "crds_context" "text",
-    "jwst_version" "text",
+    "cal_version" "text",
     "cfpipe_version" "text",
     "date_obs" "text",
     "reduced_at" timestamp with time zone,
@@ -891,7 +891,7 @@ CREATE TABLE IF NOT EXISTS "public"."deployments" (
     "deployed_by" "uuid",
     "deployed_at" timestamp with time zone DEFAULT "now"(),
     "cfpipe_version" "text",
-    "jwst_version" "text",
+    "cal_version" "text",
     "crds_context" "text",
     "config_snapshot" "jsonb",
     "n_targets" integer,
@@ -1932,7 +1932,7 @@ CREATE TABLE IF NOT EXISTS "public"."dr_spectra" (
     "file_size" bigint,
     "exposure_time" double precision,
     "crds_context" "text",
-    "jwst_version" "text",
+    "cal_version" "text",
     "cfpipe_version" "text",
     "date_obs" "text",
     "reduced_at" timestamp with time zone,

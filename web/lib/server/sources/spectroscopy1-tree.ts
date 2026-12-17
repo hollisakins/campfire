@@ -30,7 +30,7 @@ const COLUMNS: Record<Scope, Record<string, string>> = {
     signal_to_noise: 'signal_to_noise', exposure_time: 'exposure_time', redshift_auto: 'redshift_auto',
     chi2_min: 'chi2_min', confidence: 'confidence', dq_flags: 'dq_flags', program_slug: 'program_slug',
     observation: 'observation', date_obs: 'date_obs', cfpipe_version: 'cfpipe_version',
-    jwst_version: 'jwst_version', crds_context: 'crds_context',
+    cal_version: 'cal_version', crds_context: 'crds_context',
   },
   // a target's conditions, on the spectrum row that stands for it
   targets: {
