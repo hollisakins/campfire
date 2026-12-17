@@ -123,6 +123,12 @@ published to PyPI when that PR merges.
   and WFC3/IR alike. A field shows the new image on the portal once `expmap`
   has been rerun and it is redeployed.
 
+- **A field can name regions of the sky.** `[[<field>.regions]]` tables in
+  `fields.toml` give a `name` with a circle (`center`, `radius_arcmin`) or a
+  `polygon` of `[ra, dec]` corners. The pipeline checks them when the field
+  loads and does nothing else with them; the portal draws them on the
+  field's coverage panel.
+
 - **The observation summary's `jwst_version` is now `cal_version`.** The
   column and the metadata key of `<obs>_summary.ecsv` hold the version of the
   calibration software (`CAL_VER`), under a name that does not say which

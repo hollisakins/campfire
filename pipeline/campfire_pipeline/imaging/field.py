@@ -314,7 +314,7 @@ KNOWN_STEPS = frozenset({
 # What a field table holds besides its instruments' tables.
 INSTRUMENT_TABLES = frozenset({'nircam', 'miri', 'romanwfi', 'acswfc',
                                'wfc3ir'})
-FIELD_KEYS = frozenset({'tiling', 'display_name'}) | INSTRUMENT_TABLES
+FIELD_KEYS = frozenset({'tiling', 'display_name', 'regions'}) | INSTRUMENT_TABLES
 
 # Keys of an instrument's table that are not step overrides.
 RESERVED_KEYS = frozenset({
@@ -428,7 +428,7 @@ class Field:
         if unknown:
             raise ValueError(
                 f"Field '{name}': unknown key(s) {unknown} in [{name}]. A "
-                f"field table holds `tiling`, `display_name` and one table "
+                f"field table holds `tiling`, `display_name`, `regions` and one table "
                 f"per instrument ({', '.join(sorted(INSTRUMENT_TABLES))}); "
                 f"filters, files, epochs, rgb and step overrides go in the "
                 f"instrument's table, tiles in a grid of [{name}.tiling].")
@@ -436,6 +436,7 @@ class Field:
         # instrument shares. `ic` is this instrument's table.
         ic = cls._instrument_table(name, fc)
         tiling = fieldsfile.tiling(name, fc)
+        fieldsfile.regions(name, fc)    # checked here; the portal draws them
 
         filters = ic['filters']
         if isinstance(filters, str):
