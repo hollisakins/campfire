@@ -416,7 +416,7 @@ export interface ImagingProvenance {
   cfpipe_version: string | null;
   /** The calibration software's version: jwst for a JWST instrument, the
    *  HST calibration software's for an HST one. */
-  jwst_version: string | null;
+  cal_version: string | null;
   crds_context: string | null;
 }
 
@@ -433,7 +433,7 @@ export interface NircamFieldSummary extends Omit<NircamFieldCard, 'layout_url'> 
   cfpipe_version: string | null;
   /** Science-content sha256 (P0b); null until backfilled / redeployed. */
   science_hash?: string | null;
-  jwst_version: string | null;
+  cal_version: string | null;
   crds_context: string | null;
   /** The same, per instrument (each instrument is deployed on its own); the
    *  three fields above are NIRCam's when the field has NIRCam mosaics. */

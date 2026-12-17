@@ -24,6 +24,9 @@ class Instrument(str, Enum):
     NIRCAM = "nircam"
     MIRI = "miri"
     ROMANWFI = "romanwfi"
+    # HST imaging: each detector is an instrument of its own
+    ACSWFC = "acswfc"
+    WFC3IR = "wfc3ir"
 
 
 class LifecycleClass(str, Enum):
@@ -64,7 +67,7 @@ class Scope:
     obs: str | None = None              # NIRSpec observation name (products/raw/reference unit)
     field: str | None = None            # NIRCam field name (products/reference unit)
     filt: str | None = None             # filter, e.g. 'f444w'
-    pid: str | None = None              # JWST program id (raw/nircam, raw/miri partition)
+    pid: str | None = None              # program id (raw/<imaging instrument> partition)
     data_subdir: str | None = None      # raw/nirspec partition (obs-declared)
     source_id: str | None = None        # NIRSpec source / slit id
     detector: str | None = None         # 'nrs1','nrs2','nrcalong',...

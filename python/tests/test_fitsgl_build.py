@@ -11,11 +11,14 @@ import json
 import toml
 
 from campfire.fitsgl.build import (
+    _drop_split_lattice_bands,
     _load_rgb_config,
     _rgb_config_from_fields_toml,
+    band_scales,
     build_fitsgl_toml,
     derive_viewer,
     group_bands,
+    nest_level,
     select_mosaics,
 )
 
@@ -238,7 +241,7 @@ def _fake_field(tmp_path):
     _write_mosaic(products, "cosmos", "f150w", "B2", "30mas", ("_sci.fits",))
     # PRIMER: off-grid, not in the fiducial set
     _write_mosaic(products, "cosmos", "f444w", "PRIMER", "30mas", ("_i2d.fits",))
-    # a coarser scale that must be filtered out
+    # a coarser scale of a filter that has the reference scale: not taken
     _write_mosaic(products, "cosmos", "f444w", "A1", "60mas", ("_i2d.fits",))
     # an epoch subset of f444w/A1: same (filter, tile) as the full-field mosaic,
     # sorts BEFORE it (`A1_CW_manifest` < `A1_manifest`), so absent an epoch filter
@@ -251,7 +254,7 @@ def test_select_mosaics_filters_scale_and_tiles(tmp_path):
     dirs = _fake_field(tmp_path)
     picked = select_mosaics(dirs, "cosmos", ["f150w", "f444w"],
                             pixel_scale="30mas", tiles={"A1", "B2"})
-    # PRIMER and the 60mas slot are excluded
+    # PRIMER and f444w's 60mas slot are excluded
     assert {(m["filter"], m["tile"]) for m in picked} == {
         ("f444w", "A1"), ("f444w", "B2"), ("f150w", "A1"), ("f150w", "B2"),
     }
@@ -259,6 +262,61 @@ def test_select_mosaics_filters_scale_and_tiles(tmp_path):
     ext = {(m["filter"], m["tile"]): m["extension"] for m in picked}
     assert ext[("f444w", "A1")] == "sci"
     assert ext[("f444w", "B2")] == "i2d"
+
+
+def test_nest_level():
+    assert nest_level("30mas", "30mas") == 0
+    assert nest_level("60mas", "30mas") == 1
+    assert nest_level("120mas", "30mas") == 2
+    assert nest_level("30mas", "60mas") is None  # finer than the reference
+    assert nest_level("40mas", "30mas") is None  # not a power of two
+    assert nest_level("90mas", "30mas") is None
+
+
+def test_select_mosaics_takes_a_band_at_its_own_scale(tmp_path):
+    """A filter with no mosaic at the reference scale joins at its finest
+    coarser nested scale, every tile of it at that one scale."""
+    dirs = _fake_field(tmp_path)
+    products = dirs["products"]
+    # f770w only at 60mas (as MIRI is combined); f1000w at 60mas and 120mas
+    _write_mosaic(products, "cosmos", "f770w", "A1", "60mas", ("_sci.fits",))
+    _write_mosaic(products, "cosmos", "f770w", "B2", "60mas", ("_sci.fits",))
+    _write_mosaic(products, "cosmos", "f1000w", "A1", "120mas", ("_sci.fits",))
+    _write_mosaic(products, "cosmos", "f1000w", "B2", "60mas", ("_sci.fits",))
+    # a scale that does not nest is never taken
+    _write_mosaic(products, "cosmos", "f1500w", "A1", "40mas", ("_sci.fits",))
+    picked = select_mosaics(dirs, "cosmos", ["f444w", "f770w", "f1000w", "f1500w"],
+                            pixel_scale="30mas", tiles={"A1", "B2"})
+    got = {(m["filter"], m["tile"]): m["pixel_scale"] for m in picked}
+    assert got == {
+        ("f444w", "A1"): "30mas", ("f444w", "B2"): "30mas",
+        ("f770w", "A1"): "60mas", ("f770w", "B2"): "60mas",
+        ("f1000w", "B2"): "60mas",  # the 120mas tile is dropped, not mixed in
+    }
+    assert band_scales(picked) == {"f444w": "30mas", "f770w": "60mas", "f1000w": "60mas"}
+
+
+def _write_fits(path, crpix):
+    from astropy.io import fits
+    import numpy as np
+    hdu = fits.PrimaryHDU(np.zeros((2, 2), dtype="float32"))
+    hdu.header["CRPIX1"], hdu.header["CRPIX2"] = crpix
+    hdu.writeto(path)
+
+
+def test_a_band_with_tiles_off_one_lattice_is_left_out(tmp_path, capsys):
+    """Tiles half a pixel apart cannot be placed by FitsGL: the band is dropped
+    (with a warning) instead of failing the whole dataset."""
+    def mosaic(filt, tile, crpix):
+        path = tmp_path / f"{filt}_{tile}.fits"
+        _write_fits(path, crpix)
+        return {"filter": filt, "tile": tile, "pixel_scale": "60mas", "path": path}
+    good = [mosaic("f770w", "A1", (100.25, 50.75)), mosaic("f770w", "A2", (-8549.75, 50.75))]
+    split = [mosaic("f1000w", "A1", (100.25, 11545.75)), mosaic("f1000w", "A7", (100.25, 23086.25))]
+    single = [mosaic("f2100w", "A7", (100.25, 23086.25))]
+    kept = _drop_split_lattice_bands(good + split + single)
+    assert {m["filter"] for m in kept} == {"f770w", "f2100w"}
+    assert "f1000w" in capsys.readouterr().err
 
 
 def test_select_mosaics_skips_epoch_subsets(tmp_path):

@@ -216,7 +216,7 @@ export function StorageObjectDrawer({ id, onClose }: { id: number; onClose: () =
                   <Row label="Status">{data.deployment.status}</Row>
                   <Row label="Deployed">{fmtDate(data.deployment.deployed_at)}</Row>
                   <Row label="cfpipe">{data.deployment.cfpipe_version ?? '—'}</Row>
-                  <Row label="jwst">{data.deployment.jwst_version ?? '—'}</Row>
+                  <Row label="Calibration">{data.deployment.cal_version ?? '—'}</Row>
                   <Row label="CRDS">{data.deployment.crds_context ?? '—'}</Row>
                 </div>
               )}

@@ -440,7 +440,7 @@ Errors carry a `code`: `not_owner` (403, the tag is not yours), `cannot_comment`
 The latest version of the Python client and the oldest version the server still supports. No key.
 
 ```json
-{"latest": "2.0.0", "minimum": "2.0.0", "enforced_minimum": "2.0.0", "catalog_model": {"major": 1, "minor": 0}}
+{"latest": "2.0.0", "minimum": "2.0.0", "enforced_minimum": "2.0.0", "catalog_model": {"major": 2, "minor": 0}}
 ```
 
 ---

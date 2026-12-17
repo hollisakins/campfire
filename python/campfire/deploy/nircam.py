@@ -105,6 +105,29 @@ _MIRI_CFP_TO_STAGE = [
 ]
 
 
+# The HST chain (campfire_pipeline.common.cfp.HST), ACS/WFC's and WFC3/IR's
+# (only WFC3/IR has the persistence step).
+_HST_CFP_TO_STAGE = [
+    ('CFP_CAL',  'calibrate'),
+    ('CFP_CR',   'crreject'),
+    ('CFP_PERS', 'persistence'),
+    ('CFP_BKG',  'bkg'),
+    ('CFP_TRL',  'trails'),
+    ('CFP_PREV', 'preview'),
+    ('CFP_ALGN', 'align'),
+    ('CFP_MASK', 'apply_mask'),
+    ('CFP_BPIX', 'bad_pixel'),
+    ('CFP_OUT',  'outlier'),
+]
+
+
+def _hst_name_parts(stem):
+    """``(visit, detector)`` from an HST exposure name, ``{rootname}_{detector}``:
+    the visit is the first six characters of the rootname."""
+    rootname, _, detector = stem.partition('_')
+    return rootname[:6] or None, detector or None
+
+
 def _jwst_name_parts(stem):
     """``(visit, detector)`` from a JWST exposure name:
     ``{visit}_{activity}_{exposure}_{detector}``."""
@@ -193,6 +216,21 @@ IMAGING_PROFILES = {
         instrument='miri', label='MIRI', exposure_glob='jw*_mirimage.fits',
         cfp_to_stage=tuple(_MIRI_CFP_TO_STAGE), first_stage='detector1',
         combine_stamps=('CFP_BPIX', 'CFP_OUT'), config_table='miri',
+        catalog_instrument='nircam'),
+    # HST: one file per detector, named for it (the header's DETECTOR is the
+    # camera), aligned to the field's NIRCam catalogs. An ACS filter name
+    # counts nanometers (F814W), a WFC3/IR one 10 nm (F160W).
+    'acswfc': ImagingProfile(
+        instrument='acswfc', label='ACS/WFC', exposure_glob='j*_wfc[12].fits',
+        cfp_to_stage=tuple(_HST_CFP_TO_STAGE), first_stage='calibrate',
+        combine_stamps=('CFP_BPIX', 'CFP_OUT'), name_parts=_hst_name_parts,
+        detector_keyword=None, config_table='acswfc', filter_unit_nm=1,
+        catalog_instrument='nircam'),
+    'wfc3ir': ImagingProfile(
+        instrument='wfc3ir', label='WFC3/IR', exposure_glob='i*_ir.fits',
+        cfp_to_stage=tuple(_HST_CFP_TO_STAGE), first_stage='calibrate',
+        combine_stamps=('CFP_BPIX', 'CFP_OUT'), name_parts=_hst_name_parts,
+        detector_keyword=None, config_table='wfc3ir',
         catalog_instrument='nircam'),
 }
 
@@ -654,7 +692,7 @@ def build_fits_upload_tasks(field, exposures, profile=None):
 _EXPMAP_NONFIDUCIAL_STEMS = ('_uncal', '_canonical')
 
 # The per-filter expmap products deployed together: the coverage FITS and the
-# dark web plot PNG (NIRCam page redesign). product_type is key-derived at
+# depth image for the web, a PNG (the map itself, drawn by the portal). product_type is key-derived at
 # registration, so each just needs its canonical key + content type. The kind
 # is the instrument's (``<instrument>_expmap``, ``<instrument>_expmap_plot``).
 _EXPMAP_DEPLOY = (
@@ -671,7 +709,7 @@ def discover_expmap_tasks(dirs, field, filters, profile=None):
 
     Expmaps are per-``(field, filter)`` coverage maps written into the canonical
     filter directory (``products/<instrument>/<field>/<filter>/expmap_*``), alongside the
-    mosaics/exposures. Deploys both the coverage **FITS** and its dark web **PNG**
+    mosaics/exposures. Deploys both the coverage **FITS** and its depth image for the web (**PNG**)
     plot; only the **fiducial** map (``expmap_<field>_<filter>.{fits,png}``, no stage
     suffix) is shipped — the reducer-only ``_uncal`` quick-look (and any pre-rename
     ``_canonical`` leftover) is skipped so a user gets a single, unqualified map. The
@@ -732,7 +770,7 @@ def _provenance_from_header(path):
 
 
 def _read_field_provenance(dirs, field, filters, *, prefer_mosaic=True, profile=None):
-    """Best-effort ``(cfpipe_version, jwst_version, crds_context)`` for a field.
+    """Best-effort ``(cfpipe_version, cal_version, crds_context)`` for a field.
 
     Prefer the local ``i2d`` mosaic header (the combined science product) — the
     i2d is no longer uploaded to the cloud, but ``discover_mosaics`` still
@@ -1007,7 +1045,7 @@ def _build_nircam_plan(field, filters, *, draft, products=None, tiles=None,
     # Batch-level provenance (audit B2). Without mosaics in the selection they
     # are not part of this deployment, so a stale on-disk i2d must not supply
     # it: read the exposures instead.
-    cfpipe_version, jwst_version, crds_context = _read_field_provenance(
+    cfpipe_version, cal_version, crds_context = _read_field_provenance(
         dirs, field, filters, prefer_mosaic='mosaics' in want, profile=profile)
 
     from campfire.deploy.fields import load_fields_toml
@@ -1035,7 +1073,7 @@ def _build_nircam_plan(field, filters, *, draft, products=None, tiles=None,
         records=records,
         mosaics=mosaics,
         cfpipe_version=cfpipe_version,
-        jwst_version=jwst_version,
+        cal_version=cal_version,
         crds_context=crds_context,
         in_fields_toml=in_fields_toml,
         draft=draft,
@@ -1106,7 +1144,7 @@ def _execute_nircam_plan(plan, client, store, config, *, steal_lease=False, chan
     deployment_id = insert_deployment(
         client, field=field, instrument=instrument, deployed_by=user_id,
         status='draft' if draft else 'published', n_targets=len(plan.records),
-        cfpipe_version=plan.cfpipe_version, jwst_version=plan.jwst_version,
+        cfpipe_version=plan.cfpipe_version, cal_version=plan.cal_version,
         crds_context=plan.crds_context, changelog=changelog)
     status_word = 'draft, admin-only' if draft else 'published, public'
     print(f"Deployment #{deployment_id} opened ({status_word})")

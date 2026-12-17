@@ -224,7 +224,8 @@
             min_row_pixels = 0
 
     [nircam.bkg.variance]
-        block_size = 7
+        model = "linear" # VAR_RNOISE = a * read variance + b, fitted on sky pixels; "scale": one factor from block sums
+        block_size = 7 # block side of the "scale" model
 
     [nircam.bkg.detrend]
         # conditioning detrend: zero-median 2-D structure model subtracted from 
@@ -478,18 +479,16 @@
     grow_negative = true
     grow_edge_buffer = 50
 
-    max_radius = 20
+    compare = "observation" # exposures one is compared with: "all" that overlap it, or those of its "program", "observation" or "visit"
+    protect_stars = true # leave unflagged the cores of catalog stars that moved between the exposures compared
+    protect_radius = 0.4 # arcsec
+    protect_min_motion = 0.15 # native pixels, first to last exposure compared
     good_bits = "~DO_NOT_USE"
-    weight_type = "ivm"
     pixfrac = 1.0
     kernel = "square"
-    fillval = "INDEF"
     maskpt = 0.1
     scale = "1.2 0.7"
-    snr = "3.0 2.0"
-    backg = 0.0
-    resample_data = true
-    cross_program_overlap = false
+    snr = "3.0 2.0" # in sigma of the scatter measured on the exposure
     plot = true
 
 [nircam.resample]
@@ -876,22 +875,18 @@
         snr_min = 20.0
 
 [miri.outlier]
-    # NIRCam's per-visit outlier engine with the stock jwst thresholds
-    # (snr, scale, maskpt are the OutlierDetectionStep defaults, which is
-    # what the published reductions run).
+    # snr, scale and maskpt are the jwst OutlierDetectionStep defaults.
     grow_large_regions = false
-    max_radius = 20
+    compare = "observation" # exposures one is compared with: "all" that overlap it, or those of its "program", "observation" or "visit"
+    protect_stars = true # leave unflagged the cores of catalog stars that moved between the exposures compared
+    protect_radius = 0.4 # arcsec
+    protect_min_motion = 0.15 # native pixels, first to last exposure compared
     good_bits = "~DO_NOT_USE"
-    weight_type = "ivm"
     pixfrac = 1.0
     kernel = "square"
-    fillval = "INDEF"
     maskpt = 0.7
     scale = "1.2 0.7"
     snr = "5.0 4.0"
-    backg = 0.0
-    resample_data = true
-    cross_program_overlap = false
     plot = true
 
 [miri.resample]
@@ -1111,15 +1106,7 @@
     # thresholds of the stcal test. The ramp fit of the Level 2 file has
     # already removed most cosmic rays; what is left is what it missed and
     # what moves between dithers.
-    # "block": on the projection region's own grid at the detector's scale,
-    # in blocks of block_cells x block_cells sky cells. An exposure is
-    # compared with every exposure of its program that overlaps it, whatever
-    # tiles the run is for, and its flags are the same whatever the block;
-    # it is flagged again when one of those exposures changes. "filter": one
-    # pass per program on one grid, each exposure drizzled once (a grid the
-    # size of the field); "visit": NIRCam's per-visit pass.
-    scope = "block"
-    block_cells = 8
+    block_cells = 8 # the work is done in blocks of block_cells x block_cells sky cells
     # Temporary directory of the outlier pass (default: $CAMPFIRE_SCRATCH/tmp
     # when set, otherwise the work directory).
     scratch_dir = ""
@@ -1128,7 +1115,10 @@
     kernel = "square"
     scale = "1.2 0.7"
     snr = "5.0 4.0"
-    cross_program_overlap = false
+    compare = "program" # exposures one is compared with: "all" that overlap it, or those of its "program", "observation" or "visit"
+    protect_stars = true # leave unflagged the cores of catalog stars that moved between the exposures compared
+    protect_radius = 0.4 # arcsec
+    protect_min_motion = 0.15 # native pixels, first to last exposure compared
     grow_large_regions = false
     plot = false
 
@@ -1197,3 +1187,220 @@
     plot_downsample = 4
     thumbnail_max_dim = 500
     quicklook_max_dim = 4096
+
+# === HST: ACS/WFC ===
+[acswfc.calibrate]
+    crds_context = "hst_1372.pmap" # HST CRDS context the reference files are selected under
+    nthreads = 1 # threads of calacs.e's CTE correction, per exposure
+
+[acswfc.crreject]
+    driz_cr_snr = "3.5 3.0" # S/N thresholds of the two passes (AstroDrizzle driz_cr)
+    driz_cr_scale = "1.2 0.7" # gradient scales of the two passes
+    combine_type = "minmed" # the comparison image: a median that takes the minimum where one input stands out
+    combine_nsigma = "4 3" # how far above the median, in sigma, before the minimum is taken (two passes)
+    combine_grow = 1 # pixels the flags are grown by in the median
+    driz_cr_grow = 1 # pixels the flags are grown by in the exposure
+    driz_cr_ctegrow = 0 # pixels the flags are grown by along the readout direction
+    thin_depth = 2 # where at most this many exposures of the visit cover, the single-exposure rule's flags are added (0: off)
+    level = true # take the shape of each exposure's background out of the copies that are compared
+    level_box_size = 154 # box of the leveling fit, pixels
+    level_filter_size = 3 # boxes the leveling fit is median-filtered over
+    level_sigma = 3.0 # clip of the leveling fit
+    level_exclude_percentile = 90.0 # a box with more than this percentage masked is not fitted
+    single_sigclip = 4.5 # an exposure alone in its visit (L.A.Cosmic): detection threshold, sigma
+    single_sigfrac = 0.3 # fraction of the threshold at which neighbors are added
+    single_objlim = 10.0 # contrast over a real source's fine structure
+    single_niter = 4 # passes
+    single_grow = 1 # pixels each flagged region is grown by
+
+[acswfc.bkg]
+    n_iterations = 3 # passes of mask, levels and 2-D fit
+    plot = true # write a before/after PDF beside the exposure
+    subtract_2d = true # fit and subtract the smooth 2-D background
+    pixel_scale_factor = 0.6 # 30 mas over the detector's pixel: every length below is in 30 mas pixels
+
+    [acswfc.bkg.mask]
+        ring_radius_in = 80
+        ring_width = 4
+        ring_downsample = 4
+        ring_clip_max_sigma = 5.0
+        ring_clip_box_size = 100
+        ring_clip_filter_size = 3
+        tier_kernel_size = [25, 15, 5, 2]
+        tier_npixels = [15, 10, 3, 1]
+        tier_nsigma = [1.5, 1.5, 1.5, 1.5]
+        tier_dilate_size = [33, 25, 21, 19]
+
+    [acswfc.bkg.pedestal]
+        scope = "per_amp" # one level per amplifier ("frame": one per detector)
+        sigma = 3.0
+        maxiters = 3
+
+    [acswfc.bkg.detrend]
+        enabled = true # condition the level fits on a coarse 2-D model that is not subtracted
+        box_size = 256
+        filter_size = 3
+        sigma = 3.0
+        exclude_percentile = 90
+
+    [acswfc.bkg.bkg2d]
+        box_size = 32
+        filter_size = 3
+        sigma = 3.0
+        exclude_percentile = 90
+        extra_dilate = 20 # extra growth of the source mask for the 2-D fit
+
+[acswfc.trails]
+    binsize = 2 # the chip is binned by this before the transform
+    detect_threshold = 5.0 # the finder's detection threshold in its transform, sigma
+    max_width = 75 # widest streak the finder considers, pixels
+    min_length = 25 # shortest streak the finder considers, pixels
+    min_snr = 8.0 # a candidate below this is not masked
+    min_persistence = 0.8 # share of the streak's length along which it must be detected
+    min_trail_length = 500 # a line crossing fewer pixels of the chip is not masked
+    grow = 12 # pixels added to the finder's width on each side
+
+[acswfc.align]
+    pool = "visit" # "visit": tie a visit's exposures to each other, then fit them to the catalog as one; "exposure": each on its own
+    fit = "auto" # "rigid" (shift, rotation), "linear" (plus scale and skew), or "auto" (linear when the matches can hold it)
+    linear_max_error = 3.0 # fit = "auto": largest uncertainty of a linear term (mas per 100 arcsec) for the linear fit to be used
+    chip_fits = false # a shift and rotation per chip after the pool's fit
+    exposure_fits = true # with chip_fits: also a fit of every chip in every exposure
+    tie_min_matched = 20 # common sources needed to fit one exposure to another
+    detect_fwhm = 2.2 # detection: matched-filter width (native pixels)
+    detect_snr_thresh = 3.0 # detection: per-pixel S/N threshold
+    detect_minarea = 9 # detection: minimum area (pixels)
+    snr_min = 10.0 # detection: minimum integrated S/N
+    saturation_grow = 5 # drop a detection within this many pixels of a saturated pixel
+    coarse_searchrad = 70.0 # search radius of the gross shift (arcsec)
+    match_radius = 0.5 # one-to-one match radius (arcsec)
+    min_matched = 6 # matches a pool needs
+    min_coverage_arcsec = 5.0 # sky coverage of the matches a pool needs (arcsec)
+    max_residual_arcsec = 0.1 # residual above which a chip is refused (arcsec)
+    fine_min_significance = 3.0 # significance a chip fit's shift must reach (with chip_fits)
+
+[acswfc.preview]
+    max_dim = 1024
+    cmap = "Greys"
+
+[acswfc.outlier]
+    # Keys not set here are [nircam.outlier]'s.
+    compare = "program" # exposures one is compared with: "all" that overlap it, or those of its "program" or "visit"
+    snr = "3.5 3.0" # S/N thresholds of the two passes
+    scale = "1.2 0.7" # gradient scales of the two passes
+    maskpt = 0.7 # a single drizzle's pixel enters the median at this fraction of the exposure's median weight
+    protect_radius = 0.5 # arcsec
+
+[acswfc.resample]
+    # Keys not set here are [nircam.resample]'s.
+    mosaic_name = "mosaic_acswfc_[filter]_[field_name]_[pixel_scale]_[tile]"
+
+# === HST: WFC3/IR ===
+[wfc3ir.calibrate]
+    crds_context = "hst_1372.pmap" # HST CRDS context the reference files are selected under
+
+[wfc3ir.crreject]
+    driz_cr_snr = "8.0 5.0" # looser than ACS/WFC: the ramp fit has removed most hits
+    driz_cr_scale = "2.5 0.7" # gradient scales of the two passes
+    combine_type = "minmed" # the comparison image: a median that takes the minimum where one input stands out
+    combine_nsigma = "4 3" # how far above the median, in sigma, before the minimum is taken (two passes)
+    combine_grow = 1 # pixels the flags are grown by in the median
+    driz_cr_grow = 1 # pixels the flags are grown by in the exposure
+    driz_cr_ctegrow = 0 # pixels the flags are grown by along the readout direction
+    level = true # take the shape of each exposure's background out of the copies that are compared
+    level_box_size = 60 # box of the leveling fit, pixels
+    level_filter_size = 3 # boxes the leveling fit is median-filtered over
+    level_sigma = 3.0 # clip of the leveling fit
+    level_exclude_percentile = 90.0 # a box with more than this percentage masked is not fitted
+
+[wfc3ir.persist]
+    time = 2500.0 # a pixel saturated within this many seconds before is flagged
+    fluence = 70000.0 # electrons collected at which a pixel counts as saturated
+
+[wfc3ir.bkg]
+    n_iterations = 3 # passes of mask, levels and 2-D fit
+    plot = true # write a before/after PDF beside the exposure
+    subtract_2d = true # fit and subtract the smooth 2-D background
+    pixel_scale_factor = 0.234 # 30 mas over the detector's pixel: every length below is in 30 mas pixels
+
+    [wfc3ir.bkg.mask]
+        ring_radius_in = 80
+        ring_width = 4
+        ring_downsample = 1
+        ring_clip_max_sigma = 5.0
+        ring_clip_box_size = 100
+        ring_clip_filter_size = 3
+        tier_kernel_size = [25, 15, 5, 2]
+        tier_npixels = [15, 10, 3, 1]
+        tier_nsigma = [1.5, 1.5, 1.5, 1.5]
+        tier_dilate_size = [33, 25, 21, 19]
+
+    [wfc3ir.bkg.pedestal]
+        scope = "per_amp" # one level per amplifier ("frame": one per detector)
+        sigma = 3.0
+        maxiters = 3
+
+    [wfc3ir.bkg.detrend]
+        enabled = true # condition the level fits on a coarse 2-D model that is not subtracted
+        box_size = 256
+        filter_size = 3
+        sigma = 3.0
+        exclude_percentile = 90
+
+    [wfc3ir.bkg.bkg2d]
+        box_size = 32
+        filter_size = 3
+        sigma = 3.0
+        exclude_percentile = 90
+        extra_dilate = 20 # extra growth of the source mask for the 2-D fit
+
+[wfc3ir.trails]
+    lost_bridge = 2 # pixels by which lost-time pixels are grown before grouping
+    lost_min_length = 300 # shortest band of lost-time pixels taken as a trail
+    lost_min_share = 0.7 # share of the band's line that must have lost time
+    lost_max_rms = 6.0 # scatter of the pixels across the line, pixels
+    lost_width_factor = 2.2 # the band is widened to this times its half width
+    detect_threshold = 5.0 # the finder's detection threshold in its transform, sigma
+    max_width = 75 # widest streak the finder considers, pixels
+    min_length = 25 # shortest streak the finder considers, pixels
+    min_snr = 8.0 # a candidate below this is not masked
+    min_persistence = 0.8 # share of the streak's length along which it must be detected
+    min_trail_length = 300 # a line crossing fewer pixels of the detector is not masked
+    max_trail_width = 20 # a wider candidate is diffuse light
+    grow = 3 # pixels added on each side
+
+[wfc3ir.align]
+    pool = "visit" # "visit": tie a visit's exposures to each other, then fit them to the catalog as one; "exposure": each on its own
+    fit = "auto" # "rigid" (shift, rotation), "linear" (plus scale and skew), or "auto" (linear when the matches can hold it)
+    linear_max_error = 3.0 # fit = "auto": largest uncertainty of a linear term (mas per 100 arcsec) for the linear fit to be used
+    chip_fits = false # a shift and rotation per chip after the pool's fit
+    exposure_fits = true # with chip_fits: also a fit of every chip in every exposure
+    tie_min_matched = 20 # common sources needed to fit one exposure to another
+    detect_fwhm = 1.3 # detection: matched-filter width (native pixels)
+    detect_snr_thresh = 3.0 # detection: per-pixel S/N threshold
+    detect_minarea = 9 # detection: minimum area (pixels)
+    snr_min = 10.0 # detection: minimum integrated S/N
+    saturation_grow = 5 # drop a detection within this many pixels of a saturated pixel
+    coarse_searchrad = 70.0 # search radius of the gross shift (arcsec)
+    match_radius = 0.5 # one-to-one match radius (arcsec)
+    min_matched = 6 # matches a pool needs
+    min_coverage_arcsec = 5.0 # sky coverage of the matches a pool needs (arcsec)
+    max_residual_arcsec = 0.1 # residual above which a chip is refused (arcsec)
+    fine_min_significance = 3.0 # significance a chip fit's shift must reach (with chip_fits)
+
+[wfc3ir.preview]
+    max_dim = 1024
+    cmap = "Greys"
+
+[wfc3ir.outlier]
+    # Keys not set here are [nircam.outlier]'s.
+    compare = "program" # exposures one is compared with: "all" that overlap it, or those of its "program" or "visit"
+    snr = "8.0 5.0" # S/N thresholds of the two passes
+    scale = "5.0 0.7" # gradient scales of the two passes
+    maskpt = 0.7 # a single drizzle's pixel enters the median at this fraction of the exposure's median weight
+    protect_radius = 0.4 # arcsec
+
+[wfc3ir.resample]
+    # Keys not set here are [nircam.resample]'s.
+    pixel_scale = "60mas" # the detector's pixel is 128 mas
+    mosaic_name = "mosaic_wfc3ir_[filter]_[field_name]_[pixel_scale]_[tile]"

@@ -71,7 +71,7 @@ export const CATALOGUE: Record<TreeTable, TableDef> = {
     redshift_auto: num('Auto redshift'), chi2_min: num('Redshift fit χ² (min)'), confidence: num('Redshift fit confidence'),
     dq_flags: bits('Quality flags', 'dq_flags'), deploy_status: text('Deploy status', 'deploy_status'),
     program_slug: text('Program', 'program'), observation: text('Observation', 'observation'),
-    date_obs: text('Observation date'), cfpipe_version: text('cfpipe version'), jwst_version: text('jwst version'),
+    date_obs: text('Observation date'), cfpipe_version: text('cfpipe version'), cal_version: text('Calibration version'),
     crds_context: text('CRDS context'), is_public: bool('Public'),
     reduced_at: ts('Reduced'), created_at: ts('Created'), updated_at: ts('Updated'),
   },

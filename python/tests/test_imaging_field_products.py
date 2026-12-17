@@ -157,6 +157,41 @@ def test_a_nircam_deploy_writes_the_typed_columns_as_before(tmp_path, monkeypatc
     assert "set_field_coverage" not in client.rpc_names()
 
 
+_LAYOUT_WITH_OUTLINE = {
+    "coverage_area_arcmin2": 58.2, "coverage_area_deg2": 0.0161667,
+    "pixel_scale_arcsec": 0.5, "texp_range_s": [400.0, 3301.0],
+    "footprint": [[[150.0, 2.0], [150.1, 2.0], [150.1, 2.1], [150.0, 2.0]]]}
+
+
+@pytest.mark.parametrize("instrument", ["nircam", "testcam"])
+def test_every_instruments_deploy_records_the_outline_of_its_coverage(tmp_path, monkeypatch, instrument):
+    _write_root(tmp_path, monkeypatch)
+    products = tmp_path / "products" / instrument / "cosmos"
+    products.mkdir(parents=True)
+    (products / "cosmos_layout.json").write_text(json.dumps(_LAYOUT_WITH_OUTLINE))
+    client = FakePostgrest()
+    assert F.upsert_field_on_deploy(client, products, "cosmos", 9, instrument=instrument) is True
+    (rpc,) = [r for r in client.rpcs if r.name == "set_field_footprint"]
+    assert rpc.params == {
+        "p_field": "cosmos", "p_instrument": instrument,
+        "p_footprint": {"rings": _LAYOUT_WITH_OUTLINE["footprint"],
+                        "texp_range_s": [400.0, 3301.0], "deployment_id": 9}}
+    # after the row exists: the upsert comes first
+    assert client.upserts and "footprints" not in client.upserts[0][2]
+
+
+def test_a_layout_file_without_an_outline_records_no_footprint(tmp_path, monkeypatch):
+    _write_root(tmp_path, monkeypatch)
+    products = tmp_path / "products" / "nircam" / "cosmos"
+    products.mkdir(parents=True)
+    (products / "cosmos_layout.json").write_text(json.dumps({"coverage_area_arcmin2": 1.0}))
+    client = FakePostgrest()
+    assert F.upsert_field_on_deploy(client, products, "cosmos", 9) is True
+    assert "set_field_footprint" not in client.rpc_names()
+    assert F.footprint_payload(None, 3) is None
+    assert F.footprint_payload({"footprint": []}, 3) is None
+
+
 def test_coverage_payload():
     assert F.instrument_coverage_payload(None, 1) is None
     assert F.instrument_coverage_payload({"field": "x"}, 1) is None
@@ -206,6 +241,10 @@ def test_the_default_single_band_is_the_reddest_across_instruments(second_instru
     assert fb.derive_viewer(None, ["f814w", "f115w"])["band"] == "f814w"
     assert fb._filter_wavelength("f814w", second_instrument)[1] == 814
     assert fb._filter_wavelength("f444w")[1] == 4440
+    # HST long-pass and extremely wide names
+    assert fb._filter_wavelength("f850lp", "acswfc")[1] == 850
+    assert fb._filter_wavelength("f350lp", "acswfc")[1] == 350
+    assert fb._filter_wavelength("f160w", "wfc3ir")[1] == 1600
     # an instrument without a profile reads as the JWST convention
     assert fb._filter_wavelength("f770w", "unregistered")[1] == 7700
 

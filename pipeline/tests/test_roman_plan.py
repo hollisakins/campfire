@@ -111,7 +111,7 @@ def test_blocks_hold_their_inputs_and_what_they_are_compared_with(
     cells = [c for b in found for c in b.cells]
     assert sorted(cells) == sorted(plan.cell_coverage(field, 'f087'))
     # with programs compared, the two on one spot are
-    mixed = plan.field_blocks(field, 'f087', block_cells=4, cross_program=True)
+    mixed = plan.field_blocks(field, 'f087', block_cells=4, compare='all')
     assert all(set(b.inputs) <= set(b.compared) for b in mixed)
     # a block is the same whatever else is asked for
     only = plan.field_blocks(field, 'f087', block_cells=4, tiles=first.cells)
@@ -185,7 +185,7 @@ def test_a_block_job_stops_when_an_exposure_it_needs_is_missing(
         plan.find_block(field, config, 'f087', 'x00y00')
 
 
-def test_parts_share_no_exposure_and_hold_them_all(tmp_path, sky, centre):
+def test_shards_share_no_exposure_and_hold_them_all(tmp_path, sky, centre):
     from campfire_pipeline.config import load_config
     from campfire_pipeline.nircam.status import StepStatus
     from campfire_pipeline.common import cfp
@@ -197,16 +197,53 @@ def test_parts_share_no_exposure_and_hold_them_all(tmp_path, sky, centre):
     status = StepStatus(keys=cfp.ROMANWFI.keys)
     config = load_config()
     parts = [set(orchestrate._process_plan(field, config, 'f087', status,
-                                           False, part=(k, 3))[0])
+                                           False, shard=(k, 3))[0])
              for k in (1, 2, 3)]
     assert sorted(len(p) for p in parts) == [2, 2, 3]
     assert set.union(*parts) == set(files)
     assert not (parts[0] & parts[1] or parts[1] & parts[2] or parts[0] & parts[2])
-    assert orchestrate.parse_part('3/40') == (3, 40)
-    assert orchestrate.parse_part(None) is None
-    for bad in ('0/4', '5/4', 'x', '3'):
-        with pytest.raises(ValueError):
-            orchestrate.parse_part(bad)
+
+
+def test_a_combine_shard_takes_every_nth_block_and_skips_the_current(
+        tmp_path, sky, centre, monkeypatch):
+    from campfire_pipeline.config import load_config
+    from campfire_pipeline.roman import orchestrate
+    ix, iy = centre
+    field = _field(tmp_path)
+    # five blocks of four cells across
+    for n in range(5):
+        _level2(field, sky, n + 1, *_at(4 * (ix // 4) + 4 * (n - 2), iy))
+    config = load_config()
+    blocks = plan.config_blocks(field, config, 'f087')
+    assert len(blocks) >= 5
+    ran = []
+    monkeypatch.setattr(orchestrate, 'run_block',
+                        lambda f, c, filt, name, **kw: ran.append(name))
+    monkeypatch.setattr(plan, 'current_cells', lambda *a: set())
+    for k in (1, 2, 3):
+        orchestrate.run_combine_shard(field, config, (k, 3),
+                                      filters=['f087'])
+    assert sorted(ran) == sorted(b.name for b in blocks)      # each once
+    assert ran[:len(blocks[0::3])] == [b.name for b in blocks[0::3]]
+
+    # a block whose cells are all current is not run again, unless forced
+    done = set(blocks[0].cells)
+    monkeypatch.setattr(plan, 'current_cells', lambda *a: done)
+    ran.clear()
+    orchestrate.run_combine_shard(field, config, (1, 3), filters=['f087'])
+    assert blocks[0].name not in ran and ran == [b.name for b in blocks[3::3]]
+    ran.clear()
+    orchestrate.run_combine_shard(field, config, (1, 3), filters=['f087'],
+                                  overwrite=True)
+    assert ran[0] == blocks[0].name
+    with pytest.raises(ValueError, match='no --tiles or --epoch'):
+        orchestrate.run_combine_shard(field, config, (1, 3), epoch='e1')
+
+    # status lists the blocks in the order the shards count them
+    lines = plan.block_report(field, config, 'f087')
+    listed = [ln.split()[1].rstrip(':') for ln in lines[1:-1]]
+    assert listed == [b.name for b in blocks]
+    assert 'all current' in lines[1] and 'to combine' in lines[-1]
 
 
 def test_a_cells_token_follows_what_it_is_made_from(tmp_path, sky, centre):

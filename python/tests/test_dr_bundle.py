@@ -214,7 +214,8 @@ def test_a_field_bundle_holds_the_fields_file_list():
     client.tables['dr_manifest'][:] = []
     client.tables['dr_fields'] = [{'tag': 'cosmos-v1.3', 'field': 'cosmos', 'display_name': 'COSMOS', 'center_ra': 150.1,
                                    'center_dec': 2.2, 'filters': ['f444w', 'f770w'], 'tiles': ['full'], 'epochs': [],
-                                   'jwst_program_ids': [1727, 6585], 'coverage_area_arcmin2': 148.4, 'config': {'x': 1}}]
+                                   'jwst_program_ids': [1727, 6585], 'hst_program_ids': [9822],
+                                   'roman_program_ids': [], 'coverage_area_arcmin2': 148.4, 'config': {'x': 1}}]
     got = _members(B.assemble(rel, B.collect_members(client, s3, 'data', rel)))
     root = 'campfire-cosmos-v1.3/'
     assert root + 'tables/files.ecsv' in got and root + 'tables/objects.ecsv' not in got
@@ -233,8 +234,8 @@ def test_a_field_bundle_holds_the_fields_file_list():
     assert record['tables'][1]['rows'] == 2 and record['tables'][2]['rows'] == 2 and record['tables'][3]['rows'] == 1
     # the field as it was frozen with the release: its center under the model's names, its lists as text
     fields = got[root + 'tables/fields.ecsv'].decode().splitlines()
-    assert fields[-2:] == ['field,display_name,ra,dec,filters,tiles,epochs,jwst_program_ids,coverage_area_arcmin2',
-                           'cosmos,COSMOS,150.1,2.2,"f444w,f770w",full,"","1727,6585",148.4']
+    assert fields[-2:] == ['field,display_name,ra,dec,filters,tiles,epochs,jwst_program_ids,hst_program_ids,roman_program_ids,coverage_area_arcmin2',
+                           'cosmos,COSMOS,150.1,2.2,"f444w,f770w",full,"","1727,6585",9822,"",148.4']
     # the exposures behind each mosaic, read from the release's copy of its manifest file
     inputs = got[root + 'tables/mosaic_inputs.ecsv'].decode().splitlines()
     assert inputs[-3].startswith('instrument,field,tile,filter,pixel_scale,epoch,exposure,visit,detector,date_obs,program_id,'

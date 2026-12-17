@@ -47,7 +47,7 @@ export interface Scope {
   y?: number;
 }
 
-export type Instrument = 'nirspec' | 'nircam' | 'miri' | 'romanwfi';
+export type Instrument = 'nirspec' | 'nircam' | 'miri' | 'romanwfi' | 'acswfc' | 'wfc3ir';
 export type LifecycleClass =
   | 'cloud-backed-product'
   | 'user-state'
@@ -299,6 +299,9 @@ function rejectUnsafe(key: string): void {
 // imperative code on the python side too, so there is no registry data to
 // generate them from. Keep the two in step by hand; the golden fixture pins
 // every branch.
+// Instruments whose field directory holds what MIRI's does (bijection.py).
+const MIRI_SHAPED = ['miri', 'acswfc', 'wfc3ir'];
+
 export function parseRelpath(relpath: string): ParsedKey {
   rejectUnsafe(relpath);
   const seg = relpath.split('/');
@@ -340,11 +343,11 @@ export function parseRelpath(relpath: string): ParsedKey {
       if (fname.endsWith('.fits')) return live({ productType: 'nircam_exposure', scope: { field, filt }, filename: fname });
     }
   }
-  if (tree === 'products' && seg.length === 4 && seg[1] === 'miri' && seg[3].endsWith('_layout.png')) {
-    return live({ productType: 'miri_layout', scope: { field: seg[2] }, filename: seg[3] });
+  if (tree === 'products' && seg.length === 4 && MIRI_SHAPED.includes(seg[1]) && seg[3].endsWith('_layout.png')) {
+    return live({ productType: `${seg[1]}_layout`, scope: { field: seg[2] }, filename: seg[3] });
   }
-  if (tree === 'products' && seg.length === 4 && seg[1] === 'miri' && seg[3].startsWith('astrom_cat_')) {
-    return live({ productType: 'miri_align_catalog', scope: { field: seg[2] }, filename: seg[3] });
+  if (tree === 'products' && seg.length === 4 && MIRI_SHAPED.includes(seg[1]) && seg[3].startsWith('astrom_cat_')) {
+    return live({ productType: `${seg[1]}_align_catalog`, scope: { field: seg[2] }, filename: seg[3] });
   }
   if (tree === 'products' && seg.length === 6 && seg[1] === 'romanwfi' && seg[2] === 'exposures') {
     // the shared exposure tree, keyed like raw/
@@ -355,7 +358,7 @@ export function parseRelpath(relpath: string): ParsedKey {
     if (fname.endsWith('_cat.fits')) return live({ productType: 'romanwfi_exposure_sources', scope, filename: fname });
     if (fname.endsWith('.fits')) return live({ productType: 'romanwfi_exposure', scope, filename: fname });
   }
-  if (tree === 'products' && seg.length === 5 && (seg[1] === 'miri' || seg[1] === 'romanwfi')
+  if (tree === 'products' && seg.length === 5 && ['miri', 'romanwfi', 'acswfc', 'wfc3ir'].includes(seg[1])
       && !(seg[1] === 'romanwfi' && seg[2] === 'exposures')) {
     // the NIRCam filter-directory dispatch, under the instrument's product
     // names; a Roman field's directory holds no exposures (they are shared)
@@ -364,10 +367,10 @@ export function parseRelpath(relpath: string): ParsedKey {
     const fname = seg[4];
     const pt = dispatch(fname, NIRCAM_FILTER_SUFFIXES);
     if (pt && !(inst === 'romanwfi' && pt.includes('_exposure'))) return live({ productType: `${inst}_` + pt.slice('nircam_'.length), scope, filename: fname });
-    if (inst === 'miri' && fname.startsWith('mosaic') && fname.endsWith('_manifest.json')) return live({ productType: 'miri_mosaic_manifest', scope, filename: fname });
+    if (MIRI_SHAPED.includes(inst) && fname.startsWith('mosaic') && fname.endsWith('_manifest.json')) return live({ productType: `${inst}_mosaic_manifest`, scope, filename: fname });
     if (fname.startsWith('mosaic')) return live({ productType: `${inst}_mosaic`, scope, filename: plainFilename(`${inst}_mosaic`, fname) });
-    if (inst === 'miri' && fname.startsWith('expmap')) return live({ productType: fname.endsWith('.png') ? 'miri_expmap_plot' : 'miri_expmap', scope, filename: fname });
-    if (inst === 'miri' && fname.endsWith('.fits')) return live({ productType: `${inst}_exposure`, scope, filename: fname });
+    if (MIRI_SHAPED.includes(inst) && fname.startsWith('expmap')) return live({ productType: fname.endsWith('.png') ? `${inst}_expmap_plot` : `${inst}_expmap`, scope, filename: fname });
+    if (inst !== 'romanwfi' && fname.endsWith('.fits')) return live({ productType: `${inst}_exposure`, scope, filename: fname });
   }
   if (tree === 'reference' && seg.length >= 4 && seg[1] === 'nirspec') {
     const obs = seg[2];
@@ -403,6 +406,8 @@ export function parseRelpath(relpath: string): ParsedKey {
   if (tree === 'reference' && seg.length >= 5 && seg[1] === 'romanwfi' && seg[3] === 'masks') return live({ productType: 'romanwfi_mask', scope: { field: seg[2] }, filename: seg[seg.length - 1] });
   if (tree === 'reference' && seg.length >= 5 && seg[1] === 'romanwfi' && seg[3] === 'align') return live({ productType: 'romanwfi_align', scope: { field: seg[2] }, filename: seg[seg.length - 1] });
   if (tree === 'raw' && seg.length >= 5 && seg[1] === 'romanwfi') return live({ productType: 'raw_romanwfi', scope: { pid: seg[2], filt: seg[3] }, filename: seg[seg.length - 1] });
+  if (tree === 'reference' && seg.length >= 5 && (seg[1] === 'acswfc' || seg[1] === 'wfc3ir') && seg[3] === 'masks') return live({ productType: `${seg[1]}_mask`, scope: { field: seg[2] }, filename: seg[seg.length - 1] });
+  if (tree === 'raw' && seg.length >= 5 && (seg[1] === 'acswfc' || seg[1] === 'wfc3ir')) return live({ productType: `raw_${seg[1]}`, scope: { pid: seg[2], filt: seg[3] }, filename: seg[seg.length - 1] });
 
   throw new LayoutError(`unrecognized relpath '${relpath}'`);
 }

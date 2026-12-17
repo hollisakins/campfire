@@ -253,7 +253,7 @@ cf.query_spectra(
 )
 ```
 
-Columns: `spectrum_id`, `spectrum_name`, `target_name`, `object_id`, `object_name`, `grating`, `filter`, `fits_path`, `signal_to_noise`, `exposure_time`, `cfpipe_version`, `crds_context`, `jwst_version`, `date_obs`, `reduced_at`, `redshift_auto`, `dq_flags`, `program_slug`, `observation`, `field`, `local_path`.
+Columns: `spectrum_id`, `spectrum_name`, `target_name`, `object_id`, `object_name`, `grating`, `filter`, `fits_path`, `signal_to_noise`, `exposure_time`, `cfpipe_version`, `crds_context`, `cal_version`, `date_obs`, `reduced_at`, `redshift_auto`, `dq_flags`, `program_slug`, `observation`, `field`, `local_path`.
 
 The pipeline version, CRDS context, `jwst` version, observation date and reduction time are those of each spectrum's FITS file, so a sample can be restricted to one calibration without opening any file. `cfpipe_version`, `crds_context` and `reduced_after` are applied in SQL to a local catalog; through the API they filter the returned page only, so sync first to filter the whole catalog. `obj.spectra.provenance()` summarizes the versions and contexts of a set of spectra and says whether they differ.
 

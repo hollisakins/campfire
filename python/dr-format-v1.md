@@ -159,8 +159,8 @@ when no object with a public spectrum needs review, and a fit's
   A field is released only when every mosaic has a manifest of schema 2 or
   later, the first that names these;
 - a field release also has `fields`, the field's record as it was frozen
-  with the release (`dr_fields`): its center, filters, tiles, epochs, JWST
-  programs and covered area.
+  with the release (`dr_fields`): its center, filters, tiles, epochs, JWST, HST
+  and Roman program numbers and covered area.
 
 `campfire dr bundle` writes each table of the data model this way into the
 bundle (`tables/<table>.ecsv`, `tables/<table>.fits`) and uploads the ECSV on
@@ -236,7 +236,7 @@ name, null when the spectrum's target had no active object), `grating`,
 `filter` (the NIRSpec filter, #683;
 null in releases frozen before the column was backfilled), `fits_path`, `file_hash`,
 `science_hash`, `file_size`, `signal_to_noise`, `exposure_time`,
-`cfpipe_version`, `crds_context`, `jwst_version`, `date_obs`, `reduced_at`,
+`cfpipe_version`, `crds_context`, `cal_version`, `date_obs`, `reduced_at`,
 `redshift_auto`, `chi2_min`, `confidence`, `dq_flags`, `program_slug`,
 `observation`, `field`.
 

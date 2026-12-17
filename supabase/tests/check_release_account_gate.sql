@@ -77,7 +77,7 @@ BEGIN
        {"name": "spectrum_id", "type": "int64"}, {"name": "spectrum_name", "type": "string"}, {"name": "object_id", "type": "int64"},
        {"name": "grating", "type": "string"}, {"name": "program_slug", "type": "string"}, {"name": "observation", "type": "string"},
        {"name": "field", "type": "string"}, {"name": "target_name", "type": "string"}, {"name": "file_size", "type": "int64"},
-       {"name": "crds_context", "type": "string"}, {"name": "cfpipe_version", "type": "string"}, {"name": "jwst_version", "type": "string"},
+       {"name": "crds_context", "type": "string"}, {"name": "cfpipe_version", "type": "string"}, {"name": "cal_version", "type": "string"},
        {"name": "reduced_at", "type": "string"}]}
   ]');
   PERFORM dr_index_load('DR-zzz-gate', 'release', 'objects', '[

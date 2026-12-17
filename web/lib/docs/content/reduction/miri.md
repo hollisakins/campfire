@@ -113,7 +113,7 @@ f2550w = "f770w"
 
 ## Combine
 
-Combine is NIRCam's, run one filter at a time: outlier detection per visit with the standard JWST thresholds, drizzling onto the field's tiles at 60 mas (the scale SMILES and other surveys use), and a mosaic-level background subtraction. The mosaic background step uses NIRCam's recipe, with its lengths scaled to each filter's PSF and its source masks dilated by the same angle on the sky as NIRCam's.
+Combine is NIRCam's, run one filter at a time: outlier detection within each observation with the standard JWST thresholds, drizzling onto the field's tiles at 60 mas (the scale SMILES and other surveys use), and a mosaic-level background subtraction. The mosaic background step uses NIRCam's recipe, with its lengths scaled to each filter's PSF and its source masks dilated by the same angle on the sky as NIRCam's.
 
 ### Mosaics
 

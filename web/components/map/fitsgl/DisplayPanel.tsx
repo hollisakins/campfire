@@ -26,7 +26,7 @@
  */
 
 import { COLORMAP_NAMES, type BandWeight, type ColormapName, type StretchMode, type TrilogyParams } from '@fitsgl/core';
-import { TrilogyControls } from '@fitsgl/core/react';
+import { isBandSelectableForRgb, TrilogyControls } from '@fitsgl/core/react';
 import type { ExplorerBand, ExplorerState } from '@fitsgl/core/react';
 import { StretchHistogram } from './StretchHistogram';
 import { TrilogyWeights } from './TrilogyWeights';
@@ -292,8 +292,11 @@ export function DisplayPanel({
                     className={`${INSET} w-full font-mono`}
                     aria-label={`${ROLE_LABEL[role]} channel band`}
                   >
+                    {/* A band on a grid that does not composite with the picked ones is greyed. */}
                     {bands.map((b) => (
-                      <option key={b.name} value={b.name}>{b.label ?? b.name}</option>
+                      <option key={b.name} value={b.name} disabled={!isBandSelectableForRgb(b, bands, state.rgb)}>
+                        {b.label ?? b.name}
+                      </option>
                     ))}
                   </select>
                 </label>

@@ -69,6 +69,9 @@ class MiriField(Field):
     instrument: ClassVar[str] = 'miri'
     known_steps: ClassVar[frozenset] = KNOWN_STEPS
 
+    def native_pixel_scale(self, filter_name):
+        return 0.11
+
     superbg_dir: Optional[str] = None
     # Globs of the auxiliary exposures (brace-expanded), and whether this
     # object is the view over them (:meth:`auxiliary_field`).

@@ -137,14 +137,14 @@ def block_bytes(windows, pad=PAD):
 
 
 def _block_input(chip, grid, out_shape, weight_type, edge):
-    """What the block's sums take from *chip*: ``drizzle._prepare_chip_input``
+    """What the block's sums take from *chip*: ``drizzle._prepare_detector_input``
     on the block's grid with the outer *edge* pixels given no weight, as a
     dict of the arrays drizzled (:data:`_PLANES`) and a few scalars, or
     ``None`` when the chip misses the block. It depends on the chip and the
     block only, so worker processes can make it in any order."""
-    from campfire_pipeline.imaging.drizzle import _prepare_chip_input
+    from campfire_pipeline.imaging.drizzle import _prepare_detector_input
 
-    prep = _prepare_chip_input(chip, grid, out_shape, weight_type=weight_type)
+    prep = _prepare_detector_input(chip, grid, out_shape, weight_type=weight_type)
     if prep is None:
         return None
     if edge > 0:
@@ -259,7 +259,7 @@ def drizzle_block(chips, region_grid, windows, *, pixfrac=1.0,
     """Drizzle *chips* once onto the block holding *windows* and return a
     :class:`CellResult` per window, in the order given.
 
-    *chips* (:class:`~campfire_pipeline.imaging.exposure.Chip`) are drizzled
+    *chips* (:class:`~campfire_pipeline.imaging.exposure.Detector`) are drizzled
     in the order given; give every block the same order (module docstring).
     *edge* (default :data:`EDGE`) is the border of each input left out.
     *region_grid* is the grid the windows are windows of. The accumulation is

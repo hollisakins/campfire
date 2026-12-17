@@ -785,6 +785,338 @@
       "key_canonical": "data/products/nirspec/ember_egs_p1/ember_egs_p1_prism_clear_15182_spec_1d.json",
       "bucket": "data",
       "tree_class": "cloud-backed-product"
+    },
+    {
+      "product_type": "acswfc_exposure",
+      "scope": {
+        "field": "cosmos",
+        "filt": "f814w"
+      },
+      "filename": "jczgn1biq_wfc1.fits",
+      "relpath": "products/acswfc/cosmos/f814w/jczgn1biq_wfc1.fits",
+      "key_legacy": null,
+      "key_canonical": "data/products/acswfc/cosmos/f814w/jczgn1biq_wfc1.fits",
+      "bucket": "data",
+      "tree_class": "cloud-backed-product"
+    },
+    {
+      "product_type": "acswfc_exposure_preview",
+      "scope": {
+        "field": "cosmos",
+        "filt": "f814w"
+      },
+      "filename": "jczgn1biq_wfc1_preview.png",
+      "relpath": "products/acswfc/cosmos/f814w/jczgn1biq_wfc1_preview.png",
+      "key_legacy": null,
+      "key_canonical": "data/products/acswfc/cosmos/f814w/jczgn1biq_wfc1_preview.png",
+      "bucket": "data",
+      "tree_class": "cloud-backed-product"
+    },
+    {
+      "product_type": "acswfc_exposure_full",
+      "scope": {
+        "field": "cosmos",
+        "filt": "f814w"
+      },
+      "filename": "jczgn1biq_wfc1_full.png",
+      "relpath": "products/acswfc/cosmos/f814w/jczgn1biq_wfc1_full.png",
+      "key_legacy": null,
+      "key_canonical": "data/products/acswfc/cosmos/f814w/jczgn1biq_wfc1_full.png",
+      "bucket": "data",
+      "tree_class": "cloud-backed-product"
+    },
+    {
+      "product_type": "acswfc_mosaic",
+      "scope": {
+        "field": "cosmos",
+        "filt": "f814w"
+      },
+      "filename": "mosaic_acswfc_f814w_cosmos_30mas_A1_sci.fits",
+      "relpath": "products/acswfc/cosmos/f814w/mosaic_acswfc_f814w_cosmos_30mas_A1_sci.fits",
+      "key_legacy": null,
+      "key_canonical": "data/products/acswfc/cosmos/f814w/mosaic_acswfc_f814w_cosmos_30mas_A1_sci.fits.gz",
+      "bucket": "data",
+      "tree_class": "cloud-backed-product"
+    },
+    {
+      "product_type": "acswfc_mosaic_thumbnail",
+      "scope": {
+        "field": "cosmos",
+        "filt": "f814w"
+      },
+      "filename": "mosaic_acswfc_f814w_cosmos_30mas_A1_thumb.png",
+      "relpath": "products/acswfc/cosmos/f814w/mosaic_acswfc_f814w_cosmos_30mas_A1_thumb.png",
+      "key_legacy": null,
+      "key_canonical": "data/products/acswfc/cosmos/f814w/mosaic_acswfc_f814w_cosmos_30mas_A1_thumb.png",
+      "bucket": "data",
+      "tree_class": "cloud-backed-product"
+    },
+    {
+      "product_type": "acswfc_mosaic_quicklook",
+      "scope": {
+        "field": "cosmos",
+        "filt": "f814w"
+      },
+      "filename": "mosaic_acswfc_f814w_cosmos_30mas_A1_quicklook.png",
+      "relpath": "products/acswfc/cosmos/f814w/mosaic_acswfc_f814w_cosmos_30mas_A1_quicklook.png",
+      "key_legacy": null,
+      "key_canonical": "data/products/acswfc/cosmos/f814w/mosaic_acswfc_f814w_cosmos_30mas_A1_quicklook.png",
+      "bucket": "data",
+      "tree_class": "cloud-backed-product"
+    },
+    {
+      "product_type": "acswfc_expmap",
+      "scope": {
+        "field": "cosmos",
+        "filt": "f814w"
+      },
+      "filename": "expmap_cosmos_f814w.fits",
+      "relpath": "products/acswfc/cosmos/f814w/expmap_cosmos_f814w.fits",
+      "key_legacy": null,
+      "key_canonical": "data/products/acswfc/cosmos/f814w/expmap_cosmos_f814w.fits",
+      "bucket": "data",
+      "tree_class": "cloud-backed-product"
+    },
+    {
+      "product_type": "acswfc_expmap_plot",
+      "scope": {
+        "field": "cosmos",
+        "filt": "f814w"
+      },
+      "filename": "expmap_cosmos_f814w.png",
+      "relpath": "products/acswfc/cosmos/f814w/expmap_cosmos_f814w.png",
+      "key_legacy": null,
+      "key_canonical": "data/products/acswfc/cosmos/f814w/expmap_cosmos_f814w.png",
+      "bucket": "data",
+      "tree_class": "cloud-backed-product"
+    },
+    {
+      "product_type": "acswfc_mosaic_manifest",
+      "scope": {
+        "field": "cosmos",
+        "filt": "f814w"
+      },
+      "filename": "mosaic_acswfc_f814w_cosmos_30mas_A1_manifest.json",
+      "relpath": "products/acswfc/cosmos/f814w/mosaic_acswfc_f814w_cosmos_30mas_A1_manifest.json",
+      "key_legacy": null,
+      "key_canonical": "data/products/acswfc/cosmos/f814w/mosaic_acswfc_f814w_cosmos_30mas_A1_manifest.json",
+      "bucket": "data",
+      "tree_class": "cloud-backed-product"
+    },
+    {
+      "product_type": "acswfc_layout",
+      "scope": {
+        "field": "cosmos"
+      },
+      "filename": "cosmos_layout.png",
+      "relpath": "products/acswfc/cosmos/cosmos_layout.png",
+      "key_legacy": null,
+      "key_canonical": "data/products/acswfc/cosmos/cosmos_layout.png",
+      "bucket": "data",
+      "tree_class": "cloud-backed-product"
+    },
+    {
+      "product_type": "acswfc_align_catalog",
+      "scope": {
+        "field": "cosmos"
+      },
+      "filename": "astrom_cat_0123456789ab_refcat_cosmos.fits",
+      "relpath": "products/acswfc/cosmos/astrom_cat_0123456789ab_refcat_cosmos.fits",
+      "key_legacy": null,
+      "key_canonical": "data/products/acswfc/cosmos/astrom_cat_0123456789ab_refcat_cosmos.fits",
+      "bucket": "data",
+      "tree_class": "cloud-backed-product"
+    },
+    {
+      "product_type": "acswfc_mask",
+      "scope": {
+        "field": "cosmos"
+      },
+      "filename": "jczgn1biq_wfc1.reg",
+      "relpath": "reference/acswfc/cosmos/masks/jczgn1biq_wfc1.reg",
+      "key_legacy": null,
+      "key_canonical": "data/reference/acswfc/cosmos/masks/jczgn1biq_wfc1.reg",
+      "bucket": "data",
+      "tree_class": "user-state"
+    },
+    {
+      "product_type": "wfc3ir_exposure",
+      "scope": {
+        "field": "cosmos",
+        "filt": "f160w"
+      },
+      "filename": "iczgs3ygq_ir.fits",
+      "relpath": "products/wfc3ir/cosmos/f160w/iczgs3ygq_ir.fits",
+      "key_legacy": null,
+      "key_canonical": "data/products/wfc3ir/cosmos/f160w/iczgs3ygq_ir.fits",
+      "bucket": "data",
+      "tree_class": "cloud-backed-product"
+    },
+    {
+      "product_type": "wfc3ir_exposure_preview",
+      "scope": {
+        "field": "cosmos",
+        "filt": "f160w"
+      },
+      "filename": "iczgs3ygq_ir_preview.png",
+      "relpath": "products/wfc3ir/cosmos/f160w/iczgs3ygq_ir_preview.png",
+      "key_legacy": null,
+      "key_canonical": "data/products/wfc3ir/cosmos/f160w/iczgs3ygq_ir_preview.png",
+      "bucket": "data",
+      "tree_class": "cloud-backed-product"
+    },
+    {
+      "product_type": "wfc3ir_exposure_full",
+      "scope": {
+        "field": "cosmos",
+        "filt": "f160w"
+      },
+      "filename": "iczgs3ygq_ir_full.png",
+      "relpath": "products/wfc3ir/cosmos/f160w/iczgs3ygq_ir_full.png",
+      "key_legacy": null,
+      "key_canonical": "data/products/wfc3ir/cosmos/f160w/iczgs3ygq_ir_full.png",
+      "bucket": "data",
+      "tree_class": "cloud-backed-product"
+    },
+    {
+      "product_type": "wfc3ir_mosaic",
+      "scope": {
+        "field": "cosmos",
+        "filt": "f160w"
+      },
+      "filename": "mosaic_wfc3ir_f160w_cosmos_60mas_A1_sci.fits",
+      "relpath": "products/wfc3ir/cosmos/f160w/mosaic_wfc3ir_f160w_cosmos_60mas_A1_sci.fits",
+      "key_legacy": null,
+      "key_canonical": "data/products/wfc3ir/cosmos/f160w/mosaic_wfc3ir_f160w_cosmos_60mas_A1_sci.fits.gz",
+      "bucket": "data",
+      "tree_class": "cloud-backed-product"
+    },
+    {
+      "product_type": "wfc3ir_mosaic_thumbnail",
+      "scope": {
+        "field": "cosmos",
+        "filt": "f160w"
+      },
+      "filename": "mosaic_wfc3ir_f160w_cosmos_60mas_A1_thumb.png",
+      "relpath": "products/wfc3ir/cosmos/f160w/mosaic_wfc3ir_f160w_cosmos_60mas_A1_thumb.png",
+      "key_legacy": null,
+      "key_canonical": "data/products/wfc3ir/cosmos/f160w/mosaic_wfc3ir_f160w_cosmos_60mas_A1_thumb.png",
+      "bucket": "data",
+      "tree_class": "cloud-backed-product"
+    },
+    {
+      "product_type": "wfc3ir_mosaic_quicklook",
+      "scope": {
+        "field": "cosmos",
+        "filt": "f160w"
+      },
+      "filename": "mosaic_wfc3ir_f160w_cosmos_60mas_A1_quicklook.png",
+      "relpath": "products/wfc3ir/cosmos/f160w/mosaic_wfc3ir_f160w_cosmos_60mas_A1_quicklook.png",
+      "key_legacy": null,
+      "key_canonical": "data/products/wfc3ir/cosmos/f160w/mosaic_wfc3ir_f160w_cosmos_60mas_A1_quicklook.png",
+      "bucket": "data",
+      "tree_class": "cloud-backed-product"
+    },
+    {
+      "product_type": "wfc3ir_expmap",
+      "scope": {
+        "field": "cosmos",
+        "filt": "f160w"
+      },
+      "filename": "expmap_cosmos_f160w.fits",
+      "relpath": "products/wfc3ir/cosmos/f160w/expmap_cosmos_f160w.fits",
+      "key_legacy": null,
+      "key_canonical": "data/products/wfc3ir/cosmos/f160w/expmap_cosmos_f160w.fits",
+      "bucket": "data",
+      "tree_class": "cloud-backed-product"
+    },
+    {
+      "product_type": "wfc3ir_expmap_plot",
+      "scope": {
+        "field": "cosmos",
+        "filt": "f160w"
+      },
+      "filename": "expmap_cosmos_f160w.png",
+      "relpath": "products/wfc3ir/cosmos/f160w/expmap_cosmos_f160w.png",
+      "key_legacy": null,
+      "key_canonical": "data/products/wfc3ir/cosmos/f160w/expmap_cosmos_f160w.png",
+      "bucket": "data",
+      "tree_class": "cloud-backed-product"
+    },
+    {
+      "product_type": "wfc3ir_mosaic_manifest",
+      "scope": {
+        "field": "cosmos",
+        "filt": "f160w"
+      },
+      "filename": "mosaic_wfc3ir_f160w_cosmos_60mas_A1_manifest.json",
+      "relpath": "products/wfc3ir/cosmos/f160w/mosaic_wfc3ir_f160w_cosmos_60mas_A1_manifest.json",
+      "key_legacy": null,
+      "key_canonical": "data/products/wfc3ir/cosmos/f160w/mosaic_wfc3ir_f160w_cosmos_60mas_A1_manifest.json",
+      "bucket": "data",
+      "tree_class": "cloud-backed-product"
+    },
+    {
+      "product_type": "wfc3ir_layout",
+      "scope": {
+        "field": "cosmos"
+      },
+      "filename": "cosmos_layout.png",
+      "relpath": "products/wfc3ir/cosmos/cosmos_layout.png",
+      "key_legacy": null,
+      "key_canonical": "data/products/wfc3ir/cosmos/cosmos_layout.png",
+      "bucket": "data",
+      "tree_class": "cloud-backed-product"
+    },
+    {
+      "product_type": "wfc3ir_align_catalog",
+      "scope": {
+        "field": "cosmos"
+      },
+      "filename": "astrom_cat_0123456789ab_refcat_cosmos.fits",
+      "relpath": "products/wfc3ir/cosmos/astrom_cat_0123456789ab_refcat_cosmos.fits",
+      "key_legacy": null,
+      "key_canonical": "data/products/wfc3ir/cosmos/astrom_cat_0123456789ab_refcat_cosmos.fits",
+      "bucket": "data",
+      "tree_class": "cloud-backed-product"
+    },
+    {
+      "product_type": "wfc3ir_mask",
+      "scope": {
+        "field": "cosmos"
+      },
+      "filename": "iczgs3ygq_ir.reg",
+      "relpath": "reference/wfc3ir/cosmos/masks/iczgs3ygq_ir.reg",
+      "key_legacy": null,
+      "key_canonical": "data/reference/wfc3ir/cosmos/masks/iczgs3ygq_ir.reg",
+      "bucket": "data",
+      "tree_class": "user-state"
+    },
+    {
+      "product_type": "raw_acswfc",
+      "scope": {
+        "pid": "bhj",
+        "filt": "f814w"
+      },
+      "filename": "jbhj01xyq_raw.fits",
+      "relpath": "raw/acswfc/bhj/f814w/jbhj01xyq_raw.fits",
+      "key_legacy": null,
+      "key_canonical": null,
+      "bucket": null,
+      "tree_class": "external-MAST"
+    },
+    {
+      "product_type": "raw_wfc3ir",
+      "scope": {
+        "pid": "czg",
+        "filt": "f160w"
+      },
+      "filename": "iczgs3ygq_raw.fits",
+      "relpath": "raw/wfc3ir/czg/f160w/iczgs3ygq_raw.fits",
+      "key_legacy": null,
+      "key_canonical": null,
+      "bucket": null,
+      "tree_class": "external-MAST"
     }
   ],
   "siblings": [

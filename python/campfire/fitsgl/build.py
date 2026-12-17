@@ -7,6 +7,14 @@ producer (`fitsgl.build.build_dataset`) as a library. Two shapes:
 - **fiducial composite** (default): each filter becomes one FitsGL band whose input
   is the LIST of that filter's fiducial-tile mosaics (the SP8 pre-tiled path);
   `[build].shared_grid` co-grids the filters so they RGB-composite.
+
+A dataset has a reference pixel scale (``--pixel-scale``, 30 mas by default) and a
+band is built at its own: a filter with no mosaic at the reference scale (MIRI and
+WFC3/IR are combined at 60 mas) joins at the finest scale it has that is 2, 4, ...
+times coarser. FitsGL stores each band at its own scale and composites bands whose
+grids nest by upsampling the coarser one at draw time, so nothing is resampled
+here. A multi-tile band whose tiles are not on one pixel lattice cannot be placed
+without resampling and is left out, with a warning.
 - **single tile** (`--tile`): each filter band's input is that one tile's mosaic —
   the only path for off-grid tiles (e.g. PRIMER) that can't join the composite.
 
@@ -18,6 +26,7 @@ client stays lean and the extra's absence surfaces as a pointed install hint.
 
 from __future__ import annotations
 
+import math
 import os
 import re
 import sys
@@ -72,15 +81,74 @@ def select_field_mosaics(field, *, pixel_scale, tiles=None):
                     f"and {instrument}; a map band is named after its filter, so "
                     f"the two cannot share a dataset")
             out.append(m)
-    return out
+    return _drop_split_lattice_bands(out)
+
+
+def nest_level(pixel_scale, reference):
+    """``k`` when ``pixel_scale`` is ``2^k`` times ``reference`` (``k >= 0``), else
+    None. Both are the string form, e.g. ``nest_level('60mas', '30mas') == 1``."""
+    try:
+        ratio = float(pixel_scale.removesuffix('mas')) / float(reference.removesuffix('mas'))
+    except (AttributeError, ValueError, ZeroDivisionError):
+        return None
+    if ratio < 1:
+        return None
+    k = round(math.log2(ratio))
+    return k if abs(ratio - 2 ** k) < 1e-9 else None
+
+
+def _crpix(path):
+    """``(CRPIX1, CRPIX2)`` of a mosaic's first 2D image HDU, or None if unreadable."""
+    from astropy.io import fits
+    try:
+        with fits.open(path) as hdul:
+            for hdu in hdul:
+                if int(hdu.header.get('NAXIS', 0)) >= 2:
+                    return float(hdu.header['CRPIX1']), float(hdu.header['CRPIX2'])
+    except Exception:
+        pass
+    return None
+
+
+def _drop_split_lattice_bands(mosaics):
+    """Leave out a multi-tile band whose tiles are not on one pixel lattice.
+
+    FitsGL places a band's tiles by whole-pixel offsets and refuses the dataset
+    when a tile sits a fraction of a pixel off the others (a grid whose tiles
+    are an odd number of fine pixels apart, taken at twice the scale). One such
+    band would otherwise fail the whole field's build. An unreadable header
+    keeps the band: FitsGL then reports it.
+    """
+    by_filter: dict[str, list] = {}
+    for m in mosaics:
+        by_filter.setdefault(m['filter'], []).append(m)
+    dropped = set()
+    for filt, group in by_filter.items():
+        if len(group) < 2:
+            continue
+        refs = [_crpix(m['path']) for m in group]
+        if any(r is None for r in refs):
+            continue
+        x0, y0 = refs[0]
+        if any(abs((x - x0) - round(x - x0)) > 1e-3 or abs((y - y0) - round(y - y0)) > 1e-3
+               for x, y in refs[1:]):
+            dropped.add(filt)
+            click.echo(
+                f"  Warning: leaving {filt} ({group[0]['pixel_scale']}) out of the map: "
+                f"its tiles are not on one pixel lattice.", err=True)
+    return [m for m in mosaics if m['filter'] not in dropped]
 
 
 def select_mosaics(dirs, field, filters, *, pixel_scale, tiles=None, profile=None):
-    """Discover the mosaics to feed FitsGL for a field at one pixel scale.
+    """Discover the mosaics to feed FitsGL for a field.
 
     Wraps :func:`campfire.deploy.nircam.discover_mosaics` and keeps one mosaic per
-    (filter, tile): full-field mosaics matching ``pixel_scale`` (the string form,
-    e.g. ``'30mas'``) and — when ``tiles`` is given — whose tile is in that set.
+    (filter, tile): full-field mosaics whose tile is in ``tiles`` (when given), at
+    one scale per filter. ``pixel_scale`` (the string form, e.g. ``'30mas'``) is
+    the dataset's reference scale: a filter is taken at the finest scale it has
+    that is the reference or 2, 4, ... times coarser (:func:`nest_level`), so
+    every tile of a band shares a scale and each dict's ``pixel_scale`` is the
+    band's own.
     Within a (filter, tile) the science image is chosen by
     :data:`_EXTENSION_PREFERENCE` (``sci`` then ``i2d``). Returns the underlying
     ``discover_mosaics`` dicts unchanged — ``{path, filter, tile, pixel_scale, epoch,
@@ -93,6 +161,7 @@ def select_mosaics(dirs, field, filters, *, pixel_scale, tiles=None, profile=Non
 
     tileset = set(tiles) if tiles is not None else None
     best: dict[tuple[str, str], dict] = {}
+    level: dict[str, int] = {}  # filter -> nest level of the mosaics kept so far
     for m in discover_mosaics(dirs, field, filters, profile):
         # Skip epoch subset mosaics (`cfpipe nircam combine --epoch`): they share a
         # (filter, tile) with the full-field mosaic but cover only part of it, so
@@ -100,12 +169,20 @@ def select_mosaics(dirs, field, filters, *, pixel_scale, tiles=None, profile=Non
         # the only input the map pyramid should ever use.
         if m.get('epoch'):
             continue
-        if m['pixel_scale'] != pixel_scale:
+        k = nest_level(m['pixel_scale'], pixel_scale)
+        if k is None:
             continue
         if tileset is not None and m['tile'] not in tileset:
             continue
         if m['extension'] not in _EXTENSION_PREFERENCE:
             continue
+        held = level.get(m['filter'])
+        if held is not None and k > held:
+            continue
+        if held is None or k < held:  # a finer scale replaces the filter's coarser tiles
+            level[m['filter']] = k
+            for stale in [key for key in best if key[0] == m['filter']]:
+                del best[stale]
         key = (m['filter'], m['tile'])
         incumbent = best.get(key)
         if incumbent is None or _extension_rank(m['extension']) < _extension_rank(
@@ -113,6 +190,11 @@ def select_mosaics(dirs, field, filters, *, pixel_scale, tiles=None, profile=Non
         ):
             best[key] = m
     return list(best.values())
+
+
+def band_scales(mosaics):
+    """``{filter: pixel_scale}`` of a :func:`select_mosaics` selection."""
+    return {m['filter']: m['pixel_scale'] for m in mosaics}
 
 
 def _extension_rank(ext: str) -> int:
@@ -248,7 +330,8 @@ def build_fitsgl_toml(field, *, bands, viewer, pixel_scale, single_tile, tile=No
     }
 
 
-_WAVELEN_RE = re.compile(r'f(\d{3,4})[wmn]', re.IGNORECASE)
+# w, m, n; lp and x are HST's long-pass and extremely wide (F850LP, F350LP, F200LP)
+_WAVELEN_RE = re.compile(r'f(\d{3,4})(?:[wmnx]|lp)', re.IGNORECASE)
 
 
 def _filter_unit_nm(instrument: str) -> int:
@@ -484,9 +567,10 @@ def run_build(field, *, pixel_scale='30mas', tile=None, processes=None,
     mosaics = select_field_mosaics(field, pixel_scale=pixel_scale, tiles=tileset)
     bands = group_bands(mosaics, single_tile=single_tile)
     band_instrument = {m['filter']: m.get('instrument') or 'nircam' for m in mosaics}
+    scales = band_scales(mosaics)
     if not bands:
         click.echo(
-            f"Error: no {pixel_scale} mosaics found for "
+            f"Error: no {pixel_scale} (or 2x, 4x, ... coarser) mosaics found for "
             f"{'tile ' + tile if single_tile else 'tiles ' + ', '.join(tileset)}. "
             f"Reduce/combine them first, or pick another --pixel-scale."
         )
@@ -500,7 +584,8 @@ def run_build(field, *, pixel_scale='30mas', tile=None, processes=None,
     for instrument in instruments:
         own = [f for f in bands if band_instrument[f] == instrument]
         if own:
-            click.echo(f"  {instrument}: {', '.join(own)}")
+            at = ', '.join(sorted({scales[f] for f in own}))
+            click.echo(f"  {instrument} ({at}): {', '.join(own)}")
 
     rgb_channels, trilogy_knobs = _load_rgb_config(field)
     viewer = derive_viewer(rgb_channels, list(bands), trilogy=trilogy_knobs,

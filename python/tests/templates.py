@@ -18,7 +18,7 @@ inspected={{n_inspected}} secure={{n_secure}} probable={{n_probable}} tentative=
 
 ## Reduction
 
-software={{pipeline_versions}} {{jwst_versions}} {{crds_contexts}}
+software={{pipeline_versions}} {{cal_versions}} {{crds_contexts}}
 
 docs={{method_docs}}
 '''
@@ -44,9 +44,9 @@ miri={{miri_n_filters}} ({{miri_filters}}) tiles={{miri_n_tiles}} area={{miri_ar
 
 ## Reduction
 
-nircam-software={{nircam_pipeline_version}} {{nircam_jwst_version}} {{nircam_crds_context}}
+nircam-software={{nircam_pipeline_version}} {{nircam_cal_version}} {{nircam_crds_context}}
 
-miri-software={{miri_pipeline_version}} {{miri_jwst_version}} {{miri_crds_context}}
+miri-software={{miri_pipeline_version}} {{miri_cal_version}} {{miri_crds_context}}
 
 docs={{method_docs}}
 '''

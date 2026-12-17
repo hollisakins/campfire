@@ -125,9 +125,21 @@ def test_dataset_row_composite_is_default_field_kind():
     assert row["tiles"] == ["A1", "B2"]  # sorted
     assert row["bands"] == ["f150w", "f444w"]
     assert row["schema_version"] == 1
+    assert row["band_scales"] == {}
     assert row["prefix"] == "fitsgl/cosmos/composite"
     # Stamped on every deploy so the web's imaging asset version moves (#509).
     assert row["deployed_at"].endswith("+00:00")
+
+
+def test_dataset_row_names_the_bands_at_another_scale():
+    row = dataset_row(
+        field="a2744", tile=None, prefix="fitsgl/a2744/composite",
+        pixel_scale="30mas", fitsgl_json="https://t/.../fitsgl.json",
+        bands=["f444w", "f770w"], tiles=["full"], source_hashes={}, is_default=True,
+        band_scales={"f444w": "30mas", "f770w": "60mas"},
+    )
+    assert row["pixel_scale"] == "30mas"
+    assert row["band_scales"] == {"f770w": "60mas"}
 
 
 def test_dataset_row_single_tile_is_tile_kind_not_default():

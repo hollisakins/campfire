@@ -53,7 +53,7 @@ The primary header carries keywords copied from the `jwst` products, where prese
 | `FILTER`, `GRATING`, `EXP_TYPE`, `READPATT` | Instrument setup |
 | `MSAMETFL`, `MSAMETID`, `MSACONID` | MSA metadata file, metadata ID and configuration ID |
 | `EFFEXPTM` | Effective exposure time (s), as `jwst` records it for the combined spectrum; the `exposure_time` column of the `spectra` table |
-| `CAL_VER`, `CAL_VCS` | `jwst` version; the `jwst_version` column of the `spectra` table |
+| `CAL_VER`, `CAL_VCS` | `jwst` version; the `cal_version` column of the `spectra` table |
 | `CRDS_CTX`, `CRDS_VER` | CRDS context (the `crds_context` column) and CRDS software version |
 | `R_*` | Name of each CRDS reference file used (for example `R_FLAT`, `R_PHOTOM`, `R_PTHLOS`) |
 | `S_*` | Status of each `jwst` step (`COMPLETE` or `SKIPPED`) |

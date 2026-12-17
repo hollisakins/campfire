@@ -90,7 +90,7 @@ def sample_spectra():
             "exposure_time": 3600.0,
             "cfpipe_version": "v1.0",
             "crds_context": "jwst_1210.pmap",
-            "jwst_version": "1.14.0",
+            "cal_version": "1.14.0",
             "date_obs": "2024-01-01",
             "reduced_at": "2026-06-01T00:00:00+00:00",
             "redshift_auto": 2.54,
@@ -114,7 +114,7 @@ def sample_spectra():
             "exposure_time": 7200.0,
             "cfpipe_version": "v1.0",
             "crds_context": "jwst_1322.pmap",
-            "jwst_version": "1.14.0",
+            "cal_version": "1.14.0",
             "date_obs": "2024-01-02",
             "reduced_at": "2026-06-10T00:00:00+00:00",
             "redshift_auto": 2.54,
@@ -521,7 +521,7 @@ class TestProvenance:
         row = store.get_spectrum("ember_uds_p4_prism_clear_100")
         assert row["cfpipe_version"] == "v1.0"
         assert row["crds_context"] == "jwst_1210.pmap"
-        assert row["jwst_version"] == "1.14.0"
+        assert row["cal_version"] == "1.14.0"
         assert row["date_obs"] == "2024-01-01"
         assert row["reduced_at"] == "2026-06-01T00:00:00+00:00"
         # the collapsed column must be gone entirely

@@ -54,7 +54,11 @@ def _extract_pid(pattern, pid_re=None):
     prefix (``Field.pid_re``); the default is JWST's.
     """
     m = (pid_re or _PID_RE).match(pattern)
-    return str(int(m.group(1))) if m else None
+    if not m:
+        return None
+    # a program that is a code, not a number (HST), names its directory as is
+    code = m.groupdict().get('code')
+    return code if code is not None else str(int(m.group(1)))
 
 
 def _expand_braces(pattern):
@@ -308,13 +312,25 @@ KNOWN_STEPS = frozenset({
 })
 
 # What a field table holds besides its instruments' tables.
-INSTRUMENT_TABLES = frozenset({'nircam', 'miri', 'romanwfi'})
-FIELD_KEYS = frozenset({'tiling', 'display_name'}) | INSTRUMENT_TABLES
+INSTRUMENT_TABLES = frozenset({'nircam', 'miri', 'romanwfi', 'acswfc',
+                               'wfc3ir'})
+FIELD_KEYS = frozenset({'tiling', 'display_name', 'regions'}) | INSTRUMENT_TABLES
 
 # Keys of an instrument's table that are not step overrides.
 RESERVED_KEYS = frozenset({
     'filters', 'files', 'skip', 'rgb', 'epochs',
 }) | KNOWN_STEPS
+
+
+
+class FlagsNotReady(RuntimeError):
+    """A read-only ``Field.prepare_flags`` found exposures (``.exposures``)
+    whose flag file is missing or not current."""
+
+    def __init__(self, exposures):
+        self.exposures = list(exposures)
+        super().__init__(f"{len(self.exposures)} exposure(s) have no current "
+                         f"flag file")
 
 
 @dataclass
@@ -412,7 +428,7 @@ class Field:
         if unknown:
             raise ValueError(
                 f"Field '{name}': unknown key(s) {unknown} in [{name}]. A "
-                f"field table holds `tiling`, `display_name` and one table "
+                f"field table holds `tiling`, `display_name`, `regions` and one table "
                 f"per instrument ({', '.join(sorted(INSTRUMENT_TABLES))}); "
                 f"filters, files, epochs, rgb and step overrides go in the "
                 f"instrument's table, tiles in a grid of [{name}.tiling].")
@@ -420,6 +436,7 @@ class Field:
         # instrument shares. `ic` is this instrument's table.
         ic = cls._instrument_table(name, fc)
         tiling = fieldsfile.tiling(name, fc)
+        fieldsfile.regions(name, fc)    # checked here; the portal draws them
 
         filters = ic['filters']
         if isinstance(filters, str):
@@ -770,6 +787,36 @@ class Field:
             result = self.filter_files_to_epoch(result, epoch)
         return result
 
+    def native_pixel_scale(self, filter_name):
+        """The detector's pixel scale in *filter_name*, in arcsec."""
+        raise NotImplementedError(
+            f"{type(self).__name__} gives no native pixel scale")
+
+    def outlier_grid(self, filter_name):
+        """The grid the outlier pass stacks *filter_name* on in blocks
+        (``imaging/steps/outlier.py``): north-up at the detector's scale, on
+        the field's tangent point. It has no extent; the pass takes windows
+        of it. ``None`` where the pass uses the grids of the Roman sky map's
+        projection regions."""
+        from campfire_pipeline.imaging.grid import TileGrid
+        ra, dec = self.tangent_point
+        return TileGrid(crval=(float(ra), float(dec)), crpix=(0.0, 0.0),
+                        shape=(1, 1), rotation=0.0,
+                        pixel_scale=float(self.native_pixel_scale(filter_name)))
+
+    def flags_dir(self, filter_name, epoch=None):
+        """The directory of *filter_name*'s combine flag files, as a run on
+        *epoch* reads it (``imaging/flags.py:for_epoch``)."""
+        from campfire_pipeline.imaging import flags as _flags
+        return _flags.for_epoch(self.filter_dir(filter_name, work=True), epoch)
+
+    def align_catalog(self, align_cfg):
+        """Path of the catalog the field is aligned to, from its align
+        config (``align/run.py:_resolve_align_refcat``). Raises when the
+        config names none, or one that is not on disk."""
+        from campfire_pipeline.imaging.align.run import _resolve_align_refcat
+        return _resolve_align_refcat(align_cfg, self.refcat_dir)
+
     def get_exposure_files(self, filter_name, skip=None, with_step=None,
                            status=None, work=False, tiles=None, epoch=None):
         """Get canonical per-exposure files from the filter's flat dir.
@@ -825,7 +872,7 @@ class Field:
         """
         from campfire_pipeline.imaging import flags as _flags
 
-        flags_dir = self.filter_dir(filter_name, work=True) if work else None
+        flags_dir = self.flags_dir(filter_name, epoch) if work else None
         result = self._exposure_candidates(filter_name)
 
         effective_skip = (list(self.skip)
@@ -903,9 +950,11 @@ class Field:
 
     def prepare_flags(self, filter_name, status=None, overwrite=False,
                       exclude_not_aligned=False, fuse_spike=False,
-                      wcs_maps=None, reset=(), keep_spike_setting=False):
+                      wcs_maps=None, reset=(), keep_spike_setting=False,
+                      epoch=None, read_only=False):
         """Bring a filter's combine flag files up to date; return the admitted
-        canonical exposure paths.
+        canonical exposure paths. The stamps loaded into *status* are those
+        of a run on *epoch*.
 
         The combine phase must not modify the canonical per-exposure FITS (the
         frozen process-phase output that gets deployed). It reads them and
@@ -942,15 +991,35 @@ class Field:
         setting it was made with, whatever ``fuse_spike`` says: a standalone
         resample runs no step that could derive the flags again, so it must
         not reset them (it checks the setting itself and refuses a change).
+
+        With ``read_only`` no flag file is written or removed (a combine
+        shard, ``imaging/shard.py``: the jobs running at once share them).
+        ``FlagsNotReady`` when an admitted exposure's flag file is missing
+        or not current.
         """
         from campfire_pipeline.imaging import flags as _flags
 
         canon = self.get_exposure_files(filter_name)          # frozen process outputs
         work_dir = self.filter_dir(filter_name, work=True)
-        os.makedirs(work_dir, exist_ok=True)
+        if not read_only:
+            os.makedirs(work_dir, exist_ok=True)
 
         if exclude_not_aligned:
-            canon = self._quarantine_not_aligned(canon, work_dir)
+            canon = self._quarantine_not_aligned(
+                canon, work_dir, **({'remove': False} if read_only else {}))
+        if read_only:
+            stale = []
+            for src in canon:
+                made = _flags.read_header(work_dir, src)
+                if made is None or not _flags.is_current(
+                        work_dir, src, bool(made.get('SPKFUSED', False)),
+                        refresh=False):
+                    stale.append(src)
+            if stale:
+                raise FlagsNotReady(stale)
+            if status is not None:
+                status.load_flags(canon, _flags.for_epoch(work_dir, epoch))
+            return sorted(canon)
 
         wanted = set()
         for src in canon:
@@ -963,12 +1032,16 @@ class Field:
             _flags.ensure(work_dir, src, fuse_spike=fuse,
                           overwrite=overwrite or os.path.basename(src) in reset,
                           wcs_map=(wcs_maps or {}).get(os.path.basename(src)))
+        roots = {name.removesuffix(_flags.SUFFIX) for name in wanted}
         for name in os.listdir(work_dir):
             if name.endswith(_flags.SUFFIX) and name not in wanted:
                 os.remove(os.path.join(work_dir, name))
+            elif ('_flags_' in name and name.endswith('.fits')
+                  and name.split('_flags_')[0] not in roots):
+                os.remove(os.path.join(work_dir, name))      # an epoch's
 
         if status is not None:
-            status.load_flags(canon, work_dir)
+            status.load_flags(canon, _flags.for_epoch(work_dir, epoch))
         return sorted(canon)
 
     def has_alignment(self, path, header):
@@ -977,7 +1050,7 @@ class Field:
         from campfire_pipeline.common import cfp
         return cfp.step_value(header, 'CFP_ALGN') not in (None, cfp.NOT_ALIGNED)
 
-    def _quarantine_not_aligned(self, canon, work_dir):
+    def _quarantine_not_aligned(self, canon, work_dir, remove=True):
         """Drop exposures without a completed alignment from the combine input.
 
         For an align-enabled field, only exposures carrying a real align
@@ -1011,8 +1084,9 @@ class Field:
                 kept.append(src)                      # a real align solution
                 continue
             (rejected if value == cfp.NOT_ALIGNED else unstamped).append(src)
-            from campfire_pipeline.imaging import flags as _flags
-            _flags.remove(work_dir, src)
+            if remove:
+                from campfire_pipeline.imaging import flags as _flags
+                _flags.remove(work_dir, src)
 
         if rejected:
             log(f"combine: quarantined {len(rejected)} NOT_ALIGNED exposure(s) "

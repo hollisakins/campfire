@@ -166,7 +166,7 @@ def insert_deployment(
     field: str | None = None,
     instrument: str | None = None,
     cfpipe_version: str | None = None,
-    jwst_version: str | None = None,
+    cal_version: str | None = None,
     crds_context: str | None = None,
     config_snapshot: dict | None = None,
     stuck_shutters: dict | None = None,
@@ -225,8 +225,8 @@ def insert_deployment(
         data['instrument'] = instrument
     if cfpipe_version:
         data['cfpipe_version'] = cfpipe_version
-    if jwst_version:
-        data['jwst_version'] = jwst_version
+    if cal_version:
+        data['cal_version'] = cal_version
     if crds_context:
         data['crds_context'] = crds_context
     if config_snapshot is not None:

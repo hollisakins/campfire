@@ -247,6 +247,12 @@ def get_unique_objects(summary: Table) -> list[dict]:
     return objects
 
 
+def meta_cal_version_of(summary: Table):
+    """The summary's observation-level calibration software version."""
+    # Summaries written before the rename carry it as 'jwst_version'.
+    return summary.meta.get('cal_version', summary.meta.get('jwst_version'))
+
+
 def get_spectra_records(summary: Table, obs_name: str) -> list[dict]:
     """
     Build per-spectrum records for Supabase spectra upserts.
@@ -255,7 +261,7 @@ def get_spectra_records(summary: Table, obs_name: str) -> list[dict]:
         target_name, grating, fits_path (R2 key), observation, program_slug,
         signal_to_noise, exposure_time, file_hash, file_size,
         science_hash (when the summary carries the column; P0b),
-        cfpipe_version, crds_context, jwst_version, date_obs, reduced_at,
+        cfpipe_version, crds_context, cal_version, date_obs, reduced_at,
         redshift_auto (per-grating zfit; Phase B)
 
     All provenance fields are carried verbatim from the FITS primary header
@@ -284,7 +290,8 @@ def get_spectra_records(summary: Table, obs_name: str) -> list[dict]:
     has_cfpipe_version = 'cfpipe_version' in summary.colnames
     # Pre-collapse ECSVs carried the per-row pipeline version as 'reduction_version'.
     has_reduction_version = 'reduction_version' in summary.colnames
-    has_jwst_version = 'jwst_version' in summary.colnames
+    # Summaries written before the rename carry the column and meta key as 'jwst_version'.
+    cal_version_col = next((c for c in ('cal_version', 'jwst_version') if c in summary.colnames), None)
     has_crds_context = 'crds_context' in summary.colnames
     has_date_obs = 'date_obs' in summary.colnames
     has_reduced_at = 'reduced_at' in summary.colnames
@@ -303,7 +310,7 @@ def get_spectra_records(summary: Table, obs_name: str) -> list[dict]:
     # spectrum's unique key, so every record carries one (summary_row_filter).
 
     # Fallback to metadata for old ECSVs that lack per-row columns
-    meta_jwst_version = _clean_str(summary.meta.get('jwst_version'))
+    meta_cal_version = _clean_str(meta_cal_version_of(summary))
     meta_crds_context = _clean_str(summary.meta.get('crds_context'))
     meta_reduced_at = _clean_str(summary.meta.get('reduced_at'))
 
@@ -326,7 +333,7 @@ def get_spectra_records(summary: Table, obs_name: str) -> list[dict]:
             or (_clean_str(row['reduction_version']) if has_reduction_version else None)
             or meta_cfpipe_version
         )
-        jwst_version = (_clean_str(row['jwst_version']) if has_jwst_version else None) or meta_jwst_version
+        cal_version = (_clean_str(row[cal_version_col]) if cal_version_col else None) or meta_cal_version
         crds_context = (_clean_str(row['crds_context']) if has_crds_context else None) or meta_crds_context
         date_obs = _clean_str(row['date_obs']) if has_date_obs else None
         reduced_at = (_clean_str(row['reduced_at']) if has_reduced_at else None) or meta_reduced_at
@@ -335,8 +342,8 @@ def get_spectra_records(summary: Table, obs_name: str) -> list[dict]:
             rec['program_slug'] = meta_program_slug
         if cfpipe_version:
             rec['cfpipe_version'] = cfpipe_version
-        if jwst_version:
-            rec['jwst_version'] = jwst_version
+        if cal_version:
+            rec['cal_version'] = cal_version
         if crds_context:
             rec['crds_context'] = crds_context
         if date_obs:

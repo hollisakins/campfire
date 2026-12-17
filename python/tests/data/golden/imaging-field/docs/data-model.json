@@ -375,6 +375,18 @@
      "description": "JWST program numbers (STScI) of the field's imaging."
     },
     {
+     "name": "hst_program_ids",
+     "type": "list<int64>",
+     "unit": null,
+     "description": "HST proposal numbers (STScI) of the field's imaging."
+    },
+    {
+     "name": "roman_program_ids",
+     "type": "list<int64>",
+     "unit": null,
+     "description": "Roman program numbers of the field's imaging."
+    },
+    {
      "name": "coverage_area_arcmin2",
      "type": "float64",
      "unit": "arcmin2",

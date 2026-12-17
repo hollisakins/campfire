@@ -132,7 +132,7 @@ These differ from the package defaults in the production `config.toml`:
 
 ```toml
 [nircam.outlier]
-    implementation = "campfire"    # CAMPFIRE's own per-visit drizzle / median / blot
+    implementation = "campfire"    # the only engine; the key can be left out
     grow_large_regions = true      # grows detector-fixed artifact masks (scattered-light arcs)
 
 [nircam.resample]

@@ -36,6 +36,11 @@ from .config import _load_toml
 
 # JWST rootname program id: jwPPPPP... (the leading 5-digit program number).
 _PID_RE = re.compile(r"jw(\d{5})")
+_ROMAN_PID_RE = re.compile(r"^r(\d{5})")
+# The telescope of each instrument table: a field's program numbers are kept
+# per telescope (`fields.<telescope>_program_ids`).
+_JWST_TABLES = ("nircam", "miri")
+_HST_TABLES = ("acswfc", "wfc3ir")
 
 # A pixel-scale WCS subsection key, e.g. ``30mas``.
 _PIXEL_SCALE_RE = re.compile(r"^\d+mas$")
@@ -50,7 +55,7 @@ _RULE_TILE_RE = re.compile(r"^([A-Za-z][A-Za-z0-9]*)x\d\dy\d\d$")
 CONFIG_VERSION = 2
 
 #: The per-instrument tables of a field section (``[<field>.<instrument>]``).
-INSTRUMENT_TABLES = ("nircam", "miri", "romanwfi")
+INSTRUMENT_TABLES = ("nircam", "miri", "romanwfi", "acswfc", "wfc3ir")
 
 
 # Keys only a version 1 field table holds.
@@ -249,20 +254,64 @@ def _as_list(value) -> list:
     return [value] if isinstance(value, str) else list(value)
 
 
+def _is_radec(v) -> bool:
+    return (isinstance(v, (list, tuple)) and len(v) == 2
+            and all(isinstance(x, (int, float)) and not isinstance(x, bool) for x in v)
+            and 0.0 <= v[0] < 360.0 and -90.0 <= v[1] <= 90.0)
+
+
+def field_regions(field: str, section: dict) -> list[dict]:
+    """The named regions of a fields.toml ``[<field>]`` section, as the
+    ``fields.regions`` column holds them: ``{"name", "center", "radius_arcmin"}``
+    for a circle, ``{"name", "polygon"}`` for a polygon, in file order.
+
+    The pipeline checks the same shape when the field loads
+    (``imaging/fieldsfile.py``); a malformed region is refused here too, since
+    this is what the portal draws."""
+    out, seen = [], set()
+    for i, r in enumerate((section or {}).get("regions") or []):
+        name = r.get("name") if isinstance(r, dict) else None
+        if not isinstance(name, str) or not name.strip() or name in seen:
+            raise ValueError(f"field '{field}': region #{i + 1} needs a `name` of its own.")
+        seen.add(name)
+        circle = "center" in r or "radius_arcmin" in r
+        if circle == ("polygon" in r):
+            raise ValueError(f"field '{field}': region '{name}' is a circle (`center`, "
+                             "`radius_arcmin`) or a `polygon`, one of the two.")
+        if circle:
+            radius = r.get("radius_arcmin")
+            if (not _is_radec(r.get("center")) or isinstance(radius, bool)
+                    or not isinstance(radius, (int, float)) or radius <= 0):
+                raise ValueError(f"field '{field}': region '{name}': `center` is [ra, dec] "
+                                 "in degrees and `radius_arcmin` a positive number.")
+            out.append({"name": name, "center": [float(v) for v in r["center"]],
+                        "radius_arcmin": float(radius)})
+        else:
+            poly = r["polygon"]
+            if not isinstance(poly, list) or len(poly) < 3 or not all(_is_radec(p) for p in poly):
+                raise ValueError(f"field '{field}': region '{name}': `polygon` is three or "
+                                 "more [ra, dec] corners in degrees.")
+            out.append({"name": name, "polygon": [[float(p[0]), float(p[1])] for p in poly]})
+    return out
+
+
 def field_config_row(field: str, section: dict) -> dict:
     """Map a fields.toml ``[<field>]`` section to the `fields` config columns.
 
     Lossless: the whole section rides in ``config`` (jsonb); the rest are lifted
     for querying. ``tiles`` are those of every grid, ``fiducial_tiles`` the
     default grid's (the composite set), and the center is the default grid's
-    tangent point. ``filters``, ``file_globs`` and ``epochs`` are NIRCam's, as
-    they were when NIRCam's keys sat in the field table.
+    tangent point. ``filters``, ``file_globs`` and ``epochs`` are those of
+    every instrument of the field.
 
     The tiles of a grid by rule are the ones built, from the field's tiling
     record. On a machine without that record they are unknown, so the row
     then omits ``tiles`` and ``fiducial_tiles`` and the write leaves the
     cloud's values alone (the ``programs`` contract below).
-    Program ids are the 5-digit ids embedded in the ``files`` globs (``jwPPPPP*``).
+    Program numbers are kept per telescope. JWST's are the 5-digit ids in the
+    ``files`` globs of the NIRCam and MIRI tables (``jwPPPPP*``), Roman's those
+    of the Roman table (``rPPPPP*``; a glob that names no program gives none),
+    and HST's are read from the field's exposures (:func:`hst_program_ids`).
     Program *slugs* are resolved separately at write time by
     :func:`resolve_field_programs` (programs.toml carries no program-id map, so
     the mapping comes from the cloud `observations` rows); this row deliberately
@@ -274,26 +323,44 @@ def field_config_row(field: str, section: dict) -> dict:
         raise FieldsVersionError(
             f"field '{field}': the section is not version {CONFIG_VERSION} "
             "(no `tiling` table).")
-    nircam = instrument_table(section, "nircam")
+    tables = [instrument_table(section, name) for name in INSTRUMENT_TABLES]
+
+    def every(key):
+        """The values of ``key`` over every instrument's table, in instrument
+        order and once each."""
+        return list(dict.fromkeys(
+            v for t in tables
+            for v in (t.get(key).keys() if isinstance(t.get(key), dict)
+                      else _as_list(t.get(key)))))
     grid = default_grid(section)
     tp = _as_list(field_grids(section)[grid]["tangent_point"]) if grid else []
-    globs = _as_list(nircam.get("files"))
-    pids = sorted({int(m.group(1)) for g in globs
+    globs = every("files")
+    pids = sorted({int(m.group(1)) for name in _JWST_TABLES
+                   for g in _as_list(instrument_table(section, name).get("files"))
                    for m in [_PID_RE.search(g)] if m})
-    tiles, epochs = declared_tiles_and_epochs(section)
+    roman_pids = sorted({int(m.group(1))
+                         for g in _as_list(instrument_table(section, "romanwfi").get("files"))
+                         for m in [_ROMAN_PID_RE.match(g)] if m})
+    tiles, _ = declared_tiles_and_epochs(section)
+    epochs = every("epochs")
     row = {
         "field": field,
         "display_name": section.get("display_name"),  # None -> RPC derives upper()
-        "filters": _as_list(nircam.get("filters")),
+        "filters": every("filters"),
         "tiles": sorted(tiles),
         "fiducial_tiles": default_grid_tiles(section, field),
         "epochs": sorted(epochs),
         "jwst_program_ids": pids,
+        "roman_program_ids": roman_pids,
         "file_globs": globs,
         "center_ra": tp[0] if len(tp) > 0 else None,
         "center_dec": tp[1] if len(tp) > 1 else None,
+        "regions": field_regions(field, section),
         "config": section,
     }
+    hst_pids = hst_program_ids(field, section)
+    if hst_pids is not None:
+        row["hst_program_ids"] = hst_pids
     rule_grids = [name for name, g in field_grids(section).items()
                   if g["kind"] == "rule"]
     if rule_grids:
@@ -304,6 +371,35 @@ def field_config_row(field: str, section: dict) -> dict:
             row["tiles"] = sorted(tiles | {t for name in rule_grids
                                            for t in record.get(name, [])})
     return row
+
+
+def hst_program_ids(field: str, section: dict):
+    """The HST proposal numbers of a field's imaging, from the ``PROPOSID`` of
+    its canonical exposures on this machine: an HST file name carries a
+    program code (``jczgn1biq``), not the number.
+
+    ``[]`` for a field with no HST instrument. ``None`` when it has one but
+    none of its exposures are here: the numbers are then unknown, the row
+    omits the column and the write leaves the cloud's value alone (as for the
+    tiles of a grid by rule).
+    """
+    tables = [t for t in _HST_TABLES if instrument_table(section, t)]
+    if not tables:
+        return []
+    from astropy.io import fits
+    from .nircam import _resolve_imaging_dirs, imaging_profile
+    pids, seen = set(), False
+    for token in tables:
+        profile = imaging_profile(token)
+        products = Path(_resolve_imaging_dirs(token, field)["products"])
+        for path in sorted(products.glob(f"*/{profile.exposure_glob}")):
+            try:
+                pid = fits.getval(path, "PROPOSID", 0)
+            except (OSError, KeyError):
+                continue
+            seen = True
+            pids.add(int(pid))
+    return sorted(pids) if seen else None
 
 
 def _n_tiles(row: dict):
@@ -400,6 +496,35 @@ def instrument_coverage_payload(coverage: dict | None,
     return payload
 
 
+def footprint_payload(coverage: dict | None,
+                      deployment_id: int | None) -> dict | None:
+    """One instrument's entry of ``fields.footprints`` from its
+    ``<field>_layout.json``: the outline of its coverage and the colour range
+    its exposure maps share. None when the file has no outline (one written by
+    a pipeline from before it traced one)."""
+    rings = (coverage or {}).get("footprint")
+    if not rings:
+        return None
+    payload = {"rings": rings}
+    if coverage.get("texp_range_s"):
+        payload["texp_range_s"] = coverage["texp_range_s"]
+    if deployment_id is not None:
+        payload["deployment_id"] = deployment_id
+    return payload
+
+
+def record_field_footprint(client, field: str, instrument: str,
+                           coverage: dict | None, deployment_id: int | None) -> None:
+    """Write one instrument's coverage outline (``set_field_footprint``), after
+    the field's row exists. Every imaging instrument's, NIRCam's included."""
+    payload = footprint_payload(coverage, deployment_id)
+    if payload is not None:
+        client.rpc("set_field_footprint", {
+            "p_field": field, "p_instrument": instrument,
+            "p_footprint": payload,
+        }).execute()
+
+
 def upsert_field_on_deploy(client, products_dir, field: str,
                            deployment_id: int | None,
                            instrument: str = "nircam") -> bool:
@@ -413,7 +538,8 @@ def upsert_field_on_deploy(client, products_dir, field: str,
     ``fields.instrument_coverage`` by the ``set_field_coverage`` RPC, after the
     config upsert has made sure the row exists; the NIRCam columns are not
     touched, so another instrument's deploy can neither erase nor claim
-    NIRCam's coverage.
+    NIRCam's coverage. The outline of the coverage is every instrument's own
+    key of ``fields.footprints`` (:func:`record_field_footprint`).
     """
     section = load_fields_toml().get(field)
     if section is None:
@@ -435,6 +561,7 @@ def upsert_field_on_deploy(client, products_dir, field: str,
         else:
             print(f"  fields: no {field}_layout.json for {instrument} — coverage "
                   f"not recorded (run `cfpipe {instrument} expmap --field {field}`)")
+        record_field_footprint(client, field, instrument, coverage, deployment_id)
         print(f"  fields: upserted '{field}' "
               f"({len(row['filters'])} filters, {_n_tiles(row)} tiles{area_msg})")
         return True
@@ -452,6 +579,7 @@ def upsert_field_on_deploy(client, products_dir, field: str,
     if coverage and coverage.get("pixel_scale_arcsec") is not None:
         row["expmap_pixel_scale_arcsec"] = coverage["pixel_scale_arcsec"]
     upsert_field(client, row)
+    record_field_footprint(client, field, instrument, coverage, deployment_id)
     print(f"  fields: upserted '{field}' "
           f"({len(row['filters'])} filters, {_n_tiles(row)} tiles{area_msg})")
     return True

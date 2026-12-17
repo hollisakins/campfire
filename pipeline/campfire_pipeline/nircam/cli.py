@@ -149,12 +149,7 @@ def clean_version_string(config, field, filters, to, apply_):
 
 
 add_commands(main, sys.modules[__name__], steps=STEP_NAMES, help={
-    'process': """Run the per-exposure process phase (detector1 → preview).
-
-    ``--tiles`` restricts the phase to exposures overlapping the named tile(s)
-    (detector1 gates on the uncal S_REGION footprint), so a single tile can be
-    reduced without processing the whole field.
-    """,
+    'process': "Run the per-exposure process phase (detector1 → preview).",
     'align': """Run the align phase: after process, before combine.
 
     One filter at a
@@ -176,7 +171,7 @@ add_commands(main, sys.modules[__name__], steps=STEP_NAMES, help={
     Three phases, in that order: process (per-exposure calibration), align
     (each filter's visits fitted to the catalog and tied
     to each other) and combine. ``--all`` runs all three. ``--tiles`` applies
-    to process and combine; align always works on the whole field. ``--epoch``
+    to combine; process and align always work on the whole field. ``--epoch``
     applies only to the combine phase (process and align produce the shared
     canonical exposures every epoch draws from).
     """,
@@ -256,7 +251,7 @@ def rgb(config, field, tiles, pixel_scale, preview_max_dim, processes, overwrite
                    '(plots + layout are always re-rendered).')
 def expmap(config, field, filters, stage, pixel_scale, padding,
            out_dir, processes, overwrite):
-    """Build per-filter exposure maps (FITS + light PDF + dark PNG), the field
+    """Build per-filter exposure maps (FITS + light PDF + depth image for the web), the field
     layout plot + coverage JSON, and footprint regions."""
     _, field_obj = _setup(config, field)
     from campfire_pipeline.imaging.expmap import run_expmap

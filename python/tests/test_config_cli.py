@@ -398,14 +398,16 @@ def test_push_fields_in_sync_still_backfills_programs(tmp_path, monkeypatch):
     client = FakePostgrest(tables={
         "fields": [{"field": "cosmos", "config": section,
                     "config_hash": cs.config_hash(section),
-                    "retired_at": None, "programs": []}],
+                    "retired_at": None, "programs": [],
+                    "jwst_program_ids": [1727],
+                    "filters": ["f444w"], "file_globs": ["jw01727*"]}],
         "observations": [
             {"observation": "o1", "jwst_program_id": 1727, "program_slug": "cweb"}],
     })
     runner = _wire(monkeypatch, tmp_path, client)
     result = runner.invoke(config_group, ["push", "--field", "cosmos", "--local"])
     assert result.exit_code == 0, result.output
-    assert "programs -> cweb" in result.output
+    assert "~ cosmos (programs)" in result.output
     (_t, _c, row), = [u for u in client.upserts if u[0] == "fields"]
     assert row == {"field": "cosmos", "programs": ["cweb"]}   # narrow write only
 
@@ -424,7 +426,9 @@ def test_push_fields_in_sync_with_matching_programs_writes_nothing(tmp_path, mon
     client = FakePostgrest(tables={
         "fields": [{"field": "cosmos", "config": section,
                     "config_hash": cs.config_hash(section),
-                    "retired_at": None, "programs": ["cweb"]}],
+                    "retired_at": None, "programs": ["cweb"],
+                    "jwst_program_ids": [1727],
+                    "filters": ["f444w"], "file_globs": ["jw01727*"]}],
         "observations": [
             {"observation": "o1", "jwst_program_id": 1727, "program_slug": "cweb"}],
     })
@@ -510,3 +514,43 @@ def test_diff_names_a_version_1_cloud_field_and_a_local_only_one(tmp_path, monke
     assert result.exception is None or isinstance(result.exception, SystemExit), result.output
     assert "cosmos: the cloud config is version 1" in result.output
     assert "uds: local-only" in result.output
+
+
+def test_push_fields_in_sync_writes_the_derived_columns_that_differ(tmp_path, monkeypatch):
+    """A field pushed before a derived column existed (or before its exposures
+    arrived) has an unchanged TOML: the columns still get written, narrowly,
+    and one this machine cannot know (HST's numbers, nothing reduced here) is
+    left alone."""
+    _write_toml(tmp_path, "fields", """
+        config_version = 2
+        [cosmos.tiling.main]
+        tangent_point = [150.1, 2.2]
+        [cosmos.nircam]
+        filters = ["f444w"]
+        files = ["jw01727*"]
+        [cosmos.miri]
+        filters = ["f770w"]
+        files = ["jw02514*"]
+        [cosmos.acswfc]
+        filters = ["f814w"]
+        files = ["jczgn*"]
+    """)
+    section = {"tiling": {"main": {"tangent_point": [150.1, 2.2]}},
+               "nircam": {"filters": ["f444w"], "files": ["jw01727*"]},
+               "miri": {"filters": ["f770w"], "files": ["jw02514*"]},
+               "acswfc": {"filters": ["f814w"], "files": ["jczgn*"]}}
+    client = FakePostgrest(tables={
+        "fields": [{"field": "cosmos", "config": section,
+                    "config_hash": cs.config_hash(section), "retired_at": None,
+                    "programs": [], "jwst_program_ids": [1727],
+                    "hst_program_ids": [14096], "roman_program_ids": [],
+                    "filters": ["f444w"], "epochs": [], "file_globs": ["jw01727*"]}],
+        "observations": [],
+    })
+    runner = _wire(monkeypatch, tmp_path, client)
+    result = runner.invoke(config_group, ["push", "--field", "cosmos", "--local"])
+    assert result.exit_code == 0, result.output
+    (_t, _c, row), = [u for u in client.upserts if u[0] == "fields"]
+    assert row == {"field": "cosmos", "jwst_program_ids": [1727, 2514],
+                   "filters": ["f444w", "f770w", "f814w"],
+                   "file_globs": ["jw01727*", "jw02514*", "jczgn*"]}

@@ -439,7 +439,7 @@ def generate_observation_summary(obs_name: str, obs_dir: Path,
         'n_pix', 'exposure_time', 'signal_to_noise',
         'program_id', 'pi_name', 'date_obs',
         'spec_file', 'zfit_file',
-        'cfpipe_version', 'reduced_at', 'jwst_version', 'crds_context',
+        'cfpipe_version', 'reduced_at', 'cal_version', 'crds_context',
         'fits_filename', 'file_size', 'file_hash',
         # Science-content hash (P0b): what deploy writes to spectra.science_hash.
         'science_hash',
@@ -466,17 +466,17 @@ def generate_observation_summary(obs_name: str, obs_dir: Path,
     # Provenance is read ONCE from the FITS primary headers (authoritative) and
     # carried verbatim into the observation-level metadata — never recomputed
     # from package metadata. cfpipe_version is the single pipeline-version
-    # string (CMPFRVER); jwst_version/crds_context pin the calibration; reduced_at is the
+    # string (CMPFRVER); cal_version/crds_context pin the calibration; reduced_at is the
     # earliest real reduction time (CMPFRTIM) across this observation's
     # products, not the summary-build wall-clock (which is generated_at).
     if len(summary) > 0:
         summary.meta['cfpipe_version'] = summary['cfpipe_version'][0] or cfpipe_version
-        summary.meta['jwst_version'] = summary['jwst_version'][0] or 'unknown'
+        summary.meta['cal_version'] = summary['cal_version'][0] or 'unknown'
         summary.meta['crds_context'] = summary['crds_context'][0] or 'unknown'
         summary.meta['reduced_at'] = _earliest_reduced_at(summary['reduced_at'])
     else:
         summary.meta['cfpipe_version'] = cfpipe_version
-        summary.meta['jwst_version'] = 'unknown'
+        summary.meta['cal_version'] = 'unknown'
         summary.meta['crds_context'] = 'unknown'
         summary.meta['reduced_at'] = None
 

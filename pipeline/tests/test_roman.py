@@ -293,7 +293,7 @@ def test_step_config_routing(fields_file):
     assert b['striping']['rows'] is True             # the Roman default
     o = get_step_config('outlier', cfg, f)
     assert o['snr'] == '4.0 3.0'                     # the field's override
-    assert o['scope'] == 'block'                     # the Roman default
+    assert o['compare'] == 'program'                 # the Roman default
     a = get_step_config('align', cfg, f)
     assert a['enabled'] is True and a['absolute'] == 'deep_gaia.ecsv'
     assert a['tie']['detector_shift'] == 'all'       # [romanwfi.align.tie]
@@ -402,8 +402,8 @@ def test_adapter_dispatch_leaves_jwst_files_alone(tmp_path):
 
     assert seam.adapter_for(roman) is rx
     assert seam.adapter_for(jwst_like) is None
-    assert seam.open_chips([jwst_like]) is None
-    assert seam.open_chips([]) is None
+    assert seam.open_detectors([jwst_like]) is None
+    assert seam.open_detectors([]) is None
 
     Model, update = seam.model_io(roman)
     assert Model is rx.Model and update is rx.update_fits_wcsinfo
@@ -411,8 +411,8 @@ def test_adapter_dispatch_leaves_jwst_files_alone(tmp_path):
     from jwst.datamodels import ImageModel
     assert seam.model_io(jwst_like) == (ImageModel, update_fits_wcsinfo)
 
-    chip, = seam.open_chips([roman])
-    assert seam.is_chip(chip) and not seam.is_chip(object())
+    chip, = seam.open_detectors([roman])
+    assert seam.is_detector(chip) and not seam.is_detector(object())
     assert (chip.key, chip.exposure_id, chip.visit, chip.detector) == (
         f'{VISIT}_0001_wfi12', f'{VISIT}_0001', VISIT, 'wfi12')
     assert chip.filter == 'f087' and chip.shape == (96, 96)
@@ -426,9 +426,9 @@ def test_chip_good_pixels_follow_good_bits(tmp_path):
     dq[0, 1] = j['SATURATED']
     dq[0, 2] = j['JUMP_DET']
     path = write_exposure(tmp_path, 1, 'wfi12', np.ones((96, 96)), dq=dq)
-    good = seam.open_chips([path])[0].load().good
+    good = seam.open_detectors([path])[0].load().good
     assert not good[0, 0] and good[0, 1] and good[0, 2] and good[5, 5]
-    strict = seam.open_chips([path], good_bits='JUMP_DET')[0].load().good
+    strict = seam.open_detectors([path], good_bits='JUMP_DET')[0].load().good
     assert not strict[0, 0] and not strict[0, 1] and strict[0, 2]
 
 
@@ -479,7 +479,8 @@ def test_chips_drizzle_onto_a_tile(tmp_path):
 
 def test_outlier_pass_flags_a_cosmic_ray_and_spares_the_star(tmp_path):
     from campfire_pipeline.imaging import flags
-    from campfire_pipeline.imaging.outlier import flag_visit_chips
+    from campfire_pipeline.imaging.grid import TileGrid
+    from campfire_pipeline.imaging.outlier import flag_detectors_block
 
     paths = _dithered_chips(tmp_path, n=4)
     with fits.open(paths[1], mode='update') as hdul:
@@ -487,8 +488,10 @@ def test_outlier_pass_flags_a_cosmic_ray_and_spares_the_star(tmp_path):
     flags_dir = str(tmp_path / 'work')
     for p in paths:
         flags.ensure(flags_dir, p)
-    chips = seam.open_chips(paths, flags_dir=flags_dir)
-    counts = flag_visit_chips(chips, paths, flags_dir, snr=(5.0, 4.0),
+    chips = seam.open_detectors(paths, flags_dir=flags_dir)
+    grid = TileGrid(crval=(10.0, -45.0), crpix=(0.0, 0.0), shape=(1, 1),
+                    rotation=0.0, pixel_scale=0.11)
+    counts = flag_detectors_block(chips, paths, flags_dir, grid, snr=(5.0, 4.0),
                               scale=(1.2, 0.7))
     assert set(counts) == set(paths)
     hit = flags.read_plane(flags_dir, paths[1], 'OUT') != 0
@@ -498,96 +501,9 @@ def test_outlier_pass_flags_a_cosmic_ray_and_spares_the_star(tmp_path):
         assert (flags.read_plane(flags_dir, p, 'OUT') != 0).mean() < 2e-3
     assert flags.has_step(flags_dir, paths[1], 'CFP_OUT')
     # the flags reach the next read of the chip
-    again = seam.open_chips(paths, flags_dir=flags_dir)[1].load().good
+    again = seam.open_detectors(paths, flags_dir=flags_dir)[1].load().good
     assert not again[40, 61] and again[10, 10]
 
-
-
-@pytest.mark.parametrize('processes', [1, 2])
-def test_one_pass_flags_as_the_visit_pass_does(tmp_path, processes):
-    from campfire_pipeline.imaging import flags
-    from campfire_pipeline.imaging.outlier import (flag_chips_once,
-                                                   flag_visit_chips)
-
-    paths = _dithered_chips(tmp_path, n=4)
-    with fits.open(paths[1], mode='update') as hdul:
-        hdul['SCI'].data[40:42, 60:63] += 3.0             # 150 sigma
-    planes = {}
-    for scope in ('visit', 'once'):
-        flags_dir = str(tmp_path / scope)
-        for p in paths:
-            flags.ensure(flags_dir, p)
-        chips = seam.open_chips(paths, flags_dir=flags_dir)
-        if scope == 'visit':
-            flag_visit_chips(chips, paths, flags_dir, snr=(5.0, 4.0),
-                             scale=(1.2, 0.7))
-        else:
-            # two of the four flagged: the other two are only compared with
-            counts = flag_chips_once(chips, paths[:2], flags_dir,
-                                     snr=(5.0, 4.0), scale=(1.2, 0.7),
-                                     processes=processes)
-            assert set(counts) == set(paths[:2])
-            assert not flags.has_step(flags_dir, paths[2], 'CFP_OUT')
-            assert not [n for n in os.listdir(flags_dir)
-                        if n.startswith('.outlier_')]     # scratch removed
-        planes[scope] = [flags.read_plane(flags_dir, p, 'OUT') != 0
-                         for p in paths[:2]]
-    hit = planes['once'][1]
-    assert hit[40:42, 60:63].all() and hit.sum() < 40
-    assert planes['once'][0].mean() < 2e-3
-    # the same grid here (one detector), so the same flags
-    for a, b in zip(planes['visit'], planes['once']):
-        assert np.array_equal(a, b)
-
-
-def test_filter_scope_flags_once_and_then_skips(tmp_path):
-    from campfire_pipeline.imaging import flags
-    from campfire_pipeline.nircam.steps.outlier import outlier_filter_campfire
-
-    (tmp_path / 'f158').mkdir()
-    paths = _dithered_chips(tmp_path / 'f158', n=4)
-    work, prod = tmp_path / 'work', tmp_path / 'prod'
-
-    class _Field:
-        name = 'f'
-
-        def filter_dir(self, filtname, work=False):
-            return str(tmp_path / ('work' if work else 'prod'))
-
-    prod.mkdir()
-    for p in paths:
-        flags.ensure(str(work), p)
-    chips = seam.open_chips(paths)
-    sregions = []
-    for c in chips:
-        ra, dec = c.pixel_to_world(np.array([0, 95, 95, 0.]), np.array([0, 0, 95, 95.]))
-        sregions.append('POLYGON ICRS ' + ' '.join(
-            f'{a} {d}' for a, d in zip(np.asarray(ra), np.asarray(dec))))
-    visits = {'v1': paths[:2], 'v2': paths[2:]}
-    cfg = {'scope': 'filter', 'snr': '5.0 4.0', 'scale': '1.2 0.7'}
-    outlier_filter_campfire(visits, paths, sregions, _Field(), cfg)
-    assert all(flags.has_step(str(work), p, 'CFP_OUT') for p in paths)
-    assert sorted(os.listdir(prod)) == ['outlier_v1_manifest.json',
-                                        'outlier_v2_manifest.json']
-    stamps = [flags.read_header(str(work), p)['CFP_OUT'] for p in paths]
-    outlier_filter_campfire(visits, paths, sregions, _Field(), cfg)  # up to date
-    assert [flags.read_header(str(work), p)['CFP_OUT'] for p in paths] == stamps
-
-
-def test_filter_scope_needs_chip_inputs(tmp_path):
-    from campfire_pipeline.nircam.steps.outlier import outlier_filter_campfire
-
-    class _Field:
-        name = 'f'
-
-        def filter_dir(self, filtname, work=False):
-            return str(tmp_path / ('work' if work else 'prod'))
-
-    files = [str(tmp_path / 'f444w' / 'jw01234001001_02101_00001_nrcalong_cal.fits')]
-    sreg = ['POLYGON ICRS 10 10 10.1 10 10.1 10.1 10 10.1']
-    with pytest.raises(ValueError, match='scope = "filter"'):
-        outlier_filter_campfire({'v1': files}, files, sreg, _Field(),
-                                {'scope': 'filter'}, overwrite=True)
 
 
 # --- readout pattern and the bkg step -----------------------------------------
@@ -886,9 +802,9 @@ def test_a_mosaic_carries_the_fits_time_cards(tmp_path):
         h = hdul[0].header
         del h['EXPMID']
         h['EXPSTART'], h['EXPEND'] = 61001.0, 61001.004
-    chips = [rx.open_chip(a), rx.open_chip(b)]
+    chips = [rx.open_detector(a), rx.open_detector(b)]
     assert chips[1].mid_mjd == pytest.approx(61001.002)
-    _, sci = rx.RomanChip.mosaic_header(chips)
+    _, sci = rx.RomanDetector.mosaic_header(chips)
     cards = {k: v for k, v, _ in sci}
     assert cards['MJD-BEG'] == 61000.0 and cards['MJD-END'] == 61001.004
     assert cards['MJD-AVG'] == pytest.approx((61000.002 + 61001.002) / 2)

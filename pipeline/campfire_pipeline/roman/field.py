@@ -305,6 +305,21 @@ class RomanField(Field):
         from campfire_pipeline.roman import download
         return download.search_area(area)
 
+    def native_pixel_scale(self, filter_name):
+        return 0.11
+
+    def outlier_grid(self, filter_name):
+        # the pass stacks on the sky map's projection regions
+        return None
+
+    def align_catalog(self, align_cfg):
+        # the field's own catalog, which has a default name (roman/refcat.py)
+        from campfire_pipeline.roman import refcat
+        path = refcat.catalog_path(self, align_cfg)
+        if not os.path.exists(path):
+            raise FileNotFoundError(path)
+        return path
+
     def canonical_path(self, exposure):
         from campfire_pipeline.roman.disk_index import SUFFIX
         return self.exposure_path(exposure.name + SUFFIX)
@@ -438,7 +453,8 @@ class RomanField(Field):
             wcs_maps=wcs_maps, **kwargs)
         self._apply_masks(filter_name, kept)
         if status is not None:
-            status.load_flags(kept, self.filter_dir(filter_name, work=True))
+            status.load_flags(kept, self.flags_dir(filter_name,
+                                                   kwargs.get('epoch')))
         return kept
 
     #: Worker processes of the running combine (``orchestrate.run_combine``).

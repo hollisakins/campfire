@@ -401,7 +401,7 @@ export function releaseChanges(counts: Record<string, unknown> | null | undefine
 /** The reduction software of one instrument of a field release. */
 export interface ReleaseProvenance {
   cfpipe_version: string | null;
-  jwst_version: string | null;
+  cal_version: string | null;
   crds_context: string | null;
 }
 
@@ -421,8 +421,9 @@ export function releaseProvenanceByInstrument(
     const parsed = parseImagingComponent(component);
     if (!parsed || parsed.field !== field || !value || typeof value !== 'object') continue;
     const rec = value as Record<string, unknown>;
-    const p = { cfpipe_version: str(rec.cfpipe_version), jwst_version: str(rec.jwst_version), crds_context: str(rec.crds_context) };
-    if (p.cfpipe_version || p.jwst_version || p.crds_context) out[parsed.instrument] = p;
+    // a release frozen before the column was renamed has `jwst_version` here
+    const p = { cfpipe_version: str(rec.cfpipe_version), cal_version: str(rec.cal_version) ?? str(rec.jwst_version), crds_context: str(rec.crds_context) };
+    if (p.cfpipe_version || p.cal_version || p.crds_context) out[parsed.instrument] = p;
   }
   return out;
 }

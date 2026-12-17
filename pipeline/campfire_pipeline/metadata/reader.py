@@ -265,7 +265,7 @@ def read_fits_metadata(fits_path: Path, obs_name: str) -> dict:
             'pi_name': primary.get('PI_NAME', ''),
             'date_obs': primary.get('DATE-OBS', ''),
             'exposure_time': float(primary.get('EFFEXPTM', 0)),
-            'jwst_version': primary.get('CAL_VER', ''),
+            'cal_version': primary.get('CAL_VER', ''),
             'crds_context': primary.get('CRDS_CTX', ''),
             'cfpipe_version': cfpipe_version,
             'reduced_at': reduced_at,

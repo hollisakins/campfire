@@ -304,4 +304,5 @@ def fit_residual_striping(
 # ---------------------------------------------------------------------------
 
 # One implementation, shared by the imaging instruments.
-from campfire_pipeline.imaging.bkg_chain import variance_rescale  # noqa: E402,F401
+from campfire_pipeline.imaging.bkg_chain import (  # noqa: E402,F401
+    variance_model, variance_rescale)

@@ -160,7 +160,7 @@ SELECT
     COALESCE(s.spectrum_count, 0)::bigint AS spectrum_count,
     COALESCE(s.total_size_bytes, 0)::bigint AS total_size_bytes,
     full_dep.crds_context,
-    full_dep.cfpipe_version, full_dep.jwst_version,
+    full_dep.cfpipe_version, full_dep.cal_version,
     full_dep.reduced_at, full_dep.deployed_at,
     full_dep.deployed_by_username, full_dep.deployed_by_full_name,
     COALESCE(patches.n_patches, 0)::integer AS n_patches_since_full,
@@ -172,7 +172,7 @@ LEFT JOIN stats s ON s.observation = o.observation AND s.program_slug = o.progra
 -- IS NULL). Published-only like the rest of the snapshot: a draft re-reduction
 -- must not surface its version stamps here before it is published.
 LEFT JOIN LATERAL (
-    SELECT d.crds_context, d.cfpipe_version, d.jwst_version,
+    SELECT d.crds_context, d.cfpipe_version, d.cal_version,
            d.reduced_at, d.deployed_at,
            up.username AS deployed_by_username,
            up.full_name AS deployed_by_full_name

@@ -67,7 +67,9 @@ from tweakwcs.imalign import align_wcs
 from tweakwcs.linearfit import iter_linear_fit
 
 from campfire_pipeline.common.io import log
-from campfire_pipeline.imaging.align.footprint import clip_refcat_to_exposure
+from campfire_pipeline.imaging.align.footprint import (
+    clip_refcat_to_exposure, is_fits_wcs,
+)
 from campfire_pipeline.imaging.align.histmatch import OffsetHistogramMatch
 
 # A coarse iterate pass that moves the shared WCS by less than this (arcsec) has
@@ -283,10 +285,18 @@ class _RomanWCSCorrector(JWSTWCSCorrector):
 
 
 def make_corrector(wcs, wcsinfo, meta):
-    """The ``tweakwcs`` corrector for one detector's gwcs: Roman's when the WCS
-    already carries romancal's tangent-plane correction, else JWST's (also
-    for a Roman WCS without one; the correction it adds then gets JWST's
-    name, which this function picks up on the next fit)."""
+    """The ``tweakwcs`` corrector for one detector's WCS. For a gwcs: Roman's
+    when the WCS already carries romancal's tangent-plane correction, else
+    JWST's (also for a Roman WCS without one; the correction it adds then
+    gets JWST's name, which this function picks up on the next fit). For a
+    WCS stored the HST way (an ``astropy.wcs.WCS`` with SIP and lookup-table
+    distortion): the arcsec-plane FITS corrector, so every arcsec-valued
+    setting of the solve keeps its meaning."""
+    if is_fits_wcs(wcs):
+        from campfire_pipeline.imaging.align.fitswcs import (
+            ArcsecFITSWCSCorrector,
+        )
+        return ArcsecFITSWCSCorrector(wcs, meta=meta)
     frames = wcs.available_frames
     if 'v2v3corr' in frames:
         name = wcs.pipeline[frames.index('v2v3corr') - 1].transform.name

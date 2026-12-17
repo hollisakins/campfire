@@ -30,7 +30,8 @@ from campfire_pipeline.imaging.cli import (  # noqa: F401
 )
 from campfire_pipeline.miri.field import MiriField
 from campfire_pipeline.miri.orchestrate import (
-    CFP_STEPS, STEP_NAMES, run_align, run_combine, run_process, run_step,
+    CFP_STEPS, STEP_NAMES, run_align, run_combine, run_combine_shard,
+    run_process, run_step,
 )
 
 # Steps that cannot be re-run on their own output: image2 would calibrate
@@ -75,11 +76,7 @@ def _all_aligns(field_obj, cfg):
 
 add_commands(main, sys.modules[__name__], steps=STEP_NAMES,
              all_aligns=_all_aligns, help={
-    'process': """Run the process phase (detector1 -> preview).
-
-    The super-background always uses every exposure of a filter, whatever
-    ``--tiles`` says.
-    """,
+    'process': "Run the process phase (detector1 -> preview).",
     'combine': "Run the combine phase (outlier -> resample).",
 })
 
@@ -251,7 +248,7 @@ def auxiliary(config, field, filters, max_days):
                    '(plots + layout are always re-rendered).')
 def expmap(config, field, filters, stage, pixel_scale, padding,
            out_dir, processes, overwrite):
-    """Build per-filter exposure maps (FITS + light PDF + dark PNG), the field
+    """Build per-filter exposure maps (FITS + light PDF + depth image for the web), the field
     layout plot + coverage JSON, and footprint regions.
 
     NIRCam's command and code (``nircam/expmap.py``), with MIRI's footprint:

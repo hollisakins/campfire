@@ -376,7 +376,7 @@ Tags are not in `objects.csv`: use `cf.query_objects(tags=[...])` or `cf.get_tag
 | `file_hash`, `science_hash`, `file_size` | | sha256 of the file and of its science content, size in bytes |
 | `signal_to_noise`, `exposure_time` | float | S/N, and exposure time (s) |
 | `cfpipe_version` | str | CAMPFIRE pipeline version (FITS `CMPFRVER`) |
-| `crds_context`, `jwst_version` | str | CRDS context and `jwst` version of the calibration |
+| `crds_context`, `cal_version` | str | CRDS context and `jwst` version of the calibration |
 | `date_obs`, `reduced_at` | str | Observation date and reduction time (FITS `CMPFRTIM`) |
 | `redshift_auto` | float | Automatic redshift of this spectrum |
 | `dq_flags` | int | Data quality bitmask (see [Flags](/docs/inspection/flags)) |

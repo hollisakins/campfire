@@ -161,6 +161,10 @@ def bkg_step(exposure_file, field, step_config, overwrite=False, status=None,
     rho_long = gp_cfg.get('rho_long', 20.0)
     ped_sigma = ped_cfg.get('sigma', 3.0)
     block_size = var_cfg.get('block_size', 7)
+    var_model = var_cfg.get('model', 'linear')
+    if var_model not in ('linear', 'scale'):
+        raise ValueError(f"[nircam.bkg.variance] model must be 'linear' or "
+                         f"'scale', not {var_model!r}")
 
     # Pedestal scope. With the conditioning detrend on, the pedestal measures
     # on a structure-free residual, so the per-amp scope is safe under any
@@ -434,9 +438,18 @@ def bkg_step(exposure_file, field, step_config, overwrite=False, status=None,
         #     the *conditioned* corrected residual (resid - det_struct): when
         #     the applied fit is off (or misses structure), retained sky
         #     structure would otherwise inflate the noise estimate.
-        factor = oneoverf.variance_rescale(resid - det_struct,
-                                           model.var_rnoise, srcmask,
-                                           block_size)
+        #     'linear': a line in the read variance, fitted on pixels
+        #     (bkg_chain.variance_model); 'scale': one factor, from block sums.
+        if var_model == 'linear':
+            unusable = (srcmask | (sci0 == 0) | ~np.isfinite(sci0)
+                        | ((model.dq & dqflags.pixel['DO_NOT_USE']) != 0))
+            var_a, var_b, var_groups = oneoverf.variance_model(
+                resid - det_struct, model.var_rnoise, unusable)
+        else:
+            var_a = oneoverf.variance_rescale(resid - det_struct,
+                                              model.var_rnoise, srcmask,
+                                              block_size)
+            var_b, var_groups = 0.0, 0
 
         # (8) Write. SCI = original - accumulated correction.
         outsci = sci0 - correction
@@ -455,7 +468,10 @@ def bkg_step(exposure_file, field, step_config, overwrite=False, status=None,
         model.meta.background.subtracted = True
         model.meta.background.method = 'local'
 
-        model.var_rnoise = factor * model.var_rnoise
+        # a pixel with no read variance keeps none: it is given no weight
+        read = np.asarray(model.var_rnoise)
+        model.var_rnoise = np.where(read > 0, var_a * read + var_b,
+                                    read).astype(read.dtype)
         for name in ('var_rnoise', 'var_poisson', 'var_flat'):
             arr = getattr(model, name)
             arr[arr == 0] = np.inf
@@ -468,7 +484,7 @@ def bkg_step(exposure_file, field, step_config, overwrite=False, status=None,
         cfp_value = (
             f'estimator={estimator}, n_iter={n_iter}, channel={channel}, '
             f'pedestal={bkg_level:.5e}, ped_scope={ped_scope}, '
-            f'var_factor={factor:.3f}, '
+            f'var_factor={var_a:.3f}, var_add={var_b:.4e}, '
             f'detrend='
             f'{("box%dx%d" % (det_box, det_box_x) if det_box_x > 0 else "box%d" % det_box) if detrend_on else "off"}, '
             f'subtract_2d={subtract_2d}'
@@ -505,7 +521,8 @@ def bkg_step(exposure_file, field, step_config, overwrite=False, status=None,
             header_updates=cfp.format(CFP_BKG=cfp_value),
             extra_hdus=[srcmask_hdu],
         )
-        log(f"bkg done (pedestal={bkg_level:.5e}, var_factor={factor:.2f}): "
+        log(f"bkg done (pedestal={bkg_level:.5e}, var_factor={var_a:.2f}, "
+            f"var_add={var_b:.3e}): "
             f"{rootname}")
 
     if do_plot:

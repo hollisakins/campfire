@@ -34,10 +34,6 @@ INSERT INTO auth.users (id, email) VALUES
 INSERT INTO user_profiles (user_id, username, full_name, is_admin, is_link_account, can_comment, can_inspect) VALUES
   ('00000000-0000-0000-0000-0000000000a1', 'zzz-fr-admin', 'ZZZ FR Admin', true, false, true, true);
 
--- ACS/WFC has no layout yet, so the registry's product-type check does not
--- admit its files; lifted for this transaction (rolled back with the rest).
-ALTER TABLE storage_objects DROP CONSTRAINT storage_objects_product_type_check;
-
 INSERT INTO deployments (id, field, status, published_at, instrument) VALUES
   (990401, 'zzz_fr', 'published', now(), 'nircam'),
   (990402, 'zzz_fr', 'published', now(), 'miri'),
