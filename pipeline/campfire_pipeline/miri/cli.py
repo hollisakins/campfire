@@ -248,7 +248,7 @@ def auxiliary(config, field, filters, max_days):
                    '(plots + layout are always re-rendered).')
 def expmap(config, field, filters, stage, pixel_scale, padding,
            out_dir, processes, overwrite):
-    """Build per-filter exposure maps (FITS + light PDF + dark PNG), the field
+    """Build per-filter exposure maps (FITS + light PDF + depth image for the web), the field
     layout plot + coverage JSON, and footprint regions.
 
     NIRCam's command and code (``nircam/expmap.py``), with MIRI's footprint:

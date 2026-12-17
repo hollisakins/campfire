@@ -251,7 +251,7 @@ def rgb(config, field, tiles, pixel_scale, preview_max_dim, processes, overwrite
                    '(plots + layout are always re-rendered).')
 def expmap(config, field, filters, stage, pixel_scale, padding,
            out_dir, processes, overwrite):
-    """Build per-filter exposure maps (FITS + light PDF + dark PNG), the field
+    """Build per-filter exposure maps (FITS + light PDF + depth image for the web), the field
     layout plot + coverage JSON, and footprint regions."""
     _, field_obj = _setup(config, field)
     from campfire_pipeline.imaging.expmap import run_expmap

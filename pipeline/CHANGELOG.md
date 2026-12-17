@@ -111,6 +111,24 @@ published to PyPI when that PR merges.
 
 ### Algorithm
 
+- **The exposure map's web image is now the map itself, not a figure of it.**
+  `expmap` wrote two plots of each filter's map: a light PDF and a dark PNG
+  for the web. The PNG, at the same path, is now data that the portal draws:
+  the map at no more than 1024 pixels on a side, the exposure time of each
+  pixel in whole seconds stored in its colour, with its place on the sky in a
+  text chunk of the file. `<field>_layout.json` gains the outline of the
+  covered area (`footprint`) and the colour range the filters share
+  (`texp_range_s`). The PDF, the layout plot and the FITS map are unchanged,
+  and the `uncal` quick-look no longer writes a PNG. NIRCam, MIRI, ACS/WFC
+  and WFC3/IR alike. A field shows the new image on the portal once `expmap`
+  has been rerun and it is redeployed.
+
+- **A field can name regions of the sky.** `[[<field>.regions]]` tables in
+  `fields.toml` give a `name` with a circle (`center`, `radius_arcmin`) or a
+  `polygon` of `[ra, dec]` corners. The pipeline checks them when the field
+  loads and does nothing else with them; the portal draws them on the
+  field's coverage panel.
+
 - **The observation summary's `jwst_version` is now `cal_version`.** The
   column and the metadata key of `<obs>_summary.ecsv` hold the version of the
   calibration software (`CAL_VER`), under a name that does not say which

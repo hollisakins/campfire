@@ -89,7 +89,7 @@ def _group(token):
                        '(plots + layout are always re-rendered).')
     def expmap(config, field, filters, pixel_scale, padding, processes,
                overwrite):
-        """Build per-filter exposure maps (FITS + light PDF + dark PNG), the
+        """Build per-filter exposure maps (FITS + light PDF + depth image for the web), the
         field layout plot + coverage JSON, and footprint regions, from the
         calibrated exposures."""
         _, field_obj = _setup(config, field)

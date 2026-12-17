@@ -230,3 +230,50 @@ f444w = [1, 0, 0]
     assert f.step_overrides == {'align': {'reference': 'ref.ecsv'}}
     assert list(f.epochs) == ['y1']
     assert f.rgb == {'channels': {'f444w': [1, 0, 0]}}
+
+
+_REGIONS_HEAD = ('config_version = 2\n[cosmos.tiling.main]\n'
+                 'tangent_point = [150.0, 2.0]\n' + _NIRCAM)
+
+
+def test_a_field_names_regions_as_circles_and_polygons(tmp_path):
+    body = _REGIONS_HEAD + '''
+[[cosmos.regions]]
+name = "PRIMER"
+center = [150.125, 2.333]
+radius_arcmin = 6
+
+[[cosmos.regions]]
+name = "CANDELS"
+polygon = [[150.06, 2.17], [150.20, 2.17], [150.20, 2.48]]
+'''
+    _load(tmp_path, body)                         # a field with regions loads
+    fc = fieldsfile.read(tmp_path / 'fields.toml')['cosmos']
+    assert fieldsfile.regions('cosmos', fc) == [
+        {'name': 'PRIMER', 'center': [150.125, 2.333], 'radius_arcmin': 6.0},
+        {'name': 'CANDELS',
+         'polygon': [[150.06, 2.17], [150.20, 2.17], [150.20, 2.48]]}]
+    assert fieldsfile.regions('cosmos', {}) == []
+
+
+@pytest.mark.parametrize('region, message', [
+    ('center = [150.0, 2.0]\nradius_arcmin = 1', 'needs a `name`'),
+    ('name = "a"', 'one of the two'),
+    ('name = "a"\ncenter = [150.0, 2.0]\nradius_arcmin = 1\n'
+     'polygon = [[1, 1], [2, 1], [2, 2]]', 'one of the two'),
+    ('name = "a"\ncenter = [150.0, 2.0]', 'positive number'),
+    ('name = "a"\ncenter = [150.0, 95.0]\nradius_arcmin = 1', 'in degrees'),
+    ('name = "a"\npolygon = [[1, 1], [2, 1]]', 'three or more'),
+    ('name = "a"\ncenter = [150.0, 2.0]\nradius = 1', r'unknown key\(s\)'),
+])
+def test_a_malformed_region_is_refused_when_the_field_loads(tmp_path, region,
+                                                            message):
+    body = _REGIONS_HEAD + '\n[[cosmos.regions]]\n' + region + '\n'
+    with pytest.raises(ValueError, match=message):
+        _load(tmp_path, body)
+
+
+def test_two_regions_of_a_field_cannot_share_a_name(tmp_path):
+    one = '\n[[cosmos.regions]]\nname = "a"\ncenter = [150.0, 2.0]\nradius_arcmin = 1\n'
+    with pytest.raises(ValueError, match='named twice'):
+        _load(tmp_path, _REGIONS_HEAD + one + one)
