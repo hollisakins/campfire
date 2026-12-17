@@ -1401,4 +1401,5 @@
 
 [wfc3ir.resample]
     # Keys not set here are [nircam.resample]'s.
+    pixel_scale = "60mas" # the detector's pixel is 128 mas
     mosaic_name = "mosaic_wfc3ir_[filter]_[field_name]_[pixel_scale]_[tile]"
