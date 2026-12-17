@@ -248,7 +248,9 @@ published to PyPI when that PR merges.
   the shared drizzle reads it. `crreject` flags cosmic rays by comparing the
   exposures of a visit (AstroDrizzle's rejection sequence, run on copies in
   electrons; an ACS/WFC exposure alone in its visit is cleaned with
-  L.A.Cosmic). `bkg` runs the shared background chain per detector file,
+  L.A.Cosmic; where at most `thin_depth` = 2 exposures of a visit cover a
+  pixel, the dither's edges and the chip gap, L.A.Cosmic's flags are added
+  to the comparison's). `bkg` runs the shared background chain per detector file,
   with a level per ACS/WFC amplifier, and fits `VAR_RNOISE` to the measured
   sky scatter. `trails` finds satellite trails (the STScI finder; on
   WFC3/IR also bands of pixels that lost ramp time) and writes them as
