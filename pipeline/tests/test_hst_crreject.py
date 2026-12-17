@@ -141,6 +141,80 @@ def test_a_visit_is_compared_as_one_and_only_flags_come_back(
     assert not [n for n in os.listdir(tmp_path) if n.startswith('.crrej_')]
 
 
+def _frame(path, crpix):
+    """A detector file as far as its footprint goes: a SCI image and WCS."""
+    w = WCS(naxis=2)
+    w.wcs.ctype = ['RA---TAN', 'DEC--TAN']
+    w.wcs.crval = [150.0, 2.0]
+    w.wcs.crpix = crpix
+    w.wcs.cd = np.array([[-1.4e-5, 0.0], [0.0, 1.4e-5]])
+    sci = fits.ImageHDU(np.zeros((60, 100), np.float32), header=w.to_header(),
+                        name='SCI')
+    fits.HDUList([fits.PrimaryHDU(), sci]).writeto(path)
+    return path
+
+
+def test_depth_counts_the_exposures_of_the_visit_that_cover_a_pixel(tmp_path):
+    # three exposures stepped by 20 pixels along x; the first has two
+    # detector files side by side (a2 is a1's pixels + 100)
+    a1 = _frame(str(tmp_path / 'jtest01aq_wfc1.fits'), [50.0, 30.0])
+    a2 = _frame(str(tmp_path / 'jtest01aq_wfc2.fits'), [150.0, 30.0])
+    b = _frame(str(tmp_path / 'jtest01bq_wfc1.fits'), [70.0, 30.0])
+    c = _frame(str(tmp_path / 'jtest01cq_wfc1.fits'), [90.0, 30.0])
+    depth = crreject.coverage_depth([a1, a2, b, c])
+    assert depth[c].dtype == np.uint8 and depth[c].shape == (60, 100)
+    # c's pixel x is b's x - 20, a1's x - 40 and a2's x + 60; a pixel counts
+    # as covered two pixels inside the other detector
+    row = depth[c][30]
+    assert (row[:20] == 2).all()            # a (its second detector) only
+    assert (row[24:36] == 3).all()          # a and b
+    assert (row[39:41] == 2).all()          # b only: between a's detectors
+    assert (row[44:] == 3).all()            # a (its first detector) and b
+    # the two detectors of one exposure count once, and not for each other
+    assert depth[c].max() == 3
+    assert depth[a1][30, 95] == 1 and depth[a1][30, 5] == 3
+
+
+def test_thin_coverage_adds_the_single_exposure_rules_flags(tmp_path,
+                                                            monkeypatch):
+    depth = np.full((6, 9), 3, dtype=np.uint8)
+    depth[:, :3], depth[:, 3:6] = 1, 2
+    mask = np.zeros((6, 9), dtype=bool)
+    mask[0, :] = True
+    own = np.zeros((6, 9), dtype=bool)
+    own[2, :] = True
+    monkeypatch.setattr(crreject, 'single_exposure_mask', lambda f, p: own)
+    out, added = crreject.thin_coverage_flags('x', mask, depth,
+                                              {'thin_depth': 2})
+    assert out[0].all() and out[2, :6].all() and not out[2, 6:].any()
+    assert added == 6
+    out, added = crreject.thin_coverage_flags('x', mask, depth,
+                                              {'thin_depth': 1})
+    assert out[2, :3].all() and not out[2, 3:].any() and added == 3
+    out, added = crreject.thin_coverage_flags('x', mask, depth, {})
+    assert out is mask and added == 0
+
+
+def test_a_visit_on_a_ccd_gets_the_thin_coverage_rule(
+        tmp_path, fake_astrodrizzle, monkeypatch):
+    files = []
+    for root in ('jtest01aq', 'jtest01bq'):
+        files += list(_exposure(tmp_path, root)[1].values())
+
+    def own(f, params):
+        found = np.zeros(fits.getdata(f, 'SCI').shape, dtype=bool)
+        found[40, 10:20] = True
+        return found
+
+    monkeypatch.setattr(crreject, 'single_exposure_mask', own)
+    result = crreject.crreject_step(files, step_config={**PARAMS,
+                                                        'thin_depth': 2})
+    for f in files:
+        # two exposures at one pointing: two deep everywhere
+        assert result[f] == 20
+        assert fits.getval(f, 'CFP_CR').endswith(' thin=10')
+
+
 def test_a_held_exposure_is_compared_with_and_not_written(
         tmp_path, fake_astrodrizzle):
     files = []
