@@ -7,28 +7,17 @@ detector looked at before, in any program ("external"). Only the first kind
 stays put on the detector while the sky moves with the dithers, and neither
 is reliably removed by the outlier pass.
 
-Two sources, in this order for each exposure:
+The rule is NIRCam's (``nircam/steps/persistence.py``). A pixel saturated in
+one exposure is flagged in the exposures that start within ``time`` seconds
+after it. Saturated means the exposure collected at least ``fluence``
+electrons there, or calwf3 flagged it as full-well (DQ 256). The earlier
+exposures are those of the field on disk, in every filter, since the detector
+is one. This sees nothing of what the detector observed before the field's
+own exposures, and nothing of a filter that is not reduced.
 
-1. **The archive's prediction**, when it is on disk
-   (``common/wfc3_persist.py``): STScI's model of what every pixel still
-   releases, from every WFC3/IR exposure of the hours before, in any program
-   or filter. ``<rootname>_persist.fits`` holds the prediction in electrons
-   per second on the exposure's own pixels in its first extension (the
-   software that writes it: https://github.com/kslong/Persistence).
-   Pixels predicted above ``threshold`` are flagged. The handbook's advice
-   is to mask and not subtract (the model removes about 90% of the signal
-   and can over- or under-subtract; WFC3 Data Handbook 8.3), with 0.01 e-/s
-   as its example level.
-
-2. **The in-field rule**, when there is no prediction: NIRCam's rule
-   (``nircam/steps/persistence.py``). A pixel saturated in one exposure is
-   flagged in the exposures that start within ``time`` seconds after it.
-   Saturated means the exposure collected at least ``fluence`` electrons
-   there, or calwf3 flagged it as full-well (DQ 256). The earlier exposures
-   are those of the field on disk, in every filter, since the detector is
-   one. This sees nothing of what the detector observed before the field's
-   own exposures, and nothing of a filter that is not reduced, which is why
-   the prediction is preferred.
+STScI's per-exposure persistence predictions (the ``wfc3_persist`` archive
+area) would cover both; the archive stopped serving them (HTTP 403 on every
+path, December 2026), so they are not used.
 
 Flagged pixels get HST ``DQ`` bit 16384 in ``DQ_HST``, which calwf3 does not
 use, and with it ``DO_NOT_USE`` in ``DQ`` (``hst/native.set_native_bit``).
@@ -36,10 +25,9 @@ use, and with it ``DO_NOT_USE`` in ``DQ`` (``hst/native.set_native_bit``).
 them out; the process phase calibrates every filter before it flags any, so
 that the earlier exposures are all there, and an exposure whose flags change
 after its background was fitted has ``bkg`` and the later steps run again
-(``hst/orchestrate.py``). ``CFP_PERS`` says which source was used, the number of pixels, and
-for the in-field rule which earlier exposures counted; the step runs again
-for an exposure when its prediction arrives or when the set of earlier
-exposures changes.
+(``hst/orchestrate.py``). ``CFP_PERS`` says the number of pixels and
+which earlier exposures counted; the step runs again for an exposure when
+the set of earlier exposures changes.
 """
 
 import hashlib
@@ -57,24 +45,8 @@ from campfire_pipeline.imaging.outlier import warn_if_suspect
 
 PERSIST_BIT = 16384
 SATURATED_BIT = 256
-# How CFP_PERS begins, by source. Kept short: the card holds 80 characters.
-ARCHIVE = 'archive'
+# How CFP_PERS begins. Kept short: the card holds 80 characters.
 IN_FIELD = 'in-field'
-
-
-def predicted(product_file, shape):
-    """The predicted persistence image (e-/s) of one exposure, checked
-    against the exposure's own shape."""
-    with fits.open(product_file, memmap=False) as hdul:
-        if len(hdul) < 2 or hdul[1].data is None:
-            raise ValueError(f'{os.path.basename(product_file)} has no image '
-                             f'in its first extension')
-        data = np.asarray(hdul[1].data, dtype=np.float64)
-    if data.shape != tuple(shape):
-        raise ValueError(
-            f'{os.path.basename(product_file)} is {data.shape}, the exposure '
-            f'{tuple(shape)}: not a prediction for this exposure')
-    return data
 
 
 def saturated(exposure_file, fluence):
@@ -111,18 +83,12 @@ def _stimuli_tag(earlier):
     return hashlib.sha256(names.encode()).hexdigest()[:8]
 
 
-def is_current(exposure_file, product_file, earlier):
-    """Whether the exposure's flags are the ones this run would make."""
+def is_current(exposure_file, earlier):
+    """Whether the exposure's flags were made from the earlier exposures
+    now on disk."""
     value = cfp.step_value(exposure_file, 'CFP_PERS', keyset=cfp.HST)
-    if value is None:
-        return False
-    value = str(value)
-    if value.startswith(ARCHIVE):
-        return True
-    # in-field: redo when the prediction has arrived, or the earlier
-    # exposures on disk are not the ones the flags were made from
-    has_prediction = product_file is not None and os.path.exists(product_file)
-    return not has_prediction and value.endswith(f'[{_stimuli_tag(earlier)}]')
+    return (value is not None
+            and str(value).endswith(f'[{_stimuli_tag(earlier)}]'))
 
 
 def _write(exposure_file, flag, stamp):
@@ -144,53 +110,35 @@ def _write(exposure_file, flag, stamp):
     return lost, lost / max(int(usable.sum()), 1), changed
 
 
-def persist_step(exposure_file, product_file, earlier=(), step_config=None,
+def persist_step(exposure_file, earlier=(), step_config=None,
                  overwrite=False):
-    """Flag the persistence of one canonical WFC3/IR exposure.
-
-    *product_file* is the archive's prediction (used when it exists);
-    *earlier* the exposures the in-field rule looks at otherwise. Returns
-    ``(source, usable pixels flagged, whether the flags changed)``, or
-    ``None`` when the flags on the file are current and *overwrite* is not
-    set.
+    """Flag the persistence of one canonical WFC3/IR exposure from *earlier*,
+    the exposures that can have left charge in it. Returns ``(usable pixels
+    flagged, whether the flags changed)``, or ``None`` when the flags on the
+    file are current and *overwrite* is not set.
     """
     cfg = step_config or {}
     root = rootname_of(exposure_file)
-    if not overwrite and is_current(exposure_file, product_file, earlier):
+    if not overwrite and is_current(exposure_file, earlier):
         return None
     shape = fits.getdata(exposure_file, 'DQ').shape
-
-    if product_file is not None and os.path.exists(product_file):
-        threshold = float(cfg.get('threshold', 0.01))
-        model = predicted(product_file, shape)
-        flag = np.isfinite(model) & (model > threshold)
-        peak = float(np.nanmax(model)) if np.isfinite(model).any() else 0.0
-        lost, fraction, changed = _write(
-            exposure_file, flag,
-            lambda n: f'{ARCHIVE} >{threshold:g} px={n} max={peak:.3f}')
-        log(f'persist: {root} {lost} usable pixels ({100.0 * fraction:.2f}%) '
-            f'predicted above {threshold:g} e-/s, largest {peak:.3f} e-/s')
-        source = ARCHIVE
-    else:
-        fluence = float(cfg.get('fluence', 70000.0))
-        flag = np.zeros(shape, dtype=bool)
-        for other in earlier:
-            flag |= saturated(other, fluence)
-        tag = _stimuli_tag(earlier)
-        lost, fraction, changed = _write(
-            exposure_file, flag,
-            lambda n: f'{IN_FIELD} n={len(earlier)} px={n} [{tag}]')
-        log(f'persist: {root} no archive prediction on disk; in-field rule: '
-            f'{lost} usable pixels ({100.0 * fraction:.2f}%) were saturated '
-            f'in {len(earlier)} earlier exposure(s)')
-        source = IN_FIELD
+    fluence = float(cfg.get('fluence', 70000.0))
+    flag = np.zeros(shape, dtype=bool)
+    for other in earlier:
+        flag |= saturated(other, fluence)
+    tag = _stimuli_tag(earlier)
+    lost, fraction, changed = _write(
+        exposure_file, flag,
+        lambda n: f'{IN_FIELD} n={len(earlier)} px={n} [{tag}]')
+    log(f'persist: {root} {lost} usable pixels ({100.0 * fraction:.2f}%) '
+        f'were saturated in {len(earlier)} earlier exposure(s)')
     warn_if_suspect('persist', os.path.basename(exposure_file), fraction, log)
-    return source, lost, changed
+    return lost, changed
 
 
 def persist_task(task, step_config=None):
-    """One dispatched ``(exposure, prediction, earlier exposures)``; the
-    caller has already decided it is due."""
-    exposure_file, product_file, earlier = task
-    return persist_step(exposure_file, product_file, earlier,
-                        step_config=step_config, overwrite=True)
+    """One dispatched ``(exposure, earlier exposures)``; the caller has
+    already decided it is due."""
+    exposure_file, earlier = task
+    return persist_step(exposure_file, earlier, step_config=step_config,
+                        overwrite=True)
