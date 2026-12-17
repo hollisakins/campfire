@@ -55,9 +55,9 @@
     {
       "file": "tables/fields.ecsv",
       "fits": "tables/fields.fits",
-      "fits_sha256": "sha256:50e7b4c4c2fd6830f93f0380168f2f4d63e1b6bf261ad9c8d67e8dc69ff000ec",
+      "fits_sha256": "sha256:fbfca30adcf7ea1e87347207cf8e0cc13943ccb3302418f024952edaea5c15b6",
       "rows": 1,
-      "sha256": "sha256:7686abd6ea0e78a2d277cd6295a0a91109516030fdf5687a22aa47a844493df2"
+      "sha256": "sha256:5d70c6030edff55c0db01d40f58571b48f4f8141fa7f30fc8a6ff7a189129308"
     }
   ],
   "tag": "a2744-v0.1",

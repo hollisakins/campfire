@@ -159,8 +159,8 @@ when no object with a public spectrum needs review, and a fit's
   A field is released only when every mosaic has a manifest of schema 2 or
   later, the first that names these;
 - a field release also has `fields`, the field's record as it was frozen
-  with the release (`dr_fields`): its center, filters, tiles, epochs, JWST
-  programs and covered area.
+  with the release (`dr_fields`): its center, filters, tiles, epochs, JWST, HST
+  and Roman program numbers and covered area.
 
 `campfire dr bundle` writes each table of the data model this way into the
 bundle (`tables/<table>.ecsv`, `tables/<table>.fits`) and uploads the ECSV on

@@ -36,6 +36,11 @@ from .config import _load_toml
 
 # JWST rootname program id: jwPPPPP... (the leading 5-digit program number).
 _PID_RE = re.compile(r"jw(\d{5})")
+_ROMAN_PID_RE = re.compile(r"^r(\d{5})")
+# The telescope of each instrument table: a field's program numbers are kept
+# per telescope (`fields.<telescope>_program_ids`).
+_JWST_TABLES = ("nircam", "miri")
+_HST_TABLES = ("acswfc", "wfc3ir")
 
 # A pixel-scale WCS subsection key, e.g. ``30mas``.
 _PIXEL_SCALE_RE = re.compile(r"^\d+mas$")
@@ -255,14 +260,17 @@ def field_config_row(field: str, section: dict) -> dict:
     Lossless: the whole section rides in ``config`` (jsonb); the rest are lifted
     for querying. ``tiles`` are those of every grid, ``fiducial_tiles`` the
     default grid's (the composite set), and the center is the default grid's
-    tangent point. ``filters``, ``file_globs`` and ``epochs`` are NIRCam's, as
-    they were when NIRCam's keys sat in the field table.
+    tangent point. ``filters``, ``file_globs`` and ``epochs`` are those of
+    every instrument of the field.
 
     The tiles of a grid by rule are the ones built, from the field's tiling
     record. On a machine without that record they are unknown, so the row
     then omits ``tiles`` and ``fiducial_tiles`` and the write leaves the
     cloud's values alone (the ``programs`` contract below).
-    Program ids are the 5-digit ids embedded in the ``files`` globs (``jwPPPPP*``).
+    Program numbers are kept per telescope. JWST's are the 5-digit ids in the
+    ``files`` globs of the NIRCam and MIRI tables (``jwPPPPP*``), Roman's those
+    of the Roman table (``rPPPPP*``; a glob that names no program gives none),
+    and HST's are read from the field's exposures (:func:`hst_program_ids`).
     Program *slugs* are resolved separately at write time by
     :func:`resolve_field_programs` (programs.toml carries no program-id map, so
     the mapping comes from the cloud `observations` rows); this row deliberately
@@ -274,26 +282,43 @@ def field_config_row(field: str, section: dict) -> dict:
         raise FieldsVersionError(
             f"field '{field}': the section is not version {CONFIG_VERSION} "
             "(no `tiling` table).")
-    nircam = instrument_table(section, "nircam")
+    tables = [instrument_table(section, name) for name in INSTRUMENT_TABLES]
+
+    def every(key):
+        """The values of ``key`` over every instrument's table, in instrument
+        order and once each."""
+        return list(dict.fromkeys(
+            v for t in tables
+            for v in (t.get(key).keys() if isinstance(t.get(key), dict)
+                      else _as_list(t.get(key)))))
     grid = default_grid(section)
     tp = _as_list(field_grids(section)[grid]["tangent_point"]) if grid else []
-    globs = _as_list(nircam.get("files"))
-    pids = sorted({int(m.group(1)) for g in globs
+    globs = every("files")
+    pids = sorted({int(m.group(1)) for name in _JWST_TABLES
+                   for g in _as_list(instrument_table(section, name).get("files"))
                    for m in [_PID_RE.search(g)] if m})
-    tiles, epochs = declared_tiles_and_epochs(section)
+    roman_pids = sorted({int(m.group(1))
+                         for g in _as_list(instrument_table(section, "romanwfi").get("files"))
+                         for m in [_ROMAN_PID_RE.match(g)] if m})
+    tiles, _ = declared_tiles_and_epochs(section)
+    epochs = every("epochs")
     row = {
         "field": field,
         "display_name": section.get("display_name"),  # None -> RPC derives upper()
-        "filters": _as_list(nircam.get("filters")),
+        "filters": every("filters"),
         "tiles": sorted(tiles),
         "fiducial_tiles": default_grid_tiles(section, field),
         "epochs": sorted(epochs),
         "jwst_program_ids": pids,
+        "roman_program_ids": roman_pids,
         "file_globs": globs,
         "center_ra": tp[0] if len(tp) > 0 else None,
         "center_dec": tp[1] if len(tp) > 1 else None,
         "config": section,
     }
+    hst_pids = hst_program_ids(field, section)
+    if hst_pids is not None:
+        row["hst_program_ids"] = hst_pids
     rule_grids = [name for name, g in field_grids(section).items()
                   if g["kind"] == "rule"]
     if rule_grids:
@@ -304,6 +329,35 @@ def field_config_row(field: str, section: dict) -> dict:
             row["tiles"] = sorted(tiles | {t for name in rule_grids
                                            for t in record.get(name, [])})
     return row
+
+
+def hst_program_ids(field: str, section: dict):
+    """The HST proposal numbers of a field's imaging, from the ``PROPOSID`` of
+    its canonical exposures on this machine: an HST file name carries a
+    program code (``jczgn1biq``), not the number.
+
+    ``[]`` for a field with no HST instrument. ``None`` when it has one but
+    none of its exposures are here: the numbers are then unknown, the row
+    omits the column and the write leaves the cloud's value alone (as for the
+    tiles of a grid by rule).
+    """
+    tables = [t for t in _HST_TABLES if instrument_table(section, t)]
+    if not tables:
+        return []
+    from astropy.io import fits
+    from .nircam import _resolve_imaging_dirs, imaging_profile
+    pids, seen = set(), False
+    for token in tables:
+        profile = imaging_profile(token)
+        products = Path(_resolve_imaging_dirs(token, field)["products"])
+        for path in sorted(products.glob(f"*/{profile.exposure_glob}")):
+            try:
+                pid = fits.getval(path, "PROPOSID", 0)
+            except (OSError, KeyError):
+                continue
+            seen = True
+            pids.add(int(pid))
+    return sorted(pids) if seen else None
 
 
 def _n_tiles(row: dict):

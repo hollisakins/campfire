@@ -71,10 +71,10 @@ def test_field_config_row_lifts_and_is_lossless():
     cfg = tomllib.loads(textwrap.dedent(_FIELDS_TOML))["cosmos"]
     row = F.field_config_row("cosmos", cfg)
     assert row["field"] == "cosmos"
-    assert row["filters"] == ["f115w", "f444w"]
+    assert row["filters"] == ["f115w", "f444w", "f770w"]     # every instrument's
     assert row["tiles"] == ["A1", "A2", "primer"]     # every grid's
     assert row["fiducial_tiles"] == ["A1", "A2"]      # the default grid's
-    assert row["epochs"] == ["CW"]
+    assert row["epochs"] == ["CW", "y2"]
     assert row["jwst_program_ids"] == [1727, 5893]    # from the files globs
     assert row["file_globs"] == ["jw01727*", "jw05893*"]
     assert row["center_ra"] == pytest.approx(150.1163)
@@ -116,7 +116,9 @@ def test_field_config_row_reads_nircams_table_and_every_grids_tiles():
     }
     row = F.field_config_row("egs", section)
     assert row["tiles"] == ["NE"] and row["fiducial_tiles"] == ["NE"]
-    assert row["filters"] == ["f444w"] and row["epochs"] == ["spam"]
+    # every instrument's, NIRCam's first
+    assert row["filters"] == ["f444w", "f770w"] and row["epochs"] == ["other", "spam"]
+    assert row["file_globs"] == ["jw01345*"]
     assert (row["center_ra"], row["center_dec"]) == (214.9, 52.9)
 
 
@@ -237,7 +239,7 @@ def test_upsert_field_on_deploy_writes_config_area_and_deployment(tmp_path, monk
     assert row["coverage_area_arcmin2"] == 1944.0
     assert row["coverage_area_deg2"] == 0.54
     assert row["expmap_pixel_scale_arcsec"] == 0.5
-    assert row["filters"] == ["f115w", "f444w"]
+    assert row["filters"] == ["f115w", "f444w", "f770w"]     # every instrument's
 
 
 def test_upsert_field_on_deploy_lifts_pixel_scale_without_coverage(tmp_path, monkeypatch):
@@ -476,3 +478,60 @@ def test_a_rule_grids_tiles_come_from_the_tiling_record(tmp_path, monkeypatch):
     assert row["fiducial_tiles"] == ["cosx50y50", "cosx51y50"]
     assert row["tiles"] == ["A1", "cosx50y50", "cosx51y50", "primer"]
     assert (row["center_ra"], row["center_dec"]) == (150.1163, 2.2009)
+
+
+# --- program numbers, per telescope ------------------------------------------
+
+_TILING = {"main": {"tangent_point": [1.0, 2.0], "rotation": 0.0,
+                    "tiles": {"t": {"30mas": {"crpix": [1, 2], "naxis": [3, 4]}}}}}
+
+
+def test_jwst_program_numbers_are_every_jwst_instruments(tmp_path, monkeypatch):
+    monkeypatch.setenv("CAMPFIRE_ROOT", str(tmp_path))
+    row = F.field_config_row("x", {
+        "tiling": _TILING,
+        "nircam": {"filters": ["f444w"], "files": ["jw01727*"]},
+        "miri": {"filters": ["f770w"], "files": ["jw01727*", "jw02514*"]}})
+    assert row["jwst_program_ids"] == [1727, 2514]
+    assert row["file_globs"] == ["jw01727*", "jw02514*"]
+    assert row["filters"] == ["f444w", "f770w"]
+    assert row["roman_program_ids"] == [] and row["hst_program_ids"] == []
+    # a field with MIRI alone
+    row = F.field_config_row("x", {"tiling": _TILING,
+                                   "miri": {"filters": ["f770w"], "files": ["jw01207*"]}})
+    assert row["jwst_program_ids"] == [1207]
+
+
+def test_roman_program_numbers_come_from_its_globs(tmp_path, monkeypatch):
+    monkeypatch.setenv("CAMPFIRE_ROOT", str(tmp_path))
+    row = F.field_config_row("x", {
+        "tiling": _TILING,
+        "romanwfi": {"filters": ["f158"], "files": ["r00342*", "r0003201*", "*"]}})
+    assert row["roman_program_ids"] == [32, 342]      # `*` names no program
+    assert row["jwst_program_ids"] == []
+
+
+def test_hst_proposal_numbers_come_from_the_exposures_on_disk(tmp_path, monkeypatch):
+    from astropy.io import fits
+    monkeypatch.setenv("CAMPFIRE_ROOT", str(tmp_path))
+    section = {"tiling": _TILING,
+               "acswfc": {"filters": ["f606w"], "files": ["jczgn*", "jbkz69*"]},
+               "wfc3ir": {"filters": ["f160w"], "files": ["iczgn*"]}}
+    # the instruments are configured but nothing is reduced here: unknown, so
+    # the column is left to the cloud
+    assert "hst_program_ids" not in F.field_config_row("x", section)
+
+    def exposure(inst, filt, name, proposal):
+        d = tmp_path / "products" / inst / "x" / filt
+        d.mkdir(parents=True, exist_ok=True)
+        hdr = fits.Header()
+        hdr["PROPOSID"] = proposal
+        fits.PrimaryHDU(header=hdr).writeto(d / name)
+
+    exposure("acswfc", "f606w", "jczgn3a1q_wfc1.fits", 14096)
+    exposure("acswfc", "f606w", "jbkz69cqq_wfc2.fits", 12166)
+    exposure("wfc3ir", "f160w", "iczgn2cbq_ir.fits", 14096)
+    exposure("acswfc", "f606w", "mosaic_acswfc_f606w_x_30mas_t_sci.fits", 99999)
+    row = F.field_config_row("x", section)
+    assert row["hst_program_ids"] == [12166, 14096]
+    assert row["jwst_program_ids"] == []

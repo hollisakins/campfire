@@ -379,7 +379,7 @@ def _model_name(release: dict) -> str:
     return 'imaging-field' if release.get('field') else 'spectroscopy'
 
 
-_FIELD_COLUMNS = 'field,display_name,center_ra,center_dec,filters,tiles,epochs,jwst_program_ids,coverage_area_arcmin2'
+_FIELD_COLUMNS = 'field,display_name,center_ra,center_dec,filters,tiles,epochs,jwst_program_ids,hst_program_ids,roman_program_ids,coverage_area_arcmin2'
 
 
 def field_rows(client, tag: str, field: str) -> list[dict]:
