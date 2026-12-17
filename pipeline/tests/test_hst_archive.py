@@ -139,33 +139,3 @@ def test_an_exposure_without_a_raw_file_and_a_field_without_a_program(tmp_path):
     field.pids = []
     with pytest.raises(ValueError, match='no `files` glob names a program'):
         archive.download_field(field, tap=Catalog())
-
-
-def test_wfc3ir_asks_for_the_persistence_predictions(tmp_path):
-    rows = [_row('iczgn2cbq', 'F160W'), _row('iczgn4qhq', 'F160W')]
-    field = _field(tmp_path, files=('iczgn*',), filters=('f160w',))
-    field.instrument, field.file_prefix = 'wfc3ir', 'i'
-    field.raw_root = str(tmp_path / 'raw' / 'wfc3ir')
-
-    class Ir(Catalog):
-        def __call__(self, adql):
-            self.asked.append(adql)
-            if 'caomartifact' in adql:
-                return Catalog.__call__(self, adql)
-            return list(self.rows)
-
-    asked = []
-
-    def predictions(by_proposal, raw_root, dry_run=False, log=print):
-        asked.append((by_proposal, raw_root, dry_run))
-        return {'present': 0, 'fetched': 1,
-                'missing': {'iczgn4qhq': 'answered HTTP 403'}}
-
-    failed = archive.download_field(
-        field, tap=Ir(rows), fetch=lambda files, **k: 0,
-        predictions=predictions)
-    # a prediction the archive does not hand over is not a failed download
-    assert failed == 0
-    assert asked == [({'14096': ['iczgn2cbq', 'iczgn4qhq']},
-                      field.raw_root, False)]
-    assert "o.insname LIKE 'WFC3/IR'" in archive._where(field)

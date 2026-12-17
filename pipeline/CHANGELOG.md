@@ -254,21 +254,20 @@ published to PyPI when that PR merges.
   WFC3/IR also bands of pixels that lost ramp time) and writes them as
   region files beside the field's masks. `preview` writes the review PNGs
   with flagged pixels blanked. On WFC3/IR, `persist` flags persistence
-  before `bkg`: from the archive's prediction when it is on disk, else the
-  pixels the field's earlier exposures saturated. `cfpipe <instrument>
+  before `bkg`: the pixels the field's earlier exposures saturated (STScI's
+  persistence predictions are not used: the archive no longer serves them). `cfpipe <instrument>
   align` fits each visit to the field's reference catalog (the one NIRCam
   uses): the visit's exposures to each other first, then to the catalog with
   a shift, rotation and, where the matches can hold it, scale and skew; it
   corrects `CRVAL` and the `CD` matrix and keeps the archive's values.
   `combine` and `run` are every instrument's (apply_mask, outlier,
   resample), with NIRCam's settings where `[acswfc.*]` / `[wfc3ir.*]` name
-  none: an HST mosaic is on the field's tiles at 30 mas, pixel for pixel
-  NIRCam's. The outlier pass compares an exposure with those of its
+  none: an HST mosaic is on the field's tiles, ACS/WFC at 30 mas (pixel for
+  pixel NIRCam's) and WFC3/IR at 60 mas. The outlier pass compares an exposure with those of its
   program. `discover` lists the HST exposures on a field by proposal and proposes
   the globs of the visits it found (an HST program can be a survey of many
   targets), and
-  `download --field` fetches the raw files the field's `files` select (and,
-  for WFC3/IR, the archive's persistence predictions where it serves them).
+  `download --field` fetches the raw files the field's `files` select.
 
 - **The exposure adapter is called `Detector`.** `Chip`, `ChipArrays`,
   `JwstChip`, `RomanChip`, `open_chips`, `chip_weight` and
