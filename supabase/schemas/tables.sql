@@ -294,6 +294,7 @@ CREATE TABLE IF NOT EXISTS "public"."fitsgl_datasets" (
     "tile" "text",
     "tiles" "text"[] NOT NULL,
     "pixel_scale" "text" NOT NULL,
+    "band_scales" "jsonb" DEFAULT '{}'::"jsonb" NOT NULL,
     "fitsgl_json_url" "text" NOT NULL,
     "bands" "text"[] NOT NULL,
     "source_hashes" "jsonb" NOT NULL,
