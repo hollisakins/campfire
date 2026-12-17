@@ -19,30 +19,74 @@ from test_nirspec_profile_fit import DY, NX, NY, TRUTH, _exposures, _spectrum
 # engine
 # ---------------------------------------------------------------------------
 def _weights_on(values, centre, width):
-    """sum_j weight_j * values[j] for one source (``Optics._compact_weights``)."""
-    out = 0.0
-    for j, wt in O.Optics._compact_weights(np.array([centre]), np.array([width])):
-        jj = int(j[0])
-        if 0 <= jj < values.size:
-            out += wt[0] * values[jj]
-    return out
+    """sum_j weight_j * values[j] for one source (``Optics._source_weights``)."""
+    first, wt = O.Optics._source_weights(np.array([centre]), np.array([width]))
+    j = int(first[0]) + np.arange(wt.shape[1])
+    ok = (j >= 0) & (j < values.size)
+    return float(np.sum(wt[0][ok] * values[j[ok]]))
 
 
-def test_compact_weights_are_linear_interpolation_at_zero_width():
+def test_source_weights_are_linear_interpolation_at_zero_width():
     vals = np.sin(3.0 * O.C) + 0.1 * O.C ** 2
     for c in (-0.4012, 0.0, 0.0063, 1.234):
         assert _weights_on(vals, c, 1e-9) == pytest.approx(np.interp(c, O.C, vals), abs=1e-9)
 
 
-@pytest.mark.parametrize('width', [0.004, 0.015, 0.03, 0.06])
-def test_compact_weights_match_a_gaussian_over_the_interpolated_table(width):
+@pytest.mark.parametrize('width', [0.004, 0.015, 0.03, 0.06, 0.15, 0.6, 1.5])
+def test_source_weights_match_a_gaussian_over_the_interpolated_table(width):
     vals = np.exp(-0.5 * (O.C / 0.08) ** 2) + 0.3 * (np.abs(O.C) < 0.5)      # a core and a step (a shutter edge)
-    xs = np.linspace(-7, 7, 20001)
+    xs = np.linspace(-7, 7, 200001)
     g = np.exp(-0.5 * xs ** 2)
     g /= g.sum()
     for c in (0.0, 0.4937, -0.21):
         brute = float(np.sum(g * np.interp(c + width * xs, O.C, vals)))
-        assert _weights_on(vals, c, width) == pytest.approx(brute, abs=1e-5)    # the weights stop at +-4 widths
+        assert _weights_on(vals, c, width) == pytest.approx(brute, abs=3e-6)    # the weights stop at 5 widths
+
+
+class _Table:
+    """An ``Optics`` stand-in over a made-up image table (LAM, C, Y): a point's image that follows the
+    source, cut by a shutter's edges."""
+    _source_weights = staticmethod(O.Optics._source_weights)
+    _source_sum, image, image_kernel, _li, _mask = (O.Optics._source_sum, O.Optics.image, O.Optics.image_kernel,
+                                                    staticmethod(O.Optics._li), staticmethod(O.Optics._mask))
+
+    def __init__(self):
+        c, y = O.C[None, :, None], O.Y[None, None, :]
+        s = (0.05 + 0.02 * np.arange(O.LAM.size))[:, None, None]
+        self.tab = (np.exp(-0.5 * ((y - c) / s) ** 2) / s * (np.abs(c) < 0.5) * (np.abs(y) < 1.6)).astype(np.float32)
+
+    def image_table(self, mask):
+        return self.tab
+
+    def source_grid(self, mask, y, lam):
+        meta, at = [], 0
+        for _, c0, step, n in O.source_layout():
+            meta.append((at, c0, step, n))
+            at += O.LAM.size * O.Y.size * n
+        return O.SourceGrid(O.Optics._source_table(self, mask), np.array(meta, float), y, lam)
+
+
+def test_the_source_table_reads_back_the_direct_sum():
+    """``SourceGrid`` against ``Optics.image`` on the same pixels: every width from the narrowest
+    tabulated to the widest, centres across the range, a centre and width that change from pixel to
+    pixel; and the pixels outside the table are reported, not served."""
+    o = _Table()
+    rng = np.random.default_rng(3)
+    n = 400
+    y, lam = rng.uniform(-1.5, 1.5, n), np.exp(rng.uniform(np.log(0.7), np.log(5.2), n))
+    y[:5] = 7.0                                                           # off the tables: zero, as the direct sum
+    G = o.source_grid((0,), y, lam)
+    for w0 in (O.GRID_W_MIN, 0.0834, 0.15, 0.41, 1.0, O.GRID_W_MAX):
+        c = rng.uniform(-O.GRID_C_MAX, O.GRID_C_MAX, n)
+        w = np.clip(w0 * (1.0 + 0.2 * rng.uniform(-1, 1, n)), O.GRID_W_MIN, O.GRID_W_MAX)
+        got, served = G.image(c, w)
+        want = o.image((0,), y, lam, c, w)
+        assert served.all() and np.all(got[:5] == 0)
+        assert np.max(np.abs(got - want)) < 1e-4 * np.max(np.abs(want))
+    c, w = np.full(n, 0.1), np.full(n, 0.2)
+    c[:3], w[3:6], w[6:9] = (O.GRID_C_MAX + 0.01, -O.GRID_C_MAX - 0.1, 5.0), 0.05, O.GRID_W_MAX + 0.1
+    got, served = G.image(c, w)
+    assert not served[:9].any() and served[9:].all() and np.all(got[:9] == 0)
 
 
 def test_point_image_symmetric_and_loses_light_at_the_shutter():
@@ -268,3 +312,31 @@ def test_fit_through_the_optics_recovers_shape_and_flux(monkeypatch):
     good = np.isfinite(R.flux) & (R.lam > 1.0) & (R.lam < 4.8)
     assert np.median(R.flux[good] / (200 * _spectrum(R.lam[good]))) == pytest.approx(1.0, abs=0.01)
     assert PF.optics_version() == O.version()
+
+
+def test_the_compiled_image_sum_is_the_weighted_sum_of_the_table_rows():
+    """``Optics.image`` (the direct sum, compiled) against ``_source_weights`` applied to the table
+    in numpy, for sources narrower than the source table serves and wider."""
+    o = _Table()
+    tab = np.asarray(o.image_table((0,)))
+    rng = np.random.default_rng(5)
+    n = 300
+    y, lam = rng.uniform(-1.5, 1.5, n), np.exp(rng.uniform(np.log(0.7), np.log(5.2), n))
+    y[:5] = 7.0
+    li, yi = O.Optics._li(lam), (y - O.Y[0]) / (O.Y[1] - O.Y[0])
+    l0 = np.clip(np.floor(li).astype(int), 0, tab.shape[0] - 2)
+    y0 = np.clip(np.floor(yi).astype(int), 0, tab.shape[2] - 2)
+    u, t = (li - l0)[:, None], np.clip(yi - y0, 0.0, 1.0)[:, None]
+    on = (yi >= 0) & (yi <= tab.shape[2] - 1)
+    for w0 in (0.003, 0.03, 0.3):
+        c, w = rng.uniform(-3.4, 3.4, n), np.full(n, w0)
+        first, wt = O.Optics._source_weights(c, w)
+        J = first[:, None] + np.arange(wt.shape[1])[None, :]
+        wt = np.where((J >= 0) & (J < O.C.size), wt, 0.0)
+        J, L, Yi = np.clip(J, 0, O.C.size - 1), l0[:, None], y0[:, None]
+        v = ((1 - u) * ((1 - t) * tab[L, J, Yi] + t * tab[L, J, Yi + 1])
+             + u * ((1 - t) * tab[L + 1, J, Yi] + t * tab[L + 1, J, Yi + 1]))
+        want = np.where(on, np.sum(wt * v, axis=1), 0.0)
+        got = o.image((0,), y, lam, c, w)
+        assert np.all(got[:5] == 0)
+        assert np.max(np.abs(got - want)) < 1e-10 * np.max(np.abs(want))

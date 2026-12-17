@@ -273,55 +273,76 @@ def flagged_inputs(dmap, frames, outliers=None):
 
 
 def own_outliers(product_name, workspace, source_id, frames):
-    """Spec3's outlier detection run on the master-background frames themselves: {name:
-    boolean mask on the canonical's cutout} of the pixels it flagged (``OUTLIER`` in its
-    output that the frame's own DQ did not have).
+    """jwst's outlier detection run on the master-background frames themselves: {name: boolean mask
+    on the canonical's cutout} of the pixels it flagged (``OUTLIER`` in its output that the frame's
+    own DQ did not have).
 
-    Each canonical is copied with its SCI, ERR, VAR_POISSON, VAR_RNOISE and DQ replaced by
-    its frame (``frame_arrays``) into ``{workspace}/mbkg/{product}_mbkg_od/``, and Spec3 runs
-    on the copies with jwst's default outlier detection and nothing after it; the folder is
-    removed. Unlike a nod difference, a frame minus master background holds what is fixed on
-    the detector (hot pixels and the pixels around them), and the source moves between nods
-    with the sky, so the median of the frames flags the former and keeps the source. With
-    one exposure jwst flags nothing."""
-    import shutil
-    from astropy.io import fits
-    from jwst import associations
-    from jwst.associations import asn_from_list  # noqa: F401  (registers the submodule)
+    Each canonical is opened with its SCI, ERR, VAR_POISSON, VAR_RNOISE and DQ replaced in memory by
+    its frame (``frame_arrays``), the exposures are grouped by source as Spec3 groups them
+    (``jwst.exp_to_source``), and Spec3's own outlier-detection step runs on them, configured as
+    ``Spec3Pipeline.call`` configures it (its parameter references) and in its spectroscopic mode.
+    Nothing is written: until 2026-12-15 the frames went through copies of the canonicals, an
+    association and a whole Spec3 call whose crf was read back, about ten times the step's own time
+    for the same flags. Unlike a nod difference, a frame minus master background holds what is fixed
+    on the detector (hot pixels and the pixels around them), and the source moves between nods with
+    the sky, so the median of the frames flags the former and keeps the source. With one exposure
+    jwst flags nothing."""
+    from jwst.exp_to_source import multislit_to_container
     from jwst.pipeline import Spec3Pipeline
+    from campfire_pipeline.nirspec import canonical as CN
     from campfire_pipeline.nirspec import drizzle_map as DM
     from campfire_pipeline.nirspec.profile_fit import crf_outliers
 
-    d = os.path.join(subdir(workspace), f'{product_name}{SUFFIX}_od')
-    shutil.rmtree(d, ignore_errors=True)
-    os.makedirs(d)
-    try:
-        names = sorted(frames)
+    names = sorted(frames)
+    crf = DM.crf_path(product_name, source_id, workspace)
+    if os.path.exists(crf):
+        # the crf's exposures are these canonicals grouped by source, already open for the
+        # product's map (``drizzle_map.crf_exposures``): opening the canonicals and grouping
+        # them again was two thirds of this function's time
+        exposures = DM.crf_exposures(crf, as_file=False, changes=True)
+        group = {str(x.meta.filename): x for x in exposures}
+        if sorted(group) != names:
+            raise RuntimeError(f'{product_name}: master-background outlier detection: the crf holds '
+                               f'{sorted(group)}, the frames {names}')
         for n in names:
-            a = frames[n].arrays
-            with fits.open(os.path.join(workspace, n)) as h:
-                h['SCI'].data = a['data']
-                h['ERR'].data = a['err']
-                h['VAR_POISSON'].data = a['var_poisson']
-                h['VAR_RNOISE'].data = a['var_rnoise']
-                h['DQ'].data = a['dq'].astype(h['DQ'].data.dtype)
-                h.writeto(os.path.join(d, n))
-        name = f'{product_name}{SUFFIX}'
-        asn = associations.asn_from_list.asn_from_list([(n, 'science') for n in names], with_exptype=True,
-                                                       product_name=name)
-        asn_path = os.path.join(d, f'{name}_spec3.json')
-        with open(asn_path, 'w') as fh:
-            fh.write(asn.dump()[1])
-        skip = {s: {'skip': True} for s in ('pixel_replace', 'resample_spec', 'cube_build', 'extract_1d',
-                                             'photom', 'combine_1d', 'spectral_leak')}
-        Spec3Pipeline.call(asn_path, save_results=True, output_dir=d, steps=skip)
-        crf = DM.crf_path(name, source_id, d)
-        if not os.path.exists(crf):
-            raise RuntimeError(f'{product_name}: master-background outlier detection wrote no crf ({crf})')
-        dq = DM.crf_dq(crf)
+            a, x = frames[n].arrays, group[n]
+            # copies: the step blanks the pixels it flags in the arrays it is given
+            x.data, x.err = np.array(a['data']), np.array(a['err'])
+            x.var_poisson, x.var_rnoise = np.array(a['var_poisson']), np.array(a['var_rnoise'])
+            if 'var_flat' in a:
+                x.var_flat = np.array(a['var_flat'])
+            x.dq = np.array(a['dq'], dtype=x.dq.dtype)
+        config, _ = Spec3Pipeline.build_config(os.path.join(workspace, names[0]))
+        step = Spec3Pipeline.from_config_section(config).outlier_detection
+        step.mode, step.save_results = 'spec', False
+        result = step.run(exposures)
+        dq = {str(x.meta.filename): np.array(x.dq) for x in result}
+        return {n: crf_outliers(dq[n], frames[n].arrays['dq']) for n in names if n in dq}
+    models = []
+    try:
+        for n in names:
+            m = CN.open_multislit(os.path.join(workspace, n))
+            models.append(m)
+            a, slit = frames[n].arrays, m.slits[0]
+            # copies: the step blanks the pixels it flags in the arrays it is given
+            slit.data, slit.err = np.array(a['data']), np.array(a['err'])
+            slit.var_poisson, slit.var_rnoise = np.array(a['var_poisson']), np.array(a['var_rnoise'])
+            slit.dq = np.array(a['dq'], dtype=slit.dq.dtype)
+            m.meta.filename = n
+            m.meta.asn.exptype = 'science'
+        config, _ = Spec3Pipeline.build_config(os.path.join(workspace, names[0]))
+        step = Spec3Pipeline.from_config_section(config).outlier_detection
+        step.mode, step.save_results = 'spec', False
+        by_source = multislit_to_container(models)
+        if len(by_source) != 1:
+            raise RuntimeError(f'{product_name}: master-background outlier detection: the frames hold '
+                               f'{len(by_source)} sources, not one')
+        result = step.run(next(iter(by_source.values())))
+        dq = {str(x.meta.filename): np.array(x.dq) for x in result}
         return {n: crf_outliers(dq[n], frames[n].arrays['dq']) for n in names if n in dq}
     finally:
-        shutil.rmtree(d, ignore_errors=True)
+        for m in models:
+            m.close()
 
 
 def drizzle_2d(dmap, inputs):
@@ -611,12 +632,13 @@ def own_shape(R0, shape0, chain, stage_config, P=None, kappa=1.0, log=None):
     master background (``Exposure.mbkg``, ``single_frame_exposures``) unless the term is
     off (``mbkg_scale_allowance = 0``).
 
-    The cap (``mbkg_scale_cap``, 0.03; user, 2026-11-10): when any fit of the run (the shape
-    fit, the spectrum on the frames as they are, or the nodded shape's refit) takes a scale
-    of that size or more, the scale is set to zero and everything is fitted again without
-    the term (shape, detection S/N, spectrum). The result then carries ``mbkg_scale`` 0 and
-    the scale fitted before the cap as ``mbkg_scale_capped`` (cards ``MBKGSCL`` = 0 and
-    ``MBKGSCLC``); ``fit_product`` takes nothing out of the 2-D or the failed-open solve.
+    The term stays in every fit, whatever scale it takes (user, 2026-12-16): the allowance is
+    what is known of the master background's level, and a fit that takes a scale far beyond it
+    has found light across the slitlet that is neither a level error nor this source (a
+    neighbor, a large galaxy, a short). Without the term that light can only widen the source
+    and enters its flux. A scale of ``mbkg_scale_limit`` (0.03) or more is flagged by
+    ``fit_product`` (card ``MBKGSLIM``); the flag does not decide ``MBKGPREF`` (bright sources
+    take large scales in fits that are the better ones).
 
     The nodded chain's shape (``R0``, ``shape0``: ``refit_at_shape`` on these frames, with
     the term) is kept only where the own fit cannot run: the fixed chain, a source whose
@@ -675,9 +697,6 @@ def own_shape(R0, shape0, chain, stage_config, P=None, kappa=1.0, log=None):
         # light is CONTAM2D)
         R1 = PF.fit_fixed(model=model(M0.exps, term), shape=shape)
         R1.bound_bits = R.bound_bits
-        if term:
-            # the largest scale any fit of this run took (the shape fit's, on the cleaned frames, or the spectrum's)
-            R1.mbkg_scale_peak = max((R.mbkg_scale, R1.mbkg_scale), key=abs)
         return R1, shape, dataclasses.replace(chain, result=R1, shape='own', reason=reason, snr_det=snr,
                                               bound_bits=R.bound_bits, prism_product='', transfer='none')
 
@@ -685,24 +704,7 @@ def own_shape(R0, shape0, chain, stage_config, P=None, kappa=1.0, log=None):
         # a caller's omission, not a property of the data: never a quiet fit without the term
         raise ValueError('master background: the scale term needs each exposure\'s master background '
                          '(single_frame_exposures(..., backgrounds=...))')
-    out = run(sigma, R0)
-    if not sigma:
-        return out
-    R = out[0]
-    fitted = R.mbkg_scale if R is R0 else R.mbkg_scale_peak
-    if not (np.isfinite(fitted) and abs(fitted) >= cfg.mbkg_scale_cap):
-        return out
-    # the cap (user, 2026-11-10): a scale this large is not a master-background level error (measured
-    # within 1-3 %) but light the term would take for background (an extended source's wings, a
-    # neighbor): the scale is set to zero and everything is fitted again without the term
-    log(f'master-background scale {fitted:+.4f} reached the cap {cfg.mbkg_scale_cap}; refitted without it')
-    R0n = PF.fit_fixed(model=model(M0.exps, None), shape=shape0)
-    R0n.bound_bits = R0.bound_bits
-    Rn, shape, C = run(None, R0n)
-    if Rn is R0n:
-        Rn = copy.copy(R0n)
-    Rn.mbkg_scale, Rn.mbkg_scale_err, Rn.mbkg_scale_capped = 0.0, np.nan, float(fitted)
-    return Rn, shape, dataclasses.replace(C, result=Rn)
+    return run(sigma, R0)
 
 
 def fit_product(product_name, workspace, exps, science, source_id, chain, stage_config, dmap,
@@ -762,8 +764,12 @@ def fit_product(product_name, workspace, exps, science, source_id, chain, stage_
         log(f'{product_name}: master-background shape {chain.shape} ({chain.reason}), width '
             f'{R.params["width"]:.3f} (nodded {R0.params["width"]:.3f}), master-background scale '
             f'{R.mbkg_scale:+.4f} +- {R.mbkg_scale_err:.4f}')
-        width_limit = width_at_limit(R, chain.bound_bits,
-                                     PC.ChainConfig.from_stage_config(stage_config).bounds.width_max)
+        cfg = PC.ChainConfig.from_stage_config(stage_config)
+        scale_limit = bool(np.isfinite(R.mbkg_scale) and abs(R.mbkg_scale) >= cfg.mbkg_scale_limit)
+        if scale_limit:
+            log(f'{product_name}: master-background scale {R.mbkg_scale:+.4f} at or over {cfg.mbkg_scale_limit} '
+                '(MBKGSLIM)')
+        width_limit = width_at_limit(R, chain.bound_bits, cfg.bounds.width_max)
         if width_limit:
             # the width is the limit's, not the frames': SELFSUB stays the nodded fit's and the product
             # does not prefer this spectrum (preferred, MBKGWLIM)
@@ -829,5 +835,6 @@ def fit_product(product_name, workspace, exps, science, source_id, chain, stage_
     XC.put(hdr, 'NFOPEN', int(fo_cards[0]))
     XC.put(hdr, 'SELFSUB', selfsub)
     XC.put(hdr, 'MBKGWLIM', True if width_limit else None)
+    XC.put(hdr, 'MBKGSLIM', True if scale_limit else None)
     fits.HDUList([fits.PrimaryHDU(header=hdr)] + hdus).writeto(paths['pf'], overwrite=True)
     return paths['pf']

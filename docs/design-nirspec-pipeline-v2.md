@@ -910,16 +910,13 @@ again.
     extraction from it carry the correction; the failed-open solve removes it first too. A 1-D
     combined product's stacked `SCI_MBKG` is drizzled from the stacked crf without it (its 1-D
     columns are the groups' corrected ones).
-  - The cap (user, 2026-11-10; `mbkg_scale_cap` 0.03). A fitted |s| of 0.03 or more (in the shape
-    fit on the cleaned frames, the spectrum on the frames as they are, or the nodded shape's refit)
-    is not a level error, which the slitlet study measured within 1-3 %, but light the term would
-    take for background: on zenith_p15, with other sources' light not subtracted, the extended
-    547856 fitted +0.23 and 549120 +0.90 (light from an unlisted open shutter, painted since, 4.5), the frames measuring s to a few 0.1 %, so the 1 %
-    allowance alone does not hold it. Then s is set to zero and everything is fitted again without
-    the term (the shape, the detection S/N, the spectrum); `fit_product` takes nothing out of
-    `SCI_MBKG` or the failed-open solve. Cards: `MBKGSCL` = 0 and `MBKGSCLC` = the value fitted
-    (absent when the cap did not apply). A hard rule, chosen over a flag so a product never carries
-    a correction of that size.
+  - No cap (user, 2026-12-16; it replaced the cap of 2026-11-10, which set s to zero and fitted
+    again without the term at |s| >= 0.03). The term stays in every fit with its 0.01 allowance,
+    whatever value it takes. A fitted |s| of `mbkg_scale_limit` (0.03) or more is light the term
+    took for background rather than a level error (the slitlet study measured those within
+    1-3 %), so the product carries the flag `MBKGSLIM`; the flag does not decide `MBKGPREF`. On
+    uncover2 the 33 bright products the cap applied to moved from a master-background over
+    nodded flux of 1.155 to 1.048 without it, with a lower chi2 in all 33.
   - Composition with the pixel-variance fix (6.11, same branch): the term's behavior above was
     measured with variances smoothed along the dispersion. With jwst's own-pixel variances the
     weighted fit reads a master background 1.3-1.9 % low, and the term absorbed that (s near -0.019
@@ -2025,8 +2022,12 @@ of each is in git history.
   scatter and both add noise.
 - *Smoothing the per-exposure grating background*: not approved; some master-background noise is
   expected.
-- *A per-exposure background-difference term in the nodded products*: the master background is 3-5 %
-  noisier than the nodded background and would add noise everywhere.
+- *A fitted per-exposure background-difference term in the nodded products*: not built. Since
+  2026-12-17 (user) each frame's own master background is taken out before the nod subtraction
+  instead (`stage2.own_background`), with nothing fitted: a background common to the nods cancels as
+  before and only the difference between exposures is removed. ember_uds_p2 PRISM, where one of
+  three exposures is up to 18 % brighter at 2.8-3.5 um: fits on the width limit 39 -> 3 of 217;
+  zenith_p15, where the exposures agree: fluxes unchanged (0.999, 0.992 to 1.004).
 - *Dividing science frames by a bar shadow*: never; the bar shadow enters through the optics model.
 - *Reusing step 1's shutter selection in step 2*: the user chose reselection in calibrated units.
 - *The `low_frac` stuck-shutter detector*: fails on the gratings, where other traces fill a dark
@@ -2061,7 +2062,8 @@ The user's decisions that shaped what ships, by date.
   `fnu_contam` with its own error. `_pf.fits` deleted; `PROF2D` and `CONTAM2D` kept. The master
   background is the last part of stage 2a, per exposure x detector with the group's combined
   background as fallback,
-  never used to correct the nodded spectra; no background-difference term. Science frames are never
+  never used to correct the nodded spectra; no background-difference term (changed 2026-12-17: each
+  frame's own master background is removed before the nod subtraction). Science frames are never
   divided by a bar shadow; the measured table is used where one exists. Traces fully extended. A
   contaminant without a spectrum is an error. Master-background spectra as a secondary product. With
   `--source-ids`, neighborhoods form from all sources but only the requested products are written.

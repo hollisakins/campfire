@@ -540,3 +540,20 @@ def test_a_refit_at_the_shape_keeps_the_fits_model(monkeypatch):
     assert (M.pivot, M.lam_rng) == (2.0, (1.0, 3.0))
     assert made['optics'] == ['optics NRS1'] and made['centre_law_tables'] == 'law' and made['nod_law'] is False
     assert shape['centre_offset'] == pytest.approx(0.05)
+
+
+def test_the_fit_starts_where_it_did_before_the_detection_solves_were_reused():
+    """The start taken from the detection S/N's solves is the start a fresh search of the grid gives."""
+    exps = _exposures()
+    _inject(exps, dict(centre=0.18, drift=0.0, width=0.2, width_change=0.0), np.zeros(len(exps)), 300.0, 1.0)
+    M = PF.ProfileModel(exps)
+    fresh = M.start()                                # nothing kept yet: every shape solved here
+    assert not M.__dict__.get('_grid_sums')
+    PF.detection_snr(M)
+    assert len(M._grid_sums) == len(list(M.start_grid()))
+    solves = []
+    M.linear_solve = lambda *a, **k: solves.append(1)
+    assert np.array_equal(M.start(), fresh) and not solves
+    M.pix['d'] = M.pix['d'] * 2.0                    # other data: nothing kept applies
+    del M.linear_solve
+    M.start()

@@ -36,6 +36,17 @@ published to PyPI when that PR merges.
   flux. With CRDS parameters the frames match the archive's.
 
 ### Algorithm
+- **NIRSpec: a Gaussian source is summed exactly over the optics tables, and the models read it
+  from a table.** A source wider than 0.06 slit units was summed at sample points 0.025 apart
+  whose number changed with the width, 1e-4 to 1e-3 of the peak off the exact sum and not smooth
+  in the width; every width now uses the exact sum over the tables' rows. Every model image reads that
+  sum from a table over center and width, built once per detector and shutter pattern and cached
+  beside the optics tables (about 0.4 GB each), through a compiled lookup: within 1e-4 of the
+  peak of the direct sum, and 20 to 500 times faster per model evaluation. Fitted shapes move by
+  up to 0.003 and spectra by a few hundredths of their errors.
+- **NIRSpec: a second stage 2a keeps `SRCFLUX = F`.** `fix_units` set the flag to `F` only while
+  it corrected the units, so running stage 2a again over finished canonicals turned every exposure
+  with the source outside its slitlet back to `T`. The flag now follows the path-loss type alone.
 - **NIRSpec: a failed-open shutter the design commands open is one footprint.** The coverage and
   the master background's geometry added every `msaoper` failed-open shutter as a slit of its own,
   also when the metafile commands that shutter open (EMBER obs 24 opens 22 of its 24). The two
@@ -236,11 +247,9 @@ published to PyPI when that PR merges.
     extraction and recorded as `MBKGSCL` / `MBKGSCLE` in the `SPEC1D_MBKG` header. Sources about as
     wide as the slitlet pay for it (width 2.5 slit units: about 0.6 of their flux). The nodded
     spectrum has no term: the master background cancels in a nod difference.
-    A hard cap (`mbkg_scale_cap = 0.03`): a fitted |scale| of 0.03 or more is not a level error but
-    light the term would take for background (zenith_p15's extended 547856 fitted +0.23), so the
-    scale is set to zero and the shape, detection S/N and spectrum are fitted again without the term;
-    nothing is then taken out of `SCI_MBKG` or the failed-open solve, `MBKGSCL` is 0 and `MBKGSCLC`
-    holds the value fitted.
+    The term stays in the fit whatever scale it takes: a fitted |scale| of 0.03 or more
+    (`mbkg_scale_limit`) is light across the slitlet that is neither a level error nor the source,
+    and is flagged with `MBKGSLIM` in the `SPEC1D_MBKG` header.
   - *Pixel variances independent of each pixel's own noise* (`nirspec/variance.py`, `CFVARPS`
     `nbr-mean-v1`). jwst sets a pixel's Poisson variance from its own counts, so every fit weighted
     by 1 / variance favored pixels that came out low: the background's level read -1 % (PRISM) to
@@ -541,6 +550,33 @@ published to PyPI when that PR merges.
   directory, from before, are no longer read; process names them.
 
 ### Infrastructure
+- **NIRSpec nodded subtraction removes each frame's own master background
+  first.** Where the background differs between the exposures of a nod set,
+  the difference no longer stays in the nodded frames (it made shape fits run
+  to the width limit and single-exposure sources read several times too
+  bright or negative). A background common to the nods cancels as before.
+- **NIRSpec stage 3 runs faster.** Spectra move by less than 0.2 sigma (fits end at slightly
+  different shapes where a model image changed at rounding level). Each source of the joint first pass
+  is loaded and its shape fixed once, then read by every worker from a temporary file; before,
+  each worker whose targets included a source opened its canonicals as jwst datamodels again.
+  Canonicals are opened without asdf's schema validation. The fit's starting shape reuses the
+  solves of the detection S/N. Outlier detection on the master-background frames calls jwst's
+  step on in-memory frames, not a Spec3 run on copies. Workers take one task at a time. A
+  process keeps the canonicals and the Spec3 product it last opened and reads them again from
+  there, and takes a slit's geometry from the first open. The joint first pass hands each worker
+  several small batches of sources, so no worker waits behind the most crowded ones, and its
+  solve uses the sparse solver's symmetric mode (the same spectra and errors to rounding). The
+  source table covers the widest shape the fit's limits allow (it stopped at 2.0 slit units, and
+  a fit past that summed every image directly), a source narrower than the table is summed in a
+  compiled loop, the master-background frames read a slit's cutout only, and their outlier step
+  runs on the Spec3 exposures already open.
+- **NIRSpec stage 2a: the search for unlisted open shutters and the Poisson variance update use
+  the worker pool; their results are unchanged.** Each trace of the search and each rate file of
+  the variance update is independent of the others, and both ran one at a time.
+- **NIRSpec: a finished stage 3 no longer makes the joint first pass stale.** Stage 3 writes its
+  flags and predicted light into the canonicals after reading them, so every cached first pass
+  was older than its inputs and a rerun of one source redid the pass for every source. The
+  canonicals now record when their stage 2 content last changed (`CFCONTT`, `CFS3WRT`).
 - **NIRSpec: a slit jwst's path-loss step skipped.** When the source is outside a slit, jwst skips
   that slit ("Source is outside slit") and leaves its path-loss arrays empty while the exposure's
   step reads COMPLETE; the profile fit took the empty array as the correction applied and stopped

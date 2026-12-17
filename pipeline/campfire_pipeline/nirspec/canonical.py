@@ -127,6 +127,63 @@ def read_schema_version(path_or_header):
     return int(header.get(SCHEMA_VERSION_KEYWORD, 1))
 
 
+def open_multislit(path):
+    """``jwst.datamodels.MultiSlitModel(path)`` of a canonical for reading, without asdf's validation
+    of the WCS tree against its schemas: a quarter of the time of an open (0.75 s to 0.55 s), on a
+    file jwst validated when it wrote it. What is read is the same."""
+    import asdf
+    from jwst.datamodels import MultiSlitModel
+    with asdf.config_context() as cfg:
+        cfg.validate_on_read = False
+        return MultiSlitModel(path)
+
+
+_SHARED = {}                  # this process's last canonicals, open (``shared_multislit``)
+SHARED_KEPT = 32
+
+
+def shared_multislit(path):
+    """``open_multislit(path)`` kept open for this process's next readers: the last ``SHARED_KEPT``
+    files, by modification time. A product reads each of its canonicals several times (its
+    exposures, then each one's master background on the cutout) and an open is half a second.
+    For reading only: the caller neither changes nor closes it."""
+    key = (os.path.abspath(path), os.path.getmtime(path))
+    m = _SHARED.pop(key, None)
+    if m is None:
+        m = open_multislit(path)
+    _SHARED[key] = m                                   # the most recent last
+    while len(_SHARED) > SHARED_KEPT:
+        _SHARED.pop(next(iter(_SHARED))).close()
+    return m
+
+
+_SLIT_WCS = {}                # this process's last canonicals' slit geometry (``slit_wcs``)
+SLIT_WCS_KEPT = 64
+
+
+def slit_wcs(path, model=None):
+    """What places a canonical's slit on the detector: (its detector -> slit_frame transform,
+    grating, filter, xstart, ystart, cutout shape). Kept in this process for the last
+    ``SLIT_WCS_KEPT`` files, by modification time: an open is half a second, and the joint first
+    pass needs this of every exposure it has just loaded (``profile_extend._wcs_on``).
+    ``model``: the file's ``open_multislit``, when the caller has it open."""
+    key = (os.path.abspath(path), os.path.getmtime(path))
+    if key not in _SLIT_WCS:
+        m = model if model is not None else open_multislit(path)
+        try:
+            s = m.slits[0]
+            got = (s.meta.wcs.get_transform('detector', 'slit_frame'), m.meta.instrument.grating,
+                   m.meta.instrument.filter, int(s.xstart), int(s.ystart),
+                   (int(s.data.shape[0]), int(s.data.shape[1])))
+        finally:
+            if model is None:
+                m.close()
+        while len(_SLIT_WCS) >= SLIT_WCS_KEPT:
+            _SLIT_WCS.pop(next(iter(_SLIT_WCS)))
+        _SLIT_WCS[key] = got
+    return _SLIT_WCS[key]
+
+
 def _tmp_path(path):
     """Sibling ``<base>.tmp<ext>`` (NOT ``<path>.tmp``): jwst DataModel.save()
     dispatches on the extension and rejects ``.tmp``. Matches common/io."""
@@ -336,6 +393,54 @@ CONTAM_PLANES = (
 CONTAM_NAN_PLANES = ('MBKG', 'MBKGVAR')
 
 
+# Stage 3 writes into a canonical after it has read it (``write_stage3``, ``clear_stage3``), so the
+# file's time no longer says when the arrays stage 2 made last changed, and everything cached from
+# those arrays (the joint first pass) would read as stale after every finished run. Stage 3's two
+# writers therefore record the time of the content they found and set the file's time to the time
+# they record; ``content_time`` returns the former while the latter still matches, i.e. while
+# nothing else has written the file since.
+CONTENT_TIME_CARDS = {
+    'CFS3WRT': 'campfire: stage 3 wrote this file (unix s)',
+    'CFCONTT': 'campfire: last write before stage 3 (unix s)',
+}
+CONTENT_TIME_TOLERANCE = 1e-3
+_CONTENT_TIME = {}          # path -> (file time, content time)
+
+
+def content_time(path):
+    """When the arrays stage 2 wrote into ``path`` last changed: the file's time, or the time
+    stage 3 found it at when stage 3 was the last to write it (bit 4 of the DQ arrays, ``CONTAM``
+    and its cards, which nothing before stage 3 reads). Any other file: its time."""
+    mtime = os.path.getmtime(path)
+    hit = _CONTENT_TIME.get(path)
+    if hit is not None and hit[0] == mtime:
+        return hit[1]
+    out = mtime
+    try:
+        h = fits.getheader(path)
+        wrote, before = h.get('CFS3WRT'), h.get('CFCONTT')
+        if wrote is not None and before is not None and abs(float(wrote) - mtime) < CONTENT_TIME_TOLERANCE:
+            out = float(before)
+    except (OSError, ValueError, TypeError):
+        pass
+    _CONTENT_TIME[path] = (mtime, out)
+    return out
+
+
+def _replace_as_stage3(hdul, tmp, path):
+    """Write ``hdul`` over ``path`` as a stage-3 write: the content time carried in its cards and
+    the file's time set to the recorded write time (``content_time``)."""
+    import time
+    before = content_time(path)
+    now = round(time.time(), 3)
+    hdul[0].header['CFS3WRT'] = (now, CONTENT_TIME_CARDS['CFS3WRT'])
+    hdul[0].header['CFCONTT'] = (round(before, 3), CONTENT_TIME_CARDS['CFCONTT'])
+    hdul.writeto(tmp, overwrite=True)
+    os.utime(tmp, (now, now))
+    os.replace(tmp, path)
+    _CONTENT_TIME.pop(path, None)
+
+
 def _drop_stage3(hdul, slit_extver=1):
     """In an open HDUList: bit 4 cleared in the live and pre-subtraction DQ, ``CONTAM`` and the
     stage-3 cards removed. Returns True when anything changed."""
@@ -376,8 +481,7 @@ def clear_stage3(path, slit_extver=1):
     with fits.open(path, memmap=False) as hdul:
         out = fits.HDUList([h.copy() for h in hdul])
         _drop_stage3(out, slit_extver)
-        out.writeto(tmp, overwrite=True)
-    os.replace(tmp, path)
+        _replace_as_stage3(out, tmp, path)
     return True
 
 
@@ -414,8 +518,7 @@ def write_stage3(path, nod_outliers=None, frame_outliers=None, contam=None, bar_
             out[0].header['BAROFFS'] = (float(bar_offset), STAGE3_CARDS['BAROFFS'])
         if contam is not None and contam.get('planes'):
             out.append(_contam_hdu(contam, out[('SCI', slit_extver)].data.shape))
-        out.writeto(tmp, overwrite=True)
-    os.replace(tmp, path)
+        _replace_as_stage3(out, tmp, path)
 
 
 def _contam_hdu(contam, shape):

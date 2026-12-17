@@ -735,6 +735,24 @@ def _load_2d(prod):
     return prod['rate'] is not None
 
 
+def _read_box(prod, box):
+    """``box`` of the 2-D arrays and the rate frame, read from the files without the rest of the
+    detector: (mbkg2d, dq2d, rate, n2d) as ``_load_2d`` keeps them, or None where it returns
+    False. For a reader of one slit of the exposure (``sky_for_slit(whole=False)``)."""
+    rate_path = os.path.join(os.path.dirname(os.path.abspath(prod['path'])), str(prod['header'].get('MBKGRATE', '')))
+    if not os.path.exists(rate_path):
+        return None
+    with fits.open(prod['path']) as h:
+        if 'MBKG2D' not in h:
+            return None
+        mb = np.array(h['MBKG2D'].section[box], float)
+        dq = np.array(h['MBKG2DDQ'].section[box]) if 'MBKG2DDQ' in h else np.zeros(mb.shape, np.uint8)
+        n = np.array(h['MBKG2DN'].section[box]) if 'MBKG2DN' in h else None
+    with fits.open(rate_path) as h:
+        rate = np.array(h['SCI'].section[box], float)
+    return mb, dq, rate, n
+
+
 def frame_factor(bunit, pix_sr, pthloss, pu, pp, bar):
     """Multiplicative factor taking a sky surface brightness seen through the shutters
     (MJy/sr, bar shadow included) into one slit's own ``SCI`` frame: the pixel area for
@@ -796,12 +814,13 @@ def sky_on_geometry(prod, frame, g, table):
                 units=frame['bunit'], quadrant=g['quadrant'], shape=frame['sci'].shape, open=g['is_open'])
 
 
-def sky_for_slit(product, path, extver=1, table=None, mode='total', mask_bits=0):
+def sky_for_slit(product, path, extver=1, table=None, mode='total', mask_bits=0, whole=True):
     """The master background on one slit's cutout, in that slit's own frame and units.
 
     ``product`` is a ``_mbkg.fits`` path or ``load_product`` output (pass the same dict
     for every slit of one exposure: the 2-D arrays and the rate frame are read once
-    into it); ``path`` a canonical (or the ``bkgslits`` file with ``extver``). Returns
+    into it; ``whole=False``, for one slit of the exposure, reads only its cutout of them);
+    ``path`` a canonical (or the ``bkgslits`` file with ``extver``). Returns
     ``sky`` and ``var`` in the slit's ``SCI`` units (what a consumer subtracts: MJy per
     pixel for a canonical, point or extended, exactly as ``fix_units`` left it), ``sb``
     (MJy/sr through the slit's own shutters), ``bs`` (the bar shadow evaluated), ``lam``,
@@ -822,25 +841,27 @@ def sky_for_slit(product, path, extver=1, table=None, mode='total', mask_bits=0)
     opt-in, and pixels nothing covers are NaN. There is no per-slitlet or smooth rescaling
     of the master background (decided 2026-11-02, design doc).
     """
-    from jwst.datamodels import MultiSlitModel
+    from campfire_pipeline.nirspec.canonical import shared_multislit
     prod = load_product(product) if isinstance(product, str) else product
     frame = read_slit_frame(path, extver)
-    m = MultiSlitModel(path)
-    g = B.slit_geometry(m.slits[int(extver) - 1])
-    m.close()
+    g = B.slit_geometry(shared_multislit(path).slits[int(extver) - 1])
     if table is None:
         table = resolve_barshadow_table(prod['bs_ref'], path)
     own = sky_on_geometry(prod, frame, g, table)
     if mode == 'own':
         return own
-    if not _load_2d(prod):
+    cut = None
+    if not whole and prod.get('mbkg2d') is None:
+        ny, nx = own['shape']
+        cut = _read_box(prod, (slice(frame['y0'], frame['y0'] + ny), slice(frame['x0'], frame['x0'] + nx)))
+    if cut is None and not _load_2d(prod):
         # on the gratings the own slitlet is a fraction of what the cutout carries (a third
         # to a half where traces cross), so a silent fallback reads as a sky far too low
         warnings.warn(f'sky_for_slit: {os.path.basename(prod["path"])} has no MBKG2D or no rate file '
                       f'{prod["header"].get("MBKGRATE")} beside it; returning the slit\'s own slitlet only '
                       f'(mode="own"), not the painted total', RuntimeWarning, stacklevel=2)
         return own
-    return sky_total_on_cutout(prod, own, frame, mask_bits=mask_bits)
+    return sky_total_on_cutout(prod, own, frame, mask_bits=mask_bits, cut=cut)
 
 
 def pixelwise_factor(sci, rate_box):
@@ -856,7 +877,7 @@ def pixelwise_factor(sci, rate_box):
     return np.where(np.isfinite(F), F, colmed[None, :])
 
 
-def sky_total_on_cutout(prod, own, frame, mask_bits=0):
+def sky_total_on_cutout(prod, own, frame, mask_bits=0, cut=None):
     """What a consumer subtracts: the painted total (every covering slitlet's sky,
     ``MBKG2D``) on the slit's cutout, in the slit's frame through the pixelwise factor.
     ``own`` is ``sky_on_geometry`` output for the slit. Pixels carrying any of
@@ -869,7 +890,10 @@ def sky_total_on_cutout(prod, own, frame, mask_bits=0):
     the only place ``sky`` has the slit's units)."""
     ny, nx = own['shape']
     box = (slice(frame['y0'], frame['y0'] + ny), slice(frame['x0'], frame['x0'] + nx))
-    mb = prod['mbkg2d'][box]; dq = prod['dq2d'][box]; rate_box = prod['rate'][box]
+    if cut is None:
+        cut = (prod['mbkg2d'][box], prod['dq2d'][box], prod['rate'][box],
+               prod['n2d'][box] if prod.get('n2d') is not None else None)
+    mb, dq, rate_box, n_box = cut
     if mb.shape != own['shape']:
         raise ValueError('cutout does not fit the detector frame')
     F = pixelwise_factor(frame['sci'], rate_box)
@@ -883,7 +907,7 @@ def sky_total_on_cutout(prod, own, frame, mask_bits=0):
     var = np.where(np.isfinite(ratio), own['var'] * ratio ** 2, (prod['floor'] * total) ** 2)
     var[~np.isfinite(total)] = np.nan
     return dict(own, sky=total, var=var, dq=dq, own_sky=own_sky, sky_rate=sky_rate, rate=rate_box.astype(float),
-                calibrated=np.isfinite(frame['sci']), n_cover=prod['n2d'][box] if prod.get('n2d') is not None else None)
+                calibrated=np.isfinite(frame['sci']), n_cover=n_box)
 
 
 def rate_sky_edges(centres, lam_lo, lam_hi):
@@ -1541,18 +1565,20 @@ def _failed_open_over_nods(obs, fo_of, tol):
         atomic_save(hdul, out)
 
 
-def _unlisted_open(rate_paths):
+def _unlisted_open(rate_paths, n_processes=1):
     """Shutters passing the background that neither the metafile nor the msaoper list
-    knows (``unlisted_open.detect``), per configuration x detector of the painted rate
-    files. They pass light only in some MSA configurations (one next to a commanded
-    slitlet; 2026-11-11: none of zenith_p15's or ember_cosmos_p1's leaked in the other), so
-    they are searched for in every observation. Returns ({rate base: [found shutters]},
-    {rate base: the MBKGUOS card})."""
+    knows (``unlisted_open``), per configuration x detector of the painted rate files.
+    They pass light only in some MSA configurations (one next to a commanded slitlet;
+    2026-11-11: none of zenith_p15's or ember_cosmos_p1's leaked in the other), so they
+    are searched for in every observation. A trace's test is a minute or two of WCS
+    arithmetic and independent of the others, so the traces of all the searches share
+    one worker pool. Returns ({rate base: [found shutters]}, {rate base: the MBKGUOS
+    card})."""
     from campfire_pipeline.nirspec import unlisted_open as U
     groups = defaultdict(list)
     for p in rate_paths:
         groups[U.group_key(p)].append(p)
-    found_of, status_of = {}, {}
+    found_of, status_of, searches, tasks = {}, {}, [], []
     for key, ps in sorted(groups.items()):
         grating, det = key[2], key[4]
         bases = [rate_base_of(p) for p in ps]
@@ -1560,12 +1586,29 @@ def _unlisted_open(rate_paths):
             status_of.update({b: f'not searched ({grating})' for b in bases})
             continue
         tag = f'{os.path.basename(key[0])[:-len("_msa.fits")]} config {key[1]} {grating} {det}'
+        say = lambda s, tag=tag: log(f'master background: unlisted open, {tag}: {s}')    # noqa: E731
         try:
-            found = U.detect(sorted(ps), logger=lambda s: log(f'master background: unlisted open, {tag}: {s}'))
+            n = len(U.search_of(sorted(ps), logger=say).traces)
         except Exception as e:                       # noqa: BLE001 - the products stand without it
             log(f'master background: unlisted open, {tag}: search failed', e)
             status_of.update({b: 'search failed' for b in bases})
             continue
+        searches.append((tag, say, ps, bases, len(tasks), n))
+        tasks += [(sorted(ps), i) for i in range(n)]
+    if n_processes > 1 and len(tasks) > 1:
+        from multiprocessing import Pool
+        with Pool(min(n_processes, len(tasks))) as pool:
+            results = pool.map(U.trace_result, tasks, chunksize=1)
+    else:
+        results = [U.trace_result(t) for t in tasks]
+    for tag, say, ps, bases, first, n in searches:
+        mine = results[first:first + n]
+        failed = [r for r in mine if isinstance(r, Exception)]
+        if failed:
+            log(f'master background: unlisted open, {tag}: search failed', failed[0])
+            status_of.update({b: 'search failed' for b in bases})
+            continue
+        found = U.collect(mine, logger=say)
         status_of.update({b: f'searched, {len(found)} found' for b in bases})
         log(f'master background: unlisted open, {tag}: {len(ps)} exposures, '
             + (', '.join(U.run_label(f['q'], f['x'], f['y'], f.get('ny', 1)) for f in found) if found else 'none'))
@@ -1854,7 +1897,7 @@ def run_master_bkg(obs, stage_config, n_processes=1, overwrite=False, plot=True)
         # shutters passing the background that nothing listed: found in the light the
         # painted products leave fixed on the detector, then painted like the msaoper
         # failed-open shutters (their own transmission per exposure, combined over nods)
-        unlisted_of, status_of = _unlisted_open([a[0] for a in paint_args])
+        unlisted_of, status_of = _unlisted_open([a[0] for a in paint_args], n_processes)
         redo = [a[:-1] + (unlisted_of[rate_base_of(a[0])],) for a in paint_args if unlisted_of.get(rate_base_of(a[0]))]
         if redo:
             _paint_all(redo)

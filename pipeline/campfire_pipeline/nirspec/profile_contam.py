@@ -334,9 +334,13 @@ def _signature(s):
 
 
 def _pass1_valid(out, groups, n_maps, sig):
+    """The pass-1 file ``out`` when it is newer than the content of every file of ``groups`` it was
+    made from (``canonical.content_time``: stage 3's own writes into a canonical do not count) and
+    carries ``sig`` and ``n_maps``; else None."""
+    from campfire_pipeline.nirspec.canonical import content_time
     if not os.path.exists(out):
         return None
-    newest = max(os.path.getmtime(f) for g in groups for f in g)
+    newest = max(content_time(f) for g in groups for f in g)
     if os.path.getmtime(out) <= newest:
         return None
     try:

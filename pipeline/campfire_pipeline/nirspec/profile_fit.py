@@ -388,6 +388,10 @@ def _pre_bkgsub_differences(cal_files, heads, models, slits, partners, y0, x0, s
         return None
     frames = [_place(np.asarray(p['SCI'], float) * _applied_pathloss(m, s), s, y0, x0, shape, fill=0.0)
               for p, m, s in zip(pre, models, slits)]
+    from campfire_pipeline.nirspec.stage2 import own_background
+    own = [own_background(f, m) for f, m in zip(cal_files, models)]
+    if all(o is not None for o in own):
+        frames = [fr - _place(o, s, y0, x0, shape, fill=0.0) for fr, o, s in zip(frames, own, slits)]
     dqs = [_place(np.asarray(p.get('DQ', np.zeros(s.data.shape)), float), s, y0, x0, shape, fill=0.0)
            .astype(np.uint32) for p, s in zip(pre, slits)]
     out = []
@@ -425,10 +429,12 @@ def load_group(cal_files, bkg_overrides=None, science=None, group=0, single_fram
         no frame before subtraction is read as without it.
     """
     from astropy.io import fits
-    from jwst.datamodels import MultiSlitModel
+    from campfire_pipeline.nirspec.canonical import shared_multislit, slit_wcs
     from campfire_pipeline.nirspec.stage2 import nod_background_partners
 
-    models = [MultiSlitModel(f) for f in cal_files]
+    models = [shared_multislit(f) for f in cal_files]      # read only, left open for the next reader
+    for f, m in zip(cal_files, models):
+        slit_wcs(f, m)                                 # kept for what places this slit next (profile_extend)
     heads = [fits.getheader(f) for f in cal_files]
     srcflux = [str(h.get('SRCFLUX', 'T')).strip().upper() != 'F' for h in heads]
     slits = [m.slits[0] for m in models]
@@ -481,8 +487,6 @@ def load_group(cal_files, bkg_overrides=None, science=None, group=0, single_fram
             cutout=(s.ystart - y0, s.xstart - x0, ny, nx), path=str(f), origin=(y0, x0),
             has_source=bool(has_src), pa_v3=_pa_v3(f), pl_ref=_pathloss_ref(m), slit_loss=slit_loss or CR.SlitLoss(),
             src_x_jwst=_float_or_nan(getattr(s, 'source_xpos', None)), pa_slit_x=pa_x, pa_slit_y=pa_y))
-    for m in models:
-        m.close()
     for e in exps:
         if not e.pl_ref:
             warnings.warn(f'profile fit: {e.name} names no path-loss reference; jwst\'s loss along the slit '
@@ -630,7 +634,6 @@ class FitResult:
     model: 'ProfileModel' = field(repr=False, default=None)
     mbkg_scale: float = np.nan        # fitted master-background scale (``ProfileModel.mbkg_sigma``); NaN without the term
     mbkg_scale_err: float = np.nan
-    mbkg_scale_capped: float = np.nan  # the scale fitted before the cap set it to zero (mbkg_extraction.own_shape)
 
     @property
     def chi2_red(self):
@@ -947,14 +950,44 @@ class ProfileModel(ForwardModel):
                 if w <= B.width_max:
                     yield np.array([c0, 0.0, np.log(w), 0.0])
 
+    def _state_key(self):
+        """What a solve at a given shape depends on besides the shape: the data, the pixels in use,
+        the master-background term and the wavelengths the chromatic terms are defined at."""
+        return (self.npix, float(np.sum(self.pix['d'])), float(np.sum(self.pix['v'])), int(np.sum(self.use)),
+                self.mbkg_sigma, self.pivot, tuple(self.lam_rng), bool(self.chromatic))
+
+    def grid_solve(self, p):
+        """(``Solution``, squared sum of the fit's data residuals) at starting shape ``p``
+        (``start_grid``), every pixel in use. Kept per shape for the model's current data: the
+        detection S/N and the fit's start take the same 21 solves, each most of a model evaluation
+        (``detection_snr``, ``start``). The ``Solution`` itself is not kept."""
+        key = (self._state_key(), tuple(float(x) for x in p))
+        kept = self.__dict__.setdefault('_grid_sums', {})
+        s = self.linear_solve(np.asarray(p, float), np.zeros(len(self.exps)))
+        r = np.where(self.use, (self.pix['d'] - s.model) / np.sqrt(self.pix['v']), 0.0)
+        if self.mbkg_sigma is not None:
+            r = np.append(r, s.scale / self.mbkg_sigma)
+        kept[key] = float(np.sum(r ** 2))
+        return s, kept[key]
+
     def start(self):
+        """The starting shape of the fit: the one of ``start_grid`` with the lowest squared sum of
+        residuals, priors included. The data's part is ``grid_solve``'s when the detection S/N
+        already solved that shape on these data."""
         best = None
         F = self.shape_fit()
+        kept = self.__dict__.get('_grid_sums', {})
+        state = self._state_key()
         for p in self.start_grid():
-            q = list(p) if self.chromatic else [p[0], p[2]]
-            s = float(np.sum(F.residuals(np.array(q)) ** 2))
+            q = np.array(list(p) if self.chromatic else [p[0], p[2]])
+            data = kept.get((state, tuple(float(x) for x in p))) if self.chromatic else None
+            if data is None:
+                s = float(np.sum(F.residuals(q) ** 2))
+            else:
+                F.set(q)
+                s = data + float(np.sum(F.prior_residuals() ** 2))
             if best is None or s < best[0]:
-                best = (s, np.array(q))
+                best = (s, q)
         return best[1]
 
     def chi2_at(self, p, eoff, use=None):
@@ -1091,10 +1124,9 @@ def detection_snr(M):
     Every usable pixel counts (no clip against the model; the outliers are Spec3's,
     ``mask_crf_outliers``). Returns (snr_det, dict with dchi2, n, c, best shape vector)."""
     M.use = np.ones(M.npix, bool)
-    e0 = np.zeros(len(M.exps))
     best = None
     for p in M.start_grid():
-        s = M.linear_solve(p, e0)
+        s, _ = M.grid_solve(p)
         if best is None or s.dchi2 > best[0].dchi2:
             best = (s, p)
     s, p = best
@@ -1318,8 +1350,9 @@ def transmission_frame(result, k):
     out = np.full(e.y.shape, np.nan)
     y, lam = e.y[m], e.wav[m]
     c, w = M.centre(p, eoff, k, lam), M.image_width(p, k, lam)
-    num = M.optics[k].image(e.open_k, y, lam, c, w)
-    den = M.optics[k].without_msa().image(O.ALL_OPEN, y, lam, c, w)
+    table = isinstance(M.optics[k], O.Optics)                # a stand-in has no tables (tests)
+    num = M.optics[k].image(e.open_k, y, lam, c, w, **({'table': True} if table else {}))
+    den = M.optics[k].without_msa().image(O.ALL_OPEN, y, lam, c, w, **({'table': True} if table else {}))
     ok = den > T_MIN_LIGHT * np.max(den, initial=0.0)
     out[m] = np.where(ok, num / np.where(ok, den, 1.0), np.nan)
     return out[sl]

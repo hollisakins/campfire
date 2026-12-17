@@ -613,53 +613,66 @@ def verdict(best):
     return bool(med > MIN_RATIO and np.max(np.abs(rb / med - 1)) < FLAT_TOL and best['chi2'] / best['n'] < CHI2_MAX)
 
 
-def detect(rate_paths, snr=5.0, min_frac=0.2, min_rows=4, max_traces=40, logger=None):
-    """Unlisted shutters passing the background in one configuration x detector
-    (``rate_paths``: its rate files, each with its ``_mbkg.fits`` beside it).
+class Search:
+    """The search of one configuration x detector (``rate_paths``: its rate files, each
+    with its ``_mbkg.fits`` beside it): the fixed light (``fixed_light``) and its traces
+    (``find_traces``), then one test per trace (``test``). ``traces`` is empty when there
+    is nothing to test; it needs at least two nod positions."""
 
-    Fixed light (``fixed_light``) in traces (``find_traces``); a trace on a fixed slit, one
-    whose light moves between nod positions (a source larger than the nod step) and one on
-    a failed-open shutter the master background painted are left alone; for the others the
-    candidate shutters of both scans are refined and the best one kept when it passes
-    ``verdict``. Needs at least two nod positions. Returns a list of dicts (``q``, ``x``,
-    ``y``, ``t``: transmission fitted on the map, ``chi2n``, ``bands``, ``trace``: its
-    detector rows and columns)."""
-    from astropy.io import fits
-    from campfire_pipeline.nirspec import master_bkg as MB
-    from campfire_pipeline.nirspec import master_bkg_rate as R
-    say = logger or (lambda s: None)
-    rate_paths = [p for p in rate_paths if os.path.exists(mbkg_path_of(p))]
-    if not rate_paths:
-        return []
-    fx = fixed_light(rate_paths)
-    if len(fx['per_nod']) < 2:
-        say(f'{len(rate_paths)} exposure(s) at one nod position: fixed light cannot be told from sources, not searched')
-        return []
-    painted = fx['sky'] > 0
-    if not painted.any():
-        return []
-    traces = find_traces(fx, snr=snr, min_frac=min_frac, sky_floor=float(np.nanmedian(fx['sky'][painted])), min_rows=min_rows)
-    if not traces:
-        return []
-    rate0 = rate_paths[0]
-    rate_sky, rate_q = R.read_rate_sky(rate0)
-    if rate_sky is None:
-        return []
-    mm = MsaMap(rate0)
-    fs = mm.fixed_slit_footprints(fx['excess'].shape)
-    table = MB.resolve_barshadow_table(fits.getheader(mbkg_path_of(rate0))['MBKGBSRF'], rate0)
-    listed = (fits.getdata(mbkg_path_of(rate0), 'MBKG2DDQ') & MB.DQ_FAILED_OPEN) > 0
-    found = []
-    for i, t in enumerate(traces[:max_traces]):
+    def __init__(self, rate_paths, snr=5.0, min_frac=0.2, min_rows=4, max_traces=40, logger=None):
+        say = logger or (lambda s: None)
+        self.rate_paths = [p for p in rate_paths if os.path.exists(mbkg_path_of(p))]
+        self.traces, self._setup = [], None
+        if not self.rate_paths:
+            return
+        self.fx = fx = fixed_light(self.rate_paths)
+        if len(fx['per_nod']) < 2:
+            say(f'{len(self.rate_paths)} exposure(s) at one nod position: fixed light cannot be told from sources, not searched')
+            return
+        painted = fx['sky'] > 0
+        if not painted.any():
+            return
+        self.traces = find_traces(fx, snr=snr, min_frac=min_frac, sky_floor=float(np.nanmedian(fx['sky'][painted])),
+                                  min_rows=min_rows)[:max_traces]
+
+    def setup(self):
+        """What every trace's test shares, made once: the background in rate units, the
+        MSA map, the fixed-slit footprints, the bar-shadow table and the pixels of the
+        failed-open shutters the master background painted. None without the background."""
+        if self._setup is None:
+            from astropy.io import fits
+            from campfire_pipeline.nirspec import master_bkg as MB
+            from campfire_pipeline.nirspec import master_bkg_rate as R
+            rate0 = self.rate_paths[0]
+            rate_sky, rate_q = R.read_rate_sky(rate0)
+            if rate_sky is None:
+                self._setup = (None,) * 6
+            else:
+                mm = MsaMap(rate0)
+                self._setup = (rate_sky, rate_q, mm, mm.fixed_slit_footprints(self.fx['excess'].shape),
+                               MB.resolve_barshadow_table(fits.getheader(mbkg_path_of(rate0))['MBKGBSRF'], rate0),
+                               (fits.getdata(mbkg_path_of(rate0), 'MBKG2DDQ') & MB.DQ_FAILED_OPEN) > 0)
+        return self._setup
+
+    def test(self, i):
+        """Trace ``i``: None when it is left alone (a fixed slit, light that moves between
+        nod positions: a source larger than the nod step, or a failed-open shutter the
+        master background painted), else ``(message, shutter)``: the candidate shutters of
+        both scans refined and the best one grown, ``shutter`` its dict (``detect``) when
+        it passes ``verdict`` and None when not."""
+        t, fx = self.traces[i], self.fx
+        rate_sky, rate_q, mm, fs, table, listed = self.setup()
+        if rate_sky is None:
+            return None
         where = f'trace rows {t["rows"][0]}-{t["rows"][1]} cols {t["cols"].min()}-{t["cols"].max()}'
         n_mask = t['mask'].sum()
         if any((m & t['mask']).sum() > 0.5 * n_mask for m in fs.values()):
-            continue                                          # a fixed slit: open in every exposure
+            return None                                       # a fixed slit: open in every exposure
         nc = nod_consistency(t, fx['per_nod'])
         if nc['spread'] > 0.2 and nc['chi2'] / max(nc['dof'], 1) > 9:
-            continue                                          # moves between nods: a source
+            return None                                       # moves between nods: a source
         if (listed & t['mask']).sum() > LISTED_OVERLAP * n_mask:
-            continue                                          # an msaoper failed-open shutter, painted already
+            return None                                       # an msaoper failed-open shutter, painted already
         cands, seen = [], set()
         for tol in (2.5, 5.0):      # the reference-slit placement can be a few pixels off near the detector edges
             for c in scan(t, mm, rate_sky, fixed=fx, keep=3, row_tol=tol) + scan_trace(t, mm, rate_sky, keep=3, row_tol=tol):
@@ -667,25 +680,71 @@ def detect(rate_paths, snr=5.0, min_frac=0.2, min_rows=4, max_traces=40, logger=
                     seen.add((c['q'], c['x'], c['y']))
                     cands.append(c)
         if not cands:
-            continue
+            return None
         best = refine(t, fx, mm, cands, rate_sky, rate_q, table, neighbors=2)
         if not best:
-            continue
+            return None
         b = grow(t, fx, mm, best[0], rate_sky, rate_q, table)
         ok = verdict(b)
         rb = [r for lo, hi, r, e in b['bands']]
         each = f' (each {", ".join(f"{v:.2f}" for v in b["ts"])})' if b['ny'] > 1 else ''
-        say(f'{where}: {run_label(b["q"], b["x"], b["y"], b["ny"])} transmission {b["t"]:.2f}{each} '
-            f'chi2/n {b["chi2"] / b["n"]:.2f} '
-            f'excess/background {min(rb, default=np.nan):.2f}-{max(rb, default=np.nan):.2f} -> '
-            + ('passes the background: painted' if ok else 'not the background\'s spectrum: left'))
+        message = (f'{where}: {run_label(b["q"], b["x"], b["y"], b["ny"])} transmission {b["t"]:.2f}{each} '
+                   f'chi2/n {b["chi2"] / b["n"]:.2f} '
+                   f'excess/background {min(rb, default=np.nan):.2f}-{max(rb, default=np.nan):.2f} -> '
+                   + ('passes the background: painted' if ok else 'not the background\'s spectrum: left'))
+        if not ok:
+            return message, None
+        return message, dict(q=int(b['q']), x=int(b['x']), y=int(b['y']), ny=int(b['ny']), t=float(b['t']),
+                             ts=list(b['ts']), chi2n=float(b['chi2'] / b['n']),
+                             ratio_lo=float(min(rb)), ratio_hi=float(max(rb)),
+                             rows=t['rows'], cols=(int(t['cols'].min()), int(t['cols'].max())))
+
+
+_SEARCH = {}     # this process's last Search, by its rate files: a worker tests several traces of one
+
+
+def search_of(rate_paths, logger=None):
+    """The ``Search`` of these rate files, kept while the process works on it."""
+    key = tuple(rate_paths)
+    if key not in _SEARCH:
+        _SEARCH.clear()
+        _SEARCH[key] = Search(rate_paths, logger=logger)
+    return _SEARCH[key]
+
+
+def trace_result(task):
+    """``Search.test`` of one trace, for a worker pool: ``(rate_paths, i)``. An exception
+    is returned, not raised: one search that fails leaves the others standing."""
+    rate_paths, i = task
+    try:
+        return search_of(rate_paths).test(i)
+    except Exception as e:                           # noqa: BLE001
+        return e
+
+
+def collect(results, logger=None):
+    """The shutters found, from the traces' results in trace order (``Search.test``):
+    each message is said, and a shutter that an earlier trace already found is dropped."""
+    say = logger or (lambda s: None)
+    found = []
+    for r in results:
+        if r is None:
+            continue
+        message, b = r
+        say(message)
         taken = {(f['q'], f['x'], y) for f in found for y in range(f['y'], f['y'] + f['ny'])}
-        if ok and not taken & {(b['q'], b['x'], y) for y in range(b['y'], b['y'] + b['ny'])}:
-            found.append(dict(q=int(b['q']), x=int(b['x']), y=int(b['y']), ny=int(b['ny']), t=float(b['t']),
-                              ts=list(b['ts']), chi2n=float(b['chi2'] / b['n']),
-                              ratio_lo=float(min(rb)), ratio_hi=float(max(rb)),
-                              rows=t['rows'], cols=(int(t['cols'].min()), int(t['cols'].max()))))
+        if b is not None and not taken & {(b['q'], b['x'], y) for y in range(b['y'], b['y'] + b['ny'])}:
+            found.append(b)
     return found
+
+
+def detect(rate_paths, logger=None):
+    """Unlisted shutters passing the background in one configuration x detector, one
+    trace after the other (``Search``, ``collect``). Returns a list of dicts (``q``,
+    ``x``, ``y``, ``ny``, ``t``: transmission fitted on the map, ``chi2n``, the range of
+    excess over background, and the trace's detector rows and columns)."""
+    search = Search(rate_paths, logger=logger)
+    return collect([search.test(i) for i in range(len(search.traces))], logger)
 
 
 def run_label(q, x, y, ny=1):

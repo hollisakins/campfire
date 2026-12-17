@@ -555,7 +555,7 @@ HAT = _hat()
 def gauss_matrix(grid, w):
     """(n x n): a Gaussian source of width ``w`` centred at each point of the evenly spaced
     ``grid``, as weights on the grid, exact for values linear between the points (the
-    profile fit's compact source, ``optics.Optics._compact_weights``)."""
+    profile fit's compact source, ``optics.Optics._source_weights``)."""
     from scipy.special import ndtr
     h = grid[1] - grid[0]
     u = grid[:, None] - grid[None, :]

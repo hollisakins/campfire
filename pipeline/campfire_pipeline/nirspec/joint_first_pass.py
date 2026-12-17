@@ -26,9 +26,9 @@ Per disperser (``run``):
    source when the PRISM product took its own fit, else its own fit above the grating
    gate, else the default shape; ``shape_for``), the per-exposure pointing offsets at
    that shape, and its frames per unit spectrum (``profile_joint``). With several
-   workers, the shapes and offsets are fixed once per source before they start
-   (``member_shape``): a worker rebuilds an evicted member, and other workers build it
-   too, but its own fit is most of a build;
+   workers, each member is built once before they start and written to a temporary
+   file (``member_file``), which a worker reads on first use and again after it has
+   evicted the member;
 4. one weighted least-squares fit of every member's spectrum at full resolution,
    clipped at ``clip`` sigma twice (``solve_target``); each source is the target of its
    own neighbourhood;
@@ -68,7 +68,7 @@ from campfire_pipeline.nirspec import profile_contam as CT
 from campfire_pipeline.nirspec import profile_fit as PF
 from campfire_pipeline.nirspec import profile_joint as PJ
 
-JOINT_PASS_VERSION = '5'          # 2: the light past the cutouts is among the joint unknowns
+JOINT_PASS_VERSION = '7'          # 2: the light past the cutouts is among the joint unknowns
 #                                   3: nod differences instead of the master sky; the neighbours'
 #                                      light on the target's pixels is written beside its pass 1
 #                                   4: no per-exposure pointing offsets fitted (they took neighbours' light)
@@ -79,9 +79,12 @@ JOINT_PASS_VERSION = '5'          # 2: the light past the cutouts is among the j
 #                                      each source's whole trace; the grids past the cutout cover every
 #                                      pixel they model; the slit's edge rows past the cutout at their
 #                                      true height
+#                                   7: a Gaussian source summed exactly over the optics tables, and read
+#                                      from the source table (``optics.SourceGrid``)
 JOINT_LIGHT_VERSION = '2'         # 2: every solve member recorded (``solved``), not only those with light kept
 SPEC_SRC = 'joint'
 CHUNK = 512                       # inverse-matrix columns per solve, at most
+BATCHES_PER_WORKER = 8            # the joint pass's batches of targets per worker process
 CHUNK_VALUES = 8_000_000          # and at most this many values per block (64 MB)
 
 
@@ -221,8 +224,10 @@ class MemberCache:
     use and kept for the most recent ``size`` sources (a worker processes neighbourhoods
     in coupling order, ``target_order``)."""
 
-    def __init__(self, tasks, workspace, stage_config, is_prism, size=60, pre_bkgsub=False, shapes=None):
+    def __init__(self, tasks, workspace, stage_config, is_prism, size=60, pre_bkgsub=False, shapes=None,
+                 member_dir=None):
         from campfire_pipeline.nirspec import profile_chain as PC
+        self.member_dir = member_dir            # members built once for every worker (``member_file``), or None
         self.tasks = tasks                      # sid -> dict(groups, overrides, science, prism_product)
         self.workspace = workspace
         self.cfg = PC.ChainConfig.from_stage_config(stage_config)
@@ -232,7 +237,7 @@ class MemberCache:
         self.load_options = PF.load_options(stage_config)     # bar offsets (set by stage 3) and slit-loss switches
         self._m = OrderedDict()
         # sid -> (shape, label, eoff): kept when a member is evicted; ``shapes`` fixed beforehand
-        # (``member_shape``), so that a member several workers build is fitted once
+        # (``member_file``), so that a member several workers need is fitted once
         self._shape = dict(shapes or {})
         self._failed = {}                       # sid -> the ProfileFitFallback its build raised
         self._prism = {}                        # sid -> PRISM shape string (signature)
@@ -291,6 +296,11 @@ class MemberCache:
         return self._shape[sid]
 
     def _build(self, sid):
+        if self.member_dir:
+            m = read_member(member_path(self.member_dir, sid))
+            if m is not None:
+                self._shape[sid] = (m.shape, m.shape_src, m.eoff.copy())
+                return m
         t = self.tasks[sid]
         exps, M = self._load(sid)
         if sid not in self._shape:
@@ -299,17 +309,58 @@ class MemberCache:
         m = PJ.Member(sid=sid, product=t['product'], exps=exps, model=M,
                       p=PF.shape_vector(shape, M.c_prior, M.priors.width_median),
                       eoff=eoff.copy(), shape_src=src, workspace=self.workspace)
+        m.shape = shape
         m.cal = {j: CT.calibration(e, self.workspace) for j, e in enumerate(exps)}
         PJ.basis_frames(m)
         ext_setup(m, self.workspace)
         return m
 
 
-def member_shape(sid, task, workspace, stage_config, is_prism, pre_bkgsub=False):
-    """(sid, the shape tuple ``MemberCache.shape_of`` gives, or None when the member
-    cannot be built): one source's shape fixed once for every worker (``run``)."""
-    cache = MemberCache({int(sid): task}, workspace, stage_config, is_prism, size=0, pre_bkgsub=pre_bkgsub)
+def member_path(member_dir, sid):
+    return os.path.join(member_dir, f'{int(sid)}.pkl')
+
+
+def write_member(path, m):
+    """A built member to ``path`` (``member_file``). The optics tables and the model's caches stay
+    out of the file: the tables are the shipped ones, shared by every member of a process
+    (``read_member`` attaches them again)."""
+    import copy
+    import pickle
+    M = copy.copy(m.model)
+    M.optics = None
+    for k in ('_kernels', '_blocks', '_grid_sums', '_source_grids'):
+        M.__dict__.pop(k, None)
+    out = copy.copy(m)
+    out.model = M
+    tmp = f'{path}.{os.getpid()}.tmp'
+    with open(tmp, 'wb') as f:
+        pickle.dump(out, f, protocol=pickle.HIGHEST_PROTOCOL)
+    os.replace(tmp, path)
+
+
+def read_member(path):
+    """The member ``write_member`` wrote, with the shipped optics model of each exposure's detector
+    (what ``MemberCache._load`` builds a model with); None without the file."""
+    import pickle
+    if not os.path.exists(path):
+        return None
+    with open(path, 'rb') as f:
+        m = pickle.load(f)
+    m.model.optics = PF.model_optics(m.exps, None)
+    return m
+
+
+def member_file(sid, task, workspace, stage_config, is_prism, pre_bkgsub=False, member_dir=None):
+    """(sid, the shape tuple ``MemberCache.shape_of`` gives, or None when the member cannot be
+    built): one source's member built once for every worker (``run``) and, with ``member_dir``,
+    written there (``write_member``). A worker's cache then reads it instead of building it:
+    opening a member's canonicals as jwst datamodels, twice (``profile_fit.load_group``,
+    ``profile_extend._wcs_on``), and fixing its shape were nearly all of the joint pass's time, and
+    every worker whose targets include a source built it again."""
+    cache = MemberCache({int(sid): task}, workspace, stage_config, is_prism, size=1, pre_bkgsub=pre_bkgsub)
     try:
+        if member_dir:
+            write_member(member_path(member_dir, sid), cache.get(sid))
         return int(sid), cache.shape_of(sid)
     except PF.ProfileFitFallback:
         return int(sid), None
@@ -601,7 +652,11 @@ def solve_target(members, clip=5.0, n_clip=2, degenerate=0.9):
         s = 1.0 / np.sqrt(diag[gi])
         S = sp.diags(s)
         Ng = (S @ N[gi][:, gi] @ S + sp.identity(gi.size, format='csc') * 1e-9).tocsc()
-        lu = splu(Ng)
+        # the matrix is symmetric positive definite: SuperLU's symmetric mode (an ordering of the
+        # symmetric pattern, pivots on the diagonal) has less fill, and the target's inverse
+        # columns below, two thirds of a neighbourhood's time, solve 1.1-2.1 times faster
+        # (ember_cosmos_p1 G395M, 40-60 thousand unknowns; the same answer to 13 digits)
+        lu = splu(Ng, permc_spec='MMD_AT_PLUS_A', diag_pivot_thresh=0.0, options=dict(SymmetricMode=True))
         f = np.zeros(n)
         f[gi] = s * lu.solve(s * b[gi])
         if it == n_clip:
@@ -1037,14 +1092,14 @@ def run_target(sid, ids, cache, map_keys, stage_config, overwrite=False, degener
 
 def run_batch(targets, tasks, workspace, stage_config, is_prism, coupled, map_keys, overwrite=False,
               depth=2, degenerate=0.9, pass1_dir=None, cache_size=60, pre_bkgsub=False, stuck_keys=None,
-              own=False, shapes=None):
+              own=False, shapes=None, member_dir=None):
     """One worker's share of a disperser: the joint first pass of ``targets`` (in
     coupling order), with one member cache of ``cache_size`` members. ``map_keys``: the
     exposures whose rate files hold a trace map (``run``; no map is read here but a
     boxcar target's own). ``shapes``: the members' shapes fixed beforehand
-    (``member_shape``). Returns the written paths."""
+    (``member_file``), ``member_dir``: where their members were written. Returns the written paths."""
     cache = MemberCache(tasks, workspace, stage_config, is_prism, size=cache_size, pre_bkgsub=pre_bkgsub,
-                        shapes=shapes)
+                        shapes=shapes, member_dir=member_dir)
     out = []
     for sid in targets:
         ids = [s for s in neighbourhood(coupled, sid, depth=depth) if s in tasks]
@@ -1083,25 +1138,40 @@ def run(tasks, workspace, stage_config, is_prism, n_processes=1, overwrite=False
     if not order:
         return []
     nb = max(1, int(n_processes))
-    shapes = None
-    if nb > 1:
-        # a member is built by every worker whose targets need it, and fixing its shape (its own
-        # fit above the gate) is most of a build: fixed here once per member, in parallel
-        # (only for the targets whose pass 1 is not current)
-        probe = MemberCache(tasks, workspace, stage_config, is_prism, size=0, pre_bkgsub=pre_bkgsub)
-        need = set()
-        for t in order:
-            ids = [s for s in neighbourhood(coupled, t, depth=depth) if s in tasks]
-            ow = overwrite if isinstance(overwrite, bool) else int(t) in overwrite
-            if not _target_state(t, ids, probe, map_keys, stage_config, ow, pass1_dir, stuck_keys, own)['current']:
-                need.update(ids)
-        need = sorted(need)
-        res = (dispatch(member_shape, [(s, tasks[s], workspace, stage_config, is_prism, pre_bkgsub) for s in need],
-                        n_processes=n_processes, use_starmap=True) or []) if need else []
-        shapes = {s: v for s, v in res if v is not None}
-    size = int(np.ceil(len(order) / nb))
-    batches = [order[i:i + size] for i in range(0, len(order), size)]
-    args = [(b, tasks, workspace, stage_config, is_prism, coupled, map_keys, overwrite, depth, degenerate,
-             pass1_dir, cache_size, pre_bkgsub, stuck_keys, own, shapes) for b in batches]
-    res = dispatch(run_batch, args, n_processes=n_processes, use_starmap=True) or []
+    shapes, member_dir = None, None
+    try:
+        if nb > 1:
+            # a member is needed by every worker whose targets include it: built here once, in
+            # parallel, and read by the workers from its file (``member_file``; only the members
+            # of targets whose pass 1 is not current)
+            import tempfile
+            probe = MemberCache(tasks, workspace, stage_config, is_prism, size=0, pre_bkgsub=pre_bkgsub)
+            need = set()
+            for t in order:
+                ids = [s for s in neighbourhood(coupled, t, depth=depth) if s in tasks]
+                ow = overwrite if isinstance(overwrite, bool) else int(t) in overwrite
+                if not _target_state(t, ids, probe, map_keys, stage_config, ow, pass1_dir, stuck_keys,
+                                     own)['current']:
+                    need.update(ids)
+            need = sorted(need)
+            if need:
+                where = pass1_dir or os.path.join(workspace, CT.PASS1_SUBDIR)
+                os.makedirs(where, exist_ok=True)
+                member_dir = tempfile.mkdtemp(prefix='members_', dir=where)
+            res = (dispatch(member_file, [(s, tasks[s], workspace, stage_config, is_prism, pre_bkgsub, member_dir)
+                                          for s in need], n_processes=n_processes, use_starmap=True) or []
+                   ) if need else []
+            shapes = {s: v for s, v in res if v is not None}
+        # several batches a worker: a target's solve grows steeply with its neighbourhood, and the
+        # crowded ones are next to each other in coupling order, so one batch each left most
+        # workers idle behind the slowest (ember_cosmos_p1 G395M: 674 s against a median of 162 s)
+        size = int(np.ceil(len(order) / (nb * (BATCHES_PER_WORKER if nb > 1 else 1))))
+        batches = [order[i:i + size] for i in range(0, len(order), size)]
+        args = [(b, tasks, workspace, stage_config, is_prism, coupled, map_keys, overwrite, depth, degenerate,
+                 pass1_dir, cache_size, pre_bkgsub, stuck_keys, own, shapes, member_dir) for b in batches]
+        res = dispatch(run_batch, args, n_processes=n_processes, use_starmap=True) or []
+    finally:
+        if member_dir:
+            import shutil
+            shutil.rmtree(member_dir, ignore_errors=True)
     return [p for r in res for p in (r or [])]

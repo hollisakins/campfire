@@ -16,6 +16,7 @@ import scipy.sparse as sp
 from scipy.sparse.linalg import splu
 
 from campfire_pipeline.nirspec import crds_refs as CR
+from campfire_pipeline.nirspec import optics as O
 from campfire_pipeline.nirspec import profile_fit as PF
 
 
@@ -285,6 +286,20 @@ class ForwardModel:
         if key not in cache:
             cache[key] = self.optics[k].image_kernel(self.exps[k].open_k, y, lam)
         return cache[key]
+
+    def source_grid(self, k, y, lam):
+        """Exposure k's reader of the source table (``optics.SourceGrid``) at pixels (y, lam): kept
+        when they are the pixels its design matrix is built on (``image_pix``), which every shape
+        of a fit evaluates. None for optics without tables: the source is summed directly."""
+        if not isinstance(self.optics[k], O.Optics):             # a stand-in without tables (tests)
+            return None
+        q = self.image_pix.get(k)
+        if q is None or y is not q['y'] or lam is not q['lam']:
+            return self.optics[k].source_grid(self.exps[k].open_k, y, lam)
+        kept = self.__dict__.setdefault('_source_grids', {})
+        if k not in kept:
+            kept[k] = self.optics[k].source_grid(self.exps[k].open_k, y, lam)
+        return kept[k]
 
     # -- the model -------------------------------------------------------------
     def frame_light(self, comp, j, y, lam, dy, fixed=None):

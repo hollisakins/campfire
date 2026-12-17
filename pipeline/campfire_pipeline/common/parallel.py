@@ -142,7 +142,7 @@ class _RetryOnIOError:
 
 
 def dispatch(func, tasks, n_processes=1, use_starmap=False, retry=False,
-             initializer=None, initargs=(), **kwargs):
+             initializer=None, initargs=(), chunksize=1, **kwargs):
     """Run *func* over *tasks* serially or in parallel.
 
     Parameters
@@ -164,6 +164,11 @@ def dispatch(func, tasks, n_processes=1, use_starmap=False, retry=False,
         before it takes tasks (and once in this process for a serial run).
         Workers are spawned, not forked, so module state set in the parent
         does not reach them any other way.
+    chunksize : int
+        Tasks handed to a worker at a time. One by default: the tasks here take
+        seconds to minutes each and differ widely, and Pool's own default (a
+        quarter of an even share) leaves workers idle behind one holding several
+        slow tasks.
     **kwargs
         Extra keyword arguments bound to *func* via functools.partial.
 
@@ -185,9 +190,9 @@ def dispatch(func, tasks, n_processes=1, use_starmap=False, retry=False,
         with _MP_CTX.Pool(processes=n_processes, initializer=initializer,
                           initargs=initargs) as pool:
             if use_starmap:
-                return pool.starmap(worker, tasks)
+                return pool.starmap(worker, tasks, chunksize=chunksize)
             else:
-                return pool.map(worker, tasks)
+                return pool.map(worker, tasks, chunksize=chunksize)
     else:
         log(f"Processing {len(tasks)} tasks serially")
         if initializer is not None:

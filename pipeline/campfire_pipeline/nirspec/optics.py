@@ -24,8 +24,9 @@ times the model's ratio for an extended source over a point there (``x_extended_
 same diffraction through one shutter X_HALF wide each side, the source taken to be round).
 
 A Gaussian source of width w (the profile fit's galaxy) is the sum of point images across it:
-for w <= W_COMPACT exactly over the tables interpolated linearly in source position
-(``_compact_weights``), above it in uniform steps.
+exactly over the tables interpolated linearly in source position (``_source_weights``); a fit
+reads that sum from a table of it over centre x width, built like the others (``source_table``,
+``SourceGrid``).
 
 Tables per open-shutter pattern (offsets from the source's shutter), per detector: light per
 detector row at slit positions Y for a point source at C, at wavelengths LAM, and the light a
@@ -42,11 +43,13 @@ Units: slit-frame units (one unit = the open height, 0.46 arcsec) unless noted.
 """
 import hashlib
 import json
+import math
 import os
 import time
 from pathlib import Path
 
 import numpy as np
+from numba import njit
 from scipy.ndimage import map_coordinates
 from scipy.special import ndtr
 
@@ -68,7 +71,13 @@ X_HALF = 0.110                # open half-width of a shutter along the dispersio
 X_BLUR = 0.030                # a source's position scatter along the dispersion [arcsec]
 X_PITCH = 0.27                # shutter pitch along the dispersion [arcsec] (the unit of SRCXPOS)
 XC = np.round(np.arange(-2.5, 2.5001, 0.005), 4)               # source x [arcsec]
-W_COMPACT = 0.06              # widths up to this: exact weights over the tables (``_compact_weights``)
+SOURCE_SIGMAS = 5.0           # a Gaussian source is summed over the tables out to this many widths
+GRID_W_MIN = 0.06             # the source table: narrowest tabulated width (narrower sources are summed directly)
+GRID_W_MAX = 3.5              # widest tabulated width: the fit's bounds, 1.5 + 0.6 log2(5.3 / 0.6) over the PRISM, times the trace's stretch
+GRID_C_MAX = 3.0              # tabulated centres, each side of the source's shutter: a three-shutter slitlet over its nods (the neighbour scan)
+GRID_DLNW = 0.1               # step between tabulated widths, in ln(width)
+GRID_PER_SCALE = 8.0          # tabulated centres per sqrt(width^2 + GRID_SCALE_FLOOR^2)
+GRID_SCALE_FLOOR = 0.05       # slit units: the tables' own scale along the slit (the image of a point)
 K_MAX = 5                     # shutters beyond this offset do not change the tables' +-5.5 range
 ENGINE_VERSION = '2'          # part of the cache key: bump when the table computation changes (2: continuous edges)
 OPTICS_FILE = Path(__file__).parent.parent / 'data' / 'nirspec_optics.json'
@@ -206,7 +215,7 @@ class Optics:
                        for n in kernel]
         self.x_loss = None if x_loss is None else dict(b=float(x_loss['b']), lam0=float(x_loss['lam0']))
         self.cache_dir = cache_dir
-        self._img, self._tr, self._tx = {}, {}, None
+        self._img, self._tr, self._tx, self._src = {}, {}, None, {}
         self._no_msa = None
 
     def without_msa(self):
@@ -324,10 +333,12 @@ class Optics:
         return out
 
     # -- cache ---------------------------------------------------------------
-    def _path(self, kind, mask, with_kernel):
+    def _path(self, kind, mask, with_kernel, grid=None):
         content = dict(engine=ENGINE_VERSION, params=self.params, kind=kind, mask=list(mask),
                        lam=[float(LAM[0]), float(LAM[-1]), int(LAM.size)], c=[float(C[0]), float(C[-1]), int(C.size)],
                        y=[float(Y[0]), float(Y[-1]), int(Y.size)], kernel=self.kernel if with_kernel else None)
+        if grid is not None:
+            content['grid'] = grid
         h = hashlib.sha1(json.dumps(content, sort_keys=True).encode()).hexdigest()[:20]
         return os.path.join(self.cache_dir or default_cache_dir(), f'{kind}_{h}.npy')
 
@@ -388,58 +399,73 @@ class Optics:
         return (np.asarray(c, float) - C[0]) / (C[1] - C[0])
 
     @staticmethod
-    def _wide_nodes(width):
-        """(x, weight) over a wide source's Gaussian in units of its width: uniform steps of at
-        most 0.025 slit units over +-4 widths (a point image changes sharply as the source
-        crosses a shutter edge)."""
-        n = int(np.ceil(8.0 * float(np.max(width)) / 0.025)) + 1
-        x = np.linspace(-4.0, 4.0, n)
-        w = np.exp(-0.5 * x * x)
-        return x, w / w.sum()
-
-    @staticmethod
-    def _compact_weights(centre, width):
-        """(table index along C, weight) pairs for a compact source, exact for a Gaussian source
-        over the table interpolated linearly in source position: a triangle of half-width h
-        convolved with a Gaussian of width w is (R(u + h) - 2 R(u) + R(u - h)) / h, with
-        R(x) = x Phi(x / w) + w phi(x / w). At w -> 0 it is linear interpolation, and it stays
-        smooth in w below the table step (a star's width of 0.01-0.03 slit units can move)."""
+    def _source_weights(centre, width):
+        """(first table row along C, (n_sources, n_rows) weights of the rows from it on) for Gaussian
+        sources, exact over the table interpolated linearly in source position: a triangle of
+        half-width h convolved with a Gaussian of width w is (R(u + h) - 2 R(u) + R(u - h)) / h, with
+        R(x) = x Phi(x / w) + w phi(x / w) (``_gauss_ramp``). At w -> 0 it is linear interpolation,
+        and it stays smooth in w below the table step (a star's width of 0.01-0.03 slit units can
+        move). The rows reach ``SOURCE_SIGMAS`` times the largest width. Until 2026-12-15 a source
+        wider than 0.06 was summed at sample points 0.025 apart instead, whose number changed with
+        the width: 1e-4 to 1e-3 of the peak off this sum, and not smooth in the width."""
         h = C[1] - C[0]
-        base = np.floor((centre - C[0]) / h).astype(int)
-        w = np.maximum(width, 1e-6)
-        m = int(np.ceil(4.0 * float(np.max(w)) / h)) + 1
+        centre, width = np.asarray(centre, float), np.asarray(width, float)
+        base = np.floor((centre - C[0]) / h).astype(np.int64)
+        w = np.maximum(width, 1e-6)[:, None]
+        m = int(np.ceil(SOURCE_SIGMAS * float(np.max(w)) / h)) + 1
+        k = np.arange(-m - 1, m + 3)
+        r = _gauss_ramp((centre - C[0] - base * h)[:, None] - k[None, :] * h, w)
+        return base - m, (r[:, :-2] - 2.0 * r[:, 1:-1] + r[:, 2:]) / h
 
-        def R(x):
-            z = x / w
-            return x * ndtr(z) + w * np.exp(-0.5 * z * z) / np.sqrt(2.0 * np.pi)
-        for k in range(-m, m + 2):
-            j = base + k
-            u = centre - C[0] - j * h
-            wt = (R(u + h) - 2.0 * R(u) + R(u - h)) / h
-            if np.max(np.abs(wt)) > 1e-7:
-                yield j, wt
+    def _source_sum(self, tab, li, centre, width, yi=None, chunk=2_000_000):
+        """Gaussian sources summed over ``tab``'s source positions (axis 1), the table interpolated
+        linearly in wavelength (index ``li``, axis 0) and, for an image table, in detector position
+        (index ``yi``, axis 2); zero off the table, as its rows are."""
+        n = li.size
+        out = np.zeros(n)
+        l0 = np.clip(np.floor(li).astype(np.int64), 0, tab.shape[0] - 2)
+        tl = li - l0
+        if yi is not None:
+            on = (yi >= 0) & (yi <= tab.shape[2] - 1)
+            y0 = np.clip(np.floor(yi).astype(np.int64), 0, tab.shape[2] - 2)
+            ty = np.clip(yi - y0, 0.0, 1.0)
+            # an image: the same sum in a compiled loop, each source over its own SOURCE_SIGMAS widths
+            # (a fit of a source narrower than the source table's GRID_W_MIN evaluates every shape here)
+            _image_sum(tab, l0, tl, y0, ty, on, np.ascontiguousarray(centre, float),
+                       np.ascontiguousarray(width, float), float(C[0]), float(C[1] - C[0]), SOURCE_SIGMAS, out)
+            return out
+        rows = 2 * int(np.ceil(SOURCE_SIGMAS * float(np.max(width)) / (C[1] - C[0]))) + 4
+        step = max(1, chunk // rows)
+        for a in range(0, n, step):
+            sl = slice(a, min(a + step, n))
+            first, wt = self._source_weights(centre[sl], width[sl])
+            J = first[:, None] + np.arange(wt.shape[1])[None, :]
+            wt = np.where((J >= 0) & (J < C.size), wt, 0.0)
+            J = np.clip(J, 0, C.size - 1)
+            L = l0[sl][:, None]
+            v = (1.0 - tl[sl])[:, None] * tab[L, J] + tl[sl][:, None] * tab[L + 1, J]
+            out[sl] = np.sum(wt * v, axis=1)
+        return out
 
-    def image(self, mask, y, lam, centre, width):
+    def image(self, mask, y, lam, centre, width, table=False):
         """Light per DY_ROW-high detector row at slit positions ``y`` (wavelengths ``lam``) of a
         Gaussian source of the given centre and width (arrays broadcast per pixel), unit total
-        flux entering the telescope."""
-        tab = self.image_table(mask)
+        flux entering the telescope. The sum is over every table row within ``SOURCE_SIGMAS``
+        widths of the source. ``table``: read the table of this sum instead (``source_grid``),
+        as the extraction's models do, and sum only the pixels it does not serve."""
         arrs = np.broadcast_arrays(np.asarray(y, float), np.asarray(lam, float), np.asarray(centre, float),
                                    np.asarray(width, float))
         shape = arrs[0].shape
         y, lam, centre, width = (a.ravel() for a in arrs)
-        li = self._li(lam)
-        yi = (y - Y[0]) / (Y[1] - Y[0])
-        out = np.zeros(y.size)
         if width.size == 0:
-            return out.reshape(shape)
-        if np.max(width) <= W_COMPACT:
-            for j, wt in self._compact_weights(centre, width):
-                out += wt * map_coordinates(tab, np.vstack([li, j, yi]), order=1, mode='constant', cval=0.0)
-        else:
-            for x, wt in zip(*self._wide_nodes(width)):
-                out += wt * map_coordinates(tab, np.vstack([li, self._ci(centre + width * x), yi]), order=1,
-                                            mode='constant', cval=0.0)
+            return np.zeros(shape)
+        if not table:
+            return self._source_sum(self.image_table(mask), self._li(lam), centre, width,
+                                    yi=(y - Y[0]) / (Y[1] - Y[0])).reshape(shape)
+        out, served = self.source_grid(mask, y, lam).image(centre, width)
+        if not served.all():
+            m = ~served
+            out[m] = self.image(mask, y[m], lam[m], centre[m], width[m])
         return out.reshape(shape)
 
     def image_profile(self, mask, y, lam, centres, weights):
@@ -499,6 +525,44 @@ class Optics:
             out += np.sum(np.where(inside, weights[a:a + chunk] * v, 0.0), axis=0)
         return out
 
+    def _source_table(self, mask):
+        tab = np.asarray(self.image_table(mask), np.float32)
+        h = C[1] - C[0]
+        layout = source_layout()
+        flat = np.empty(LAM.size * Y.size * sum(n for _, _, _, n in layout), np.float32)
+        at = 0
+        for w, c0, step, n in layout:
+            cg = c0 + step * np.arange(n)
+            j0 = max(0, int(np.floor((cg[0] - SOURCE_SIGMAS * w - C[0]) / h)) - 1)
+            j1 = min(C.size, int(np.ceil((cg[-1] + SOURCE_SIGMAS * w - C[0]) / h)) + 2)
+            u = cg[:, None] - C[None, j0:j1]
+            wt = ((_gauss_ramp(u + h, w) - 2.0 * _gauss_ramp(u, w) + _gauss_ramp(u - h, w)) / h).astype(np.float32)
+            lev = np.matmul(wt[None], tab[:, j0:j1, :])                   # (LAM, centres, Y)
+            flat[at:at + lev.size] = np.swapaxes(lev, 1, 2).ravel()        # (LAM, Y, centres)
+            at += lev.size
+        return flat
+
+    def source_table(self, mask):
+        """(flat float32 table, (widths, 4) of each width's (offset in it, first centre, centre step,
+        centres)): ``image`` of Gaussian sources on a grid of width x centre (``source_layout``), each
+        width laid out (LAM, Y, centres). Every tabulated image is the sum ``image`` makes
+        (``_source_weights``'s weights on ``image_table``). Built on first use (seconds) and cached
+        beside the image table, memory-mapped, so parallel workers share it."""
+        mask = self._mask(mask)
+        if mask not in self._src:
+            grid = [SOURCE_SIGMAS, GRID_W_MIN, GRID_W_MAX, GRID_C_MAX, GRID_DLNW, GRID_PER_SCALE, GRID_SCALE_FLOOR]
+            flat = _cached(self._path('src', mask, True, grid=grid), lambda: self._source_table(mask))
+            meta, at = [], 0
+            for _, c0, step, n in source_layout():
+                meta.append((at, c0, step, n))
+                at += LAM.size * Y.size * n
+            self._src[mask] = (flat, np.array(meta, float))
+        return self._src[mask]
+
+    def source_grid(self, mask, y, lam):
+        """The ``SourceGrid`` of pixels at slit positions ``y`` and wavelengths ``lam``."""
+        return SourceGrid(*self.source_table(mask), y, lam)
+
     def x_pass(self, lam, x):
         """(len(lam), len(x)) the light of a point source at ``x`` (arcsec from the shutter centre
         along the dispersion, the convention of ``x_transmission_table``) one shutter passes, at
@@ -516,18 +580,141 @@ class Optics:
         lam, centre, width = (np.asarray(a, float) for a in np.broadcast_arrays(lam, centre, width))
         shape = lam.shape
         lam, centre, width = lam.ravel(), centre.ravel(), width.ravel()
-        out = np.zeros(lam.size)
         if width.size == 0:
-            return out.reshape(shape)
-        li = self._li(lam)
-        if np.max(width) <= W_COMPACT:
-            for j, wt in self._compact_weights(centre, width):
-                out += wt * map_coordinates(tab, np.vstack([li, j]), order=1, mode='constant', cval=0.0)
-        else:
-            for x, wt in zip(*self._wide_nodes(width)):
-                out += wt * map_coordinates(tab, np.vstack([li, self._ci(centre + width * x)]), order=1,
-                                            mode='constant', cval=0.0)
-        return out.reshape(shape)
+            return np.zeros(shape)
+        return self._source_sum(np.asarray(tab), self._li(lam), centre, width).reshape(shape)
+
+
+def _gauss_ramp(x, w):
+    """R(x) = x Phi(x / w) + w phi(x / w): the integral of a Gaussian's cumulative distribution."""
+    z = x / w
+    return x * ndtr(z) + w * np.exp(-0.5 * z * z) / np.sqrt(2.0 * np.pi)
+
+
+@njit(cache=True)
+def _ramp(x, w):
+    """``_gauss_ramp`` for scalars."""
+    z = x / w
+    return x * 0.5 * math.erfc(-z * 0.7071067811865476) + w * math.exp(-0.5 * z * z) * 0.3989422804014327
+
+
+@njit(cache=True)
+def _image_sum(tab, l0, tl, y0, ty, on, centre, width, c0, h, sigmas, out):
+    """``Optics._source_sum`` on an image table (LAM, C, Y), per pixel: ``_source_weights``'s weights
+    on the table's rows within ``sigmas`` widths of the source, each row read linearly in wavelength
+    and detector position; zero off the table."""
+    nc = tab.shape[1]
+    for p in range(centre.size):
+        out[p] = 0.0
+        if not on[p]:
+            continue
+        w = max(width[p], 1e-6)
+        base = int(math.floor((centre[p] - c0) / h))
+        m = int(math.ceil(sigmas * w / h)) + 1
+        x0 = centre[p] - c0 - base * h
+        a, b, c = tl[p], ty[p], 0.0
+        L, Yi = l0[p], y0[p]
+        ra, rb = _ramp(x0 + (m + 1) * h, w), _ramp(x0 + m * h, w)
+        for k in range(-m, m + 2):
+            rc = _ramp(x0 - (k + 1) * h, w)
+            j = base + k
+            if 0 <= j < nc:
+                v = ((1.0 - a) * ((1.0 - b) * tab[L, j, Yi] + b * tab[L, j, Yi + 1])
+                     + a * ((1.0 - b) * tab[L + 1, j, Yi] + b * tab[L + 1, j, Yi + 1]))
+                c += (ra - 2.0 * rb + rc) / h * v
+            ra, rb = rb, rc
+        out[p] = c
+
+
+def _cubic(f0, f1, f2, f3, t):
+    """Catmull-Rom: the cubic through f1 (t = 0) and f2 (t = 1) with the neighbours' slopes."""
+    return f1 + 0.5 * t * (f2 - f0 + t * (2.0 * f0 - 5.0 * f1 + 4.0 * f2 - f3 + t * (3.0 * (f1 - f2) + f3 - f0)))
+
+
+# ---------------------------------------------------------------------------
+# A Gaussian source, tabulated
+# ---------------------------------------------------------------------------
+def source_layout():
+    """[(width, first centre, centre step, centres)] of the source table's widths: from one step
+    below ``GRID_W_MIN`` to two above ``GRID_W_MAX`` in steps of ``GRID_DLNW`` in ln(width), and at
+    each, centres from one step below -``GRID_C_MAX`` to two above +``GRID_C_MAX`` (the extra ones
+    are the cubic's), sqrt(width^2 + GRID_SCALE_FLOOR^2) / GRID_PER_SCALE apart (a wide source's
+    image changes slowly with its position), never finer than the tables' own."""
+    n = int(np.ceil(np.log(GRID_W_MAX / GRID_W_MIN) / GRID_DLNW)) + 3
+    out = []
+    for k in range(n):
+        w = GRID_W_MIN * np.exp((k - 1) * GRID_DLNW)
+        step = max(C[1] - C[0], np.hypot(w, GRID_SCALE_FLOOR) / GRID_PER_SCALE)
+        out.append((w, -GRID_C_MAX - step, step, int(np.ceil(2.0 * GRID_C_MAX / step)) + 4))
+    return out
+
+
+@njit(cache=True)
+def _source_lookup(flat, meta, l0, tl, y0, ty, use, centre, width, w_min, dlnw, ny, out):
+    """``SourceGrid.image``'s loop: per pixel, the table's four corners in (wavelength, detector
+    position), each a Catmull-Rom cubic along the centres (adjacent in ``flat``), blended linearly,
+    at four widths; then the cubic in ln(width)."""
+    nlev = meta.shape[0]
+    f = np.zeros(4)
+    for p in range(centre.size):
+        if not use[p]:
+            continue
+        x = np.log(width[p] / w_min) / dlnw + 1.0
+        k = min(max(int(np.floor(x)), 1), nlev - 3)
+        t = x - k
+        for q in range(4):
+            lev = k - 1 + q
+            nc = int(meta[lev, 3])
+            xc = (centre[p] - meta[lev, 1]) / meta[lev, 2]
+            i = min(max(int(np.floor(xc)), 1), nc - 3)
+            s = xc - i
+            acc = 0.0
+            for dl in range(2):
+                wl = tl[p] if dl else 1.0 - tl[p]
+                for dy in range(2):
+                    wy = ty[p] if dy else 1.0 - ty[p]
+                    b = int(meta[lev, 0]) + ((l0[p] + dl) * ny + (y0[p] + dy)) * nc + i - 1
+                    a0, a1, a2, a3 = flat[b], flat[b + 1], flat[b + 2], flat[b + 3]
+                    acc += wl * wy * (a1 + 0.5 * s * (a2 - a0 + s * (2.0 * a0 - 5.0 * a1 + 4.0 * a2 - a3
+                                                                  + s * (3.0 * (a1 - a2) + a3 - a0))))
+            f[q] = acc
+        out[p] = f[1] + 0.5 * t * (f[2] - f[0] + t * (2.0 * f[0] - 5.0 * f[1] + 4.0 * f[2] - f[3]
+                                                      + t * (3.0 * (f[1] - f[2]) + f[3] - f[0])))
+
+
+class SourceGrid:
+    """``Optics.image`` of one set of pixels, read from the source table (``Optics.source_table``).
+
+    A shape fit evaluates thousands of shapes on the same pixels, and at each pixel the image
+    depends on two numbers only, the source's centre and width at that pixel's wavelength. The
+    direct sum costs one table lookup per table row within ``SOURCE_SIGMAS`` widths of the source
+    (160 rows at width 0.2, 1200 at 1.5); a read of the source table costs 64 values per pixel at
+    any width, in a compiled loop (``_source_lookup``). Each tabulated image is the direct sum
+    itself, so the table adds the interpolation error alone: under 1e-4 of the peak at these
+    spacings (``GRID_DLNW``, ``GRID_PER_SCALE``; checked in the tests). This object holds what is
+    fixed for the pixels: where each sits in the table's wavelengths and detector positions."""
+
+    def __init__(self, flat, meta, y, lam):
+        self.flat, self.meta = flat, meta
+        li = Optics._li(np.asarray(lam, float).ravel())
+        yi = (np.asarray(y, float).ravel() - Y[0]) / (Y[1] - Y[0])
+        self.l0 = np.clip(np.floor(li).astype(np.int64), 0, LAM.size - 2)
+        self.tl = li - self.l0
+        self.y0 = np.clip(np.floor(yi).astype(np.int64), 0, Y.size - 2)
+        self.ty = np.clip(yi - self.y0, 0.0, 1.0)
+        self.on = (yi >= 0) & (yi <= Y.size - 1)          # off the tables the image is zero, as the direct sum's
+
+    def image(self, centre, width):
+        """(light per DY_ROW-high row of each pixel, as ``Optics.image``; which pixels were served):
+        ``centre`` and ``width`` one per pixel, in the pixels' order. A pixel whose centre or width
+        is outside the table is not served (its value is 0): the caller sums those directly."""
+        centre = np.ascontiguousarray(centre, float).ravel()
+        width = np.ascontiguousarray(width, float).ravel()
+        served = (np.abs(centre) <= GRID_C_MAX) & (width >= GRID_W_MIN) & (width <= GRID_W_MAX)
+        out = np.zeros(centre.size)
+        _source_lookup(self.flat, self.meta, self.l0, self.tl, self.y0, self.ty, served & self.on, centre, width,
+                       GRID_W_MIN, GRID_DLNW, Y.size, out)
+        return out, served
 
 
 # ---------------------------------------------------------------------------

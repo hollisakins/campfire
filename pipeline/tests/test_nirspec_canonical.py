@@ -362,3 +362,20 @@ def test_write_stage3_refuses_flags_off_the_cutout(tmp_path):
         C.write_stage3(p, nod_outliers=np.zeros((2, 4), bool))
     with pytest.raises(ValueError, match='unknown planes'):
         C.write_stage3(p, contam=dict(planes={'XYZ': np.zeros((3, 4))}))
+
+
+def test_content_time_ignores_stage_3_writes(tmp_path):
+    """Stage 3's writes leave a canonical's content time where they found it; any other write moves it."""
+    import os
+    p = _subtracted(tmp_path, np.zeros((3, 4), np.uint32), np.zeros((3, 4), np.uint32))
+    os.utime(p, (1000.0, 1000.0))
+    assert C.content_time(p) == 1000.0
+    C.write_stage3(p, nod_outliers=np.zeros((3, 4), bool), bar_offset=0.01)
+    assert os.path.getmtime(p) > 1000.0 and C.content_time(p) == 1000.0
+    C.clear_stage3(p)
+    C.write_stage3(p, nod_outliers=np.ones((3, 4), bool))
+    assert C.content_time(p) == 1000.0
+    os.utime(p, (5000.0, 5000.0))                   # anything else rewrote the file
+    assert C.content_time(p) == 5000.0
+    C.write_stage3(p, nod_outliers=np.zeros((3, 4), bool))
+    assert C.content_time(p) == 5000.0

@@ -34,6 +34,7 @@ class Member:
     p: np.ndarray                 # fixed shape vector at the model's pivot
     eoff: np.ndarray
     shape_src: str = ''
+    shape: dict = None            # the shape as ``profile_fit.fit_fixed`` takes it (None: the default shape)
     params: dict = None           # the one-pass shape as read (its own pivot)
     basis: dict = field(default_factory=dict, repr=False)   # exposure key -> frame per unit spectrum
     nosrc: set = field(default_factory=set)

@@ -26,6 +26,8 @@ Re-drizzling the crf's own arrays reproduces Spec3's s2d: SCI and WHT to the bit
 and VAR_* to float32 rounding (``tests/test_nirspec_drizzle_map.py``; p1 check in the design record, section 4).
 """
 
+import os
+
 import numpy as np
 
 # jwst's ResampleSpecStep: every DQ flag is good except DO_NOT_USE and NON_SCIENCE
@@ -52,10 +54,33 @@ def crf_path(product_name, source_id, workspace_dir=''):
 def crf_dq(crf_path):
     """{exposure file name: DQ} of a product's Spec3 crf, each on its canonical's cutout: what
     Spec3's outlier detection flagged (``profile_fit.mask_crf_outliers``)."""
-    from jwst import datamodels
-    from jwst.datamodels import SourceModelContainer
-    with datamodels.open(crf_path) as m:
-        return {str(x.meta.filename): np.array(x.dq) for x in SourceModelContainer(m)}
+    return {str(x.meta.filename): np.array(x.dq) for x in crf_exposures(crf_path)}
+
+
+_CRF = {}                     # this process's last crf, open (``crf_exposures``)
+
+
+def crf_exposures(crf_path, as_file=True, changes=False):
+    """The crf's exposures (a ``SourceModelContainer``), kept open for this process until it asks
+    for another crf: a product reads its crf's flags (``crf_dq``), builds its map from it
+    (``DrizzleMap.from_crf``) and runs outlier detection on its master-background frames through
+    the same models (``mbkg_extraction.own_outliers``), and an open is seconds.
+
+    as_file : the caller reads the models' arrays, so they must be the file's: the crf is opened
+    again when an earlier caller changed them. changes : this caller changes them
+    (``from_container`` matches their NaNs, the outlier detection replaces them)."""
+    key = (os.path.abspath(crf_path), os.path.getmtime(crf_path))
+    if key not in _CRF or (as_file and _CRF[key][2]):
+        from jwst import datamodels
+        from jwst.datamodels import SourceModelContainer
+        for m, _, _ in _CRF.values():
+            m.close()
+        _CRF.clear()
+        m = datamodels.open(crf_path)
+        _CRF[key] = (m, SourceModelContainer(m), False)
+    m, c, changed = _CRF[key]
+    _CRF[key] = (m, c, changed or changes)
+    return c
 
 
 def step_settings(s2d_path):
@@ -146,11 +171,7 @@ class DrizzleMap:
     def from_crf(cls, crf_path, settings):
         """The map of a product from its crf, with Spec3's resample ``settings``
         (``step_settings``)."""
-        from jwst import datamodels
-        from jwst.datamodels import SourceModelContainer
-
-        with datamodels.open(crf_path) as m:
-            return cls.from_container(SourceModelContainer(m), settings)
+        return cls.from_container(crf_exposures(crf_path, changes=True), settings)
 
     @classmethod
     def from_canonicals(cls, paths, settings):

@@ -52,18 +52,16 @@ def _wcs_on(path, rows, cols):
     the wavelength is within the disperser's ``coverage.WAVELENGTH_CUTOFFS``) of exposure
     ``path``'s slit at detector rows / columns (0-based), from its own cutout WCS
     (extrapolated past its bounding box), and the cutout's (ystart, xstart, ny, nx)."""
-    from jwst.datamodels import MultiSlitModel
+    from campfire_pipeline.nirspec.canonical import slit_wcs
     from campfire_pipeline.nirspec import coverage as CV
-    with MultiSlitModel(path) as m:
-        s = m.slits[0]
-        tr = s.meta.wcs.get_transform('detector', 'slit_frame')
-        try:
-            cutoffs = CV.cutoffs_for(m.meta.instrument.grating, m.meta.instrument.filter)
-        except Exception:                                    # noqa: BLE001 - no disperser: no cutoff
-            cutoffs = (None, None)
-        g = CV.geometry_on_block(tr, int(s.xstart) - 1, int(s.ystart) - 1, int(rows[0]), int(rows[-1]) + 1,
-                                 '', 1.0, cutoffs, ncols=DETECTOR, nrows=DETECTOR, with_segments=False)
-        box = (int(s.ystart), int(s.xstart), int(s.data.shape[0]), int(s.data.shape[1]))
+    tr, grating, filt, xstart, ystart, shape = slit_wcs(path)
+    try:
+        cutoffs = CV.cutoffs_for(grating, filt)
+    except Exception:                                        # noqa: BLE001 - no disperser: no cutoff
+        cutoffs = (None, None)
+    g = CV.geometry_on_block(tr, xstart - 1, ystart - 1, int(rows[0]), int(rows[-1]) + 1,
+                             '', 1.0, cutoffs, ncols=DETECTOR, nrows=DETECTOR, with_segments=False)
+    box = (ystart, xstart, shape[0], shape[1])
     r = np.asarray(rows) - g['row_lo']
     c = np.asarray(cols)
     pick = np.ix_(r, c)

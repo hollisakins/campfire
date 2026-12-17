@@ -403,9 +403,10 @@ def test_member_cache_takes_shapes_fixed_beforehand(monkeypatch):
     assert cache.shape_of(4) is fixed
 
 
-def test_run_fixes_shapes_only_for_targets_it_will_solve(monkeypatch):
-    """Target 1's pass 1 is current, 2's is not: only 2's neighbourhood (2 and 4) gets its
-    shapes fixed, once, and every worker receives them."""
+def test_run_builds_members_only_for_targets_it_will_solve(monkeypatch, tmp_path):
+    """Target 1's pass 1 is current, 2's is not: only 2's neighbourhood (2 and 4) is built, once,
+    into a folder every worker is given, removed when the pass ends."""
+    import os
     import campfire_pipeline.common.parallel as PAR
     coupled = {1: {3: 5}, 2: {4: 5}, 3: {}, 4: {}}
     tasks = {s: dict(product=f'p_{s}', groups=[[f'jw00001001001_01101_00001_nrs1_{s}.fits']]) for s in coupled}
@@ -417,11 +418,38 @@ def test_run_fixes_shapes_only_for_targets_it_will_solve(monkeypatch):
 
     def dispatch(func, args, n_processes=1, use_starmap=False):
         calls.append((func.__name__, args))
-        if func is JF.member_shape:
+        if func is JF.member_file:
+            assert all(os.path.isdir(a[-1]) for a in args)
             return [(a[0], ('shape', a[0])) for a in args]
         return [[] for _ in args]
     monkeypatch.setattr(PAR, 'dispatch', dispatch)
-    JF.run(tasks, '', {}, False, n_processes=2, targets=[1, 2])
-    assert calls[0][0] == 'member_shape' and [a[0] for a in calls[0][1]] == [2, 4]
+    JF.run(tasks, str(tmp_path), {}, False, n_processes=2, targets=[1, 2])
+    assert calls[0][0] == 'member_file' and [a[0] for a in calls[0][1]] == [2, 4]
     assert calls[1][0] == 'run_batch'
-    assert all(a[-1] == {2: ('shape', 2), 4: ('shape', 4)} for a in calls[1][1])
+    assert all(a[-2] == {2: ('shape', 2), 4: ('shape', 4)} for a in calls[1][1])
+    member_dir = calls[1][1][0][-1]
+    assert member_dir == calls[0][1][0][-1] and not os.path.exists(member_dir)
+
+
+def test_a_member_read_from_its_file_is_the_member_built(tmp_path):
+    """``write_member`` / ``read_member``: the arrays and the shape come back, the optics model is the
+    shipped one again, and a cache given the folder builds nothing."""
+    from campfire_pipeline.nirspec import profile_fit as PF
+    from campfire_pipeline.nirspec import profile_joint as PJ
+    from test_nirspec_profile_fit import _exposures
+    exps = _exposures()
+    M = PF.ProfileModel(exps)
+    M.linear_solve(PF.shape_vector(None, M.c_prior, M.priors.width_median), np.zeros(len(exps)))   # fills its caches
+    m = PJ.Member(sid=7, product='p_7', exps=exps, model=M, p=np.array([0.1, 0.0, np.log(0.15), 0.0]),
+                  eoff=np.zeros(len(exps)), shape_src='own', shape=dict(width=0.15))
+    path = JF.member_path(str(tmp_path), 7)
+    JF.write_member(path, m)
+    assert M.optics is not None and '_blocks' in M.__dict__            # the member written is left as it was
+    r = JF.read_member(path)
+    assert r.model.exps is r.exps and '_blocks' not in r.model.__dict__
+    assert all(a is b for a, b in zip(r.model.optics, M.optics))
+    assert np.array_equal(r.model.pix['d'], M.pix['d']) and np.array_equal(r.exps[0].diff, exps[0].diff, equal_nan=True)
+    cache = JF.MemberCache({7: {}}, '', {}, True, member_dir=str(tmp_path))
+    got = cache.get(7)                                                 # no task to build from: read from the file
+    assert got.sid == 7 and cache.shape_of(7)[1] == 'own'
+    assert JF.read_member(JF.member_path(str(tmp_path), 8)) is None

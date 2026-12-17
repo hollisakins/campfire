@@ -124,7 +124,7 @@ Priors on one parameter are `Normal`, `LogNormal` and `Uniform`, or any object w
 
 For an extended source the master-background frames are usually the better data to fit: each exposure is the frame minus its master background, so the source appears once and none of its outer light is subtracted. `fw.load(files)` (or `background='nod'`, the default) gives the nod differences stage 3 fits for `fnu`, where each exposure also holds the source's negative images from the subtracted background exposures, and the model reproduces those too.
 
-On the frames, `mbkg_sigma=0.01` is the master-background scale term stage 3 uses: a common correction to the master background's level, with an allowance of 1 %. Stage 3 also drops the term and refits when the fitted correction reaches 3 %, since a correction that large is light from a source rather than an error in the master background's level; `Fit` does not, and the fitted value is in `result.solution.scale`. A bright source that fills much of the slitlet is the usual case: its outer light looks like a change in the background level. When stage 3 dropped the term for a source, `MBKGSCL` is 0 and `MBKGSCLC` holds the value it fitted; fitting such a source without the term (`fw.ForwardModel(exps)`) matches what stage 3 did.
+On the frames, `mbkg_sigma=0.01` is the master-background scale term stage 3 uses: a common correction to the master background's level, with an allowance of 1 %. Stage 3 flags a fitted correction of 3 % or more (`MBKGSLIM`), since a correction that large is light from a source rather than an error in the master background's level; the fitted value is in `result.solution.scale`. A bright source that fills much of the slitlet is the usual case: its outer light looks like a change in the background level. `MBKGSCL` holds the value stage 3 fitted.
 
 ### An example
 
@@ -132,7 +132,7 @@ zenith_p15 547856 is a dusty galaxy at z = 1.64 whose Hα is weak at the continu
 
 ```python
 exps = fw.load(fw.files_for('products/nirspec/zenith_p15', 547856, 'PRISM/CLEAR'), background='master')
-model = fw.ForwardModel(exps)        # MBKGSCL is 0: stage 3 fitted this source without the scale term
+model = fw.ForwardModel(exps)        # no master-background scale term
 
 across = fw.Param(0.0, bounds=(-0.15, 0.15), name='across')     # one offset across the shutter, shared
 comps = []

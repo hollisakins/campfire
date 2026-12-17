@@ -72,16 +72,24 @@ def test_search_per_configuration_prism_only(monkeypatch):
             'a_00002_nrs1_rate.fits': ('m_msa.fits', 1, 'PRISM', 'CLEAR', 'NRS1'),
             'b_00001_nrs1_rate.fits': ('m_msa.fits', 1, 'G395M', 'F290LP', 'NRS1')}
     monkeypatch.setattr(U, 'group_key', lambda p: keys[p])
+    shutter = dict(q=4, x=86, y=43, ny=1, t=0.9, chi2n=1.1, ratio_lo=0.92, ratio_hi=0.98)
     calls = []
 
-    def fake_detect(ps, logger=None):
-        calls.append(sorted(ps))
-        return [dict(q=4, x=86, y=43, t=0.9, chi2n=1.1, ratio_lo=0.92, ratio_hi=0.98)]
+    class FakeSearch:
+        traces = [0, 1]                                    # two traces on the same shutter
 
-    monkeypatch.setattr(U, 'detect', fake_detect)
+        def test(self, i):
+            return f'trace {i}', dict(shutter)
+
+    def fake_search_of(ps, logger=None):
+        calls.append(sorted(ps))
+        return FakeSearch()
+
+    monkeypatch.setattr(U, 'search_of', fake_search_of)
     found, status = MB._unlisted_open(list(keys))
-    assert calls == [['a_00001_nrs1_rate.fits', 'a_00002_nrs1_rate.fits']]     # one search per configuration
+    assert {tuple(c) for c in calls} == {('a_00001_nrs1_rate.fits', 'a_00002_nrs1_rate.fits')}   # one search per configuration
     assert set(found) == {'a_00001_nrs1', 'a_00002_nrs1'}
+    assert found['a_00001_nrs1'] == [shutter]              # found once
     assert status['b_00001_nrs1'] == 'not searched (G395M)'
     assert status['a_00001_nrs1'] == 'searched, 1 found'
 
@@ -144,3 +152,25 @@ def test_a_run_is_one_slit_like_a_commanded_slitlet():
     pitch = U.CV._pitch(MSA_SLIT_SCALES[1])
     assert s.ymin == -U.CV.FAILED_OPEN_Y and abs(s.ymax - (U.CV.FAILED_OPEN_Y + 2 * pitch)) < 1e-9
     assert U.shutter_name(4, 188, 24, 3) == 'U4_188_24-26' and U.run_label(4, 188, 24, 3) == 'q4 x188 y24-26'
+
+
+def test_a_failed_trace_fails_its_search_only(monkeypatch):
+    keys = {'a_00001_nrs1_rate.fits': ('m_msa.fits', 1, 'PRISM', 'CLEAR', 'NRS1'),
+            'b_00001_nrs2_rate.fits': ('m_msa.fits', 1, 'PRISM', 'CLEAR', 'NRS2')}
+    monkeypatch.setattr(U, 'group_key', lambda p: keys[p])
+
+    class FakeSearch:
+        traces = [0]
+
+        def __init__(self, ps):
+            self.ps = ps
+
+        def test(self, i):
+            if 'nrs2' in self.ps[0]:
+                raise ValueError('no map')
+            return None
+
+    monkeypatch.setattr(U, 'search_of', lambda ps, logger=None: FakeSearch(ps))
+    found, status = MB._unlisted_open(list(keys))
+    assert found == {}
+    assert status == {'a_00001_nrs1': 'searched, 0 found', 'b_00001_nrs2': 'search failed'}

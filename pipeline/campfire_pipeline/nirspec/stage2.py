@@ -299,9 +299,9 @@ def run_stage2a(obs, stage_config, source_ids='all', overwrite=False,
                 ensure_fresh(rate_file, obs, stage1_cfg)
 
     # The Poisson variance from each pixel's row neighbors (nirspec/variance.py), for rate files made
-    # before it or by another version; serially, before step 1 and the parallel dispatch read them
+    # before it or by another version; before step 1 and the parallel dispatch read them
     from campfire_pipeline.nirspec.variance import ensure_variance
-    ensure_variance(obs.rate_files, log=log)
+    ensure_variance(obs.rate_files, log=log, n_processes=n_processes)
 
     # Ensure the background override file exists so it can be edited before stage2b
     _ = obs.bkg_overrides
@@ -1471,6 +1471,9 @@ def stamp_exp_group_single(file):
 def fix_units(file):
     """
     Fixes unit issues arising from the JWST pipeline encoding units improperly when the source isn't present in the slitlet
+
+    Safe to run again on a canonical it already corrected: ``SRCFLUX`` follows the path-loss
+    type alone, so a second stage 2a over finished canonicals does not turn ``F`` into ``T``.
     """
 
     with fits.open(file['path'], mode='update') as hdul:
@@ -1491,14 +1494,11 @@ def fix_units(file):
             hdul['VAR_RNOISE'].data *= scale_factor**2 # VAR
             hdul['VAR_FLAT'].data *= scale_factor**2 # VAR
             hdul['SCI'].header['PHOTMJSR'] = 1.0
-            hdul['PRIMARY'].header['SRCFLUX'] = ('F', 'Source flux present in exposure? T/F')
-            hdul['PRIMARY'].header['BUNIT'] = 'MJy'
-            hdul['SCI'].header['BUNIT'] = 'MJy'
 
-        else:
-            hdul['PRIMARY'].header['SRCFLUX'] = ('T', 'Source flux present in exposure? T/F')
-            hdul['PRIMARY'].header['BUNIT'] = 'MJy'
-            hdul['SCI'].header['BUNIT'] = 'MJy'
+        srcflux = 'F' if pthloss == 'UNIFORM' else 'T'
+        hdul['PRIMARY'].header['SRCFLUX'] = (srcflux, 'Source flux present in exposure? T/F')
+        hdul['PRIMARY'].header['BUNIT'] = 'MJy'
+        hdul['SCI'].header['BUNIT'] = 'MJy'
 
         hdul.flush()
 
@@ -1512,7 +1512,7 @@ def master_background_on(canonical_file):
     path = _mbkg_path(canonical_file)
     if path is None:
         return None
-    d = MB.sky_for_slit(MB.load_product(path), canonical_file)
+    d = MB.sky_for_slit(MB.load_product(path), canonical_file, whole=False)
     return np.asarray(d['sky'], float), np.asarray(d['var'], float)
 
 
@@ -1710,6 +1710,22 @@ def unpad_model(model, padding_info):
 
 
 _VAR_ARRAYS = ('var_poisson', 'var_rnoise', 'var_flat')
+
+def own_background(cal_file, model):
+    """A canonical's own master background on its cutout, path loss removed (the units stage 2b
+    subtracts in), zero where it has none; None without a master background for its exposure.
+    Taken from each frame before the nod subtraction, so a background that differs between
+    the exposures of a nod set does not stay in their difference."""
+    from campfire_pipeline.nirspec import master_bkg as MB, crds_refs as CR
+    path = _mbkg_path(cal_file)
+    if path is None:
+        return None
+    slit = model.slits[0]
+    sky = np.asarray(MB.sky_for_slit(path, cal_file, whole=False)['sky'], float)
+    if sky.shape != np.shape(slit.data):
+        return None
+    return np.nan_to_num(sky * CR.applied_pathloss(model, slit))
+
 
 def _nod_number(cal_file):
     """Exposure number of a canonical file name (jw..._03101_<00002>_nrs1_<sid>.fits -> 2)."""
@@ -1979,7 +1995,9 @@ def run_stage2b_single_slitlet(
             # Load cal files as MultiSlitModels, but undo any pathloss corrections
             models = []
             do_pathloss = []
-            for cal_file in cal_files:
+            own = [own_background(cf, MultiSlitModel(cf)) for cf in cal_files]
+            own = own if all(o is not None for o in own) else None
+            for k, cal_file in enumerate(cal_files):
                 model = MultiSlitModel(cal_file)
                 if 'COMPLETE' in model.meta.cal_step.pathloss.upper():
                     log(f'Inverting the pathloss for {os.path.basename(cal_file)}')
@@ -1988,6 +2006,8 @@ def run_stage2b_single_slitlet(
                 else:
                     inverted = model
                     do_pathloss.append(False)
+                if own is not None:
+                    inverted.slits[0].data = np.asarray(inverted.slits[0].data, float) - own[k]
 
                 models.append(inverted)
 

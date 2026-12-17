@@ -199,13 +199,14 @@ def is_current(rate_file):
     return stamp(rate_file) == VERSION
 
 
-def ensure_variance(rate_files, log=None):
+def ensure_variance(rate_files, log=None, n_processes=1):
     """``apply_to_rate`` on every background-subtracted rate file whose variance is missing or
     from another ``VERSION`` (stage 2a's entry: existing rate files are brought up to date without
-    rerunning stage 1). Returns the files rewritten."""
+    rerunning stage 1), each file on its own, so over ``n_processes`` workers. Returns the files
+    rewritten."""
     from astropy.io import fits
     log = log or (lambda *a: None)
-    done = []
+    todo = []
     for f in rate_files:
         h = fits.getheader(f)
         if not bool(h.get('CFBKGSUB', False)) or is_current(f):
@@ -213,11 +214,16 @@ def ensure_variance(rate_files, log=None):
         with fits.open(f) as hd:
             if 'CFBKGMASK' not in hd:
                 continue
-        frac = apply_to_rate(f)
+        todo.append(f)
+    if n_processes > 1 and len(todo) > 1:
+        from campfire_pipeline.common.parallel import dispatch
+        fracs = dispatch(apply_to_rate, todo, n_processes=min(n_processes, len(todo)))
+    else:
+        fracs = [apply_to_rate(f) for f in todo]
+    for f, frac in zip(todo, fracs):
         log(f'{os.path.basename(f)}: Poisson variance from its row neighbors ({VERSION}), '
             f'{100 * frac:.3f} % of lit pixels keep their own')
-        done.append(f)
-    return done
+    return todo
 
 
 def stamps_of(paths):

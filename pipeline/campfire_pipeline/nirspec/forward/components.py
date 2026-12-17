@@ -166,7 +166,16 @@ class SlitGaussian(Component):
     def image(self, M, k, y, lam, dy):
         """Along the slit: its light per pixel through the tables."""
         e, o = M.exps[k], M.optics[k]
-        return o.image(e.open_k, y, lam, self.centre_at(M, k, lam), self.image_width(M, k, lam)) * _row_scale(dy)
+        c, w = self.centre_at(M, k, lam), self.image_width(M, k, lam)
+        G = M.source_grid(k, y, lam) if hasattr(M, 'source_grid') else None
+        if G is None:
+            return o.image(e.open_k, y, lam, c, w) * _row_scale(dy)
+        c, w = np.broadcast_to(c, np.shape(lam)), np.broadcast_to(w, np.shape(lam))
+        out, served = G.image(c, w)
+        if not served.all():                      # outside the tabulated centres or widths: summed directly
+            m = ~served
+            out[m] = o.image(e.open_k, y[m], lam[m], c[m], w[m])
+        return out * _row_scale(dy)
 
     def x_ratio(self, M, k, lam):
         """Across the shutter: the light it gets through over a point source's at the planned SRCXPOS."""
