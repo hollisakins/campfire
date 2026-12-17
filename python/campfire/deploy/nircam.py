@@ -105,6 +105,29 @@ _MIRI_CFP_TO_STAGE = [
 ]
 
 
+# The HST chain (campfire_pipeline.common.cfp.HST), ACS/WFC's and WFC3/IR's
+# (only WFC3/IR has the persistence step).
+_HST_CFP_TO_STAGE = [
+    ('CFP_CAL',  'calibrate'),
+    ('CFP_CR',   'crreject'),
+    ('CFP_PERS', 'persistence'),
+    ('CFP_BKG',  'bkg'),
+    ('CFP_TRL',  'trails'),
+    ('CFP_PREV', 'preview'),
+    ('CFP_ALGN', 'align'),
+    ('CFP_MASK', 'apply_mask'),
+    ('CFP_BPIX', 'bad_pixel'),
+    ('CFP_OUT',  'outlier'),
+]
+
+
+def _hst_name_parts(stem):
+    """``(visit, detector)`` from an HST exposure name, ``{rootname}_{detector}``:
+    the visit is the first six characters of the rootname."""
+    rootname, _, detector = stem.partition('_')
+    return rootname[:6] or None, detector or None
+
+
 def _jwst_name_parts(stem):
     """``(visit, detector)`` from a JWST exposure name:
     ``{visit}_{activity}_{exposure}_{detector}``."""
@@ -193,6 +216,21 @@ IMAGING_PROFILES = {
         instrument='miri', label='MIRI', exposure_glob='jw*_mirimage.fits',
         cfp_to_stage=tuple(_MIRI_CFP_TO_STAGE), first_stage='detector1',
         combine_stamps=('CFP_BPIX', 'CFP_OUT'), config_table='miri',
+        catalog_instrument='nircam'),
+    # HST: one file per detector, named for it (the header's DETECTOR is the
+    # camera), aligned to the field's NIRCam catalogs. An ACS filter name
+    # counts nanometers (F814W), a WFC3/IR one 10 nm (F160W).
+    'acswfc': ImagingProfile(
+        instrument='acswfc', label='ACS/WFC', exposure_glob='j*_wfc[12].fits',
+        cfp_to_stage=tuple(_HST_CFP_TO_STAGE), first_stage='calibrate',
+        combine_stamps=('CFP_BPIX', 'CFP_OUT'), name_parts=_hst_name_parts,
+        detector_keyword=None, config_table='acswfc', filter_unit_nm=1,
+        catalog_instrument='nircam'),
+    'wfc3ir': ImagingProfile(
+        instrument='wfc3ir', label='WFC3/IR', exposure_glob='i*_ir.fits',
+        cfp_to_stage=tuple(_HST_CFP_TO_STAGE), first_stage='calibrate',
+        combine_stamps=('CFP_BPIX', 'CFP_OUT'), name_parts=_hst_name_parts,
+        detector_keyword=None, config_table='wfc3ir',
         catalog_instrument='nircam'),
 }
 

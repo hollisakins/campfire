@@ -17,6 +17,12 @@ pip install campfire-jwst==X.Y.Z
 
 ## Unreleased
 
+- **HST imaging (ACS/WFC, WFC3/IR) is deployed, pushed, pulled and synced
+  like NIRCam and MIRI.** `--instrument acswfc` and `--instrument wfc3ir` are
+  accepted wherever an imaging instrument is, and a field's HST products are
+  found on disk without it. The catalog sync mirrors HST mosaics; an existing
+  local index walks them once on its next `campfire sync`.
+
 - **`campfire dr release` leaves unwritten documentation pages out of a
   draft.** A docs page that is empty, a stub of under 60 words, or still says
   "coming soon", "work in progress" or "lorem ipsum" is not copied into the

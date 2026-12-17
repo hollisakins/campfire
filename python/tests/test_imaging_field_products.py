@@ -206,6 +206,10 @@ def test_the_default_single_band_is_the_reddest_across_instruments(second_instru
     assert fb.derive_viewer(None, ["f814w", "f115w"])["band"] == "f814w"
     assert fb._filter_wavelength("f814w", second_instrument)[1] == 814
     assert fb._filter_wavelength("f444w")[1] == 4440
+    # HST long-pass and extremely wide names
+    assert fb._filter_wavelength("f850lp", "acswfc")[1] == 850
+    assert fb._filter_wavelength("f350lp", "acswfc")[1] == 350
+    assert fb._filter_wavelength("f160w", "wfc3ir")[1] == 1600
     # an instrument without a profile reads as the JWST convention
     assert fb._filter_wavelength("f770w", "unregistered")[1] == 7700
 
