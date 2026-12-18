@@ -137,6 +137,21 @@ def _setup(config_path, obs_name):
     return config, obs, paths
 
 
+def _require_mode(obs, mode, command):
+    """Refuse *command* on an observation of the other mode."""
+    if obs.mode != mode:
+        other = 'stage2' if obs.mode == 'ifu' else 'stage2a and stage2b'
+        raise click.UsageError(
+            f"{obs.name} is an {obs.mode.upper()} observation: `{command}` is for "
+            f"{mode.upper()} observations (use {other}).")
+
+
+def _run_ifu_stage2(cfg, obs_obj, processes, overwrite):
+    from campfire_pipeline.nirspec.ifu.stage2 import run_stage2
+    run_stage2(obs_obj, get_stage_config('stage2', cfg, obs_obj),
+               n_processes=processes, overwrite=overwrite)
+
+
 def _as_list(names):
     """Click tuple (or None) -> list or None, for the stage APIs."""
     return list(names) if names else None
@@ -182,6 +197,20 @@ def stage1(config, obs, processes, overwrite, gratings, filters):
 
 @main.command()
 @common_options
+@click.option('--processes', '-p', default=1, type=int)
+@click.option('--overwrite', is_flag=True)
+@mode_options
+def stage2(config, obs, processes, overwrite, gratings, filters):
+    """Run IFU stage 2: calibration, masks, per-slice background."""
+    for obs_name in obs:
+        cfg, obs_obj, paths = _setup(config, obs_name)
+        _require_mode(obs_obj, 'ifu', 'stage2')
+        _apply_modes(obs_obj, gratings, filters)
+        _run_ifu_stage2(cfg, obs_obj, processes, overwrite)
+
+
+@main.command()
+@common_options
 @processing_options
 @mode_options
 def stage2a(config, obs, source_ids, processes, overwrite, gratings, filters):
@@ -190,6 +219,7 @@ def stage2a(config, obs, source_ids, processes, overwrite, gratings, filters):
 
     for obs_name in obs:
         cfg, obs_obj, paths = _setup(config, obs_name)
+        _require_mode(obs_obj, 'msa', 'stage2a')
         _apply_modes(obs_obj, gratings, filters)
         stage_config = get_stage_config('stage2', cfg, obs_obj)
         sids = _resolve_source_ids(source_ids)
@@ -206,6 +236,7 @@ def stage2b(config, obs, source_ids, processes, overwrite, gratings, filters):
 
     for obs_name in obs:
         cfg, obs_obj, paths = _setup(config, obs_name)
+        _require_mode(obs_obj, 'msa', 'stage2b')
         _apply_modes(obs_obj, gratings, filters)
         stage_config = get_stage_config('stage2', cfg, obs_obj)
         sids = _resolve_source_ids(source_ids)
@@ -223,9 +254,35 @@ def stage3(config, obs, source_ids, processes, overwrite, gratings, filters):
     for obs_name in obs:
         cfg, obs_obj, paths = _setup(config, obs_name)
         _apply_modes(obs_obj, gratings, filters)
+        if obs_obj.mode == 'ifu':
+            _run_ifu_stage3(cfg, obs_obj, processes, overwrite)
+            continue
         stage_config = get_stage_config('stage3', cfg, obs_obj)
         sids = _resolve_source_ids(source_ids)
         run_stage3(obs_obj, stage_config, cfg, source_ids=sids, n_processes=processes, overwrite=overwrite)
+
+
+def _run_ifu(cfg, obs_obj, processes, overwrite, do_all=False, do_stage1=False,
+             do_stage2=False, do_stage3=False, do_stage2a=False, do_stage2b=False):
+    """The reduction stages of `run` for an IFU observation: stage1, stage2,
+    stage3. summary, zfit and linefit read its spectrum files like MSA ones."""
+    if do_stage2a or do_stage2b:
+        _require_mode(obs_obj, 'msa', 'run --stage2a/--stage2b')
+    if do_all or do_stage1:
+        from campfire_pipeline.nirspec.stage1 import run_stage1
+        run_stage1(obs_obj, get_stage_config('stage1', cfg, obs_obj),
+                   n_processes=processes, overwrite=overwrite)
+    if do_all or do_stage2:
+        _run_ifu_stage2(cfg, obs_obj, processes, overwrite)
+    if do_all or do_stage3:
+        _run_ifu_stage3(cfg, obs_obj, processes, overwrite)
+
+
+def _run_ifu_stage3(cfg, obs_obj, processes, overwrite):
+    from campfire_pipeline.nirspec.ifu.stage3 import run_stage3
+    run_stage3(obs_obj, get_stage_config('stage3', cfg, obs_obj),
+               n_processes=processes, overwrite=overwrite,
+               stage2_config=get_stage_config('stage2', cfg, obs_obj))
 
 
 def _fit_redshifts(**kwargs):
@@ -608,6 +665,12 @@ def _run_summary(cfg, obs_obj):
     write_effective_config(cfg, obs_dir, obs_obj.name,
                            obs_stage_overrides=obs_obj.stage_overrides)
 
+    if obs_obj.mode == 'ifu':
+        # Shutters and pointings are MSA footprints; an IFU footprint is not
+        # recorded yet.
+        log(f"{obs_obj.name} is an IFU observation: no shutters or pointings")
+        return
+
     # Generate shutters ECSV
     shutters_table = generate_shutters_table(obs_obj.name, obs_dir, obs_obj.field)
     if len(shutters_table) > 0:
@@ -671,6 +734,7 @@ def clean_version_string(config, obs, to, apply_):
 @common_options
 @processing_options
 @click.option('--stage1', 'do_stage1', is_flag=True, help='Run stage 1.')
+@click.option('--stage2', 'do_stage2', is_flag=True, help='Run stage 2 (IFU).')
 @click.option('--stage2a', 'do_stage2a', is_flag=True, help='Run stage 2a.')
 @click.option('--stage2b', 'do_stage2b', is_flag=True, help='Run stage 2b.')
 @click.option('--stage3', 'do_stage3', is_flag=True, help='Run stage 3.')
@@ -682,8 +746,8 @@ def clean_version_string(config, obs, to, apply_):
 @click.option('--all', 'do_all', is_flag=True, help='Run all reduction stages (not linefit).')
 @mode_options
 def run(config, obs, source_ids, processes, overwrite,
-        do_stage1, do_stage2a, do_stage2b, do_stage3, do_zfit, do_summary, do_linefit, do_all,
-        gratings, filters):
+        do_stage1, do_stage2, do_stage2a, do_stage2b, do_stage3, do_zfit, do_summary,
+        do_linefit, do_all, gratings, filters):
     """Run multiple pipeline stages in sequence.
 
     --grating / --filter confine every stage to those settings; the summary
@@ -693,16 +757,30 @@ def run(config, obs, source_ids, processes, overwrite,
     from campfire_pipeline.nirspec.stage2 import run_stage2a, run_stage2b
     from campfire_pipeline.nirspec.stage3 import run_stage3 as _run_stage3
 
-    if do_all:
-        do_stage1 = do_stage2a = do_stage2b = do_stage3 = do_zfit = do_summary = True
-
-    if not any([do_stage1, do_stage2a, do_stage2b, do_stage3, do_zfit, do_summary, do_linefit]):
+    if not any([do_all, do_stage1, do_stage2, do_stage2a, do_stage2b, do_stage3, do_zfit,
+                do_summary, do_linefit]):
         raise click.UsageError("Specify at least one stage flag, or use --all.")
+    requested = dict(do_stage1=do_stage1, do_stage2=do_stage2, do_stage2a=do_stage2a,
+                     do_stage2b=do_stage2b, do_stage3=do_stage3, do_zfit=do_zfit,
+                     do_summary=do_summary)
 
     for obs_name in obs:
         cfg, obs_obj, paths = _setup(config, obs_name)
         _apply_modes(obs_obj, gratings, filters)
         sids = _resolve_source_ids(source_ids)
+
+        do_zfit, do_summary = (do_all or requested[k] for k in ('do_zfit', 'do_summary'))
+        if obs_obj.mode == 'ifu':
+            _run_ifu(cfg, obs_obj, processes, overwrite, do_all=do_all,
+                     **{k: requested[k] for k in ('do_stage1', 'do_stage2', 'do_stage3',
+                                                  'do_stage2a', 'do_stage2b')})
+            do_stage1 = do_stage2a = do_stage2b = do_stage3 = False
+        else:
+            if do_stage2:
+                _require_mode(obs_obj, 'ifu', 'run --stage2')
+            do_stage1, do_stage2a, do_stage2b, do_stage3 = (
+                do_all or requested[k] for k in ('do_stage1', 'do_stage2a', 'do_stage2b',
+                                                 'do_stage3'))
 
         if do_stage1:
             sc = get_stage_config('stage1', cfg, obs_obj)

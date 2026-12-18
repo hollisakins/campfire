@@ -1,0 +1,383 @@
+"""IFU stage 2: observation mode, masks, per-slice background, source mask."""
+
+import numpy as np
+import pytest
+from astropy.io import fits
+
+from campfire_pipeline.config import get_stage_config, load_config
+from campfire_pipeline.nirspec.ifu import slicebg, sourcemask, stage2
+from campfire_pipeline.nirspec.ifu.stage2 import flag_bad_regions
+from campfire_pipeline.nirspec.observation import Observation
+
+
+# --- observation mode, targets, config --------------------------------------
+
+def _write_observations(tmp_path, body):
+    path = tmp_path / 'observations.toml'
+    path.write_text(body)
+    return str(path)
+
+
+IFU_OBS = """
+[qso]
+field = "a2744"
+program = "bt"
+data_subdir = "5015"
+mode = "ifu"
+files = ["jw05015022001*"]
+[qso.stage2]
+slice_edge = 3
+[qso.stage2.source_mask]
+grow = 0.2
+[[qso.targets]]
+id = 1
+ra = 3.58
+dec = -30.40
+[[qso.targets]]
+id = 2
+ra = 3.59
+dec = -30.41
+mask_radius = 0.5
+"""
+
+
+def test_ifu_observation_loads_mode_and_targets(tmp_path, monkeypatch):
+    monkeypatch.setenv('CAMPFIRE_ROOT', str(tmp_path))
+    obs = Observation.load('qso', _write_observations(tmp_path, IFU_OBS))
+    assert obs.mode == 'ifu'
+    assert [t['id'] for t in obs.targets] == [1, 2]
+    assert obs.targets[1]['mask_radius'] == 0.5
+
+
+def test_observation_defaults_to_msa(tmp_path, monkeypatch):
+    monkeypatch.setenv('CAMPFIRE_ROOT', str(tmp_path))
+    body = '[o]\nfield="f"\nprogram="p"\ndata_subdir="1"\nfiles=["jw00001*"]\n'
+    obs = Observation.load('o', _write_observations(tmp_path, body))
+    assert obs.mode == 'msa' and obs.targets == []
+
+
+@pytest.mark.parametrize('bad, message', [
+    ('mode = "mos"', 'mode'),
+    ('[[o.targets]]\nid = 1\nra = 1.0', 'missing'),
+    ('[[o.targets]]\nid = 1\nra = 1.0\ndec = 2.0\nradius = 0.3\na = 0.4\nb = 0.2', 'not both'),
+    ('[[o.targets]]\nid = 1\nra = 1.0\ndec = 2.0\na = 0.4', 'needs both'),
+    ('[[o.targets]]\nid = 1\nra = 1.0\ndec = 2.0\nradius = 0.0', 'positive'),
+    ('[[o.targets]]\nid = "a"\nra = 1.0\ndec = 2.0', 'integer'),
+    ('[[o.targets]]\nid = 1\nra = 1.0\ndec = 2.0\n[[o.targets]]\nid = 1\nra = 1.0\ndec = 2.0',
+     'repeated'),
+])
+def test_bad_ifu_observation_is_refused(tmp_path, monkeypatch, bad, message):
+    monkeypatch.setenv('CAMPFIRE_ROOT', str(tmp_path))
+    body = f'[o]\nfield="f"\nprogram="p"\ndata_subdir="1"\nfiles=["jw00001*"]\n{bad}\n'
+    with pytest.raises(ValueError, match=message):
+        Observation.load('o', _write_observations(tmp_path, body))
+
+
+def test_mode_selects_raw_exposures(tmp_path, monkeypatch):
+    """An IFU observation takes NRS_IFU science exposures only: not MSA
+    exposures matching its file pattern, and not leakage exposures."""
+    monkeypatch.setenv('CAMPFIRE_ROOT', str(tmp_path))
+    for name, exp_type, imprint in (('a', 'NRS_IFU', False), ('b', 'NRS_IFU', True),
+                                    ('c', 'NRS_MSASPEC', False)):
+        hdu = fits.PrimaryHDU()
+        hdu.header['EXP_TYPE'] = exp_type
+        hdu.header['IS_IMPRT'] = imprint
+        hdu.writeto(tmp_path / f'jw05015022001_{name}_uncal.fits')
+    obs = Observation.load('qso', _write_observations(tmp_path, IFU_OBS))
+    found = obs.glob('_uncal.fits', check_exp_type=True, directory=str(tmp_path))
+    assert [f.split('_')[-2] for f in found] == ['a']
+    obs.mode = 'msa'
+    found = obs.glob('_uncal.fits', check_exp_type=True, directory=str(tmp_path))
+    assert [f.split('_')[-2] for f in found] == ['c']
+
+
+def test_ifu_stage_config(tmp_path, monkeypatch):
+    """stage1 is the MSA's with the IFU differences; stage2 and stage3 are
+    the IFU's own; observation overrides merge into nested tables."""
+    monkeypatch.setenv('CAMPFIRE_ROOT', str(tmp_path))
+    config = load_config(None)
+    obs = Observation.load('qso', _write_observations(tmp_path, IFU_OBS))
+    s1 = get_stage_config('stage1', config, obs)
+    assert s1['flicker_fit_method'] == 'fft'
+    assert s1['do_col_1f'] == config['nirspec']['stage1']['do_col_1f']
+    s2 = get_stage_config('stage2', config, obs)
+    assert s2['slice_edge'] == 3 and s2['failed_open_grow'] == 2
+    assert s2['source_mask']['grow'] == 0.2
+    assert s2['source_mask']['threshold'] == 3.0
+    assert 'extend_g140m_g235m' not in s2
+    assert get_stage_config('stage3', config, obs)['outlier']['guard'] == 3.0
+    obs.mode = 'msa'
+    assert get_stage_config('stage1', config, obs)['flicker_fit_method'] == \
+        config['nirspec']['stage1']['flicker_fit_method']
+
+
+def test_cli_refuses_the_other_modes_commands(tmp_path, monkeypatch):
+    import click
+    from campfire_pipeline.nirspec import cli
+    monkeypatch.setenv('CAMPFIRE_ROOT', str(tmp_path))
+    obs = Observation.load('qso', _write_observations(tmp_path, IFU_OBS))
+    cli._require_mode(obs, 'ifu', 'stage2')
+    with pytest.raises(click.UsageError, match='IFU observation'):
+        cli._require_mode(obs, 'msa', 'stage2a')
+    with pytest.raises(click.UsageError, match='IFU observation'):
+        cli._run_ifu({}, obs, 1, False, do_stage2a=True)
+
+
+# --- masks ------------------------------------------------------------------
+
+def test_flag_bad_regions():
+    from stdatamodels.jwst.datamodels import dqflags
+    dq = np.zeros((40, 30), np.uint32)
+    dq[20, 10] = dqflags.pixel['MSA_FAILED_OPEN']
+    in_slice = np.zeros((40, 30), bool)
+    in_slice[5:15] = True
+    bad = flag_bad_regions(dq, in_slice, failed_open_grow=2, slice_edge=2)
+    assert bad[20, 8:13].all() and bad[18:23, 10].all() and not bad[20, 13]
+    # two rows at each edge of the slice, none inside it
+    assert bad[5:7].all() and bad[13:15].all() and not bad[7:13].any()
+    assert not flag_bad_regions(dq * 0, in_slice, 0, 0).any()
+
+
+# --- per-slice background ---------------------------------------------------
+
+def _slices(n_slices=6, height=12, width=512, gap=4, seed=0):
+    rng = np.random.default_rng(seed)
+    shape = (n_slices * (height + gap), width)
+    slicemap = np.full(shape, -1, int)
+    lam = np.full(shape, np.nan)
+    for k in range(n_slices):
+        rows = slice(k * (height + gap), k * (height + gap) + height)
+        slicemap[rows] = k
+        lam[rows] = np.linspace(3.0, 5.0, width) + 0.01 * k
+    sky = np.where(slicemap >= 0, 1.0 + 0.5 * np.nan_to_num(lam - 3.0) ** 2, np.nan)
+    offsets = rng.normal(0, 0.05, n_slices)
+    offsets -= np.median(offsets)
+    sci = sky + rng.normal(0, 0.02, shape)
+    for k in range(n_slices):
+        sci[slicemap == k] += offsets[k]
+    return sci, lam, slicemap, offsets
+
+
+def test_slice_background_recovers_offsets():
+    sci, lam, slicemap, offsets = _slices()
+    model, measured = slicebg.slice_background(
+        sci, lam, slicemap, slicemap >= 0, min_slice_pixels=100)
+    assert len(measured) == 6
+    for k, value in enumerate(offsets):
+        assert np.allclose(measured[k], value, atol=0.01)
+    assert (model[slicemap < 0] == 0).all()
+
+
+def test_slice_background_leaves_a_masked_source():
+    """A source filling part of one slice is not subtracted when masked, and
+    is when it is not: the reason the mask exists."""
+    sci, lam, slicemap, offsets = _slices()
+    source = (slicemap == 2) & (np.abs(np.arange(sci.shape[0])[:, None] - 38) < 4)
+    sci = sci + 0.5 * source
+    masked, _ = slicebg.slice_background(sci, lam, slicemap, ~source, min_slice_pixels=100,
+                                         min_block_pixels=100)
+    unmasked, _ = slicebg.slice_background(sci, lam, slicemap, slicemap >= 0,
+                                           min_slice_pixels=100, min_block_pixels=100)
+    assert abs(np.median(masked[source]) - offsets[2]) < 0.02
+    assert np.median(unmasked[source]) - offsets[2] > 0.1
+
+
+def test_fixed_pattern_follows_a_sharp_edge():
+    """An excess in the first columns of one slice, the same in every
+    exposure: wide blocks spread it into the columns next to it, the fixed
+    pattern does not."""
+    frames = []
+    for seed in range(6):
+        sci, lam, slicemap, _ = _slices(seed=seed)
+        x0 = np.nonzero(slicemap == 2)[1].min()
+        edge = (slicemap == 2) & (np.arange(sci.shape[1])[None, :] < x0 + 20)
+        frames.append((sci + 0.5 * edge, lam, slicemap))
+    use = slicemap >= 0
+    pattern = slicebg.fixed_pattern([slicebg.fine_medians(s, l, m, use, fine=4)
+                                     for s, l, m in frames])
+    fixed = slicebg.pattern_image(pattern, slicemap, fine=4)
+    sci, lam, slicemap = frames[0]
+    kwargs = dict(block=32, min_slice_pixels=100, min_block_pixels=100)
+    plain, _ = slicebg.slice_background(sci, lam, slicemap, use, **kwargs)
+    both, _ = slicebg.slice_background(sci, lam, slicemap, use, fixed=fixed, **kwargs)
+    clean, _ = slicebg.slice_background(sci - 0.5 * edge, lam, slicemap, use, **kwargs)
+    beside = (slicemap == 2) & ~edge & (np.arange(sci.shape[1])[None, :] < x0 + 48)
+    assert np.median((plain - clean)[beside]) > 0.1
+    assert abs(np.median((both - clean)[beside])) < 0.03
+    assert abs(np.median((both - clean)[edge]) - 0.5) < 0.05
+
+
+def test_slice_background_needs_pixels():
+    sci, lam, slicemap, _ = _slices()
+    with pytest.raises(ValueError):
+        slicebg.slice_background(sci, lam, slicemap, np.zeros(sci.shape, bool))
+
+
+# --- source mask ------------------------------------------------------------
+
+SETTINGS = load_config(None)['nirspec']['ifu']['stage2']['source_mask']
+
+
+def _samples(ra0=10.0, dec0=-30.0, half=1.5, step=0.1, sources=()):
+    """Row samples on a regular grid: Gaussian sources of sigma 0.12 arcsec
+    at (east, north) offsets in arcsec."""
+    # offsets at the centers of the 0.1 arcsec pixels of the quick image
+    off = np.arange(-half + step / 2, half, step)
+    east, north = np.meshgrid(off, off)
+    value = np.random.default_rng(1).normal(0, 0.01, east.shape)
+    for e, n in sources:
+        value += np.exp(-((east - e) ** 2 + (north - n) ** 2) / (2 * 0.12 ** 2))
+    ra = ra0 + east / 3600 / np.cos(np.radians(dec0))
+    dec = dec0 + north / 3600
+    return dict(ra=ra.ravel(), dec=dec.ravel(), value=value.ravel(),
+                ra_all=ra.ravel(), dec_all=dec.ravel())
+
+
+def test_sky_grid_is_north_up_and_covers_the_points():
+    samples = _samples()
+    wcs, shape = sourcemask.sky_grid(samples['ra'], samples['dec'], 0.025, 1.0)
+    x, y = wcs.all_world2pix(samples['ra'], samples['dec'], 0)
+    assert x.min() > 30 and y.min() > 30 and x.max() < shape[1] - 30 and y.max() < shape[0] - 30
+    assert wcs.wcs.cdelt[0] < 0 < wcs.wcs.cdelt[1]
+
+
+def test_segment_and_grow():
+    snr = np.zeros((30, 30))
+    snr[5:9, 5:9] = 5
+    snr[20, 20] = 9
+    seg = sourcemask.segment(snr, 3.0, npixels=4)
+    assert seg[5:9, 5:9].all() and not seg[20, 20]
+    grown = sourcemask.grow(seg, 2)
+    assert grown[3, 6] and grown[10, 8] and not grown[2, 6]
+    assert not sourcemask.segment(snr * 0, 3.0, 4).any()
+
+
+def test_register_recovers_a_shift():
+    yy, xx = np.mgrid[:80, :80]
+    blob = lambda y, x: np.exp(-((yy - y) ** 2 + (xx - x) ** 2) / (2 * 4.0 ** 2))
+    reference = blob(30, 40) + 0.6 * blob(55, 20)
+    white = sourcemask.block_mean(blob(34, 34) + 0.6 * blob(59, 14), 4)
+    dy, dx, zero, best = sourcemask.register(reference, white, 4, 8)
+    assert (dy, dx) == (4, -6) and best > 0.99 > zero
+
+
+def test_mask_from_targets_only_and_lookup(tmp_path):
+    samples = _samples()
+    target = dict(id=1, ra=10.0, dec=-30.0)
+    hdul = sourcemask.build_source_mask(samples, [], [target], dict(SETTINGS, detect_ifu=False))
+    path = tmp_path / 'mask.fits'
+    hdul.writeto(path)
+    assert hdul[0].header['CFMSKSRC'] == 'targets'
+    lookup = sourcemask.SourceMask(str(path))
+    radius = SETTINGS['target_radius'] + SETTINGS['grow']
+    d = np.array([0.0, radius - 0.05, radius + 0.05, np.nan]) / 3600
+    assert lookup(np.full(4, 10.0), -30.0 + d).tolist() == [True, True, False, False]
+
+
+def test_mask_detects_on_the_ifu_image_without_imaging():
+    samples = _samples(sources=[(0.6, -0.5)])
+    hdul = sourcemask.build_source_mask(samples, [], [], SETTINGS)
+    assert hdul[0].header['CFMSKSRC'] == 'ifu'
+    wcs = sourcemask.WCS(hdul['MASK'].header)
+    cosd = np.cos(np.radians(-30.0))
+    x, y = wcs.all_world2pix(10.0 + 0.6 / 3600 / cosd, -30.0 - 0.5 / 3600, 0)
+    mask = hdul['MASK'].data
+    assert mask[int(round(float(y))), int(round(float(x)))] == 1
+    assert 0 < mask.mean() < 0.2
+
+
+def test_mask_from_imaging_stays_in_the_imaging_frame(tmp_path):
+    """The image has its sources 0.1 arcsec east and 0.15 arcsec south of
+    where the IFU WCS puts them: the offset is measured, the correction for
+    the IFU WCS is its opposite (added to one the frames already carry), and
+    the mask stays on the imaging positions."""
+    cosd = np.cos(np.radians(-30.0))
+    samples = _samples(sources=[(0.3, 0.2), (-0.8, -0.6)])
+    wcs, shape = sourcemask.sky_grid(samples['ra'], samples['dec'], 0.03, 2.0)
+    yy, xx = np.mgrid[:shape[0], :shape[1]]
+    image = np.random.default_rng(2).normal(0, 0.01, shape)
+    for e, n in ((0.3, 0.2), (-0.8, -0.6)):
+        sx, sy = wcs.all_world2pix(10.0 + (e + 0.1) / 3600 / cosd, -30.0 + (n - 0.15) / 3600, 0)
+        image += np.exp(-((xx - sx) ** 2 + (yy - sy) ** 2) / (2 * 3.0 ** 2))
+    paths = []
+    for name, data in (('sci', image), ('err', np.full(shape, 0.01))):
+        path = tmp_path / f'{name}.fits'
+        fits.HDUList([fits.PrimaryHDU(), fits.ImageHDU(data.astype(np.float32),
+                                                       header=wcs.to_header(), name='SCI')]
+                     ).writeto(path)
+        paths.append(str(path))
+    hdul = sourcemask.build_source_mask(samples, [('f444w', *paths)], [], SETTINGS,
+                                        prior=(0.05, 0.02))
+    h = hdul[0].header
+    assert h['CFMSKSRC'] == 'imaging'
+    assert h['CFSHFTX'] == pytest.approx(-0.1, abs=0.026)
+    assert h['CFSHFTY'] == pytest.approx(0.15, abs=0.026)
+    assert h['CFWCSDX'] == pytest.approx(0.05 + 0.1, abs=0.026)
+    assert h['CFWCSDY'] == pytest.approx(0.02 - 0.15, abs=0.026)
+    assert h['CFSHFTC1'] > h['CFSHFTC0']
+    mwcs = sourcemask.WCS(hdul['MASK'].header)
+    x, y = mwcs.all_world2pix(10.0 + 0.4 / 3600 / cosd, -30.0 + 0.05 / 3600, 0)
+    assert hdul['MASK'].data[int(round(float(y))), int(round(float(x)))] == 1
+    far = mwcs.all_world2pix(10.0 + 0.4 / 3600 / cosd, -30.0 + 1.05 / 3600, 0)
+    assert hdul['MASK'].data[int(round(float(far[1]))), int(round(float(far[0])))] == 0
+
+
+def _ifu_like_file(path):
+    """A small IFUImageModel whose WCS gives (ra, dec, wavelength), like a
+    NIRSpec IFU frame's, through two frames."""
+    from astropy import coordinates as coord, units as u
+    from astropy.modeling import models
+    from gwcs import coordinate_frames as cf, wcs as gwcs_wcs
+    from stdatamodels.jwst import datamodels
+
+    det = cf.Frame2D(name='detector', axes_order=(0, 1), unit=(u.pix, u.pix))
+    mid = cf.Frame2D(name='v2v3vacorr', axes_order=(0, 1), unit=(u.pix, u.pix))
+    sky = cf.CelestialFrame(name='sky', axes_order=(0, 1), reference_frame=coord.ICRS())
+    spec = cf.SpectralFrame(name='spectral', axes_order=(2,), unit=(u.micron,))
+    world = cf.CompositeFrame([sky, spec], name='world')
+    to_sky = (models.Mapping((0, 1, 0)) | (models.Shift(10.0) & models.Shift(-30.0)
+              & (models.Scale(0.001) | models.Shift(3.0))))
+    to_sky.inverse = models.Mapping((0, 1), n_inputs=3) | (models.Shift(-10.0) & models.Shift(30.0))
+    w = gwcs_wcs.WCS([(det, models.Shift(0) & models.Shift(0)), (mid, to_sky), (world, None)])
+    model = datamodels.IFUImageModel(np.zeros((4, 4), np.float32))
+    model.meta.wcs = w
+    model.meta.wcsinfo.dec_ref = -30.0
+    model.save(path)
+    with fits.open(path, mode='update') as hdul:
+        hdul.append(fits.ImageHDU(np.ones((4, 4), np.float32), name='CFSLCBG'))
+
+
+def test_shift_wcs_moves_the_sky_not_the_wavelength(tmp_path):
+    from stdatamodels.jwst import datamodels
+
+    path = str(tmp_path / 'x_cal.fits')
+    _ifu_like_file(path)
+    with datamodels.open(path) as m:
+        ra0, dec0, lam0 = m.meta.wcs(1.0, 2.0)
+    assert stage2.shift_wcs(path, 0.2, -0.125)
+    assert not stage2.shift_wcs(path, 0.2, -0.125)        # already carried
+    assert stage2.shift_wcs(path, 0.3, -0.1)              # only the difference is added
+    with datamodels.open(path) as m:
+        ra1, dec1, lam1 = m.meta.wcs(1.0, 2.0)
+    cosd = np.cos(np.radians(-30.0))
+    assert (ra1 - ra0) * 3600 * cosd == pytest.approx(0.3, abs=1e-6)
+    assert (dec1 - dec0) * 3600 == pytest.approx(-0.1, abs=1e-6)
+    assert lam1 == lam0
+    assert stage2.wcs_correction(path) == (0.3, -0.1)
+    with fits.open(path) as hdul:
+        assert 'CFSLCBG' in hdul                           # extensions are kept
+
+
+def test_row_samples_are_medians_along_rows():
+    slicemap = np.full((6, 200), -1)
+    slicemap[1:3] = 0
+    slicemap[4:6] = 1
+    residual = np.ones((6, 200))
+    residual[1] = 3.0
+    residual[1, :20] = 1e4          # a cosmic ray does not move the median
+    residual[4, 100:] = np.nan      # too few pixels in this row
+    residual[4, :160] = np.nan
+    ra = np.tile(np.arange(200.0), (6, 1))
+    dec = np.tile(np.arange(6.0)[:, None], (1, 200))
+    r, d, v = sourcemask.row_samples(residual, slicemap, ra, dec)
+    assert d.tolist() == [1.0, 2.0, 5.0] and v.tolist() == [3.0, 1.0, 1.0]

@@ -37,6 +37,65 @@
         G235H = [1.66, 4.0]
         G395H = [2.87, 5.5]
 
+[nirspec.ifu.stage1]
+    # differences from [nirspec.stage1] for an IFU observation
+    flicker_fit_method = "fft"
+    flicker_background_method = "none"
+    flicker_n_sigma = 2.0
+
+[nirspec.ifu.stage2]
+    failed_open_grow = 2 # pixels to grow the failed-open shutter mask by
+    slice_edge = 2 # pixels masked at the edges of each slice
+    slice_background = true # subtract a per-slice offset; turn off for a target that fills the slices
+    slice_background_block = 64 # columns per block of each exposure's offset along a slice
+    slice_background_fine = 8 # columns per bin of the pattern fixed across exposures; 0 for none
+    plot = true # source mask and per-slice background QA plots
+
+    [nirspec.ifu.stage2.source_mask]
+        filters = ["f277w", "f356w", "f444w"] # mosaics stacked for detection; the last one registers the IFU
+        pixel_scale = "30mas"
+        tile = "full"
+        scale = 0.025 # arcsec per pixel of the mask
+        coarse = 0.1 # arcsec per pixel of the quick IFU image
+        pad = 1.0 # arcsec around the footprint
+        smooth = 0.0375 # arcsec (sigma) smoothing of the detection image
+        threshold = 3.0 # detection threshold in sigma
+        npixels = 12 # minimum connected mask pixels
+        npixels_ifu = 4 # same, on the quick IFU image when there is no imaging
+        grow = 0.15 # arcsec added around each detection and target
+        target_radius = 0.25 # arcsec masked around each target
+        detect_ifu = true # detect on the IFU image when the field has no imaging
+        register = true # measure the shift between the imaging and the IFU frame
+        max_shift = 0.4 # arcsec searched in each axis
+        psf_sigma = 0.07 # arcsec smoothing of the reference image for registration
+        min_correlation = 0.3 # below this the shift is not trusted
+
+[nirspec.ifu.stage3]
+    scale = 0.0 # arcsec per spaxel; 0 lets cube_build choose (0.1)
+    coord_system = "skyalign" # "skyalign" (north up) or "ifualign"
+    footprint_coverage = 0.5 # a spaxel is in the footprint if this fraction of its channels has data
+    background_order = 2 # order of the smooth 2D background polynomial; -1 for the sky spectrum only
+    background_blocks = 36 # wavelength blocks the 2D background is fitted in
+    min_sky_spaxels = 200 # below this no background is subtracted
+    rescale_errors = true # scale ERR to the sky scatter when it is off by more than error_tolerance
+    error_tolerance = 0.2
+    plot = true # cube and per-target spectrum QA plots
+
+    [nirspec.ifu.stage3.outlier]
+        enabled = true
+        min_dithers = 3 # exposures per detector needed to compare with a model cube
+        snr = 4.0 # threshold in sigma
+        snr_neighbor = 3.0 # threshold for neighbors of flagged pixels; 0 to skip
+        gradient_scale = 1.0 # tolerance for the model's own structure
+        noisy_clip = 3.0 # read noise above this many local medians is dropped; 0 to skip
+        guard = 3.0 # sigma of the model above which pixels are not compared; 0 compares all
+        persistent_min_exposures = 3 # flag a pixel in all exposures if flagged in over half and at least this many
+
+    [nirspec.ifu.stage3.extract]
+        radius = 0.25 # arcsec; aperture of a target that gives none
+        oversample = 8 # points per spaxel side for the aperture's fractional weights
+        min_coverage = 0.8 # a channel whose spaxels with data hold less of the target's light is NaN
+
 [nirspec.masks]
     auto_apply = true 
 

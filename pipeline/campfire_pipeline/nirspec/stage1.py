@@ -144,9 +144,9 @@ def mask_slits(
     """
     Flag pixels within science regions.
 
-    Find pixels located within the footprints of the MOS slitlets, the
-    failed-open shutters and the five fixed slits, and flag them in the
-    mask, so that they do not get used.
+    Find pixels located within the footprints of the MOS slitlets (for an
+    IFU exposure, the 30 slices), the failed-open shutters and the five fixed
+    slits, and flag them in the mask, so that they do not get used.
 
     Adapted from jwst.clean_flicker_noise.clean_flicker_noise
     and jwst.msaflagopen.msaflag_open to extend the masks
@@ -229,9 +229,12 @@ def mask_slits(
     msaoper_reffile = MSAFlagOpenStep().get_reference_file(processed_model, "msaoper")
     failed_slits = create_slitlets(msaoper_reffile)
 
-    if has_science:
+    is_ifu = input_model.meta.exposure.type == 'NRS_IFU'
+    if has_science and not is_ifu:
         source_slits = processed_model.meta.wcs.get_transform("gwa", "slit_frame").slits
     else:
+        # IFU: the science regions are the 30 slices, masked below from the
+        # IFU WCS; the MSA is closed, so there are no source slitlets.
         source_slits = []
     # slits = slits + failed_slits
 
@@ -293,6 +296,9 @@ def mask_slits(
                 temp_mask[..., ymin:ymax, xmin:xmax] += subarray
 
     mask[temp_mask>0] = False
+    if is_ifu and has_science:
+        from jwst.clean_flicker_noise.clean_flicker_noise import mask_ifu_slices
+        mask = mask_ifu_slices(processed_model, mask)
     if fixed_mask.any():
         # A fixed slit is far wider than a shutter and its light spills a few
         # pixels past the footprint in the cross-dispersion direction.
@@ -566,10 +572,15 @@ def subtract_background_from_rate_file(
         save_backup: bool = False,
     ):
 
-    from jwst.datamodels import ImageModel
+    from jwst.datamodels import ImageModel, IFUImageModel
     from astropy.stats import median_absolute_deviation
 
     input_dir = os.path.dirname(rate_file)
+
+    # An IFU rate file must stay an IFUImageModel: saving it as an ImageModel
+    # rewrites DATAMODL and spec2's flat_field then rejects it.
+    if fits.getval(rate_file, 'EXP_TYPE') == 'NRS_IFU':
+        ImageModel = IFUImageModel
 
     # Self-skip if bkgsub has already run on this rate file. Single source of truth
     # is the CFBKGSUB primary-header bool — written by this function, cleared by
@@ -940,8 +951,17 @@ def run_stage1_single_uncal(
         # traces over the extended wavelength range, failed-open shutters,
         # the fixed slits) rather than let it build its nominal-range one.
         # If that mask cannot be built, fall back to the step's own.
+        # An IFU exposure is left to the step's own mask (the 30 slices and
+        # the failed-open shutters): that is the mask the IFU settings were
+        # tested with, and there is no extended range to cover.
         user_mask = None
+        is_ifu = False
         if do_clean_flicker_noise and mask_science_regions:
+            try:
+                is_ifu = fits.getval(uncal_file, 'EXP_TYPE') == 'NRS_IFU'
+            except (OSError, KeyError):
+                pass  # unreadable: building the mask below fails and says so
+        if do_clean_flicker_noise and mask_science_regions and not is_ifu:
             try:
                 user_mask = _write_flicker_mask(
                     uncal_file, workspace_dir, override_wavelength_range)
@@ -955,7 +975,9 @@ def run_stage1_single_uncal(
                 # Set explicitly: CRDS supplies its own values for these
                 # (pars-cleanflickernoisestep) and would otherwise decide them.
                 'fit_method': flicker_fit_method,
-                'background_method': flicker_background_method,
+                # "none" (TOML has no null): fit no background before the 1/f fit
+                'background_method': (None if str(flicker_background_method).lower() == 'none'
+                                      else flicker_background_method),
                 'n_sigma': flicker_n_sigma,
                 'mask_science_regions': mask_science_regions and user_mask is None,
                 'save_mask': False,
