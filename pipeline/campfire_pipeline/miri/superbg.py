@@ -311,7 +311,8 @@ def matched_stack(z, members, cell, full_fraction=0.8):
     return out
 
 
-def fill_from_all(z, template, cover, visit, cell, donor_match=0):
+def fill_from_all(z, template, cover, visit, cell, donor_match=0,
+                  targets=None):
     """``template`` (stack) with the pixels where no other exposure of each
     frame's own visit is a donor (all of them masked or bad there) taken from
     the median of every exposure of the other visits, offset to the template
@@ -319,7 +320,8 @@ def fill_from_all(z, template, cover, visit, cell, donor_match=0):
     (mesh of ``cell`` pixels, :func:`mesh_smooth`). With ``donor_match``, the
     exposures are first matched to their median (:func:`matched_stack`). A
     visit of one exposure is left as it is: its template already comes from
-    other visits.
+    other visits. ``targets`` (bool per exposure; None: all) limits it to
+    those exposures.
 
     A visit with small dithers masks the same area around a bright source in
     every exposure. There the template came from the few other visits of its
@@ -328,20 +330,24 @@ def fill_from_all(z, template, cover, visit, cell, donor_match=0):
     4530001001 (8 exposures within ~20 px, its pool's other visit 4 short
     exposures) kept disks of light around its bright sources."""
     visit = np.asarray(visit)
-    allz = matched_stack(z, np.arange(len(z)), donor_match) if donor_match \
-        else z
+    allz = None
     fin = np.isfinite(z)
     out = template.copy()
+    want = (np.ones(len(z), bool) if targets is None
+            else np.asarray(targets, bool))
     for v in dict.fromkeys(visit.tolist()):
         own = np.nonzero(visit == v)[0]
-        if len(own) < 2:
+        if len(own) < 2 or not want[own].any():
             continue
         t_all = None
-        for i in own:
+        for i in own[want[own]]:
             gap = cover[i] & ~fin[own[own != i]].any(axis=0)
             if not gap.any():
                 continue
             if t_all is None:
+                if allz is None:
+                    allz = (matched_stack(z, np.arange(len(z)), donor_match)
+                            if donor_match else z)
                 t_all = _nanmedian(allz[visit != v])
             ok = cover[i] & ~gap & np.isfinite(t_all)
             off = mesh_smooth(np.where(ok, template[i] - t_all, np.nan), cell)
@@ -502,7 +508,8 @@ def build_templates(sci, usable, mjd, visit, *, max_days=5.0,
                     level_tolerance=None, max_pool=48, min_pool=12,
                     two_scale=False, highpass_size=25, levels=None,
                     auxiliary=None, hole_fill=0, hole_noise=1.0,
-                    region=None, pools=None, donor_match=0, fill_pool=0):
+                    region=None, pools=None, donor_match=0, fill_pool=0,
+                    targets=None):
     """Per-exposure super-background templates for one filter.
 
     ``sci`` is the ``(n, ny, nx)`` stack, ``usable`` the background pixels of
@@ -519,7 +526,9 @@ def build_templates(sci, usable, mjd, visit, *, max_days=5.0,
     ``fill_pool`` (mesh
     cell, pixels; 0: off) takes the template where none of an exposure's own
     visit is a donor from every other exposure of the filter instead
-    (:func:`fill_from_all`).
+    (:func:`fill_from_all`). ``targets`` (bool per exposure; None: all)
+    limits the templates made to those exposures; the others are donors
+    only, and their template is 0 with no cover.
 
     ``hole_fill`` (pixels; 0: off) interpolates the template over its holes at
     that scale (:func:`fill_holes`), inside ``region`` (a bool image; None:
@@ -534,7 +543,9 @@ def build_templates(sci, usable, mjd, visit, *, max_days=5.0,
     pool), ``two_scale`` (the visit term was added), ``n_donors``,
     ``span_days`` (largest distance in time of a donor), ``level_span`` (the
     largest relative level difference of a donor; NaN without a positive
-    level) and ``levels`` (the median removed from each frame).
+    level), ``levels`` (the median removed from each frame) and
+    ``fill_used`` (per exposure: part of its template came from
+    :func:`fill_from_all`, so from every other visit).
     """
     visit = np.asarray(visit)
     mjd = np.asarray(mjd, float)
@@ -555,30 +566,37 @@ def build_templates(sci, usable, mjd, visit, *, max_days=5.0,
     template = np.zeros(z.shape, np.float32)
     cover = np.zeros(z.shape, bool)
     filled = np.zeros(z.shape, bool)
+    want = (np.ones(len(z), bool) if targets is None
+            else np.asarray(targets, bool))
     if donor_match:
         for v in dict.fromkeys(visit.tolist()):
+            if not want[visit == v].any():
+                continue
             pool = pools[v]
             zp = matched_stack(z, pool, donor_match)
             sp = None if sigma is None else sigma[pool]
-            for i in np.nonzero(visit == v)[0]:
+            for i in np.nonzero((visit == v) & want)[0]:
                 k = int(np.nonzero(pool == i)[0][0])
                 template[i], cover[i], filled[i] = exposure_template(
                     zp, k, np.arange(len(pool)), sigma=sp,
                     hole_fill=hole_fill, hole_noise=hole_noise,
                     region=region)
     else:
-        for i in range(len(z)):
+        for i in np.nonzero(want)[0]:
             template[i], cover[i], filled[i] = exposure_template(
                 z, i, per_exp[i], sigma=sigma, hole_fill=hole_fill,
                 hole_noise=hole_noise, region=region)
+    fill_used = np.zeros(len(z), bool)
     if fill_pool:
+        own = template
         template = fill_from_all(z, template, cover, visit, fill_pool,
-                                 donor_match)
+                                 donor_match, targets=want)
+        fill_used = (template != own).any(axis=(1, 2))
     used_two = np.zeros(len(z), bool)
     if two_scale:
         resid = z - template                       # NaN off the usable pixels
         ok = usable & cover
-        for i in range(len(z)):
+        for i in np.nonzero(want)[0]:
             sib = np.array([j for j in np.where(visit == visit[i])[0]
                             if j != i], int)
             if len(sib) == 0 or not two_scale_allowed(per_exp[i], i,
@@ -605,6 +623,7 @@ def build_templates(sci, usable, mjd, visit, *, max_days=5.0,
         'span_days': span,
         'level_span': lspan,
         'levels': removed,
+        'fill_used': fill_used,
     }
 
 
@@ -629,7 +648,7 @@ def _blocks(r, block):
 
 def select_pools(z, visit, mjd, *, tol=0.001, max_pool=96, clip=4.0,
                  block=5, n_threads=1, reference=None, check=None,
-                 margin=0.02, confidence=0.975, n_boot=500):
+                 margin=0.02, confidence=0.975, n_boot=500, targets=None):
     """The donor pool of each visit, chosen by what flattens its exposures.
 
     For each target visit: start from its own exposures (each left out of
@@ -671,6 +690,9 @@ def select_pools(z, visit, mjd, *, tol=0.001, max_pool=96, clip=4.0,
 
     ``z`` is the zero-median masked stack (NaN off the background).
     ``reference`` (visit -> indices), e.g. the time pools, is scored too.
+    ``targets`` (visits; None: all) limits the search to those visits; the
+    others keep ``reference``'s pool (their own exposures without it) and
+    have no ``info``.
     Returns ``(pools, info)``: pools as :func:`visit_pools` gives them, and
     per visit ``visits`` (those of the pool; None where the visit could not
     be scored, and then the pool is ``reference``'s), ``search`` and
@@ -790,9 +812,14 @@ def select_pools(z, visit, mjd, *, tol=0.001, max_pool=96, clip=4.0,
         d['candidates'] = list(dict.fromkeys(cands))
         return target, (frames, d)
 
+    run_on = names if targets is None else [v for v in names if v in targets]
     with ThreadPoolExecutor(max(1, int(n_threads))) as ex:
-        results = list(ex.map(run, names))
+        results = list(ex.map(run, run_on))
     pools, info = {}, {}
+    for v in names:
+        if v not in run_on:
+            pools[v] = (np.sort(reference[v]) if reference is not None
+                        else idx[v])
     for target, res in results:
         if res is None:
             pools[target] = (np.sort(reference[target]) if reference

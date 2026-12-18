@@ -8,10 +8,14 @@ Three phases, as for NIRCam:
   ``apply_mask`` is NIRCam's (the ``.reg`` of an exposure rasterized into
   ``CFMASK``), run here rather than at combine because ``superbg`` and ``bkg``
   leave masked pixels out of their fits. A ``.reg`` added or edited after
-  ``superbg`` ran changes the templates of every exposure in its pools, and
-  ``bkg`` cannot be undone, so the process phase reprocesses the whole filter
-  from its uncal files (:func:`_reprocess_stale_masks`), and ``superbg`` and
-  the combine refuse a filter in that state (:class:`MaskChangedError`).
+  ``superbg`` ran changes the templates of every exposure in its pools:
+  ``apply_mask`` stamps it, and ``superbg`` rebuilds the visits whose pools
+  it touches, reading the other exposures back to the frames it first saw
+  (``superbg`` and ``bkg`` keep what they did), and ``bkg`` runs again on the
+  rebuilt ones. A filter made before they kept it is reprocessed whole from
+  its uncal files instead (:func:`_reprocess_stale_masks`). ``superbg`` and
+  the combine refuse a filter whose masks are not stamped yet
+  (:class:`MaskChangedError`).
 * **align** and **combine**: the shared ones (``imaging/align/run.py``,
   ``imaging/orchestrate.py::run_combine``), which only need a field and its
   config. They read ``[miri.<step>]`` because the config getter follows
@@ -352,11 +356,14 @@ def _mask_changed_message(filtname, stale):
     return (f"{filtname}: the user mask of {len(stale)} exposure(s) changed "
             f"after superbg ran ({names}{more}). Their pools' templates and "
             f"bkg must be rebuilt: run `cfpipe miri process` for this "
-            f"filter, which reprocesses it from the uncal files.")
+            f"filter.")
 
 
 def _reprocess_stale_masks(field, filters, status):
-    """Queue every exposure of a filter with a changed mask for reprocessing.
+    """Queue every exposure of a filter with a changed mask for reprocessing,
+    unless ``superbg`` can rebuild it in place (``superbg.rebuildable``):
+    then ``apply_mask`` stamps the masks and ``superbg`` rebuilds the pools
+    they touch.
 
     The whole filter, own and auxiliary exposures: an exposure's template
     depends on its pool, and ``bkg`` has already run on the frames. As for a
@@ -371,6 +378,11 @@ def _reprocess_stale_masks(field, filters, status):
     for filt in filters:
         stale = _stale_masks(field, filt, status)
         if not stale:
+            continue
+        if _rebuildable(field, filt):
+            log(f"apply_mask: {len(stale)} exposure(s) of {filt} have a mask "
+                f"that changed after superbg ran; superbg will rebuild the "
+                f"pools they are in")
             continue
         groups = [(exposures, _shared.uncal_roots(fld, filt))
                   for fld, exposures in _mask_groups(field, filt)]
@@ -394,18 +406,27 @@ def _reprocess_stale_masks(field, filters, status):
                 status.forget(f)
 
 
+def _rebuildable(field, filtname):
+    """Whether ``superbg`` can rebuild the filter's pools in place."""
+    from campfire_pipeline.miri.steps.superbg import rebuildable
+    return all(rebuildable(f) for _, exposures in _mask_groups(field, filtname)
+               for f in exposures)
+
+
 def _run_apply_mask(field, config, filtname, n_processes, overwrite, status,
                     tiles=None):
     """NIRCam's ``apply_mask`` on the exposures whose ``CFMASK`` does not
     match their ``.reg``. A stale one on an exposure past ``superbg`` is
-    refused: in ``process``, :func:`_reprocess_stale_masks` has already
-    queued its filter to be remade."""
+    refused unless ``superbg`` can rebuild its pools in place: in
+    ``process``, :func:`_reprocess_stale_masks` has otherwise already queued
+    its filter to be remade."""
     exposures = field.get_exposure_files(filtname, tiles=tiles)
     if not exposures:
         return
-    # A mask stamped over frames superbg and bkg already made would hide them
+    # A mask stamped over frames superbg and bkg made, which superbg cannot
+    # rebuild, would hide them
     stale = _stale_masks(field, filtname, status)
-    if stale:
+    if stale and not _rebuildable(field, filtname):
         raise MaskChangedError(_mask_changed_message(filtname, stale))
     pending = _shared.filter_pending_masks(exposures, field, overwrite)
     if not pending:
@@ -448,11 +469,6 @@ def _run_superbg(field, config, filtname, n_processes, overwrite, status,
     stale = _stale_masks(field, filtname, status)
     if stale:
         raise MaskChangedError(_mask_changed_message(filtname, stale))
-    if not overwrite and all(status.has(f, 'CFP_SBKG') for f in exposures
-                             if f not in held):
-        log(f"superbg: CFP_SBKG already set on all {len(exposures)} exposures "
-            f"for {filtname}; skipping")
-        return
     if hold:
         log(f"superbg: {len(hold)} exposure(s) of {filtname} were processed "
             f"under a different config and are left as they are (donors "
@@ -464,8 +480,14 @@ def _run_superbg(field, config, filtname, n_processes, overwrite, status,
     mask_cfg = dict(bkg_cfg.get('mask', {}), **(cfg.get('mask') or {}))
     written = run_superbg(exposures, field, filtname, cfg, mask_cfg,
                           n_processes=n_processes, auxiliary=auxiliary,
-                          bkg_config=bkg_cfg, hold=hold)
+                          bkg_config=bkg_cfg, hold=hold,
+                          partial=not overwrite)
     status.mark_all(written, 'CFP_SBKG')
+    # those written as they were before bkg: it and the preview run again
+    for f in written:
+        if not cfp.has_step(f, 'CFP_BKG', keyset=cfp.MIRI):
+            status.unmark(f, 'CFP_BKG')
+            status.unmark(f, 'CFP_PREV')
 
 
 _RUNNERS = {

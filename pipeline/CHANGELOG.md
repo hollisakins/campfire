@@ -111,6 +111,28 @@ published to PyPI when that PR merges.
 
 ### Algorithm
 
+- **MIRI `superbg` rebuilds only the visits whose pools changed.** `bkg` now
+  keeps what it subtracted (`BKGCORR`), the pixels it flagged (`BKGDQ`) and
+  its variance factor (`BKGVARF`), so `superbg` reads every exposure back to
+  the frame it first saw, without its uncal file. `superbg` keeps each
+  exposure's final source mask (`SBKGMASK`) and records each visit's pool in
+  `reference/miri/<field>/superbg/pools_<filter>.json`. A later `process`
+  rebuilds only the visits whose pool holds a new, skipped, remade or
+  newly masked exposure (a `.reg` or the mask file), or whose pool by time
+  changed, and with them every visit whose template took pixels from all
+  the others (`fill_pool`); the other exposures are donors with the masks
+  they kept, and
+  `bkg` and `preview` run again on the rebuilt ones. A changed `.reg` no
+  longer reprocesses the filter from its uncal files, unless it was made
+  before this release. A filter `superbg` already ran on under an earlier
+  release has no record of its pools and is left as it is until it is
+  reprocessed whole (`process --overwrite`); that first run is a full one.
+  `reset --from superbg` now puts the frames back before `bkg` too.
+- **`cfpipe miri srcmask`** writes the source masks of a filter's mosaic
+  tiles to `<masks>/srcmask/<filter>/` for `superbg`'s `mask_file`, which
+  now takes a list or a glob of files. It is run by hand, once the mosaics'
+  masks are checked.
+
 - **The exposure map's web image is now the map itself, not a figure of it.**
   `expmap` wrote two plots of each filter's map: a light PDF and a dark PNG
   for the web. The PNG, at the same path, is now data that the portal draws:

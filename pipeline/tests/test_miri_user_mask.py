@@ -110,6 +110,27 @@ def test_a_reg_drawn_after_superbg_reprocesses_the_whole_filter(setup):
     assert mo._stale_masks(field, 'f2100w', status) == []
 
 
+def test_a_reg_drawn_on_a_rebuildable_filter_is_stamped_in_place(setup,
+                                                                  monkeypatch):
+    """superbg and bkg kept what they did: nothing is forgotten, apply_mask
+    stamps the new mask, and superbg then rebuilds the pools it touches."""
+    field, paths = setup
+    for p in paths:
+        with fits.open(p, mode='update') as h:
+            h[0].header['BKGVARF'] = 1.0
+            h.append(fits.ImageHDU(np.zeros(SHAPE, np.float32), name='BKGCORR'))
+            h.append(fits.ImageHDU(np.zeros(SHAPE, np.uint8), name='SBKGMASK'))
+    _draw(field, paths[0])
+    status = StepStatus.scan(paths, keys=cfp.MIRI.keys)
+    mo._reprocess_stale_masks(field, ['f2100w'], status)
+    assert all(status.has(p, 'CFP_SBKG') for p in paths)
+    sent = []
+    monkeypatch.setattr(mo, 'get_step_config', lambda *a, **k: {})
+    monkeypatch.setattr(mo, 'dispatch', lambda fn, todo, **k: sent.extend(todo))
+    mo._run_apply_mask(field, {}, 'f2100w', 1, False, status)
+    assert sent == [paths[0]]
+
+
 def test_superbg_and_combine_refuse_a_filter_with_a_changed_mask(setup, monkeypatch):
     field, paths = setup
     _draw(field, paths[1])

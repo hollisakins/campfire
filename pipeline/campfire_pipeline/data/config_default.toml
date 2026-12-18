@@ -659,13 +659,11 @@
     # as deep as one exposure) and adds them to the per-exposure masks, which
     # still catch what only one exposure shows.
     visit_masks = true
-    # A field can add a mask of its own, a FITS image with a celestial WCS,
-    # nonzero where masked (a segmentation map or SRCMASK of deeper imaging),
-    # in reference/miri/<field>/masks/ or given as an absolute path:
-    #     [<field>.miri.superbg]
-    #         mask_file = "<name>.fits"
-    # Each exposure is masked wherever it falls on a masked pixel of the file,
-    # in every pass, on top of the masks found in the data.
+    # A field's own sky mask(s), masked on top of the detections: FITS images
+    # with a celestial WCS, nonzero where masked, in the field's masks/
+    # directory; a name, glob or list (`cfpipe miri srcmask` writes them):
+    #     [<field>.miri.superbg.by_filter.<filter>]
+    #         mask_file = "srcmask/<filter>/*.fits"
     # Filters whose template adds the fine structure of the exposure's own
     # visit (scales below two_scale_highpass pixels). At F2100W and F2550W
     # the pattern changes between visits hours apart: on SMILES an all-visits

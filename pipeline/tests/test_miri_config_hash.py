@@ -342,28 +342,26 @@ def test_superbg_uses_a_held_exposure_as_a_donor_and_does_not_rewrite_it(
     seen = {}
 
     def fake(exposures, field, filt, cfg, mask_cfg, n_processes=1, auxiliary=(),
-             bkg_config=None, hold=()):
-        seen.update(exposures=sorted(exposures), hold=sorted(hold))
+             bkg_config=None, hold=(), partial=False):
+        seen.update(exposures=sorted(exposures), hold=sorted(hold),
+                    partial=partial)
         return [p for p in exposures if p not in hold]
 
     monkeypatch.setattr(S, 'run_superbg', fake)
     miri_orchestrate._run_superbg(field, config, 'f770w', 1, False, status)
-    assert seen == {'exposures': sorted([fresh, left]), 'hold': [left]}
+    assert seen == {'exposures': sorted([fresh, left]), 'hold': [left],
+                    'partial': True}
     assert status.has(fresh, 'CFP_SBKG')
     assert status.hash(left, 'CFP_SBKG') == '0' * 12
     with pytest.raises(orchestrate.ConfigMismatchError):
         orchestrate._check_combine_config(
             field, ['f770w'], miri_orchestrate._scan_status(field, ['f770w']), expected)
 
-    # only the held exposure is outstanding: nothing to do
-    seen.clear()
-    miri_orchestrate._run_superbg(field, config, 'f770w', 1, False, status)
-    assert seen == {}
     # --overwrite reruns every step from the first, so nothing is held
     miri_orchestrate._run_superbg(
         field, config, 'f770w', 1, True,
         miri_orchestrate._scan_status(field, ['f770w'], overwrite=True))
-    assert seen['hold'] == []
+    assert seen['hold'] == [] and seen['partial'] is False
 
 
 def test_run_superbg_writes_nothing_to_a_held_exposure(config, field):

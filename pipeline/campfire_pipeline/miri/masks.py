@@ -8,6 +8,8 @@ NIRCam long-wavelength detector's footing (a PSF a little over 2 pixels wide,
 which is F560W and F770W on MIRI), and the longer filters grow with their PSF.
 """
 
+import os
+
 import numpy as np
 
 from campfire_pipeline.imaging.bkg_chain import scale_mask_config
@@ -67,33 +69,58 @@ def with_user_mask(path, dq):
     return dq if bits is None else (dq | bits.astype(dq.dtype))
 
 
-def reproject_sky_mask(mask_path, exposure_paths):
+def reproject_sky_mask(mask_paths, exposure_paths):
     """A sky mask resampled onto each exposure: True where it is masked.
 
-    ``mask_path`` is a FITS image with a celestial WCS (the first HDU with
-    data), nonzero where masked, e.g. a segmentation map or the ``SRCMASK`` of
-    a deeper mosaic. Each pixel of an exposure takes the value of the mask
-    pixel at its sky position (nearest); outside the mask nothing is masked.
-    Returns a bool array ``(n, ny, nx)``.
+    ``mask_paths`` is one FITS image with a celestial WCS (the first HDU with
+    data), nonzero where masked, e.g. a segmentation map or the source mask
+    of a deeper mosaic, or a list of them (the tiles of one, see ``cfpipe miri
+    srcmask``), masked where any is. Each pixel of an exposure takes the value
+    of the mask pixel at its sky position (nearest); outside the masks nothing
+    is masked. Returns a bool array ``(n, ny, nx)``.
     """
     from astropy.io import fits
     from astropy.wcs import WCS
     from stdatamodels.jwst.datamodels import ImageModel
-    with fits.open(mask_path, memmap=True) as h:
-        hdu = next(x for x in h if x.data is not None and x.data.ndim == 2)
-        sky = np.asarray(hdu.data) != 0
-        w = WCS(hdu.header).celestial
+    if isinstance(mask_paths, (str, os.PathLike)):
+        mask_paths = [mask_paths]
+    heads = []
+    for path in mask_paths:
+        with fits.open(path, memmap=False, lazy_load_hdus=True) as h:
+            k = next(i for i, x in enumerate(h) if x.header.get('NAXIS') == 2
+                     or x.header.get('ZNAXIS') == 2)
+            hdr = h[k].header
+            shape = (int(hdr.get('ZNAXIS2', hdr['NAXIS2'])),
+                     int(hdr.get('ZNAXIS1', hdr['NAXIS1'])))
+            heads.append((path, k, shape, WCS(hdr).celestial))
+    skies = {}
+
+    def sky(i):
+        # a tile's pixels are read the first time an exposure lands on it
+        if i not in skies:
+            path, k = heads[i][:2]
+            with fits.open(path, memmap=False) as h:
+                skies[i] = np.asarray(h[k].data) != 0
+        return skies[i]
+
     out = []
     for p in exposure_paths:
         with ImageModel(p) as m:
             ny, nx = m.data.shape
             iy, ix = np.indices((ny, nx), dtype=np.float64)
             ra, dec = m.meta.wcs(ix, iy)
-        x, y = w.all_world2pix(ra, dec, 0)
-        x = np.rint(np.nan_to_num(x, nan=-1)).astype(int)
-        y = np.rint(np.nan_to_num(y, nan=-1)).astype(int)
-        inside = (x >= 0) & (x < sky.shape[1]) & (y >= 0) & (y < sky.shape[0])
         m_ = np.zeros((ny, nx), bool)
-        m_[inside] = sky[y[inside], x[inside]]
+        for i, (_, _, shape, w) in enumerate(heads):
+            # a coarse look first: most tiles do not reach most exposures
+            x, y = w.all_world2pix(ra[::16, ::16], dec[::16, ::16], 0)
+            pad = 16 * 3
+            if not ((x > -pad) & (x < shape[1] + pad)
+                    & (y > -pad) & (y < shape[0] + pad)).any():
+                continue
+            x, y = w.all_world2pix(ra, dec, 0)
+            x = np.rint(np.nan_to_num(x, nan=-1)).astype(int)
+            y = np.rint(np.nan_to_num(y, nan=-1)).astype(int)
+            inside = (x >= 0) & (x < shape[1]) & (y >= 0) & (y < shape[0])
+            m_[inside] |= sky(i)[y[inside], x[inside]]
         out.append(m_)
     return np.array(out)
