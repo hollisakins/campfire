@@ -31,7 +31,11 @@ On the gratings, long traces and dense MSA configurations cause spectra from dif
 
 ![One G395M exposure. Top: the number of slitlets contributing to each pixel. Middle and bottom: a detector strip, without and with each slitlet's footprint outlined.](/docs/nirspec/overlap.png)
 
-CAMPFIRE maps the footprint of every shutter in every exposure, including the light beyond the calibrated wavelength range, and fits each source jointly with all sources whose traces overlap it, each with a fixed profile, on the same nod-subtracted frames. This first pass yields each neighbor's contribution to the target's pixels, which is removed before the target's own profile is fitted and retained as `CONTAM2D` and `fnu_contam`.
+The extraction weights are the model of the target at its own position at every wavelength, so they do not follow a brighter trace elsewhere on the cutout. Weights measured from the 2-D spectrum collapsed along wavelength, as in `fnu_opt`, do.
+
+![A G395M source two rows above a brighter trace from another slitlet. Top: the 2-D spectrum, and along the slit the collapsed data (gray fill) with the weights of `fnu_opt` (gray) and of the model (blue). Bottom: both extractions and the same source's PRISM spectrum (dashed).](/docs/nirspec/profile_weights_g395m.png)
+
+Light from a neighbor that does fall on the target's rows is predicted. CAMPFIRE maps the footprint of every shutter in every exposure, including the light beyond the calibrated wavelength range, and fits each source jointly with all sources whose traces overlap it, each with a fixed profile, on the same nod-subtracted frames. This first pass yields each neighbor's contribution to the target's pixels, which is removed before the target's own profile is fitted and retained as `CONTAM2D` and `fnu_contam`.
 
 ![A G395M source with eight overlapping neighbors. Top: data, target model, predicted contamination and residual. Bottom: uncorrected (gray), contamination (yellow), decontaminated (blue), and the same source's uncontaminated PRISM spectrum (dashed).](/docs/nirspec/contamination_g395m.png)
 

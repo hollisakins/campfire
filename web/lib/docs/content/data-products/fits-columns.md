@@ -102,6 +102,7 @@ The extraction adds the keywords below. Lengths along the slit are in units of t
 | `CONTBOX` | Of those, the number predicted from a 3-pixel boxcar because their own fit failed |
 | `CONTFRAC`, `CONTSIG` | Predicted contamination relative to the spectrum, and relative to its noise |
 | `CONTNSEP` | Fraction of the spectrum where the target cannot be separated from a neighbor |
+| `CONTMISS` | IDs of sources on the trace with no spectrum in this disperser; their light is not predicted |
 | `SELFSUB` | Fraction of the source's own flux removed by nod subtraction |
 | `NBRDET` | Uncataloged neighbor in the slitlet above the threshold for proposing an override |
 | `NBRDELTA` | Offset of that neighbor from the target |
