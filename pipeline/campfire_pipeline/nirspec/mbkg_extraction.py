@@ -828,11 +828,16 @@ def fit_product(product_name, workspace, exps, science, source_id, chain, stage_
                 h = fits.ImageHDU(np.asarray(d2, float), name=name)
                 h.header['BUNIT'] = ('MJy', unit)
                 hdus.append(h)
+            ns = CT.notsep_hdu(mexps, P)
+            if ns is not None:
+                hdus.append(ns)
     from campfire_pipeline.nirspec import extraction_cards as XC
     hdr = fits.Header()
     for k, v in chain.header_cards().items():
         XC.put(hdr, k, v)
     XC.put(hdr, 'NFOPEN', int(fo_cards[0]))
+    if P is not None and P.unmodeled:
+        XC.put(hdr, 'CONTMISS', ','.join(str(s) for s in sorted(P.unmodeled)))
     XC.put(hdr, 'SELFSUB', selfsub)
     XC.put(hdr, 'MBKGWLIM', True if width_limit else None)
     XC.put(hdr, 'MBKGSLIM', True if scale_limit else None)

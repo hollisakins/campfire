@@ -1713,9 +1713,7 @@ _VAR_ARRAYS = ('var_poisson', 'var_rnoise', 'var_flat')
 
 def own_background(cal_file, model):
     """A canonical's own master background on its cutout, path loss removed (the units stage 2b
-    subtracts in), zero where it has none; None without a master background for its exposure.
-    Taken from each frame before the nod subtraction, so a background that differs between
-    the exposures of a nod set does not stay in their difference."""
+    subtracts in), NaN or zero where it has none; None without a master background for its exposure."""
     from campfire_pipeline.nirspec import master_bkg as MB, crds_refs as CR
     path = _mbkg_path(cal_file)
     if path is None:
@@ -1724,7 +1722,32 @@ def own_background(cal_file, model):
     sky = np.asarray(MB.sky_for_slit(path, cal_file, whole=False)['sky'], float)
     if sky.shape != np.shape(slit.data):
         return None
-    return np.nan_to_num(sky * CR.applied_pathloss(model, slit))
+    return sky * CR.applied_pathloss(model, slit)
+
+
+def own_backgrounds(cal_files, models):
+    """Each frame's own master background (``own_background``) for the frames of one nod set,
+    taken from each frame before the nod subtraction so a background that differs between the
+    exposures does not stay in their difference. Zero at a detector pixel where any frame has
+    data and no master background (e.g. a stuck shutter, painted in one frame's and not in
+    another's), so that pixel is subtracted as it stands in every frame. None when a frame's
+    exposure has no master background."""
+    own = [own_background(f, m) for f, m in zip(cal_files, models)]
+    if any(o is None for o in own):
+        return None
+    slits = [m.slits[0] for m in models]
+    y0, x0 = min(s.ystart for s in slits), min(s.xstart for s in slits)
+    y1 = max(s.ystart + o.shape[0] for s, o in zip(slits, own))
+    x1 = max(s.xstart + o.shape[1] for s, o in zip(slits, own))
+    without = np.zeros((y1 - y0, x1 - x0), bool)
+    for s, o in zip(slits, own):
+        r, c = s.ystart - y0, s.xstart - x0
+        without[r:r + o.shape[0], c:c + o.shape[1]] |= np.isfinite(np.asarray(s.data, float)) & ~(np.isfinite(o) & (o != 0))
+    out = []
+    for s, o in zip(slits, own):
+        r, c = s.ystart - y0, s.xstart - x0
+        out.append(np.where(without[r:r + o.shape[0], c:c + o.shape[1]], 0.0, np.nan_to_num(o)))
+    return out
 
 
 def _nod_number(cal_file):
@@ -1995,8 +2018,7 @@ def run_stage2b_single_slitlet(
             # Load cal files as MultiSlitModels, but undo any pathloss corrections
             models = []
             do_pathloss = []
-            own = [own_background(cf, MultiSlitModel(cf)) for cf in cal_files]
-            own = own if all(o is not None for o in own) else None
+            own = own_backgrounds(cal_files, [MultiSlitModel(cf) for cf in cal_files])
             for k, cal_file in enumerate(cal_files):
                 model = MultiSlitModel(cal_file)
                 if 'COMPLETE' in model.meta.cal_step.pathloss.upper():

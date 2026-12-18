@@ -111,8 +111,10 @@ published to PyPI when that PR merges.
     spectra over per-exposure trace maps is subtracted before the shape fit, and the pixels where
     the prediction is itself uncertain are left out. In the 1-D spectrum it is reported as
     `fnu_contam` and never subtracted. A neighbor whose own fit fell back is predicted from its
-    3-pixel boxcar (`CONTBOX`). One that the maps put on a trace with no stage-3 s2d is an error
-    (`MissingContaminant`).
+    3-pixel boxcar (`CONTBOX`). One with no stage-3 s2d in that disperser (e.g. a single usable
+    exposure, the other putting it in a stuck shutter) is not predicted: the target is extracted
+    as it stands, `fnu_contam` is NaN where that source's shutter crosses the target's, and
+    `CONTMISS` lists its ID.
   - *Same-slitlet neighbors.* Stage 2b leaves out a background exposure that puts a cataloged
     source (the MSA plan's `SOURCE_INFO`, placed at every dither point) within 0.75 slit units of
     the target when that neighbor's light is at least 0.02 of the master background
@@ -125,7 +127,7 @@ published to PyPI when that PR merges.
     reruns those sources.
   - *Master background* (`master_bkg_rate.py`, `master_bkg.py`, `CFMBKGV` 1.9). Step 1, before
     stage 2a, reads the rate files only. It measures each exposure's background from its empty
-    shutters (no catalogued source, primary or secondary, at that dither point), fits every commanded-open shutter's background to call stuck-closed shutters, and
+    shutters (no catalogued source, primary or secondary, at that dither point), fits every commanded-open shutter's background to call stuck-closed shutters (one call per MSA configuration, pooling every exposure taken with it, weighted by the measurements' errors), and
     builds the trace map. It writes these as tables into the rate file (`MBKG1DR`, `MBKGQSR`,
     `MBKGSHR`, `SHUTAMP`, `CALLS`, `TMSH1`/`TMSH2`/`TMFLAG`/`TMSLITS`/`TMSHUT`). Step 2, at the end
     of stage 2a, writes `<root>_<nod>_<nrsN>_mbkg.fits` (layout kind `nirspec_mbkg`): the 1-D
@@ -555,6 +557,15 @@ published to PyPI when that PR merges.
   the difference no longer stays in the nodded frames (it made shape fits run
   to the width limit and single-exposure sources read several times too
   bright or negative). A background common to the nods cancels as before.
+  A detector pixel without a master background in any frame of the set (a
+  stuck shutter) is subtracted as it stands in every frame. The master
+  background treats a stuck shutter as closed in every frame, the one whose
+  slit keeps it as the source's shutter included.
+- **NIRSpec master background reads the background-only slitlets in their own
+  units** (`CFMBKGV` 1.13). They were taken as MJy per pixel when they are MJy/sr,
+  so they came out ~2e12 too bright: rejected as outliers where they were the
+  minority of empty shutters, and setting the level (with every other shutter
+  rejected) where they were the majority.
 - **NIRSpec stage 3 runs faster.** Spectra move by less than 0.2 sigma (fits end at slightly
   different shapes where a model image changed at rounding level). Each source of the joint first pass
   is loaded and its shape fixed once, then read by every worker from a temporary file; before,

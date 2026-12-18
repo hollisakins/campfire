@@ -234,29 +234,48 @@ def fit_shutters(rate_path, geometry=None, rate_sky=None, qscales=None, table=No
 # ---------------------------------------------------------------------------
 # The call
 # ---------------------------------------------------------------------------
+GUARD_MIN_SHARE = 0.1      # a detector's weight, relative to the other's, below which it is not compared
+
+
+def _weighted_median(a, w):
+    """The value at half the total weight (the plain median for equal weights)."""
+    a, w = np.asarray(a, float), np.asarray(w, float)
+    o = np.argsort(a)
+    a, c = a[o], np.cumsum(w[o])
+    lo, hi = np.searchsorted(c, 0.5 * c[-1] * (1 - 1e-12)), np.searchsorted(c, 0.5 * c[-1] * (1 + 1e-12))
+    return float(0.5 * (a[lo] + a[min(hi, a.size - 1)]))
+
+
 def call_shutters(tables, a_cut=0.3, min_n=2, guard=0.5, min_pix=MIN_FIT_PIX):
-    """Per physical shutter of one configuration (all nods x both detectors of a root):
-    {(q, row, col): dict(stuck, a, n, note)}.
+    """Per physical shutter of one MSA configuration (every exposure taken with it, both
+    detectors): {(q, row, col): dict(stuck, a, n, note)}.
 
     Measurements with fewer than ``min_pix`` fitted pixels are not used. A shutter is stuck
-    when the median of its measurements is below ``a_cut``, it has at least ``min_n`` of
-    them, and the two detectors' medians agree within ``guard`` (the light past the
-    calibrated range can give one detector a spurious negative amplitude). Every shutter
-    with a measurement appears; undetermined ones carry stuck=False and a note."""
+    when the median of its measurements, each weighted by 1 / ``a_err``^2 (so the disperser
+    that measures the background best decides where a configuration has several), is below
+    ``a_cut``, it has at least ``min_n`` of them, and the two detectors' medians, weighted
+    the same way, agree within ``guard`` (the light past the calibrated range can give one
+    detector a spurious negative amplitude; a detector with less than ``GUARD_MIN_SHARE``
+    of the other's weight is not compared). Every shutter with a measurement appears;
+    undetermined ones carry stuck=False and a note."""
     by = {}
     for t in tables:
         for r in t:
             if int(r['n_pix']) < min_pix or not np.isfinite(r['a']):
                 continue
-            by.setdefault((int(r['q']), int(r['row']), int(r['col'])), []).append((str(r['detector']), float(r['a'])))
+            e = float(r['a_err']) if 'a_err' in t.colnames else np.nan
+            by.setdefault((int(r['q']), int(r['row']), int(r['col'])), []).append(
+                (str(r['detector']), float(r['a']), 1.0 / e ** 2 if np.isfinite(e) and e > 0 else np.nan))
     out = {}
     for key, ms in by.items():
         a = np.array([m[1] for m in ms])
-        med = float(np.median(a))
-        per_det = {}
-        for d, v in ms:
-            per_det.setdefault(d, []).append(v)
-        dmed = [float(np.median(v)) for v in per_det.values()]
+        w = np.array([m[2] for m in ms])
+        w = w if np.isfinite(w).all() else np.ones(a.size)          # no usable errors: every measurement alike
+        med = _weighted_median(a, w)
+        det = np.array([m[0] for m in ms])
+        share = {d: w[det == d].sum() for d in set(det)}
+        dmed = [_weighted_median(a[det == d], w[det == d]) for d in sorted(share)
+                if share[d] >= GUARD_MIN_SHARE * max(share.values())]
         disagree = len(dmed) > 1 and (max(dmed) - min(dmed)) > guard
         if disagree:
             stuck, note = False, 'guard: detectors disagree'

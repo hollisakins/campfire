@@ -388,9 +388,9 @@ def _pre_bkgsub_differences(cal_files, heads, models, slits, partners, y0, x0, s
         return None
     frames = [_place(np.asarray(p['SCI'], float) * _applied_pathloss(m, s), s, y0, x0, shape, fill=0.0)
               for p, m, s in zip(pre, models, slits)]
-    from campfire_pipeline.nirspec.stage2 import own_background
-    own = [own_background(f, m) for f, m in zip(cal_files, models)]
-    if all(o is not None for o in own):
+    from campfire_pipeline.nirspec.stage2 import own_backgrounds
+    own = own_backgrounds(cal_files, models)
+    if own is not None:
         frames = [fr - _place(o, s, y0, x0, shape, fill=0.0) for fr, o, s in zip(frames, own, slits)]
     dqs = [_place(np.asarray(p.get('DQ', np.zeros(s.data.shape)), float), s, y0, x0, shape, fill=0.0)
            .astype(np.uint32) for p, s in zip(pre, slits)]

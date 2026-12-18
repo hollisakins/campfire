@@ -39,6 +39,7 @@ CARDS = {
     'CONTFRAC': 'Predicted contamination / fnu_prof',
     'CONTSIG': 'Predicted contamination / noise',
     'CONTNSEP': 'Fraction of fnu_prof not separable',
+    'CONTMISS': 'Sources on the trace with no model',
     'SELFSUB': 'Own flux removed by nod subtraction',
     'NFOPEN': 'Failed-open shutters on the trace',
     'MBKGSCL': 'Master background level fitted (0.01 = 1%)',

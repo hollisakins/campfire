@@ -56,14 +56,15 @@ from campfire_pipeline.nirspec import trace_overlap as TO
 from campfire_pipeline.nirspec.coverage import (GEOMETRY_VERSION, cache_path, cutoffs_for, default_cache_dir,
                                                  rate_geometry, resolve_wavelengthrange)
 
-STEP1_VERSION = '1.6'          # 1.1: equal shutter weights, sky at the open-shutter centre; 1.2: pool unless different;
+STEP1_VERSION = '1.7'          # 1.1: equal shutter weights, sky at the open-shutter centre; 1.2: pool unless different;
 #                                1.3: the tables written into the rate file (no _mbkgr.fits);
 #                                1.4: the trace map (TM* extensions) written with them;
 #                                1.5: the fit's source shutters include secondary sources, an exposure without
 #                                     a background gets an empty MBKG1DR, FITCSTS / FITCSTA cards;
 #                                1.6: a virtual slitlet's shutters (source id <= 0) are empty, as in step 2; the
 #                                     sky leaves out the stuck shutters of the merged list (vetoes kept); the
-#                                     fit's errors on its final pixels; a failed trace map is retried
+#                                     fit's errors on its final pixels; a failed trace map is retried;
+#                                1.7: the stuck calls pool the exposures of an MSA configuration (2026-12-17)
 N_GRID_SLITLETS = 6          # slitlets per detector whose central rows set the wavelength grid
 
 
@@ -448,7 +449,7 @@ def run_step1(obs, stage_config, n_processes=1, overwrite=False, write_calls=Tru
 
     stuck_path = obs.stuck_closed_shutters_file
     _ = obs.stuck_closed_shutters                # creates the blank file when absent
-    by_root = {}
+    by_root, config_of = {}, {}
     for rate in sorted(obs.rate_files):
         h = fits.getheader(rate)
         if not has_master_background(h):
@@ -460,21 +461,26 @@ def run_step1(obs, stage_config, n_processes=1, overwrite=False, write_calls=Tru
         # once here so the workers build and key the same geometry
         by_root.setdefault(S.root_of(base), []).append(dict(rate=rate, base=base, key=key, cutoffs=cutoffs_for(*key),
                                                             wr=resolve_wavelengthrange(rate)))
+        # the MSA configuration: the visit and its MSACONID (the roots of a visit that share it were
+        # taken without the MSA being reconfigured, whatever the disperser or the dither)
+        config_of.setdefault(S.root_of(base), (S.root_of(base).split('_')[0], h.get('MSACONID', S.root_of(base))))
     if not by_root:
         return []
     if metafiles is None:
         metafiles = S.root_metafiles(obs, roots=set(by_root))
     resolved = S.load(stuck_path, metafiles)
 
-    todo = {}
+    todo, stale_configs = {}, set()
     for root, items in by_root.items():
         decided = _decided_hash(resolved, root)
         for it in items:
             _, bs_path = M._barshadow_reference(it['key'][0], it['rate'])
             it['bs_path'] = bs_path
             it['cards'] = _inputs_cards(it['rate'], bs_path, it['cutoffs'], decided, it['wr'])
-        stale = overwrite or not all(product_current(product_path(obs, it['base']), it['cards']) for it in items)
-        if stale:
+        if overwrite or not all(product_current(product_path(obs, it['base']), it['cards']) for it in items):
+            stale_configs.add(config_of[root])
+    for root, items in by_root.items():
+        if config_of[root] in stale_configs:      # the stuck calls pool the configuration's roots
             todo[root] = items
             continue
         log(f'master background step 1: {root}: current, skipped')
@@ -528,7 +534,7 @@ def run_step1(obs, stage_config, n_processes=1, overwrite=False, write_calls=Tru
             continue
         specs_of[M.rate_base_of(rate)] = _select(specs, opt); keys_of[M.rate_base_of(rate)] = keys
 
-    written = []
+    written, fitted = [], {}
     for root, items in todo.items():
         for it in items:
             if it['base'] not in specs_of:
@@ -540,7 +546,7 @@ def run_step1(obs, stage_config, n_processes=1, overwrite=False, write_calls=Tru
         clean_of = {it['base']: [s for s in specs_of[it['base']] if s.clean] for it in items}
         skies = _skies(clean_of, centres, opt)
 
-        # 3. the fit, the calls, then the sky without the stuck shutters
+        # 3. the fit of every shutter's amplitude
         fit_args = [(it['rate'], cache_dir, it['cutoffs'], it['wr'], _sky_table(centres[it['base']], skies[it['base']]['rs']),
                      {q: v[0] for q, v in skies[it['base']]['qs'].items()}, it['bs_path'])
                     for it in items if skies[it['base']]['rs'] is not None]
@@ -550,8 +556,17 @@ def run_step1(obs, stage_config, n_processes=1, overwrite=False, write_calls=Tru
                 log(f'master background step 1: {M.rate_base_of(rate)}: fit failed ({err})')
             else:
                 fits_of[M.rate_base_of(rate)] = t
-        calls = call_shutters(list(fits_of.values()), a_cut=opt['stuck_a_cut'], min_n=opt['stuck_min_n'],
-                              guard=opt['stuck_guard'])
+        fitted[root] = (items, centres, fits_of)
+
+    # the calls, one set per MSA configuration from every root taken with it, then per root the
+    # sky without the stuck shutters
+    calls_of = {}
+    for cfg in sorted({config_of[r] for r in fitted}, key=str):
+        roots = [r for r in fitted if config_of[r] == cfg]
+        calls_of[cfg] = call_shutters([t for r in roots for t in fitted[r][2].values()], a_cut=opt['stuck_a_cut'],
+                                      min_n=opt['stuck_min_n'], guard=opt['stuck_guard'])
+    for root, (items, centres, fits_of) in fitted.items():
+        calls = calls_of[config_of[root]]
         dark = merged_stuck(resolved.get(root, {}), calls)
         for it in items:
             for s in specs_of[it['base']]:

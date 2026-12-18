@@ -76,7 +76,7 @@ from campfire_pipeline.nirspec import crds_refs as CR
 from campfire_pipeline.nirspec.coverage import (coverage_from_wcs, cutoffs_for, default_cache_dir, cache_path,
                                                  geometry_cache_path, slit_geometry_extended)
 
-ALGORITHM_VERSION = '1.10'   # 1.1: painted past the calibrated range; 1.2: count-rate sky from step 1 (2026-10-31);
+ALGORITHM_VERSION = '1.13'   # 1.1: painted past the calibrated range; 1.2: count-rate sky from step 1 (2026-10-31);
 #                               1.3: equal shutter weights, sky divided to the open-shutter centre (2026-10-31)
 #                               1.4: the group pool painted unless the exposure differs (pool_check) (2026-10-31)
 #                               1.5: step-1 tables read from the rate file, no MBKG1DR copy, 2-D extensions
@@ -94,6 +94,10 @@ ALGORITHM_VERSION = '1.10'   # 1.1: painted past the calibrated range; 1.2: coun
 #                               1.10: PRISM: shutters passing the background that neither the metafile nor
 #                                    msaoper lists, found in the light left fixed on the detector
 #                                    (unlisted_open), painted like the failed-open shutters (2026-11-11)
+#                               1.11: a stuck shutter not painted in the frame whose slit keeps it as the
+#                                    source's shutter either (2026-12-17)
+#                               1.12: a stuck shutter is closed in the geometry of every frame (2026-12-17)
+#                               1.13: background-only slitlets read in their own units, MJy/sr (2026-12-17)
 # The derivation's settings. Fixed in the code since the 2026-11-06 configuration audit
 # (Hollis: "30 master bkg thresholds is a *ton*"); the only one left in the config is
 # USER_OPTIONS. Every product records the ones that shape it in its header.
@@ -920,16 +924,17 @@ def rate_sky_edges(centres, lam_lo, lam_hi):
     return np.concatenate([edges[0] - lo_step * np.arange(n_lo, 0, -1), edges, edges[-1] + hi_step * np.arange(1, n_hi + 1)])
 
 
-def _geometries(c):
-    """A canonical's cutout geometry and its extended geometry, plus the slit's quadrant."""
+def _geometries(c, closed=()):
+    """A canonical's cutout geometry and its extended geometry, with the shutters at indices
+    ``closed`` taken as closed."""
     from jwst.datamodels import MultiSlitModel
     m = MultiSlitModel(c.path)
     try:
         s = m.slits[int(c.extver) - 1]
-        g = B.slit_geometry(s)
+        g = B.slit_geometry(s, closed=closed)
         # the disperser's cutoffs, as the counter and the rate geometry have them (a slit
         # node of a MultiSlitModel carries no meta.instrument to find them from)
-        gx = slit_geometry_extended(s, cutoffs=cutoffs_for(c.grating, c.filter))
+        gx = slit_geometry_extended(s, cutoffs=cutoffs_for(c.grating, c.filter), closed=closed)
     finally:
         m.close()
     return g, gx
@@ -1258,6 +1263,9 @@ def _worker_paint(args):
                        val[ok].astype(float), np.asarray(is_open)[ok]))
         return ok
 
+    # a stuck shutter passes no light in any frame, the one whose slit keeps it as the source's
+    # shutter (the dither point that puts the source there) included
+    stuck_j = _stuck_shutter_indices(rate_path, stuck)
     for c in canonicals:
         try:
             frame = read_slit_frame(c.path, c.extver)
@@ -1265,6 +1273,9 @@ def _worker_paint(args):
         except Exception as e:
             failures.append((c.key, f'{type(e).__name__}: {e}')); continue
         key = (gx['name'], gx['quadrant'])
+        sj = stuck_j.get(str(gx['name']))
+        if sj and key not in painted:
+            g, gx = _geometries(c, closed=sj)      # its neighbors' edges are outer edges, in every frame
         if key in painted:
             continue                      # a second source of the same slitlet: the same sky
         painted.add(key)
@@ -1277,6 +1288,8 @@ def _worker_paint(args):
             continue
         with np.errstate(invalid='ignore', divide='ignore'):
             val = r['sky'] / pixelwise_factor(r['sci'], rbox)
+        if sj:
+            val = np.where(np.isin(g['j'], list(sj)), np.nan, val)
         ok = paint(np.arange(y0, y0 + ny), np.arange(x0, x0 + nx), g['lam'], val, r['open'])
         n_painted += 1
         ccore = ok & r['open'] & (np.abs(g['f']) <= core_frac) & (r['bs'] > 0)
@@ -1298,6 +1311,8 @@ def _worker_paint(args):
         valx = _rate_sky_through(gx['lam'], gx['seg'], gx['yseg'], gx['j'], len(gx['state']), q,
                                  centres, rate_sky, table, floor_bs)
         valx = np.where(todo, valx, np.nan)
+        if sj:
+            valx = np.where(np.isin(gx['j'], list(sj)), np.nan, valx)
         rows = np.arange(gx['row_lo'], gx['row_lo'] + foot.shape[0])
         n_ext += int(paint(rows, np.arange(nx_d), gx['lam'], valx, gx['is_open']).sum())
 
@@ -1309,7 +1324,6 @@ def _worker_paint(args):
         geo = RateGeometry.load(geometry_path)
         in_source = _source_shutter_pixels(rate_path, rate.shape)
         closed = _failed_open_closed(rate_path)
-        stuck_j = _stuck_shutter_indices(rate_path, stuck)
         for b in geo.blocks():
             if b['kind'] == 'failed' and str(b['name']) in closed:
                 continue                  # failed open for the internal lamp only: no sky reaches it

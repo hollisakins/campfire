@@ -109,7 +109,7 @@ def _pitch(slit_yscale):
 
 
 def geometry_on_block(transform, x0, y0, row_lo, row_hi, state, pitch, cutoffs=(None, None),
-                      ncols=2048, nrows=2048, with_segments=True):
+                      ncols=2048, nrows=2048, with_segments=True, closed=()):
     """Slit-frame coordinates of every detector pixel in rows ``[row_lo, row_hi)`` and all
     columns, from ``transform`` (``detector -> slit_frame`` of the slit, taking coordinates
     relative to ``(x0, y0)``: the cutout corner for a stage-2a slit, ``(0, 0)`` for a
@@ -122,6 +122,7 @@ def geometry_on_block(transform, x0, y0, row_lo, row_hi, state, pitch, cutoffs=(
     ``finite`` (the transform is defined: jwst's slit extent in y and its wavelength
     domain), ``footprint`` (``finite`` cut to ``cutoffs``); plus ``rows`` / ``cols`` (the
     block's detector coordinates), ``row_lo``, ``state``, ``kx``, ``pitch``, ``cutoffs``.
+    ``closed``: shutter indices taken as closed whatever ``state`` says (stuck-closed shutters).
     """
     row_lo = max(int(row_lo), 0); row_hi = min(int(row_hi), nrows)
     rows = np.arange(row_lo, row_hi); cols = np.arange(ncols)
@@ -134,6 +135,8 @@ def geometry_on_block(transform, x0, y0, row_lo, row_hi, state, pitch, cutoffs=(
     ys = ys / pitch
     state = str(state or '')
     kx = max(state.find('x'), 0)
+    if closed:
+        state = ''.join('0' if i in closed else ch for i, ch in enumerate(state))
     n_sh = len(state)
     with np.errstate(invalid='ignore'):
         k = np.rint(ys)

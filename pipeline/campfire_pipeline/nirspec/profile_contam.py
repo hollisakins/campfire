@@ -33,11 +33,16 @@ Nothing is iterated: each step reads only the output of the steps before it.
   pixel of C's frame image counts (an extended C spills into its other shutters),
   not only the source-shutter pixels the maps list. Every trace is followed past its
   nominal wavelength range, and every pass 1 with it (``profile_extend``, in
-  count-rate units). Every source the maps name has a pass 1: one without is an
-  error (``MissingContaminant``), not a pixel to mask. A source whose own pass 1
+  count-rate units). A source whose own pass 1
   hits a named fallback (no usable pixel, too few wavelengths) gets one from its
   stage-3 3-pixel boxcar placed with the default shape (``boxcar_pass1``), which
-  subtracts like any reliable pass 1; only a source with no stage-3 s2d has none.
+  subtracts like any reliable pass 1; only a source with no stage-3 s2d has none
+  (e.g. one whose other exposure puts it in a stuck shutter, leaving a single frame
+  and no nod difference). Its light is not predicted: the target is fitted and
+  extracted as it stands, and ``fnu_contam`` is NaN at the wavelengths where that
+  source's shutter crosses the target's (``Prediction.unmodeled``, ``notsep_hdu``;
+  header ``CONTMISS``). A pass 1 without the frame of an exposure the maps take
+  light from is an error (``MissingContaminant``).
 * **Use** (``apply``): the prediction is subtracted everywhere, and the pixels where
   its own uncertainty exceeds ``kappa`` times the target's per-pixel noise are dropped.
   Failed-open shutters are recorded only (their background cancels in a nod
@@ -49,6 +54,7 @@ Nothing is iterated: each step reads only the output of the steps before it.
 import glob
 import os
 import re
+import warnings
 from dataclasses import dataclass, field
 
 import numpy as np
@@ -631,12 +637,10 @@ def read_prism_shape(workspace, prism_product):
 # Prediction and use
 # ---------------------------------------------------------------------------
 class MissingContaminant(RuntimeError):
-    """The trace maps put another source's light on a target, and that source has no
-    pass 1 (or no pass-1 frame of an exposure its light comes from). Every source of a
-    configuration gets a pass 1 (``stage3.run_profile_fit_phase``; from its 3-pixel
-    boxcar when its own fit falls back), so this is a bug or a broken run (a source
-    with no stage-3 s2d, e.g. every nod excluded, a source the maps name that stage 2
-    did not reduce), never a condition to extract around."""
+    """The trace maps put another source's light on a target, and that source's pass 1
+    has no frame of an exposure its light comes from: a bug or a broken run, never a
+    condition to extract around. (A source with no pass 1 at all is not predicted,
+    ``Prediction.unmodeled``.)"""
 
 
 @dataclass
@@ -653,6 +657,8 @@ class Prediction:
     joint: set = field(default_factory=set)             # contaminants whose light comes from the joint solve
     excluded: set = field(default_factory=set)          # contaminants left out of pred (modelled elsewhere)
     boxcar: set = field(default_factory=set)            # contaminants predicted from their 3-pixel boxcar
+    unmodeled: dict = field(default_factory=dict)       # sid without a pass 1 -> why: its light is not predicted
+    unmodeled_px: list = None        # per exposure: their shutters' pixels on the target's main shutter
 
 
 def _place_sparse(fr, origin_t, shape_t):
@@ -695,9 +701,11 @@ def predict(exps, sid, maps, pass1_for, rate_dir, exclude=(), why_missing=None, 
     A pass 1 taken from the contaminant's 3-pixel boxcar (``boxcar_pass1``) is used like
     any reliable one; such contaminants are listed in ``Prediction.boxcar``.
 
-    Raises ``MissingContaminant`` for a contaminant (not in ``exclude``) without a
-    pass 1, or without the pass-1 frame of an exposure whose light the maps put on the
-    target (a frame the source is not in, ``Pass1.nosrc``, holds no light)."""
+    A contaminant (not in ``exclude``) without a pass 1 is not predicted: it is listed in
+    ``Prediction.unmodeled`` with the pixels of the target's main shutter its shutter
+    crosses (``unmodeled_px``). Raises ``MissingContaminant`` for one without the pass-1
+    frame of an exposure whose light the maps put on the target (a frame the source is
+    not in, ``Pass1.nosrc``, holds no light)."""
     geo = geometry(exps, sid, maps)
     n = len(exps)
     pred = [np.zeros(e.y.shape) for e in exps]
@@ -715,6 +723,7 @@ def predict(exps, sid, maps, pass1_for, rate_dir, exclude=(), why_missing=None, 
 
     cache, contrib, unreliable = {}, {}, set()
     boxcar = set()
+    unmodeled, unmodeled_px = {}, [np.zeros(e.y.shape, bool) for e in exps]
     for k in range(n):
         e = exps[k]
         if not e.use_data or e.partners is None or not (geo.sources[k] or include):
@@ -731,10 +740,10 @@ def predict(exps, sid, maps, pass1_for, rate_dir, exclude=(), why_missing=None, 
             if P1 is None and int(csid) in include and csid not in geo.sources[k]:
                 continue
             if P1 is None:
-                why = why_missing(csid) if why_missing is not None else None
-                raise MissingContaminant(f'source {sid}: the trace maps put source {csid} on its trace in '
-                                         f'{exposure_key(e.name)}, and source {csid} has no pass 1'
-                                         + (f' ({why})' if why else ''))
+                if csid not in unmodeled:
+                    unmodeled[csid] = (why_missing(csid) if why_missing is not None else None) or ''
+                unmodeled_px[k] |= geo.sources[k][csid] & main_shutter(e, c_plan)
+                continue
             if not P1.reliable:            # its pass 1 may carry the target's light: do not hand it back
                 unreliable.add(csid)
             if getattr(P1, 'why', '') == 'boxcar':
@@ -772,7 +781,42 @@ def predict(exps, sid, maps, pass1_for, rate_dir, exclude=(), why_missing=None, 
     return Prediction(pred=pred, dpred=dpred, contributors=contrib, unreliable=unreliable, pred_unreliable=pred_u,
                       have_maps=geo.have_maps, failed_open=geo.failed_open,
                       dpred_joint=[np.zeros(e.y.shape) for e in exps], excluded=exclude,
-                      pred_joint=[np.zeros(e.y.shape) for e in exps], boxcar=boxcar)
+                      pred_joint=[np.zeros(e.y.shape) for e in exps], boxcar=boxcar,
+                      unmodeled=unmodeled, unmodeled_px=unmodeled_px)
+
+
+def notsep_hdu(exps, P, base=None):
+    """The ``NOTSEP`` table of a product (wavelengths, and whether other light there cannot
+    be told from the target's, so ``fnu_contam`` is NaN): ``base`` (the joint pass 1's, or
+    None) with the wavelengths where a source without a pass 1 crosses the target's main
+    shutter (``Prediction.unmodeled_px``) added. ``base`` unchanged when there are none."""
+    from astropy.io import fits
+    px = getattr(P, 'unmodeled_px', None) if P is not None else None
+    hit = np.concatenate([e.wav[m & np.isfinite(e.wav)] for e, m in zip(exps, px)]) if px else np.zeros(0)
+    if hit.size == 0:
+        return base
+    if base is not None:
+        lam = np.asarray(base.data['lam'], float); ns = np.asarray(base.data['notsep'], bool).copy()
+    else:
+        # one point per detector column of every science exposure, at the planned position
+        c_plan = PF.planned_position(exps)[0]
+        cols = []
+        for e in exps:
+            if e.use_data:
+                with warnings.catch_warnings():
+                    warnings.simplefilter('ignore', RuntimeWarning)
+                    cols.append(np.nanmedian(np.where(main_shutter(e, c_plan), e.wav, np.nan), axis=0))
+        lam = np.unique(np.concatenate(cols)) if cols else np.zeros(0)
+        lam = lam[np.isfinite(lam)]; ns = np.zeros(lam.shape, bool)
+    fin = np.flatnonzero(np.isfinite(lam))
+    if fin.size >= 2:
+        o = fin[np.argsort(lam[fin])]
+        i = np.clip(np.searchsorted(lam[o], hit), 1, o.size - 1)
+        near = np.where(np.abs(hit - lam[o][i - 1]) < np.abs(hit - lam[o][i]), i - 1, i)
+        ns[o[near]] = True
+    return fits.BinTableHDU.from_columns(
+        [fits.Column(name='lam', format='D', unit='um', array=lam),
+         fits.Column(name='notsep', format='L', array=ns)], name='NOTSEP')
 
 
 def _target_light(R, exps, k, c_plan):

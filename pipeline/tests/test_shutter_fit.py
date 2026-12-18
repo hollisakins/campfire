@@ -68,3 +68,27 @@ def test_call_combines_tables_of_a_root():
     nods = [_table([_row(2, 195, 64, 'nrs2', a)]) for a in (0.02, -0.01, 0.6)]   # one nod lifted by stray light
     c = SF.call_shutters(nods)[(2, 195, 64)]
     assert c['stuck'] and c['n'] == 3 and abs(c['a'] - 0.02) < 1e-9
+
+
+def _row_err(q, r, c, det, a, err):
+    return (q, r, c, 10, 0, 1, 'sky', det, 500, 3.0, 5.0, a, err)
+
+
+def test_call_weights_measurements_of_a_configuration():
+    # open in three well-measured exposures, low in two poorly measured ones of the same configuration
+    good = [_table([_row_err(2, 187, 66, 'nrs2', a, 0.003)]) for a in (0.99, 1.07, 0.98)]
+    poor = [_table([_row_err(2, 187, 66, 'nrs1', 0.42, 0.06), _row_err(2, 187, 66, 'nrs2', 0.05, 0.03)])]
+    assert SF.call_shutters(poor)[(2, 187, 66)]['stuck']
+    c = SF.call_shutters(good + poor)[(2, 187, 66)]
+    assert not c['stuck'] and c['note'] == '' and abs(c['a'] - 0.99) < 1e-9 and c['n'] == 5
+
+
+def test_call_guard_leaves_out_a_detector_without_weight():
+    # stuck on the detector that measures it; the other detector holds only poor measurements far off
+    good = [_table([_row_err(4, 73, 37, 'nrs1', 0.01, 0.001)]) for _ in range(3)]
+    poor = [_table([_row_err(4, 73, 37, 'nrs2', a, 0.1)]) for a in (16.1, -0.5)]
+    c = SF.call_shutters(good + poor)[(4, 73, 37)]
+    assert c['stuck'] and c['note'] == ''
+    # two detectors of comparable weight that disagree are still undetermined
+    t = _table([_row_err(2, 300, 149, 'nrs1', -0.7, 0.02), _row_err(2, 300, 149, 'nrs2', 0.92, 0.03)])
+    assert SF.call_shutters([t])[(2, 300, 149)]['note'].startswith('guard')

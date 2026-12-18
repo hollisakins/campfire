@@ -294,7 +294,12 @@ def segment_map(j, f, state):
 
 
 
-def slit_geometry(s):
+def _with_closed(state, closed):
+    """``state`` with the shutters at indices ``closed`` set to '0'."""
+    return ''.join('0' if i in closed else ch for i, ch in enumerate(state)) if closed else state
+
+
+def slit_geometry(s, closed=()):
     """Slit-frame coordinates of every pixel of one slit's cutout, from its WCS.
 
     Returns a dict: ``ys`` (slit-frame y in shutter pitches from the 'x' shutter's
@@ -302,7 +307,8 @@ def slit_geometry(s):
     (within-shutter coordinate, ``ys - k``), ``j`` (index into the shutter-state
     string; outside ``[0, n)`` in the cutout's margin), ``is_open`` (``j`` names an
     open shutter), ``seg`` / ``yseg`` (``segment_map``), ``pitch``, ``state``, ``kx``
-    (the 'x' shutter's index), ``slitlet_id`` and ``quadrant``.
+    (the 'x' shutter's index), ``slitlet_id`` and ``quadrant``. ``closed``: shutter indices
+    taken as closed whatever the state string says (stuck-closed shutters).
     """
     from gwcs import wcstools
     x, y = wcstools.grid_from_bounding_box(s.meta.wcs.bounding_box, step=(1, 1))
@@ -315,6 +321,7 @@ def slit_geometry(s):
     ys = np.asarray(ys, float) / pitch
     state = str(s.shutter_state or '')
     kx = max(state.find('x'), 0)
+    state = _with_closed(state, closed)
     n_sh = len(state)
     with np.errstate(invalid='ignore'):
         k = np.rint(ys)
@@ -332,6 +339,12 @@ def _hdu(h, name, ver):
         return h[name, ver]
     except KeyError:
         return None
+
+
+def surface_brightness_factor(bunit, pix_sr):
+    """The factor from a slit's ``SCI`` to MJy/sr: 1 / pixel area for a canonical (MJy per
+    pixel after ``fix_units``), 1 for a background slitlet of the ``bkgslits`` file (MJy/sr)."""
+    return 1.0 if 'sr' in str(bunit).lower() else 1.0 / float(pix_sr)
 
 
 def pixel_samples(c, counter, source_pad_px=2.0):
@@ -358,7 +371,7 @@ def pixel_samples(c, counter, source_pad_px=2.0):
         dq = np.array((d if d is not None else h['DQ', v]).data)
         hs = h['SCI', v].header
         ph = h[0].header
-        pix_sr = float(hs['PIXAR_SR'])
+        per_sr = surface_brightness_factor(hs.get('BUNIT', 'MJy'), float(hs['PIXAR_SR']))
         to_uniform = CR.point_to_uniform(*CR.pathloss_arrays(h, v))
         bar_applied = str(ph.get('S_BARSHA', '')).upper() == 'COMPLETE'
         bar = _hdu(h, 'BARSHADOW', v) if bar_applied else None
@@ -371,7 +384,7 @@ def pixel_samples(c, counter, source_pad_px=2.0):
     ys, lam, k, f, j, state, pitch = g['ys'], g['lam'], g['k'], g['f'], g['j'], g['state'], g['pitch']
     planned = s.source_ypos is not None and abs(float(s.source_ypos)) > 0
 
-    factor = np.full(sci.shape, 1.0 / pix_sr)
+    factor = np.full(sci.shape, per_sr)
     if to_uniform is not None:
         factor *= to_uniform
     if bar is not None:

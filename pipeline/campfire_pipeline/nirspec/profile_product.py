@@ -466,7 +466,7 @@ def run_product(product_name, workspace_dir, groups, overrides, science, source_
             h = fits.ImageHDU(np.asarray(e2d, float), name='CONTERR2D')
             h.header['BUNIT'] = ('MJy', 'Uncertainty of CONTAM2D (systematic), as SCI')
             hdus.append(h)
-            ns = _own_notsep(workspace_dir, pass1_products, source_id)
+            ns = CT.notsep_hdu(exps, P, _own_notsep(workspace_dir, pass1_products, source_id))
             if ns is not None:
                 hdus.append(ns)
         TM.stop('drizzle', t_mark)
@@ -477,6 +477,11 @@ def run_product(product_name, workspace_dir, groups, overrides, science, source_
             XC.put(hdr, 'NCONTAM', len(P.contributors))
             # their own pass 1 fell back: predicted from their stage-3 3-pixel boxcar
             XC.put(hdr, 'CONTBOX', len(getattr(P, 'boxcar', ()) or ()))
+            if P.unmodeled:
+                XC.put(hdr, 'CONTMISS', ','.join(str(s) for s in sorted(P.unmodeled)))
+                for s, why in sorted(P.unmodeled.items()):
+                    log(f'{product_name}: source {s} is on the trace and has no pass 1'
+                        + (f' ({why})' if why else '') + '; its light is not predicted')
         if S is not None:
             for k, v in S.header_cards().items():
                 XC.put(hdr, k, v)

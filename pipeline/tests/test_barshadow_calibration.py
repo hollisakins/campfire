@@ -256,3 +256,9 @@ def test_canonical_names_with_a_base36_sequence():
         m = B.CANONICAL_RE.match(name)
         assert m is not None and m.group(1) == root
     assert B.CANONICAL_RE.match('jw12497004001_0410f_00001_nrs1_rate.fits') is None
+
+
+def test_surface_brightness_factor_follows_the_units():
+    # a canonical is MJy per pixel, a background slitlet of the bkgslits file MJy/sr
+    assert B.surface_brightness_factor('MJy', 5e-13) == pytest.approx(2e12)
+    assert B.surface_brightness_factor('MJy/sr', 5e-13) == 1.0

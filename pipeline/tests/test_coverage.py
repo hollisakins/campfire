@@ -164,3 +164,15 @@ def test_the_cache_sits_under_the_layout_root(monkeypatch, tmp_path):
     assert C.default_cache_dir() == os.path.join(str(tmp_path), 'cache', 'coverage')
     monkeypatch.delenv('CAMPFIRE_ROOT')
     assert C.default_cache_dir() == os.path.join(os.path.expanduser('~/campfire'), 'cache', 'coverage')
+
+
+def test_closed_shutters_are_closed_whatever_the_state_says():
+    # a stuck shutter that the slit keeps as the source's: the geometry of '1x1' with shutter 1 closed is that of '101'
+    a = C.geometry_on_block(_transform, 0, 0, 0, 20, '1x1', 1.15, ncols=50, nrows=20, closed={1})
+    c = C.geometry_on_block(_transform, 0, 0, 0, 20, '1x1', 1.15, ncols=50, nrows=20)
+    fin = a['finite']
+    assert a['kx'] == 1 and np.array_equal(a['ys'][fin], c['ys'][fin])                    # the source shutter still anchors the rows
+    assert not a['is_open'][a['j'] == 1].any() and c['is_open'][c['j'] == 1].all()
+    from campfire_pipeline.nirspec.barshadow_calibration import segment_map
+    seg = segment_map(c['j'], c['f'], '101')[0]
+    assert np.array_equal(a['seg'][fin], seg[fin]) and not np.array_equal(a['seg'][fin], c['seg'][fin])

@@ -149,15 +149,34 @@ def test_smooth_spectrum_clips_outliers_and_averages():
     assert np.array_equal(f0, f, equal_nan=True) and not c0.any()
 
 
-def test_missing_pass1_or_frame_is_an_error(stand_ins):
-    """Every source the maps name has a pass 1: a contaminant without one, or without
-    the frame of an exposure whose light the maps put on the target, is an error, not
-    a pixel to mask. A frame absent because the contaminant is not in that exposure
-    (``nosrc``) is no light; one the maps put no light from is not needed."""
+def test_a_source_without_a_pass1_is_not_predicted(stand_ins):
+    """A source the maps name that has no pass 1 (no nod difference of it reaches stage 3)
+    is listed, nothing is predicted for it, and the wavelengths where its shutter crosses
+    the target's main shutter are not separable (``fnu_contam`` NaN there)."""
+    t_exps, _ = _source(1, 0.0, 10.0)
+    P = CT.predict(t_exps, 1, {'x': None}, lambda s: None, '.', why_missing=lambda s: 'one frame only')
+    assert P.unmodeled == {2: 'one frame only'} and not P.contributors
+    assert all(not np.any(p) for p in P.pred) and any(m.any() for m in P.unmodeled_px)
+    h = CT.notsep_hdu(t_exps, P)
+    lam, ns = np.asarray(h.data['lam'], float), np.asarray(h.data['notsep'], bool)
+    hit = np.concatenate([e.wav[m] for e, m in zip(t_exps, P.unmodeled_px)])
+    assert ns.any() and np.all(np.diff(lam) > 0)
+    assert lam[ns].min() == pytest.approx(hit.min(), abs=0.02) and lam[ns].max() == pytest.approx(hit.max(), abs=0.02)
+    # added to the joint pass 1's own table when there is one
+    from astropy.io import fits
+    base = fits.BinTableHDU.from_columns([fits.Column(name='lam', format='D', array=lam),
+                                          fits.Column(name='notsep', format='L', array=~ns)], name='NOTSEP')
+    assert np.asarray(CT.notsep_hdu(t_exps, P, base).data['notsep'], bool).all()
+    P.unmodeled_px = [np.zeros_like(m) for m in P.unmodeled_px]
+    assert CT.notsep_hdu(t_exps, P) is None and CT.notsep_hdu(t_exps, P, base) is base
+
+
+def test_missing_frame_is_an_error(stand_ins):
+    """A contaminant whose pass 1 lacks the frame of an exposure whose light the maps put on
+    the target is an error, not a pixel to mask. A frame absent because the contaminant is
+    not in that exposure (``nosrc``) is no light; one the maps put no light from is not needed."""
     t_exps, _ = _source(1, 0.0, 10.0)
     c_exps, Rc = _source(2, 0.3, 5.0)
-    with pytest.raises(CT.MissingContaminant, match='no pass 1'):
-        CT.predict(t_exps, 1, {'x': None}, lambda s: None, '.')
     P1 = _pass1_of(Rc, 2)
     key = CT.exposure_key(t_exps[2].name)
     del P1.frames[key]
@@ -602,9 +621,9 @@ def test_boxcar_contaminant_is_subtracted_and_counted(stand_ins):
     assert not P.boxcar
 
 
-def test_missing_pass1_error_quotes_the_recorded_reason(stand_ins, tmp_path):
+def test_missing_pass1_keeps_the_recorded_reason(stand_ins, tmp_path):
     """A source with no pass 1 (its own fell back and it has no boxcar either) leaves its
-    reason beside the pass-1 files; a target its trace crosses fails with that reason."""
+    reason beside the pass-1 files; a target its trace crosses carries that reason."""
     ws = str(tmp_path)
     path = CT.missing_path(ws, 'obs_prism_3')
     os.makedirs(os.path.dirname(path))
@@ -612,9 +631,9 @@ def test_missing_pass1_error_quotes_the_recorded_reason(stand_ins, tmp_path):
         f.write('no_usable_pixels: no stage-3 s2d or spectrum to take its 3-pixel boxcar from\n')
     assert CT.missing_reason(ws, 'obs_prism_2') is None
     t_exps, _ = _source(1, 0.0, 10.0)
-    with pytest.raises(CT.MissingContaminant, match='no stage-3 s2d'):          # the maps name source 2 here
-        CT.predict(t_exps, 1, {'x': None}, lambda s: None, ws,
+    P = CT.predict(t_exps, 1, {'x': None}, lambda s: None, ws,                  # the maps name source 2 here
                    why_missing=lambda s: CT.missing_reason(ws, 'obs_prism_3'))
+    assert 'no stage-3 s2d' in P.unmodeled[2]
 
 
 def test_spec3_boxcar3_is_stage3_fnu_3px(tmp_path):
