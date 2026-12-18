@@ -228,6 +228,33 @@ def auxiliary(config, field, filters, max_days):
 @main.command()
 @common_options
 @click.option('--filters', multiple=True, default=None, cls=VariadicOption,
+              help='Filters to write masks for (default: all from field).')
+@click.option('--from', 'source', default=None,
+              help='Filter whose mosaics give the mask (default: each '
+                   'filter its own).')
+@click.option('--pixel-scale', default=None,
+              help='Mosaics of this scale only, e.g. 60mas (default: all).')
+def srcmask(config, field, filters, source, pixel_scale):
+    """Write a filter's full-depth source mask for superbg's mask_file.
+
+    Copies the source masks of the filter's mosaic tiles into
+    <mask_dir>/srcmask/<filter>/. Set mask_file to use them; superbg then
+    rebuilds the visits whose exposures they mask.
+    """
+    from campfire_pipeline.miri.srcmask import build
+
+    _, field_obj = _setup(config, field)
+    for filt in _filters(filters, field_obj):
+        out, written = build(field_obj, filt, source=source,
+                             pixel_scale=pixel_scale)
+        click.echo(f"{filt}: {len(written)} tile mask(s) in {out}\n"
+                   f"  [{field_obj.name}.miri.superbg.by_filter.{filt}]\n"
+                   f"  mask_file = \"srcmask/{filt}/*.fits\"")
+
+
+@main.command()
+@common_options
+@click.option('--filters', multiple=True, default=None, cls=VariadicOption,
               help='Filters to process (default: all from field).')
 @click.option('--stage', type=click.Choice(['uncal', 'canonical']),
               default='canonical', show_default=True,

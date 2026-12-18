@@ -32,7 +32,7 @@ The process phase runs `detector1`, `image2`, `edge`, `superbg`, `bkg` and `prev
 
 A MIRI exposure carries a pattern fixed to the detector (dark and reset residuals, and flat-field error times the thermal background). At long wavelengths it is far above the sky noise, and the calibration reference files do not remove it. Following the SMILES reduction (Alberts et al. 2024), `superbg` subtracts a super-background from each exposure: the median of other exposures in the same filter, with sources masked, which the dithers and pointings turn into an image of the detector alone. An exposure is always left out of its own template, so its sources cannot subtract themselves.
 
-Because an exposure's template depends on the other exposures, `superbg` runs on all of a filter's exposures at once, and adding exposures to a field changes the templates of those already there. A filter with fewer than four exposures gets no template.
+Because an exposure's template depends on the other exposures, `superbg` runs on all of a filter's exposures at once, and adding exposures to a field changes the templates of those already there. A later run rebuilds only the visits whose pools changed: a new, skipped or remade exposure, or a new mask. A filter with fewer than four exposures gets no template.
 
 #### Pools
 
@@ -44,7 +44,7 @@ Before the donors are combined, each pool member's smooth deviation from the poo
 
 #### Source Masks
 
-Sources are masked over two rounds of template, subtraction and detection. Each round detects sources in every exposure and in the mosaic of each visit, which is about twice as deep as a single exposure. On Abell 2744 F770W, with the visit masks, faint injected sources were caught 67 to 100% of the time (17 to 25% without) and kept 93 to 98% of their flux (78 to 88% without), and the mosaic came out 6% deeper. The template's masks are dilated half as much as the background step's: a median over many donors already rejects most source light, and every masked pixel is a donor lost. A field can add a mask of its own, such as a segmentation map from deeper imaging. Artifacts in single exposures, such as scattered light and satellite trails, are masked by hand, and those pixels are left out of every template and background fit.
+Sources are masked over two rounds of template, subtraction and detection. Each round detects sources in every exposure and in the mosaic of each visit, which is about twice as deep as a single exposure. On Abell 2744 F770W, with the visit masks, faint injected sources were caught 67 to 100% of the time (17 to 25% without) and kept 93 to 98% of their flux (78 to 88% without), and the mosaic came out 6% deeper. The template's masks are dilated half as much as the background step's: a median over many donors already rejects most source light, and every masked pixel is a donor lost. A field can add a mask of its own, such as a segmentation map from deeper imaging or the source mask of its own finished mosaic. Artifacts in single exposures, such as scattered light and satellite trails, are masked by hand, and those pixels are left out of every template and background fit.
 
 #### F2100W and F2550W
 

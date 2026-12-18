@@ -31,6 +31,12 @@ sqrt(VAR_RNOISE) by visit), which mis-weighted visits against each other and
 let the mosaic background over-mask the visits it underweighted the noise of.
 Pixels under the exposure's user mask (``CFMASK``) are left out of every fit,
 as in ``superbg``. Writes ``SRCMASK`` and stamps ``CFP_BKG``.
+
+The step can be undone (:func:`undo`), as ``superbg`` can: it keeps the image
+it subtracted (``BKGCORR``), the pixels it newly flagged (``BKGDQ``) and its
+variance factor (``BKGVARF``). ``superbg`` reads an exposure back to the frame
+it first saw, so it can rebuild a visit's templates (and this step then run
+again) without remaking the exposure from its uncal file.
 """
 
 import os
@@ -131,6 +137,66 @@ def reduce_frame(sci, err, dq, var_total, filt, subarray, step_config,
     return correction, srcmask, good, factor, level
 
 
+def reversible(header, extnames):
+    """Whether :func:`undo` can return this exposure to its frame before the
+    step: the step has not run on it, or it kept what it did.
+
+    What the step did is on the frame while ``BKGVARF`` is in the header,
+    whatever the stamps say (``reset --from superbg`` clears ``CFP_BKG`` and
+    leaves the data); a writer that puts the frame back before the step
+    removes it."""
+    return ('BKGVARF' in header and 'BKGCORR' in extnames) or (
+        'CFP_BKG' not in header)
+
+
+def undo(hdul):
+    """The arrays of an exposure as they were before this step, from an open
+    HDU list: ``(sci, err, dq, var)``, ``var`` a dict of the three variance
+    arrays. Returns None when the step has not run on it. The frame comes
+    back to float32 rounding (``BKGCORR`` is what was subtracted, and the input
+    itself where the result was not finite)."""
+    if 'BKGVARF' not in hdul[0].header:
+        if 'CFP_BKG' in hdul[0].header:
+            raise ValueError(
+                f"bkg ran on {hdul.filename()} without keeping BKGCORR; it "
+                f"can only be remade from its uncal file")
+        return None
+    if 'BKGCORR' not in hdul:
+        raise ValueError(
+            f"bkg ran on {hdul.filename()} without keeping BKGCORR; it can only "
+            f"be remade from its uncal file")
+    from jwst.datamodels import dqflags
+    dnu = np.uint32(dqflags.pixel['DO_NOT_USE'])
+    factor = float(hdul[0].header['BKGVARF'])
+    flagged = hdul['BKGDQ'].data > 0
+    sci = (hdul['SCI'].data.astype(np.float32)
+           + hdul['BKGCORR'].data.astype(np.float32))
+    dq = hdul['DQ'].data.astype(np.uint32)
+    dq = np.where(flagged, dq & ~dnu, dq)
+    err = (hdul['ERR'].data / np.sqrt(factor)).astype(np.float32)
+
+    def unscale(name):
+        a = hdul[name].data.astype(np.float32)
+        return np.where(np.isinf(a), 0.0, a / factor).astype(np.float32)
+    poisson, flat = unscale('VAR_POISSON'), unscale('VAR_FLAT')
+    # VAR_RNOISE carries factor x (the sum of the three)
+    rnoise = unscale('VAR_RNOISE') - poisson - flat
+    return sci, err, dq, dict(VAR_RNOISE=rnoise, VAR_POISSON=poisson,
+                              VAR_FLAT=flat)
+
+
+def variance_before(hdul):
+    """The total variance (``VAR_RNOISE + VAR_POISSON + VAR_FLAT``) of an
+    open exposure before this step: the step's ``VAR_RNOISE`` is that total
+    times its factor."""
+    if 'BKGVARF' not in hdul[0].header:
+        return sum(hdul[k].data.astype(np.float32)
+                   for k in ('VAR_RNOISE', 'VAR_POISSON', 'VAR_FLAT'))
+    v = hdul['VAR_RNOISE'].data.astype(np.float32)
+    return np.where(np.isinf(v), 0.0, v / float(hdul[0].header['BKGVARF'])
+                    ).astype(np.float32)
+
+
 def bkg_step(exposure_file, field, step_config, overwrite=False, status=None,
              components_out=None):
     """Run the background step on one canonical exposure."""
@@ -156,8 +222,10 @@ def bkg_step(exposure_file, field, step_config, overwrite=False, status=None,
         out = sci0 - correction
         bad = ~np.isfinite(out)
         out[bad] = 0
-        model.dq[bad] = np.bitwise_or(model.dq[bad],
-                                      dqflags.pixel['DO_NOT_USE'])
+        dnu = dqflags.pixel['DO_NOT_USE']
+        # only the pixels this step newly flags, so undo() clears exactly those
+        newly = bad & ((model.dq & dnu) == 0)
+        model.dq[bad] = np.bitwise_or(model.dq[bad], dnu)
         model.data = out.astype(sci0.dtype)
         model.meta.background.level = level
         model.meta.background.subtracted = True
@@ -187,10 +255,17 @@ def bkg_step(exposure_file, field, step_config, overwrite=False, status=None,
                  f"row_window={int(strp.get('row_window', 0))}, "
                  f"column_window={int(strp.get('column_window', 0))}, "
                  f"window_shrink={float(strp.get('window_shrink', 64)):g}")
+        updates = cfp.format(keyset=cfp.MIRI, CFP_BKG=stamp)
+        updates['BKGVARF'] = (float(factor),
+                              'campfire: bkg variance factor (see BKGCORR)')
         atomic_save(
-            model, exposure_file,
-            header_updates=cfp.format(keyset=cfp.MIRI, CFP_BKG=stamp),
+            model, exposure_file, header_updates=updates,
             extra_hdus=[fits.ImageHDU(srcmask.astype('uint8'),
-                                      name='SRCMASK')])
+                                      name='SRCMASK'),
+                        # where the result was not finite (written 0), the
+                        # input itself, so undo() gives it back exactly
+                        fits.ImageHDU(np.where(bad, sci0, correction)
+                                      .astype(np.float32), name='BKGCORR'),
+                        fits.ImageHDU(newly.astype('uint8'), name='BKGDQ')])
         log(f"bkg done (level={level:.5e}, var_factor={factor:.2f}): "
             f"{rootname}")

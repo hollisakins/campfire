@@ -126,6 +126,12 @@ class StepStatus:
         for p in paths:
             self.mark(p, key)
 
+    def unmark(self, path, key):
+        """Record that ``key`` no longer holds on ``path`` (a step that
+        rewrote the file cleared it)."""
+        self._present.setdefault(path, set()).discard(key)
+        self._hashes.get(path, {}).pop(key, None)
+
     def forget(self, path):
         """Treat ``path`` as carrying no step at all, whatever is on disk.
 

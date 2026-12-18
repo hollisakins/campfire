@@ -40,13 +40,18 @@ of the frame the first time the step sees it, kept in the ``SBKGLEV`` keyword:
 ``bkg`` later subtracts it, so a re-run could not measure it again.
 
 Because the template of an exposure depends on the other exposures of its
-pool, the step re-runs the whole filter when any member is unstamped, and
-adding exposures to a field changes the templates of the ones already there.
+pool, adding exposures to a field changes the templates of the ones already
+there. Each run records every visit's pool (``pools_<filter>.json`` beside
+the reference files) and each exposure keeps its final source mask
+(``SBKGMASK``); a later run in ``process`` rebuilds only the visits whose
+pool changed (:func:`plan`), with the other exposures as donors, read back
+through ``bkg`` (which keeps what it did) to the frames first seen.
 
 A filter with fewer than ``min_exposures`` exposures gets no template: the
 exposures are stamped ``CFP_SBKG = 'skipped: ...'`` and go on to ``bkg``.
 """
 
+import hashlib
 import json
 import os
 
@@ -71,27 +76,58 @@ def _read(path):
     ``SBKGDQ``: the pixels it flagged), and both are undone here whenever they
     are present, whatever the ``CFP_SBKG`` stamp says: ``reset --from superbg``
     clears the stamp and leaves the data, and a re-run must start from the
-    same frame as the first run.
+    same frame as the first run. ``bkg``, which runs after, is undone first
+    (:func:`miri.steps.bkg.undo`); an exposure it ran on without keeping what
+    it subtracted (``reversible`` False) is read as it is.
     """
     from jwst.datamodels import dqflags
+    from campfire_pipeline.miri.steps import bkg
 
     with fits.open(path, memmap=False) as h:
         hdr = h[0].header
-        sci = h['SCI'].data.astype(np.float32)
-        err = h['ERR'].data.astype(np.float32)
-        dq = h['DQ'].data.astype(np.uint32)
+        names = [x.name for x in h]
+        reversible = bkg.reversible(hdr, names)
+        before = bkg.undo(h) if reversible else None
+        if before is not None:
+            sci, err, dq, _ = before
+        else:
+            sci = h['SCI'].data.astype(np.float32)
+            err = h['ERR'].data.astype(np.float32)
+            dq = h['DQ'].data.astype(np.uint32)
         if 'SUPERBG' in h:
             sci = sci + h['SUPERBG'].data.astype(np.float32)
         if 'SBKGDQ' in h:
             dnu = np.uint32(dqflags.pixel['DO_NOT_USE'])
             dq = np.where(h['SBKGDQ'].data > 0, dq & ~dnu, dq)
+        srcmask = h['SBKGMASK'].data > 0 if 'SBKGMASK' in h else None
         mjd = h['SCI'].header.get('MJD-AVG', hdr.get('EXPMID'))
     # fit_dq: what the templates, masks and pool choice use, with the user
     # mask (CFMASK) as DO_NOT_USE; dq: what is written back, without it
     return dict(sci=sci, err=err, dq=dq,
                 fit_dq=masks.with_user_mask(path, dq), mjd=float(mjd),
                 level=hdr.get('SBKGLEV'), bkg_done='CFP_BKG' in hdr,
+                reversible=reversible, srcmask=srcmask,
                 subarray=str(hdr.get('SUBARRAY', 'FULL')).upper())
+
+
+# The stamps of the steps before this one: an exposure whose stamps changed
+# (remade from its uncal, a new user mask) has a new frame.
+_INPUT_KEYS = ('CFP_DET1', 'CFP_IMG2', 'CFP_EDGE', 'CFP_MASK')
+
+
+def _facts(path):
+    """What the plan of a re-run needs, from the headers only."""
+    with fits.open(path, memmap=False, lazy_load_hdus=True) as h:
+        hdr = h[0].header
+        mjd = h['SCI'].header.get('MJD-AVG', hdr.get('EXPMID'))
+        names = [x.name for x in h]
+    sig = '|'.join(str(hdr.get(k)) for k in _INPUT_KEYS)
+    return dict(
+        subarray=str(hdr.get('SUBARRAY', 'FULL')).upper(), mjd=float(mjd),
+        level=hdr.get('SBKGLEV'), stamped='CFP_SBKG' in hdr,
+        stored='SBKGMASK' in names and str(hdr.get('CFP_SBKG', '')
+                                            ).startswith('pool='),
+        sig=hashlib.sha1(sig.encode()).hexdigest()[:16])
 
 
 def _source_mask(args):
@@ -119,8 +155,19 @@ def max_days_of(cfg):
     return value if value > 0 else float('inf')
 
 
+def _time_pools(mjd, visit, levels, cfg, auxiliary):
+    """The pools of :func:`superbg.visit_pools` on the step's settings."""
+    tol = cfg.get('level_tolerance')
+    return superbg.visit_pools(
+        mjd, visit, levels, max_days=max_days_of(cfg),
+        level_tolerance=float(tol) if tol else None,
+        max_pool=int(cfg.get('max_pool', 48)),
+        min_pool=int(cfg.get('min_pool', 12)), auxiliary=auxiliary)[0]
+
+
 def _build(sci, usable, mjd, visit, cfg, two_scale, levels=None,
-           auxiliary=None, region=None, pools=None, match=True):
+           auxiliary=None, region=None, pools=None, match=True,
+           targets=None):
     tol = cfg.get('level_tolerance')
     noise = cfg.get('hole_noise', 1.0)
     return superbg.build_templates(
@@ -136,7 +183,8 @@ def _build(sci, usable, mjd, visit, cfg, two_scale, levels=None,
         hole_noise=float(noise) if noise else None, region=region,
         pools=pools,
         donor_match=int(cfg.get('donor_match', 0)) if match else 0,
-        fill_pool=int(cfg.get('fill_pool', 0)) if match else 0)
+        fill_pool=int(cfg.get('fill_pool', 0)) if match else 0,
+        targets=targets)
 
 
 def _bkg_frame(args):
@@ -147,9 +195,9 @@ def _bkg_frame(args):
     disqualifies the candidate."""
     frame, err, dq, path, filt, subarray, bkg_cfg = args
     from campfire_pipeline.miri.steps.bkg import reduce_frame
+    from campfire_pipeline.miri.steps.bkg import variance_before
     with fits.open(path, memmap=False) as h:
-        var = sum(h[k].data.astype(np.float32)
-                  for k in ('VAR_RNOISE', 'VAR_POISSON', 'VAR_FLAT'))
+        var = variance_before(h)
     try:
         corr, _, good, factor, _ = reduce_frame(frame, err, dq, var, filt,
                                                 subarray, bkg_cfg)
@@ -178,7 +226,7 @@ def _warm(z, z_all, members, region, covered, nsig):
 
 def _auto_pools(sci, usable, mjd, visit, cfg, filt, levels, auxiliary,
                 n_processes, geometry, region, err, dq, paths, bkg_config,
-                subarray, good, two_scale=False):
+                subarray, good, two_scale=False, targets=None):
     """Pools chosen by :func:`superbg.select_pools` on the final masks, each
     checked by the aperture depth of its visit's mosaic after the template
     and the background step, and logged against the time pools. The
@@ -193,7 +241,8 @@ def _auto_pools(sci, usable, mjd, visit, cfg, filt, levels, auxiliary,
     visit's exposures at one pointing left the bright sources of Abell 2744
     F560W jw04530001001 without a template in every exposure (3% of the
     visit), which the apertures, all on background, did not see. The
-    background step runs in ``n_processes`` workers, the only ones."""
+    background step runs in ``n_processes`` workers, the only ones.
+    ``targets`` (visits; None: all) limits the search to those visits."""
     from concurrent.futures import ThreadPoolExecutor
     from campfire_pipeline.common.parallel import dispatch
     from campfire_pipeline.miri import visitmask
@@ -202,11 +251,7 @@ def _auto_pools(sci, usable, mjd, visit, cfg, filt, levels, auxiliary,
     noise = cfg.get('hole_noise', 1.0)
     lev = (np.full(len(z), np.nan) if levels is None
            else np.asarray(levels, float))
-    ref, _ = superbg.visit_pools(
-        mjd, visit, lev, max_days=max_days_of(cfg),
-        level_tolerance=float(tol) if tol else None,
-        max_pool=int(cfg.get('max_pool', 48)),
-        min_pool=int(cfg.get('min_pool', 12)), auxiliary=auxiliary)
+    ref = _time_pools(mjd, visit, lev, cfg, auxiliary)
     hole_fill = float(cfg.get('hole_fill', 0))
     hole_noise = float(noise) if noise else None
     sigma = superbg.frame_noise(z) if hole_fill and hole_noise else None
@@ -323,7 +368,7 @@ def _auto_pools(sci, usable, mjd, visit, cfg, filt, levels, auxiliary,
         max_pool=int(cfg.get('auto_max_pool', 96)),
         margin=float(cfg.get('auto_margin', 0.02)),
         confidence=float(cfg.get('auto_confidence', 0.975)),
-        n_threads=nproc, reference=ref, check=check)
+        n_threads=nproc, reference=ref, check=check, targets=targets)
     for v, d in info.items():
         if d['visits'] is None:
             log(f"  superbg {filt}: {v} could not be scored; time pool "
@@ -342,7 +387,8 @@ def _auto_pools(sci, usable, mjd, visit, cfg, filt, levels, auxiliary,
 def reduce_group(sci, err, good, mjd, visit, filt, cfg, mask_cfg,
                  n_processes=1, levels=None, auxiliary=None, region=None,
                  geometry=None, user_mask=None, dq=None, paths=None,
-                 bkg_config=None, subarray='FULL'):
+                 bkg_config=None, subarray='FULL', targets=None,
+                 fixed_mask=None):
     """Templates, source masks and warm pixels for one stack of exposures.
 
     ``good`` is the fit-eligible pixels of each frame, ``levels`` the
@@ -356,6 +402,10 @@ def reduce_group(sci, err, good, mjd, visit, filt, cfg, mask_cfg,
     also needs ``geometry``, ``dq``, ``paths`` (the files, for their variance
     arrays) and ``bkg_config`` (``[miri.bkg]``), to run the background step on
     the candidate pools.
+    ``targets`` (bool per exposure, whole visits; None: all) limits the work
+    to those exposures: the others are donors whose source mask is fixed
+    (``fixed_mask``, a bool stack), and they get no template, mask or warm
+    pixels of their own.
     Returns the dict of :func:`superbg.build_templates` plus ``srcmask`` (the
     final source masks), ``warm`` (bool image per exposure, its visit's) and
     ``stacks`` (``{visit: (stack template, warm mask, member indices,
@@ -368,6 +418,12 @@ def reduce_group(sci, err, good, mjd, visit, filt, cfg, mask_cfg,
     extra = (np.zeros(sci.shape, bool) if user_mask is None
              else np.asarray(user_mask, bool))
     srcmask = extra.copy()
+    want = (np.ones(len(sci), bool) if targets is None
+            else np.asarray(targets, bool))
+    if targets is not None:
+        srcmask[~want] = np.asarray(fixed_mask, bool)[~want]
+    todo = np.nonzero(want)[0]
+    sel = good & want[:, None, None]
     for it in range(int(cfg.get('mask_iterations', 2))):
         # plain templates for the masks: with donor_match here, the mask of
         # a bright source at the top of the Lyot field grew to cover the
@@ -376,21 +432,23 @@ def reduce_group(sci, err, good, mjd, visit, filt, cfg, mask_cfg,
         # donors, whose roll-off there is twice as deep
         out = _build(sci, good & ~srcmask, mjd, visit, cfg, two_scale=False,
                      levels=levels, auxiliary=auxiliary, region=region,
-                     match=False)
-        resid = sci - out['template'] - out['levels'][:, None, None]
-        tasks = []
-        for i in range(len(sci)):
+                     match=False, targets=targets)
+        tasks = {}
+        for i in todo:
+            resid = sci[i] - out['template'][i] - out['levels'][i]
             ok = good[i] & (out['cover'][i] | out['filled'][i])
             r = superbg.remove_row_column_medians(
-                np.where(ok, resid[i], 0.0), ok & ~srcmask[i])
-            tasks.append((r, err[i], ok, filt, mask_cfg))
-        srcmask = np.array(dispatch(_source_mask, tasks,
-                                    n_processes=n_processes))
-        msg = f"{srcmask[good].mean():.1%} of good pixels masked"
+                np.where(ok, resid, 0.0), ok & ~srcmask[i])
+            tasks[i] = (r, err[i], ok, filt, mask_cfg)
+        del out
+        srcmask[todo] = np.array(dispatch(_source_mask, list(tasks.values()),
+                                          n_processes=n_processes))
+        msg = f"{srcmask[sel].mean():.1%} of good pixels masked"
         if geometry is not None and cfg.get('visit_masks', True):
             from campfire_pipeline.miri import visitmask
             vis = np.asarray(visit)
-            groups = list(dict.fromkeys(vis.tolist()))
+            groups = [v for v in dict.fromkeys(vis.tolist())
+                      if want[vis == v].all()]
             vmask_cfg = dict(mask_cfg, **(cfg.get('visit_mask') or {}))
             vtasks = []
             for v in groups:
@@ -403,12 +461,12 @@ def reduce_group(sci, err, good, mjd, visit, filt, cfg, mask_cfg,
             for v, vm in zip(groups, dispatch(visitmask.visit_mask, vtasks,
                                               n_processes=n_processes)):
                 srcmask[vis == v] |= vm
-            msg = (f"{exposure_only[good].mean():.1%} of good pixels masked "
-                   f"per exposure, {srcmask[good].mean():.1%} with the visit "
+            msg = (f"{exposure_only[sel].mean():.1%} of good pixels masked "
+                   f"per exposure, {srcmask[sel].mean():.1%} with the visit "
                    f"mosaics")
         if user_mask is not None:
-            srcmask |= extra
-            msg += f", {srcmask[good].mean():.1%} with the mask file"
+            srcmask[todo] |= extra[todo]
+            msg += f", {srcmask[sel].mean():.1%} with the mask file"
         log(f"  superbg {filt}: mask pass {it + 1}, {msg}")
 
     usable = good & ~srcmask
@@ -421,13 +479,15 @@ def reduce_group(sci, err, good, mjd, visit, filt, cfg, mask_cfg,
         pools = _auto_pools(sci, usable, mjd, visit, cfg, filt, levels,
                             auxiliary, n_processes, geometry, region, err,
                             dq, paths, bkg_config, subarray, good,
-                            two_scale=two_scale)
+                            two_scale=two_scale,
+                            targets=None if targets is None else set(
+                                np.asarray(visit)[want].tolist()))
     elif str(cfg.get('pool', 'time')).lower() != 'time':
         raise ValueError(f"superbg: pool = {cfg['pool']!r}; "
                          f"expected 'time' or 'auto'")
     out = _build(sci, usable, mjd, visit, cfg, two_scale=two_scale,
                  levels=levels, auxiliary=auxiliary, region=region,
-                 pools=pools)
+                 pools=pools, targets=targets)
     out['pool_mode'] = 'auto' if pools is not None else 'time'
 
     # Warm pixels and the record of each visit's pool, from its stack.
@@ -439,6 +499,8 @@ def reduce_group(sci, err, good, mjd, visit, filt, cfg, mask_cfg,
     visit = np.asarray(visit)
     z_all, _ = superbg.zero_median_stack(sci, good)
     for v, members in out['pools'].items():
+        if not want[visit == v].any():
+            continue
         stack, w = _warm(z, z_all, members, region,
                          out['cover'][visit == v].all(axis=0), nsig)
         coverage = np.isfinite(z[members]).sum(axis=0).astype(np.uint16)
@@ -486,8 +548,104 @@ def _write_reference(field, filt, subarray, visit, stack, warm, coverage,
     return path
 
 
+class _Rows:
+    """Pixel maps of some exposures, indexed like the whole stack's."""
+
+    def __init__(self, rows):
+        self.rows = rows
+
+    def __getitem__(self, idx):
+        return np.array([self.rows[int(i)] for i in np.atleast_1d(idx)])
+
+
+def _record_path(field, filt, subarray):
+    tag = '' if subarray == 'FULL' else f'_{subarray.lower()}'
+    return os.path.join(field.superbg_dir, f'pools_{filt}{tag}.json')
+
+
+def _load_record(path):
+    try:
+        with open(path) as f:
+            rec = json.load(f)
+    except (OSError, ValueError):
+        return None
+    return rec if rec.get('version') == 1 else None
+
+
+def _save_record(path, rec):
+    os.makedirs(os.path.dirname(path), exist_ok=True)
+    tmp = path + '.tmp'
+    with open(tmp, 'w') as f:
+        json.dump(rec, f, indent=1, sort_keys=True)
+    os.replace(tmp, path)
+
+
+def mask_files(field, cfg):
+    """The paths of ``mask_file``: one name or a list, each relative to the
+    field's ``mask_dir`` (or absolute) and possibly a glob, such as the
+    tiles ``cfpipe miri srcmask`` writes. A name that finds nothing is an
+    error."""
+    import glob
+    entry = cfg.get('mask_file') or []
+    out = []
+    for name in ([entry] if isinstance(entry, str) else list(entry)):
+        path = os.path.join(field.mask_dir, name)
+        found = sorted(glob.glob(path))
+        if not found:
+            raise FileNotFoundError(
+                f"superbg: mask_file {name!r} not found (looked for {path})")
+        out += [f for f in found if f not in out]
+    return out
+
+
+def _mask_identity(paths):
+    """What says a mask file changed: its path, size and time."""
+    return sorted([p, os.stat(p).st_size, os.stat(p).st_mtime_ns]
+                  for p in paths) or None
+
+
+def _bits_hash(mask):
+    return hashlib.sha1(np.packbits(np.asarray(mask, bool)).tobytes()
+                        ).hexdigest()[:16]
+
+
+def plan(names, visit, sig, mf, stored, time_pools, record, config_hash):
+    """The visits a re-run must rebuild, or None when it must rebuild all.
+
+    An exposure has changed when it is new, its frame or user mask changed
+    (``sig``: its earlier steps' stamps), its share of the mask file changed
+    (``mf``), or it has no stored source mask (``stored``). A visit is
+    rebuilt when one of its own exposures changed, its pool holds one that
+    changed or left the filter, or its pool by time (``time_pools``, visit ->
+    rootnames) is not the one recorded (an exposure arrived nearby). The
+    other visits' exposures are donors only, with the source masks they keep,
+    so all of them must have one; with no ``record`` of the last run, or one
+    made under another config (``config_hash``), every visit is rebuilt.
+    """
+    if record is None or record.get('config') != config_hash:
+        return None
+    seen = record['exposures']
+    changed = {n for n, s_, m, ok in zip(names, sig, mf, stored)
+               if not ok or n not in seen or seen[n]['sig'] != s_
+               or seen[n]['mf'] != m}
+    gone = set(seen) - set(names)
+    visit = np.asarray(visit)
+    targets = set()
+    for v in dict.fromkeys(visit.tolist()):
+        rec = record['visits'].get(v)
+        own = {n for n, w in zip(names, visit) if w == v}
+        if (rec is None or own & changed
+                or set(rec['pool']) & (changed | gone)
+                or set(rec['time_pool']) != set(time_pools[v])):
+            targets.add(v)
+    if any(not ok for ok, w in zip(stored, visit) if w not in targets):
+        return None
+    return targets
+
+
 def run_superbg(exposure_files, field, filt, step_config, mask_config,
-                n_processes=1, auxiliary=(), bkg_config=None, hold=()):
+                n_processes=1, auxiliary=(), bkg_config=None, hold=(),
+                partial=False):
     """Run the step on every exposure of one filter. Returns the paths
     written.
 
@@ -501,19 +659,36 @@ def run_superbg(exposure_files, field, filt, step_config, mask_config,
     template, written), since a donor must have its sources masked; only the
     reference files and the short-pool warning are kept to the field's visits.
     ``bkg_config`` (``[miri.bkg]``) is needed by ``pool = "auto"``.
+
+    With ``partial``, only the visits whose pool changed since the last run
+    are rebuilt (:func:`plan`, on the ``pools_<filter>.json`` record of the
+    last run in the field's superbg directory); the others' exposures are
+    donors, read back to the frame the step first saw, with the source masks
+    they keep (``SBKGMASK``). Their own masks are not searched again, so a
+    rebuilt template can differ a little from a full run's. A filter whose
+    exposures all carry the step but has no record (made before it was kept)
+    is left as it is.
+
+    A written exposure ``bkg`` had run on is written as it was before
+    ``bkg``, without its ``CFP_BKG`` and ``CFP_PREV``: those steps run again.
     """
     from jwst.datamodels import dqflags
 
     cfg = filter_config(step_config, filt)
     min_exposures = int(cfg.get('min_exposures', 4))
-    data = {p: _read(p) for p in exposure_files}
+    facts = {p: _facts(p) for p in exposure_files}
     auxiliary = set(auxiliary)
     hold = set(hold)
     written = []
-    for subarray in sorted({d['subarray'] for d in data.values()}):
-        paths = [p for p in exposure_files if data[p]['subarray'] == subarray]
+    config_hash = cfp.config_hashes().get('CFP_SBKG')
+    mpaths = mask_files(field, cfg)
+    mask_id = _mask_identity(mpaths)
+    for subarray in sorted({d['subarray'] for d in facts.values()}):
+        paths = [p for p in exposure_files if facts[p]['subarray'] == subarray]
         names = [os.path.basename(p).removesuffix('.fits') for p in paths]
         if len(paths) < min_exposures:
+            if partial and all(facts[p]['stamped'] for p in paths):
+                continue
             log(f"superbg {filt} {subarray}: {len(paths)} exposure(s), fewer "
                 f"than min_exposures={min_exposures}; no template")
             for p in paths:
@@ -526,6 +701,46 @@ def run_superbg(exposure_files, field, filt, step_config, mask_config,
                 written.append(p)
             continue
 
+        mjd = np.array([facts[p]['mjd'] for p in paths])
+        visit = np.array([_visit_of(n) for n in names])
+        is_aux = np.array([p in auxiliary for p in paths])
+        rpath = _record_path(field, filt, subarray)
+        record = _load_record(rpath)
+        # the mask file's share of each exposure: recorded while the file
+        # is the same, else reprojected
+        user_mask, mf = None, [''] * len(paths)
+        if mpaths:
+            if (record is not None and record.get('mask_file') == mask_id
+                    and all(n in record['exposures'] for n in names)):
+                mf = [record['exposures'][n]['mf'] for n in names]
+            else:
+                user_mask = masks.reproject_sky_mask(mpaths, paths)
+                mf = [_bits_hash(m) for m in user_mask]
+        known = np.array([np.nan if facts[p]['level'] is None
+                          else float(facts[p]['level']) for p in paths])
+        targets = None
+        if partial:
+            if record is None and all(facts[p]['stamped'] for p in paths):
+                log(f"superbg {filt} {subarray}: every exposure carries "
+                    f"CFP_SBKG and the last run left no record of its pools "
+                    f"({os.path.basename(rpath)}); nothing to rebuild")
+                continue
+            tp = _time_pools(mjd, visit, known, cfg, is_aux)
+            targets = plan(names, visit, [facts[p]['sig'] for p in paths],
+                           mf, [facts[p]['stored'] for p in paths],
+                           {v: [names[i] for i in tp[v]] for v in tp},
+                           record, config_hash)
+            if targets is not None and not targets:
+                log(f"superbg {filt} {subarray}: no pool changed; skipping")
+                continue
+        want = (np.ones(len(paths), bool) if targets is None
+                else np.isin(visit, sorted(targets)))
+        if targets is not None:
+            log(f"superbg {filt} {subarray}: rebuilding {len(targets)} of "
+                f"{len(set(visit))} visits ({int(want.sum())} exposures); "
+                f"the others are donors with their kept masks")
+
+        data = {p: _read(p) for p in paths}
         sci = np.array([data[p]['sci'] for p in paths])
         err = np.array([data[p]['err'] for p in paths])
         dqs = [data[p]['dq'] for p in paths]
@@ -538,20 +753,19 @@ def run_superbg(exposure_files, field, filt, step_config, mask_config,
         if n_user:
             log(f"superbg {filt} {subarray}: user masks (CFMASK) on {n_user} "
                 f"exposure(s)")
-        mjd = np.array([data[p]['mjd'] for p in paths])
-        visit = np.array([_visit_of(n) for n in names])
-        is_aux = np.array([p in auxiliary for p in paths])
         log(f"superbg {filt} {subarray}: {len(paths)} exposures, "
             f"{len(set(visit))} visits"
             + (f" ({int(is_aux.sum())} auxiliary exposures in "
                f"{len(set(visit[is_aux]))} visits)" if is_aux.any() else ''))
 
         # The level: kept from the first run, else measured now, unless bkg
-        # has already subtracted it (then it is unknown and sets no limit).
+        # has subtracted it and cannot be undone (then it is unknown and sets
+        # no limit).
         measured = superbg.zero_median_stack(sci, good)[1]
         levels = np.array([
             float(data[p]['level']) if data[p]['level'] is not None
-            else (np.nan if data[p]['bkg_done'] else float(measured[i]))
+            else (np.nan if data[p]['bkg_done'] and not data[p]['reversible']
+                  else float(measured[i]))
             for i, p in enumerate(paths)])
         if np.isnan(levels).any():
             log(f"superbg {filt} {subarray}: the background level of "
@@ -563,22 +777,32 @@ def run_superbg(exposure_files, field, filt, step_config, mask_config,
         if (cfg.get('visit_masks', True)
                 or str(cfg.get('pool', 'time')).lower() == 'auto'):
             from campfire_pipeline.miri import visitmask
-            geometry = visitmask.geometry(paths, visit)
-        user_mask = None
-        if cfg.get('mask_file'):
-            mpath = os.path.join(field.mask_dir, cfg['mask_file'])
-            if not os.path.exists(mpath):
-                raise FileNotFoundError(
-                    f"superbg {filt}: mask_file {cfg['mask_file']!r} not found "
-                    f"(looked for {mpath})")
-            user_mask = masks.reproject_sky_mask(mpath, paths)
-            log(f"superbg {filt} {subarray}: mask file {mpath} masks "
-                f"{user_mask[good].mean():.1%} of good pixels")
+            idx = np.nonzero(want)[0]
+            geometry = visitmask.geometry([paths[i] for i in idx], visit[idx])
+            if targets is not None:
+                geometry['pixmap'] = _Rows(dict(zip(idx.tolist(),
+                                                    geometry['pixmap'])))
+        if mpaths:
+            if user_mask is None:
+                user_mask = np.zeros(sci.shape, bool)
+                user_mask[want] = masks.reproject_sky_mask(
+                    mpaths, [p for p, w in zip(paths, want) if w])
+            log(f"superbg {filt} {subarray}: mask file(s) "
+                f"{', '.join(mpaths)} mask "
+                f"{user_mask[good & want[:, None, None]].mean():.1%} of good "
+                f"pixels")
+        fixed = None
+        if targets is not None:
+            fixed = np.array([data[p]['srcmask'] if not w
+                              else np.zeros(sci.shape[1:], bool)
+                              for p, w in zip(paths, want)])
         out = reduce_group(sci, err, good, mjd, visit, filt, cfg, mask_config,
                            n_processes=n_processes, levels=levels,
                            auxiliary=is_aux, region=region, geometry=geometry,
                            user_mask=user_mask, dq=fit_dqs, paths=paths,
-                           bkg_config=bkg_config, subarray=subarray)
+                           bkg_config=bkg_config, subarray=subarray,
+                           targets=None if targets is None else want,
+                           fixed_mask=fixed)
 
         max_days = max_days_of(cfg)
         min_pool = int(cfg.get('min_pool', 12))
@@ -608,25 +832,29 @@ def run_superbg(exposure_files, field, filt, step_config, mask_config,
                     f"{np.abs(mjd[members] - t).max():.1f} d away. Other "
                     f"MIRI {filt.upper()} imaging {wanted} "
                     f"(auxiliary exposures) would give it a matched one.")
-        sizes = [len(v[2]) for v in own_stacks.values()]
-        n_aux = [int(is_aux[v[2]].sum()) for v in own_stacks.values()]
-        log(f"superbg {filt} {subarray}: {len(sizes)} pools of "
-            f"{min(sizes)}-{max(sizes)} exposures"
-            + (f" ({min(n_aux)}-{max(n_aux)} of them auxiliary)"
-               if is_aux.any() else '')
-            + f", donors up to {out['span_days'][~is_aux].max():.1f} d away; "
-            f"{int(out['short'][~is_aux].sum())} exposure(s) in short pools; "
-            f"warm pixels {min(int(v[1].sum()) for v in own_stacks.values())}"
-            f"-{max(int(v[1].sum()) for v in own_stacks.values())}")
+        if own_stacks:
+            sizes = [len(v[2]) for v in own_stacks.values()]
+            n_aux = [int(is_aux[v[2]].sum()) for v in own_stacks.values()]
+            mine = want & ~is_aux
+            log(f"superbg {filt} {subarray}: {len(sizes)} pools of "
+                f"{min(sizes)}-{max(sizes)} exposures"
+                + (f" ({min(n_aux)}-{max(n_aux)} of them auxiliary)"
+                   if is_aux.any() else '')
+                + f", donors up to {out['span_days'][mine].max():.1f} d "
+                f"away; {int(out['short'][mine].sum())} exposure(s) in short "
+                f"pools; warm pixels "
+                f"{min(int(v[1].sum()) for v in own_stacks.values())}"
+                f"-{max(int(v[1].sum()) for v in own_stacks.values())}")
 
         dnu = np.uint32(dqflags.pixel['DO_NOT_USE'])
         for i, p in enumerate(paths):
-            if p in hold:
+            if p in hold or not want[i]:
                 continue
             template = out['template'][i]
             flag = ((region & ~out['cover'][i] & ~out['filled'][i])
                     | out['warm'][i])
             with fits.open(p, memmap=False) as h:
+                _undo_bkg_arrays(h)
                 h['SCI'].data = (sci[i] - template).astype(np.float32)
                 # only the pixels this step newly flags, so a re-run can
                 # clear exactly those (see _read)
@@ -658,6 +886,60 @@ def run_superbg(exposure_files, field, filt, step_config, mask_config,
                     h, p, header_updates=updates,
                     extra_hdus=[fits.ImageHDU(template, name='SUPERBG'),
                                 fits.ImageHDU(added.astype(np.uint8),
-                                              name='SBKGDQ')])
+                                              name='SBKGDQ'),
+                                fits.ImageHDU(
+                                    out['srcmask'][i].astype(np.uint8),
+                                    name='SBKGMASK')])
             written.append(p)
+
+        # the record the next partial run plans from
+        tp = _time_pools(mjd, visit, levels, cfg, is_aux)
+        old = record if targets is not None else None
+        rec = {'version': 1, 'config': config_hash, 'mask_file': mask_id,
+               'exposures': {}, 'visits': {}}
+        for i, n in enumerate(names):
+            if want[i]:
+                rec['exposures'][n] = {'sig': facts[paths[i]]['sig'],
+                                       'mf': mf[i] if not mpaths or
+                                       user_mask is None else
+                                       _bits_hash(user_mask[i])}
+            else:
+                rec['exposures'][n] = old['exposures'][n]
+        for v in dict.fromkeys(visit.tolist()):
+            if want[visit == v].any():
+                rec['visits'][v] = {
+                    'pool': [names[i] for i in out['pools'][v]],
+                    'time_pool': [names[i] for i in tp[v]]}
+            else:
+                rec['visits'][v] = old['visits'][v]
+        _save_record(rpath, rec)
     return written
+
+
+def rebuildable(path):
+    """Whether a partial run can read this exposure back to the frame the
+    step first saw: ``bkg`` kept what it did, and the step kept its source
+    mask (or has not run)."""
+    from campfire_pipeline.miri.steps import bkg
+    with fits.open(path, memmap=False) as h:
+        hdr = h[0].header
+        names = [x.name for x in h]
+    return bkg.reversible(hdr, names) and (
+        'CFP_SBKG' not in hdr or 'SBKGMASK' in names)
+
+
+def _undo_bkg_arrays(h):
+    """Put ``bkg``'s ERR and variance arrays of an open exposure back as they
+    were before it, and drop its stamps (and the preview's, made after it), so
+    both run again on the frame written."""
+    from campfire_pipeline.miri.steps import bkg
+    hdr = h[0].header
+    if 'BKGVARF' not in hdr or 'BKGCORR' not in h:
+        return
+    _, err, _, var = bkg.undo(h)
+    h['ERR'].data = err
+    for k, a in var.items():
+        h[k].data = a
+    for k in ('CFP_BKG', cfp.hash_key('CFP_BKG'), 'BKGVARF', 'CFP_PREV',
+              cfp.hash_key('CFP_PREV')):
+        hdr.remove(k, ignore_missing=True, remove_all=True)

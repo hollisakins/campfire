@@ -167,8 +167,21 @@ cfpipe miri status  --field <field>
 
 `process` is `detector1 -> image2 -> edge -> superbg -> bkg -> preview`.
 `superbg` works on all of a filter's exposures at once, so it waits until
-every exposure of the filter has reached it, and adding exposures to a field
-re-runs it for the whole filter.
+every exposure of the filter has reached it. Once it has run, it rebuilds
+only the visits whose pools change (a new, skipped or remade exposure, a new
+`.reg` mask or mask file), and `bkg` runs again on those.
+
+The masks `superbg` finds miss faint sources the finished mosaic shows. To
+mask them too, once the mosaics are made and their source masks checked:
+
+```bash
+cfpipe miri srcmask --field <field> --filters f770w
+```
+
+writes the tiles' masks to `<masks>/srcmask/f770w/`, to be named in
+`[<field>.miri.superbg.by_filter.f770w]` as
+`mask_file = "srcmask/f770w/*.fits"`; the next `process` rebuilds the visits
+they touch.
 
 Each visit's template needs about a dozen dithered exposures taken within a
 few days. A field with a single pointing does not have them; `superbg` warns,
