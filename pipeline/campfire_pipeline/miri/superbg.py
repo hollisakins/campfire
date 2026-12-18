@@ -543,7 +543,9 @@ def build_templates(sci, usable, mjd, visit, *, max_days=5.0,
     pool), ``two_scale`` (the visit term was added), ``n_donors``,
     ``span_days`` (largest distance in time of a donor), ``level_span`` (the
     largest relative level difference of a donor; NaN without a positive
-    level) and ``levels`` (the median removed from each frame).
+    level), ``levels`` (the median removed from each frame) and
+    ``fill_used`` (per exposure: part of its template came from
+    :func:`fill_from_all`, so from every other visit).
     """
     visit = np.asarray(visit)
     mjd = np.asarray(mjd, float)
@@ -584,9 +586,12 @@ def build_templates(sci, usable, mjd, visit, *, max_days=5.0,
             template[i], cover[i], filled[i] = exposure_template(
                 z, i, per_exp[i], sigma=sigma, hole_fill=hole_fill,
                 hole_noise=hole_noise, region=region)
+    fill_used = np.zeros(len(z), bool)
     if fill_pool:
+        own = template
         template = fill_from_all(z, template, cover, visit, fill_pool,
                                  donor_match, targets=want)
+        fill_used = (template != own).any(axis=(1, 2))
     used_two = np.zeros(len(z), bool)
     if two_scale:
         resid = z - template                       # NaN off the usable pixels
@@ -618,6 +623,7 @@ def build_templates(sci, usable, mjd, visit, *, max_days=5.0,
         'span_days': span,
         'level_span': lspan,
         'levels': removed,
+        'fill_used': fill_used,
     }
 
 

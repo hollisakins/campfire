@@ -133,6 +133,24 @@ def test_plan_rebuilds_a_pool_that_lost_or_gained_an_exposure():
                  pools=new) == {'A', 'B', 'D'}
 
 
+def test_plan_rebuilds_a_visit_filled_from_all_others_with_any_rebuild():
+    rec = _record(NAMES, VISIT, POOLS)
+    rec['visits']['C']['fill'] = True
+    assert _plan(rec) == set()
+    assert _plan(rec, sig=['b'] + ['a'] * 5) == {'A', 'B', 'C'}
+
+
+def test_build_templates_says_which_took_the_fill():
+    rng = np.random.default_rng(3)
+    sci = (rng.normal(size=(8, 40, 40)) + 5).astype(np.float32)
+    usable = np.ones(sci.shape, bool)
+    usable[:4, 10:15, 10:15] = False        # every exposure of A masks it
+    visit = np.repeat(['A', 'B'], 4)
+    out = superbg.build_templates(sci, usable, np.zeros(8), visit,
+                                  max_days=1, min_pool=4, fill_pool=8)
+    np.testing.assert_array_equal(out['fill_used'], visit == 'A')
+
+
 def test_plan_rebuilds_all_without_a_record_or_a_donor_mask():
     rec = _record(NAMES, VISIT, POOLS)
     assert _plan(None) is None
@@ -204,6 +222,7 @@ def _fake_group(calls):
             warm=z, srcmask=srcmask, pools=pools, short=np.zeros(n, bool),
             n_donors=np.full(n, 3), span_days=np.zeros(n),
             two_scale=np.zeros(n, bool), pool_mode='time',
+            fill_used=np.zeros(n, bool),
             stacks={v: [np.zeros(SHAPE), np.zeros(SHAPE, bool), pools[v],
                         np.zeros(SHAPE, np.uint16)]
                     for v in pools if want[np.asarray(visit) == v].any()})
@@ -285,6 +304,28 @@ def test_reset_from_superbg_reads_back_the_frame_before_bkg(filt):
     assert 'CFP_BKG' not in fits.getheader(p)
     np.testing.assert_allclose(S._read(p)['sci'], f.original[p]['SCI'],
                                rtol=1e-6)
+
+
+def test_a_group_left_too_small_is_put_back_before_superbg_and_bkg(filt):
+    f = filt
+    _run(f)
+    for p in f.paths:
+        bkg.bkg_step(p, None, {})
+    small = f.paths[:3]
+    fresh = small[:2]
+    written = S.run_superbg(small, f.field, 'f770w', CFG, {}, partial=True)
+    assert written == small
+    for p in small:
+        hdr = fits.getheader(p)
+        assert hdr['CFP_SBKG'].startswith('skipped') and 'CFP_BKG' not in hdr
+        np.testing.assert_allclose(_arrays(p)['SCI'], f.original[p]['SCI'],
+                                   rtol=1e-6)
+        np.testing.assert_allclose(_arrays(p)['ERR'], f.original[p]['ERR'],
+                                   rtol=1e-6)
+    # with no template to take back, a frame keeps the bkg run on it since
+    bkg.bkg_step(fresh[0], None, {})
+    S.run_superbg(fresh, f.field, 'f770w', CFG, {})
+    assert 'CFP_BKG' in fits.getheader(fresh[0])
 
 
 def test_a_filter_stamped_before_the_record_is_left_alone(filt):

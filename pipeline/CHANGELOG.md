@@ -119,7 +119,9 @@ published to PyPI when that PR merges.
   `reference/miri/<field>/superbg/pools_<filter>.json`. A later `process`
   rebuilds only the visits whose pool holds a new, skipped, remade or
   newly masked exposure (a `.reg` or the mask file), or whose pool by time
-  changed; the other exposures are donors with the masks they kept, and
+  changed, and with them every visit whose template took pixels from all
+  the others (`fill_pool`); the other exposures are donors with the masks
+  they kept, and
   `bkg` and `preview` run again on the rebuilt ones. A changed `.reg` no
   longer reprocesses the filter from its uncal files, unless it was made
   before this release. A filter `superbg` already ran on under an earlier

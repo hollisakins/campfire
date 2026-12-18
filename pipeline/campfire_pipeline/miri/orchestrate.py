@@ -483,10 +483,11 @@ def _run_superbg(field, config, filtname, n_processes, overwrite, status,
                           bkg_config=bkg_cfg, hold=hold,
                           partial=not overwrite)
     status.mark_all(written, 'CFP_SBKG')
-    # written as they were before bkg: it and the preview run again
+    # those written as they were before bkg: it and the preview run again
     for f in written:
-        status.unmark(f, 'CFP_BKG')
-        status.unmark(f, 'CFP_PREV')
+        if not cfp.has_step(f, 'CFP_BKG', keyset=cfp.MIRI):
+            status.unmark(f, 'CFP_BKG')
+            status.unmark(f, 'CFP_PREV')
 
 
 _RUNNERS = {

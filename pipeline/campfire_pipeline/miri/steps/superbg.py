@@ -125,6 +125,7 @@ def _facts(path):
     return dict(
         subarray=str(hdr.get('SUBARRAY', 'FULL')).upper(), mjd=float(mjd),
         level=hdr.get('SBKGLEV'), stamped='CFP_SBKG' in hdr,
+        stamp=str(hdr.get('CFP_SBKG', '')),
         stored='SBKGMASK' in names and str(hdr.get('CFP_SBKG', '')
                                             ).startswith('pool='),
         sig=hashlib.sha1(sig.encode()).hexdigest()[:16])
@@ -617,10 +618,13 @@ def plan(names, visit, sig, mf, stored, time_pools, record, config_hash):
     (``mf``), or it has no stored source mask (``stored``). A visit is
     rebuilt when one of its own exposures changed, its pool holds one that
     changed or left the filter, or its pool by time (``time_pools``, visit ->
-    rootnames) is not the one recorded (an exposure arrived nearby). The
-    other visits' exposures are donors only, with the source masks they keep,
-    so all of them must have one; with no ``record`` of the last run, or one
-    made under another config (``config_hash``), every visit is rebuilt.
+    rootnames) is not the one recorded (an exposure arrived nearby). A visit
+    whose template took pixels from every other visit (``fill_pool``,
+    recorded as ``fill``) is rebuilt whenever any visit is: the rebuilt ones'
+    new masks change that median too. The other visits' exposures are donors
+    only, with the source masks they keep, so all of them must have one; with
+    no ``record`` of the last run, or one made under another config
+    (``config_hash``), every visit is rebuilt.
     """
     if record is None or record.get('config') != config_hash:
         return None
@@ -638,6 +642,9 @@ def plan(names, visit, sig, mf, stored, time_pools, record, config_hash):
                 or set(rec['pool']) & (changed | gone)
                 or set(rec['time_pool']) != set(time_pools[v])):
             targets.add(v)
+    if targets:
+        targets |= {v for v in dict.fromkeys(visit.tolist())
+                    if record['visits'].get(v, {}).get('fill')}
     if any(not ok for ok, w in zip(stored, visit) if w not in targets):
         return None
     return targets
@@ -687,17 +694,27 @@ def run_superbg(exposure_files, field, filt, step_config, mask_config,
         paths = [p for p in exposure_files if facts[p]['subarray'] == subarray]
         names = [os.path.basename(p).removesuffix('.fits') for p in paths]
         if len(paths) < min_exposures:
-            if partial and all(facts[p]['stamped'] for p in paths):
+            skipped = f'skipped: {len(paths)} exposures'
+            if partial and all(facts[p]['stamp'] == skipped for p in paths):
                 continue
             log(f"superbg {filt} {subarray}: {len(paths)} exposure(s), fewer "
                 f"than min_exposures={min_exposures}; no template")
             for p in paths:
                 if p in hold:
                     continue
+                # a frame an earlier run gave a template goes back to the
+                # one first seen (bkg undone too: it runs again)
+                d = _read(p) if _needs_restore(p) else None
                 with fits.open(p, memmap=False) as h:
+                    if d is not None:
+                        _undo_bkg_arrays(h)
+                        h['SCI'].data = d['sci']
+                        h['DQ'].data = d['dq']
+                        for name in ('SUPERBG', 'SBKGDQ'):
+                            if name in h:
+                                h[name].data = np.zeros_like(h[name].data)
                     atomic_save(h, p, header_updates=cfp.format(
-                        keyset=cfp.MIRI,
-                        CFP_SBKG=f'skipped: {len(paths)} exposures'))
+                        keyset=cfp.MIRI, CFP_SBKG=skipped))
                 written.append(p)
             continue
 
@@ -909,11 +926,19 @@ def run_superbg(exposure_files, field, filt, step_config, mask_config,
             if want[visit == v].any():
                 rec['visits'][v] = {
                     'pool': [names[i] for i in out['pools'][v]],
-                    'time_pool': [names[i] for i in tp[v]]}
+                    'time_pool': [names[i] for i in tp[v]],
+                    'fill': bool(out['fill_used'][visit == v].any())}
             else:
                 rec['visits'][v] = old['visits'][v]
         _save_record(rpath, rec)
     return written
+
+
+def _needs_restore(path):
+    """Whether an exposure carries a template of an earlier run (``bkg``,
+    after it, is then undone too)."""
+    with fits.open(path, memmap=False) as h:
+        return 'SUPERBG' in h and bool(h['SUPERBG'].data.any())
 
 
 def rebuildable(path):
