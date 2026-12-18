@@ -131,3 +131,23 @@ def test_apply_mask_runs_in_process_before_superbg():
     names = [n for n, _ in mo.PROCESS_STEPS]
     assert names.index('edge') < names.index('apply_mask') < names.index('superbg')
     assert 'apply_mask' not in [n for n, _ in mo.COMBINE_STEPS]
+
+
+def test_a_filter_that_cannot_be_rebuilt_is_refused_not_restamped(setup, monkeypatch):
+    """An exposure with no uncal on disk cannot be remade: process refuses
+    the filter before forgetting anything, and apply_mask does not restamp
+    a stale mask past superbg (the stamp would hide the stale pixels)."""
+    field, paths = setup
+    _draw(field, paths[0])
+    monkeypatch.setattr(mo._shared, 'uncal_roots', lambda fld, filt, tiles=None: {
+        os.path.basename(paths[1]).removesuffix('.fits')})
+    status = StepStatus.scan(paths, keys=cfp.MIRI.keys)
+    with pytest.raises(mo.MaskChangedError, match='no uncal'):
+        mo._reprocess_stale_masks(field, ['f2100w'], status)
+    assert all(status.has(p, 'CFP_SBKG') for p in paths)
+    monkeypatch.setattr(mo, 'get_step_config', lambda *a, **k: {})
+    monkeypatch.setattr(mo, 'dispatch', lambda *a, **k: pytest.fail(
+        'apply_mask restamped a stale mask past superbg'))
+    with pytest.raises(mo.MaskChangedError, match='changed after superbg'):
+        mo._run_apply_mask(field, {}, 'f2100w', 1, False, status)
+

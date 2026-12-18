@@ -426,7 +426,9 @@ published to PyPI when that PR merges.
   printed a negative copy into the other exposures of its pool. A `.reg` added
   or edited after `superbg` ran makes the next `process` reprocess the
   filter from its uncal files; `superbg` and the combine refuse the filter
-  until then.
+  until then. `process` refuses it instead, before changing anything, when
+  some of the filter's exposures have no uncal file on disk to remake them
+  from.
 - **MIRI alignment detects sources on pixels flagged SATURATED**
   (`imaging/align/detect.py`); it masks only DO_NOT_USE, as for Roman. A
   ramp that saturates partway keeps a rate fitted from the groups before.

@@ -360,41 +360,53 @@ def _reprocess_stale_masks(field, filters, status):
 
     The whole filter, own and auxiliary exposures: an exposure's template
     depends on its pool, and ``bkg`` has already run on the frames. As for a
-    config change (``nircam.orchestrate._reprocess_mismatched``), each
+    config change (``imaging.orchestrate.reprocess_mismatched``), each
     exposure is forgotten in the status cache, so detector1 regenerates it
-    from its uncal file; one without an uncal on disk is left as it is, and
-    ``superbg`` then refuses the filter.
+    from its uncal file.
+
+    Raises :class:`MaskChangedError`, before anything is forgotten, when an
+    exposure of the filter has no uncal on disk: it cannot be remade, and
+    ``apply_mask`` would otherwise restamp its mask over the old pixels.
     """
     for filt in filters:
         stale = _stale_masks(field, filt, status)
         if not stale:
             continue
+        groups = [(exposures, _shared.uncal_roots(fld, filt))
+                  for fld, exposures in _mask_groups(field, filt)]
+        missing = [f for exposures, roots in groups for f in exposures
+                   if os.path.basename(f).removesuffix('.fits') not in roots]
+        if missing:
+            names = ', '.join(os.path.basename(f).removesuffix('.fits')
+                              for f in missing[:5])
+            more = f' and {len(missing) - 5} more' if len(missing) > 5 else ''
+            raise MaskChangedError(
+                _mask_changed_message(filt, stale) + f" {len(missing)} "
+                f"exposure(s) of the filter have no uncal file on disk "
+                f"({names}{more}): download them, or restore the masks.")
         log(f"apply_mask: {len(stale)} exposure(s) of {filt} have a mask "
             f"that changed after superbg ran; reprocessing the filter from "
             f"its uncal files:")
         for f, reason in stale:
             log(f"  {os.path.basename(f).removesuffix('.fits')}: {reason}")
-        n_missing = 0
-        for fld, exposures in _mask_groups(field, filt):
-            roots = _shared.uncal_roots(fld, filt)
+        for exposures, _ in groups:
             for f in exposures:
-                if os.path.basename(f).removesuffix('.fits') in roots:
-                    status.forget(f)
-                else:
-                    n_missing += 1
-        if n_missing:
-            log(f"WARNING apply_mask: {n_missing} exposure(s) of {filt} have "
-                f"no uncal file on disk and cannot be reprocessed")
+                status.forget(f)
 
 
 def _run_apply_mask(field, config, filtname, n_processes, overwrite, status,
                     tiles=None):
     """NIRCam's ``apply_mask`` on the exposures whose ``CFMASK`` does not
-    match their ``.reg`` (a stale one on an exposure past ``superbg`` has
-    already been queued for reprocessing by :func:`_reprocess_stale_masks`)."""
+    match their ``.reg``. A stale one on an exposure past ``superbg`` is
+    refused: in ``process``, :func:`_reprocess_stale_masks` has already
+    queued its filter to be remade."""
     exposures = field.get_exposure_files(filtname, tiles=tiles)
     if not exposures:
         return
+    # A mask stamped over frames superbg and bkg already made would hide them
+    stale = _stale_masks(field, filtname, status)
+    if stale:
+        raise MaskChangedError(_mask_changed_message(filtname, stale))
     pending = _shared.filter_pending_masks(exposures, field, overwrite)
     if not pending:
         return
