@@ -59,6 +59,34 @@ cfpipe nirspec mask clear    --obs <obs> --exposure <basename>  # Remove a mask 
 cfpipe nirspec make-templates
 ```
 
+NIRSpec IFU observations (`mode = "ifu"` in `observations.toml`) run through the same command group, with their own stage 2 and stage 3:
+
+```bash
+cfpipe nirspec run --obs <obs> --all --processes 4           # stage1, stage2, stage3, summary, zfit
+cfpipe nirspec stage2 --obs <obs> --processes 4              # Calibration, masks, source mask and astrometry, per-slice background
+cfpipe nirspec stage3 --obs <obs> --processes 4              # Outlier rejection, cube, background, extraction
+```
+
+`zfit`, `linefit` and `summary` work on an IFU observation as on an MSA one. The products are one `<obs>_<grating>_<filter>_<id>_spec.fits` per target and grating/filter: the target's 1D spectrum (`SPEC1D`, as for MSA) and the background-subtracted cube it came from (`SCI`, `ERR`, ...; the layout is in `nirspec/ifu/spectrum.py`). The cube's WCS is tied to the field's NIRCam imaging when there is any. Working files beside them: the cube `<obs>_<grating>_<filter>_s3d.fits`, the source mask `<obs>_srcmask.fits`, and the QA plots (`_srcmask.pdf`, `_slicebg.pdf`, `_cube.pdf`, `_spec.pdf`). Targets are prior positions written into the observation, each with its extraction aperture:
+
+```toml
+[my_ifu_obs]
+field = "a2744"
+program = "blackthunder"
+data_subdir = "5015"
+mode = "ifu"
+files = ["jw05015022001*"]
+
+[[my_ifu_obs.targets]]
+id = 1                      # integer, unique in the observation
+ra = 3.5798375
+dec = -30.4015722
+radius = 0.3                # aperture radius, arcsec (default 0.25); or a, b (arcsec), pa (deg E of N)
+```
+
+Stage 3 extracts again from an existing cube, so an aperture can be changed without rebuilding it. Settings are `[nirspec.ifu.stage1]` (differences from `[nirspec.stage1]`), `[nirspec.ifu.stage2]` and `[nirspec.ifu.stage3]`; per observation, `[<obs>.stage2]` etc.
+
+
 Every reduction command (`run`, `stage1`–`stage3`, `zfit`, `linefit`, `detect-stuck`)
 takes `--grating` and `--filter` to process only exposures of those settings, e.g.
 `cfpipe nirspec run --obs <obs> --all --grating g395m` or `--grating g140m --filter f100lp`

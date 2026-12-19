@@ -195,7 +195,7 @@ def read_fits_metadata(fits_path: Path, obs_name: str) -> dict:
     """
     with fits.open(fits_path) as hdul:
         primary = hdul['PRIMARY'].header
-        sci = hdul['SCI'].header
+        sci = hdul['SCI'].header if 'SCI' in hdul else fits.Header()
         spec1d = hdul['SPEC1D'].data
 
         parsed = parse_fits_filename(fits_path.name)
@@ -237,14 +237,15 @@ def read_fits_metadata(fits_path: Path, obs_name: str) -> dict:
         cfpipe_version = primary.get('CMPFRVER', 'v0.1')
         reduced_at = primary.get('CMPFRTIM') or None
 
-        # Source position. MSA products carry SRCRA/SRCDEC in the SCI header, but
-        # fixed-slit products do not (those are MSA-catalog-derived). Fall back to
+        # Source position. MSA products carry SRCRA/SRCDEC in the SCI header, IFU
+        # products in the primary header (their SCI is the cube), and fixed-slit
+        # products in neither (those are MSA-catalog-derived). Fall back to
         # the EXPOSURES table source_ra/source_dec (the target position) so a
         # fixed-slit source gets its real sky position rather than (0, 0) — which
         # would otherwise collapse every fixed-slit target into one object at the
         # origin during friends-of-friends clustering at deploy time.
-        ra = float(sci.get('SRCRA', 0) or 0)
-        dec = float(sci.get('SRCDEC', 0) or 0)
+        ra = float(sci.get('SRCRA', 0) or primary.get('SRCRA', 0) or 0)
+        dec = float(sci.get('SRCDEC', 0) or primary.get('SRCDEC', 0) or 0)
         if ra == 0.0 and dec == 0.0 and 'EXPOSURES' in hdul:
             ed = hdul['EXPOSURES'].data
             cols = ed.columns.names

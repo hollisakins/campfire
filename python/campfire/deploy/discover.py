@@ -6,7 +6,11 @@ These files aren't tracked in the summary ECSV, so we discover them
 by globbing the observation products directory.
 """
 
+import re
 from pathlib import Path
+
+# A canonical spectrum-exposure's name, as campfire_layout parses it.
+_EXPOSURE_NAME = re.compile(r'_nrs[12]_\d+\.fits$')
 
 
 def discover_spectrum_exposures(obs_dir: Path) -> list[Path]:
@@ -19,16 +23,15 @@ def discover_spectrum_exposures(obs_dir: Path) -> list[Path]:
     what distinguishes a per-exposure intermediate from a final (whose name is
     grating/filter-based and ends ``_spec.fits``). Excludes finals defensively.
 
-    Also excludes the stage-1 detector rate files (``{root}_{nrsN}_rate.fits``,
-    see discover_rate_files): they too match ``*_nrs[12]_*.fits`` but are a
-    separate product (``nirspec_rate``), so without this guard a rate file would be
-    double-discovered here and mis-registered as a spectrum-exposure.
+    The source segment must be an integer, as the layout parses these names
+    (``_nrs[12]_<digits>.fits``). That keeps out the stage-1 rate files
+    (``{root}_{nrsN}_rate.fits``, a separate product, see discover_rate_files)
+    and the IFU's calibrated frames (``{root}_{nrsN}_cal.fits``, working files
+    that are not published), which would otherwise be mis-registered as
+    spectrum-exposures.
     """
-    return sorted(
-        p for p in obs_dir.glob('*_nrs[12]_*.fits')
-        if not p.name.endswith('_spec.fits')
-        and not p.name.endswith('_rate.fits')
-    )
+    return sorted(p for p in obs_dir.glob('*_nrs[12]_*.fits')
+                  if _EXPOSURE_NAME.search(p.name))
 
 
 def discover_rate_files(obs_dir: Path) -> list[Path]:

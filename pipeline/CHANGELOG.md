@@ -157,6 +157,41 @@ published to PyPI when that PR merges.
   telescope's. Summaries already on disk are still read by `campfire deploy`;
   anything else that reads the column by name needs the new one.
 
+- **NIRSpec IFU reduction.** An observation with `mode = "ifu"` in
+  `observations.toml` is reduced by `cfpipe nirspec run --all` / `stage1` /
+  `stage2` / `stage3`, through to one spectrum file per target, and `zfit`,
+  `linefit` and `summary` run on it as on an MSA observation. MSA and
+  fixed-slit outputs are unchanged.
+  - *Stage 1* is the MSA's, with the slices masked for the flicker-noise fit
+    (`[nirspec.ifu.stage1]` holds the differences).
+  - *Stage 2* calibrates each exposure (skipping the prism on NRS2, which
+    gets no light); masks failed-open shutters and slice edges; builds a
+    source mask from the field's NIRCam mosaics and the observation's targets;
+    measures the offset of the IFU WCS from the imaging and corrects every
+    calibrated frame's WCS by it (`CFWCSDX`/`CFWCSDY`; 0.24" on GS-3073); and
+    subtracts a per-slice background with sources masked: a fixed pattern per
+    disperser and detector, then each exposure's own offset.
+  - *Stage 3* rejects outliers by comparing each exposure with a cube built
+    from all dithers, builds one cube per grating/filter, subtracts a sky
+    spectrum and a smooth 2D background, and checks ERR against the scatter
+    of blank sky. It then sums the cube over each target's aperture, a
+    circle or ellipse set per target in `[[<obs>.targets]]` (default
+    r = 0.25"), at the target's position, correcting channels with missing
+    spaxels from the white-light profile.
+  - *The product* is `<obs>_<grating>_<filter>_<id>_spec.fits`: the MSA
+    file's name, primary header and `SPEC1D`, followed by the cube (`SCI`,
+    `ERR`, `DQ`, `WMAP`, `BKG`, `SRCMASK`), the aperture weights, the
+    per-channel error ratio and `EXPOSURES`. `EXP_TYPE = 'NRS_IFU'` tells it
+    apart. Each target carries its own copy of the cube.
+  - *QA plots* (`plot = true` in `[nirspec.ifu.stage2]` and `.stage3`): the
+    source mask, the per-slice pattern, one per cube and one per spectrum.
+  - *Readers of `_spec.fits`* find `EXPOSURES` by name, not index 7
+    (`slits.py`, `metadata/shutters.py`, which also leaves IFU files out of
+    the shutters table); `metadata/reader.py` takes `SRCRA`/`SRCDEC` from the
+    primary header when there is no 2D `SCI` header to read; `summary`
+    writes no shutters or pointings for an IFU observation.
+  - The portal and `campfire deploy` do not read IFU files yet.
+
 - **One route into the mosaic drizzle: NIRCam and MIRI mosaics change at
   rounding level.** The drizzle read JWST files as datamodels and mapped them
   through a `gwcs` of the tile, and Roman files through the exposure adapter

@@ -24,8 +24,8 @@ _V3IDL_Y_ANGLE_DEG = 138.5
 
 
 def get_source_pos(spec_file):
-    """Extract median source RA/Dec from HDU 7 exposure table."""
-    exp = Table.read(spec_file, hdu=7)
+    """Extract median source RA/Dec from the EXPOSURES table."""
+    exp = Table.read(spec_file, hdu='EXPOSURES')
     ra = np.median(exp['source_ra'][exp['source_ra'] != 0])
     dec = np.median(exp['source_dec'][exp['source_dec'] != 0])
     return ra, dec
@@ -33,7 +33,7 @@ def get_source_pos(spec_file):
 
 def get_exposure_table(spec_file):
     """
-    Read exposure table from HDU 7, filtering to one detector side.
+    Read the EXPOSURES table, filtering to one detector side.
 
     For multi-shutter slitlets with both NRS1 and NRS2 rows, keeps only NRS2
     to avoid double-counting.
@@ -43,7 +43,7 @@ def get_exposure_table(spec_file):
     N-shutter nods, and also ``nod_type`` NONE, where nodding is done across
     separate MSA configurations.
     """
-    exp = Table.read(spec_file, hdu=7)
+    exp = Table.read(spec_file, hdu='EXPOSURES')
     states = [str(s) for s in exp['shutter_state']] if 'shutter_state' in exp.colnames else []
     if not states or not all('x' in s for s in states):
         raise ValueError(
@@ -174,7 +174,7 @@ def compute_fixed_slit_apertures(spec_file, corrected_pos=None):
         per-slit ``aperture_width_arcsec`` / ``aperture_height_arcsec``.
         ``shutter_idx`` is 0 and ``shutter_state`` is ``'source'`` for every row.
     """
-    exp = Table.read(spec_file, hdu=7)
+    exp = Table.read(spec_file, hdu='EXPOSURES')
 
     if corrected_pos is not None:
         source_ra, source_dec = corrected_pos
