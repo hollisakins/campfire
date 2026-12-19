@@ -17,6 +17,10 @@ pip install campfire-jwst==X.Y.Z
 
 ## Unreleased
 
+- **Sync: spectra carry their fit's `chi2_min` and `confidence`.** The sync
+  stream left them out, so a mirrored catalog held NULL for both. The next
+  `campfire sync` fills them only for spectra that changed since the last
+  sync; `campfire sync --full` fills them all.
 - **Deploy: a redeploy prunes stale targets that were only inspected.** The
   prune step counted the target-level `redshift_quality` / `redshift_inspected`
   rows in the flag history (left from before inspection moved to objects) as

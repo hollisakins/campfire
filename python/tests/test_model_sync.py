@@ -43,3 +43,21 @@ def test_database_model_views_match_the_file():
     assert r.returncode == 0, r.stderr
     got = json.loads([line for line in r.stdout.splitlines() if line.startswith('{')][0])
     assert mod.db_differences(mod.load_model(), got) == []
+
+
+@requires_local_db
+def test_spectra_sync_carries_every_model_column():
+    """`campfire sync` mirrors spectra from get_spectra_for_sync, and a model
+    column missing from its payload is mirrored as NULL without complaint."""
+    from campfire import model
+    r = run_sql(
+        '\\pset tuples_only on\n\\pset format unaligned\n'
+        "SELECT jsonb_agg(DISTINCT k) FROM public.get_spectra_for_sync("
+        "ARRAY(SELECT program_slug FROM programs), NULL, NULL, 50, false, true, NULL) g, "
+        "jsonb_array_elements(g.spectra) e, jsonb_object_keys(e) k;\n",
+        timeout=60,
+    )
+    assert r.returncode == 0, r.stderr
+    keys = set(json.loads([line for line in r.stdout.splitlines() if line.startswith('[')][0]))
+    assert keys, 'the seed has no spectra to sync'
+    assert [c for c in model.column_names('spectra') if c not in keys] == []
