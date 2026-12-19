@@ -177,7 +177,7 @@ def run_stage3(obs, stage_config, n_processes=1, overwrite=False, stage2_config=
     from campfire_pipeline.nirspec.ifu.spectrum import spectrum_path, write_target_spectrum
     from campfire_layout import campfire_root
     from campfire_pipeline.common.version import get_reduction_version
-    from campfire_pipeline.nirspec.ifu.stage2 import make_source_mask
+    from campfire_pipeline.nirspec.ifu.stage2 import register_frames
 
     log(f"IFU stage 3 config for {obs.name}: {stage_config}")
     cal_files = [f.replace('_rate.fits', '_cal.fits')
@@ -186,11 +186,14 @@ def run_stage3(obs, stage_config, n_processes=1, overwrite=False, stage2_config=
     if not cal_files:
         raise RuntimeError(f"No calibrated frames for observation {obs.name}: run stage2 first")
     mask_file = os.path.join(obs.workspace_dir, f'{obs.name}_srcmask.fits')
-    if not os.path.exists(mask_file):
-        if stage2_config is None:
-            raise RuntimeError(f"{mask_file} is missing: run stage2 first")
-        mask_file = make_source_mask(obs, cal_files, stage2_config['source_mask'],
-                                     root or campfire_root(), n_processes=n_processes)
+    if stage2_config is None and (not os.path.exists(mask_file)
+                                  or 'CFWCSDX' not in fits.getheader(mask_file)):
+        raise RuntimeError(f"{mask_file} is missing or out of date: run stage2 first")
+    # The frames must carry the mask's WCS correction before any cube is
+    # built; stage 2 normally applied it already, and then this changes nothing.
+    mask_file, _, _ = register_frames(
+        obs, cal_files, (stage2_config or {}).get('source_mask'), root or campfire_root(),
+        n_processes=n_processes)
     rej = stage_config['outlier']
     geometry = dict(scale=stage_config['scale'], coord_system=stage_config['coord_system'])
     tmp_dir = os.path.join(obs.workspace_dir, 'ifu_stage3_tmp')

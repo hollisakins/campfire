@@ -381,3 +381,34 @@ def test_row_samples_are_medians_along_rows():
     dec = np.tile(np.arange(6.0)[:, None], (1, 200))
     r, d, v = sourcemask.row_samples(residual, slicemap, ra, dec)
     assert d.tolist() == [1.0, 2.0, 5.0] and v.tolist() == [3.0, 1.0, 1.0]
+
+
+def test_register_frames_applies_the_mask_correction(tmp_path, monkeypatch):
+    """Frames get the mask's WCS correction whichever stage builds the mask,
+    and an existing mask is reused."""
+    from types import SimpleNamespace
+
+    obs = SimpleNamespace(name='o', workspace_dir=str(tmp_path), targets=[],
+                          glob=lambda suffix: [])
+    built, shifted = [], []
+
+    def fake_mask(obs, cal_files, settings, root, n_processes=1):
+        path = tmp_path / 'o_srcmask.fits'
+        h = fits.Header()
+        h['CFWCSDX'], h['CFWCSDY'] = -0.2, 0.125
+        fits.PrimaryHDU(header=h).writeto(path, overwrite=True)
+        built.append(cal_files)
+        return str(path)
+
+    monkeypatch.setattr(stage2, 'make_source_mask', fake_mask)
+    monkeypatch.setattr(stage2, 'shift_wcs',
+                        lambda f, east, north: shifted.append((f, east, north)) or True)
+    cal = ['a_cal.fits', 'b_cal.fits']
+    mask, rebuilt, moved = stage2.register_frames(obs, cal, {}, str(tmp_path))
+    assert rebuilt and moved and built == [cal]
+    assert shifted == [(f, -0.2, 0.125) for f in cal]
+
+    shifted.clear()
+    _, rebuilt, _ = stage2.register_frames(obs, cal, {}, str(tmp_path))
+    assert not rebuilt and len(built) == 1
+    assert shifted == [(f, -0.2, 0.125) for f in cal]

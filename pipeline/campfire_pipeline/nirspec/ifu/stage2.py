@@ -23,9 +23,10 @@ Then, once for the observation:
    mask's.
 5. **Per-slice background offset** (``slicebg.py``) with sources masked,
    subtracted from each frame: a fixed pattern measured from every exposure
-   of a disperser and detector, then each exposure's own offset. The model is kept in the ``CFSLCBG``
-   extension and the pixels masked as sources in ``CFSRCMSK``, so a rerun
-   with a new mask first puts the old model back.
+   of a disperser and detector, then each exposure's own offset. The model
+   is kept in the ``CFSLCBG`` extension and the pixels masked as sources in
+   ``CFSRCMSK``, so a rerun with a new mask first puts the old model back.
+   Skipped with ``slice_background = false``; steps 3 and 4 still run.
 
 Steps 2, 4 and 5 edit the ``_cal.fits`` in place and stamp it (``CFIFUMSK``,
 ``CFSLCBG``); Spec2 is not rerun on a stamped file unless ``overwrite`` is set; the
@@ -213,6 +214,37 @@ def make_source_mask(obs, cal_files, settings, root, n_processes=1):
     return path
 
 
+def register_frames(obs, cal_files, settings, root, n_processes=1, rebuild=False,
+                    plot=False):
+    """Make sure the observation has a source mask and every frame carries
+    its WCS correction. Returns ``(mask_file, rebuilt, moved)``.
+
+    The mask is built when ``rebuild`` is set, when it is missing, or when it
+    predates the WCS correction (no ``CFWCSDX``: it is in the IFU's own
+    frame). Whichever stage first needs the mask builds it, and whichever
+    stage runs applies its correction, so the cube is in the imaging frame
+    whether or not stage 2 subtracted the per-slice background.
+    """
+    from campfire_pipeline.common.parallel import dispatch
+
+    mask_file = os.path.join(obs.workspace_dir, f'{obs.name}_srcmask.fits')
+    rebuilt = (rebuild or not os.path.exists(mask_file)
+               or 'CFWCSDX' not in fits.getheader(mask_file))
+    if rebuilt:
+        # The mask is one per observation, built from every exposure.
+        all_cal = sorted(f.replace('_rate.fits', '_cal.fits') for f in obs.glob('_rate.fits')
+                         if os.path.exists(f.replace('_rate.fits', '_cal.fits')))
+        mask_file = make_source_mask(obs, all_cal or cal_files, settings, root,
+                                     n_processes=n_processes)
+        if plot:
+            from campfire_pipeline.nirspec.plots import plot_ifu_source_mask
+            plot_ifu_source_mask(mask_file, mask_file.replace('.fits', '.pdf'),
+                                 targets=obs.targets, title=f'{obs.name} source mask')
+    east, north = fits.getval(mask_file, 'CFWCSDX'), fits.getval(mask_file, 'CFWCSDY')
+    moved = any(dispatch(shift_wcs, cal_files, n_processes=n_processes, east=east, north=north))
+    return mask_file, rebuilt, moved
+
+
 def _frame(cal_file, mask_file):
     """What the per-slice background needs of one frame."""
     from stdatamodels.jwst import datamodels
@@ -290,28 +322,17 @@ def run_stage2(obs, stage_config, n_processes=1, overwrite=False, root=None):
                          slice_edge=stage_config['slice_edge'], overwrite=overwrite)
     cal_files = sorted(f for f in cal_files if f)
     log(f"{len(cal_files)} of {len(rate_files)} rate files calibrated")
-    if not cal_files or not stage_config['slice_background']:
+    if not cal_files:
         return cal_files
 
     done = all(fits.getheader(f).get('CFSLCBG', False) for f in cal_files)
-    mask_file = os.path.join(obs.workspace_dir, f'{obs.name}_srcmask.fits')
-    # A mask without CFWCSDX predates the WCS correction: it is in the IFU's
-    # own frame, so it is made again.
-    rebuild = (overwrite or not os.path.exists(mask_file)
-               or 'CFWCSDX' not in fits.getheader(mask_file))
-    if rebuild:
-        # The mask is one per observation, built from every exposure.
-        all_cal = sorted(f.replace('_rate.fits', '_cal.fits') for f in obs.glob('_rate.fits')
-                         if os.path.exists(f.replace('_rate.fits', '_cal.fits')))
-        mask_file = make_source_mask(obs, all_cal, stage_config['source_mask'],
-                                     root or campfire_root(), n_processes=n_processes)
-        if stage_config.get('plot', True):
-            from campfire_pipeline.nirspec.plots import plot_ifu_source_mask
-            plot_ifu_source_mask(mask_file, mask_file.replace('.fits', '.pdf'),
-                                 targets=obs.targets, title=f'{obs.name} source mask')
-    # Every frame carries the mask's WCS correction (new frames included).
-    east, north = fits.getval(mask_file, 'CFWCSDX'), fits.getval(mask_file, 'CFWCSDY')
-    moved = any(dispatch(shift_wcs, cal_files, n_processes=n_processes, east=east, north=north))
+    # Every frame carries the mask's WCS correction (new frames included),
+    # with or without the per-slice background.
+    mask_file, rebuild, moved = register_frames(
+        obs, cal_files, stage_config['source_mask'], root or campfire_root(),
+        n_processes=n_processes, rebuild=overwrite, plot=stage_config.get('plot', True))
+    if not stage_config['slice_background']:
+        return cal_files
     if done and not rebuild and not moved:
         return cal_files
     # The fixed pattern is shared, so one new frame means every frame is redone.
