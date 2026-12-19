@@ -8,7 +8,12 @@ import { NextRequest } from 'next/server';
 vi.mock('server-only', () => ({}));
 vi.mock('@/lib/r2', () => ({ generateDownloadUrl: async () => 'https://signed' }));
 vi.mock('@/lib/server/sidecar-stream', () => ({ streamSidecar: async () => ({ status: 'missing' }) }));
-vi.mock('@/lib/server/cdn-front', () => ({ cdnFrontBase: () => null }));
+vi.mock('@/lib/server/cdn-front', () => ({ cdnFrontBase: () => null, frontUrlFor: async (k: string) => `https://front/o/${k}` }));
+const ranges = vi.hoisted(() => [] as string[]);
+vi.mock('@/lib/server/object-range', () => ({
+  streamObjectRange: async (key: string, range: string | null) => { ranges.push(`key ${key} ${range}`); return new Response('', { status: 206 }); },
+  streamUrlRange: async (url: string, range: string | null) => { ranges.push(`url ${url} ${range}`); return new Response('', { status: 206 }); },
+}));
 vi.mock('@/lib/server/dr-files', () => ({
   publicFrontUrls: async () => new Map(), releaseFrontUrls: async () => new Map(),
   archivedMember: () => null, canonicalOrNull: (k: string) => k,
@@ -43,4 +48,27 @@ describe('the catalog routes of a release and its proprietary data', () => {
       expect(reader.calls).toEqual([]);
     });
   }
+});
+
+describe('a spectrum file for the in-browser reader', () => {
+  const files: Record<string, { url: string } | { key: string }> = {
+    'pub_spec.fits': { url: 'https://download.example/dr/pub_spec.fits' },
+    'own_spec.fits': { key: 'spectra/own_spec.fits' },
+  };
+  const fitsOf = async (p: string) => files[p] ?? null;
+  const getFits = (query: string, range?: string) =>
+    GET(new NextRequest(`http://x/api/catalog/release/DR-t/spectrum/fits${query}`, { headers: range ? { Range: range } : {} }), {
+      params: Promise.resolve({ kind: 'release', tag: 'DR-t', path: ['spectrum', 'fits'] }),
+    });
+
+  it('names a url to read, and streams the range itself as the fallback', async () => {
+    opened.catalog = { kind: 'release', tag: 'DR-t', reader: {}, adapter: { fits: fitsOf }, hasSnapshot: false };
+    expect(await (await getFits('?path=pub_spec.fits&resolve=1')).json()).toEqual({ url: 'https://download.example/dr/pub_spec.fits' });
+    expect(await (await getFits('?path=own_spec.fits&resolve=1')).json()).toEqual({ url: 'https://front/o/spectra/own_spec.fits' });
+    ranges.length = 0;
+    expect((await getFits('?path=pub_spec.fits', 'bytes=0-9')).status).toBe(206);
+    expect((await getFits('?path=own_spec.fits', 'bytes=5-9')).status).toBe(206);
+    expect(ranges).toEqual(['url https://download.example/dr/pub_spec.fits bytes=0-9', 'key spectra/own_spec.fits bytes=5-9']);
+    expect((await getFits('?path=none_spec.fits')).status).toBe(404);
+  });
 });

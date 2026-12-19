@@ -9,6 +9,8 @@ import { BULK_FILE_LIMIT, bulkDownload, type FitsRef } from '@/lib/server/source
 import { exportList } from '@/lib/server/sources/export';
 import { SourceNotFound } from '@/lib/server/sources/reader';
 import { streamSidecar } from '@/lib/server/sidecar-stream';
+import { frontUrlFor } from '@/lib/server/cdn-front';
+import { streamObjectRange, streamUrlRange } from '@/lib/server/object-range';
 import { NO_FRONT } from '@/lib/spectrum-sidecars';
 import {
   parseFiltersFromURL, parsePaginationFromURL, parseSortingFromURL, parseViewModeFromURL,
@@ -36,6 +38,7 @@ export const runtime = 'nodejs';
  *   spectrum?path=[&include=1d]   the spectrum JSON itself (when the file host cannot be read directly)
  *   redshift-fit?path=  line-fit?path=
  *   download?path=                the spectrum's FITS (a redirect)
+ *   spectrum/fits?path=[&resolve=1] the spectrum's FITS by range, for the cube viewer
  *   download/bundle?path=&path=   several spectra, as links for one zipped download
  *   download/list                 the FITS of the filtered list, likewise
  *   metadata/overview | programs | programs/<slug> | observations
@@ -166,6 +169,23 @@ async function respond(catalog: OpenCatalog, path: string[], request: NextReques
         if (fits) refs.push({ path: p, ...fits });
       }
       return json(await bulkDownload(refs, `${q.get('name') ?? catalog.tag}_spectra.zip`.replace(/[^A-Za-z0-9._+-]/g, '_')), { 'Cache-Control': 'private, no-store' });
+    }
+    case 'spectrum/fits': {
+      // the in-browser FITS reader (the cube viewer), as /api/spectrum/fits:
+      // `resolve=1` names a url the page may range-read itself, else this
+      // streams the range (the page's fallback when that url fails it)
+      const p = q.get('path');
+      if (!p) return fail(400, 'path is required');
+      const fits = await adapter.fits(p);
+      if (!fits) return fail(404, 'Not found');
+      if (q.get('resolve') === '1') {
+        const url = 'url' in fits ? localizeUrl(fits.url, request.headers.get('host')) : await frontUrlFor(fits.key);
+        return json({ url }, LONG);
+      }
+      const range = request.headers.get('range');
+      return 'url' in fits
+        ? streamUrlRange(fits.url, range, LONG['Cache-Control'])
+        : streamObjectRange(fits.key, range, LONG['Cache-Control']);
     }
     case 'download': {
       const p = q.get('path');

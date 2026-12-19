@@ -6,14 +6,16 @@ import { SpectrumPlot } from '@/components/spectra/SpectrumPlot';
 import { MultiSpectrumViewer } from '@/components/spectra/MultiSpectrumViewer';
 import { Z_TRUE } from './synthetic';
 import { CoverageHarness, mockExpmapRoute } from './coverage';
+import { IFU_PATH, mockCubeRoute } from './ifu';
 
 const params = new URLSearchParams(location.search);
 const view = params.get('view') ?? 'single';
 const queryClient = new QueryClient();
 if (view === 'coverage') mockExpmapRoute(Number(params.get('delay') ?? 0));
+if (view === 'ifu') mockCubeRoute(Number(params.get('cubeDelay') ?? 0));
 
 function App() {
-  const [path, setPath] = useState('obj1_prism');
+  const [path, setPath] = useState(view === 'ifu' ? IFU_PATH : 'obj1_prism');
   const [hidden, setHidden] = useState(false);
   if (view === 'coverage') return <CoverageHarness />;
   if (view === 'multi') {
@@ -33,7 +35,7 @@ function App() {
   }
   return (
     <>
-      <button id="next-spectrum" onClick={() => setPath(p => (p === 'obj1_prism' ? 'obj2_g395m' : 'obj1_prism'))}>
+      <button id="next-spectrum" onClick={() => setPath(p => (p === 'obj1_prism' ? (view === 'ifu' ? IFU_PATH : 'obj2_g395m') : 'obj1_prism'))}>
         next spectrum
       </button>
       <SpectrumPlot

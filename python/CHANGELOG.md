@@ -21,7 +21,8 @@ pip install campfire-jwst==X.Y.Z
   observation's spectra like an MSA one's. The 2D spectrum of the spectrum
   JSON is the file's pseudo-slit (`P2D_SCI`, offsets in spaxels), and the JSON
   carries an `ifu` block: the cube's white-light image, source mask, aperture
-  weights, WCS and slit. A file reduced before the pseudo-slit is refused
+  weights, WCS, slit and the target's aperture; both JSONs carry
+  `mode: 'ifu'`, which the portal's cube viewer keys on. A file reduced before the pseudo-slit is refused
   ("rerun cfpipe nirspec stage3"). `spectra.mode` (`msa`, `fixed_slit`,
   `ifu`) and `shutters.shape` (`rect`, `ellipse`) are new catalog columns,
   carried into data releases; spectra deployed before keep `mode = 'msa'`

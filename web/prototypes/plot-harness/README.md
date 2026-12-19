@@ -17,7 +17,9 @@ part of CI.
 
 Page options: `?view=single` (default), `?view=inspect` (inspection mode:
 model and emission lines on, `f` / `y` shortcuts), `?view=multi` (comparison
-plot); `?heatDelay=<ms>` delays the 2-D payload and `?fitDelay=<ms>` the
+plot), `?view=ifu` (an IFU spectrum and its cube viewer, the cube served
+from a synthetic FITS file; `?cubeDelay=<ms>` slows each 256 KB of it);
+`?heatDelay=<ms>` delays the 2-D payload and `?fitDelay=<ms>` the
 zfit / line-fit sidecars, like the real staged load.
 
 A scenario in `check.mjs` drives the page with the mouse and compares axis

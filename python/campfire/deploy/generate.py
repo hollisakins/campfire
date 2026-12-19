@@ -194,6 +194,7 @@ def _spectrum_data_from_hdul(hdul) -> dict:
     prof = hdul['P2D_PROF'].data
     data = _spectrum_payload(hdul['SPEC1D'].data, hdul['P2D_SCI'].data, hdul['P2D_ERR'].data,
                              np.asarray(prof['pos']) / step, np.asarray(prof['aperture']))
+    data['mode'] = 'ifu'      # in the 1-D sidecar too: the portal lays out the cube viewer from it
     data['ifu'] = _ifu_payload(hdul)
     return data
 
@@ -202,7 +203,8 @@ def _ifu_payload(hdul) -> dict:
     """What the portal draws of an IFU cube before the cube itself is read:
     the white-light image (median over wavelength, MJy/sr), the source mask,
     the aperture's weights, their celestial WCS (FITS conventions: crpix
-    1-based, cd in deg per spaxel), and the pseudo-slit."""
+    1-based, cd in deg per spaxel), the pseudo-slit, and the target's
+    aperture (centre, semi-axes in arcsec, position angle of ``a``)."""
     from astropy.wcs import WCS
 
     sci = hdul['SCI'].data
@@ -212,6 +214,7 @@ def _ifu_payload(hdul) -> dict:
     cel = WCS(hdul['APERTURE'].header)
     cd = cel.pixel_scale_matrix
     p2d = hdul['P2D_SCI'].header
+    h0 = hdul[0].header
 
     def grid(a, nd):
         return [[None if not np.isfinite(v) else round(float(v), nd) for v in row] for row in a]
@@ -226,6 +229,8 @@ def _ifu_payload(hdul) -> dict:
         'aperture': grid(hdul['APERTURE'].data, 3),
         'slit': {'pa': float(p2d['CFP2DPA']), 'half_width': float(p2d['CFP2DHW']),
                  'bin': float(p2d['CFP2DBIN'])},
+        'target': {'ra': float(h0['SRCRA']), 'dec': float(h0['SRCDEC']),
+                   'a': float(h0['CFAPA']), 'b': float(h0['CFAPB']), 'pa': float(h0['CFAPPA'])},
     }
 
 
@@ -300,9 +305,9 @@ def _spectrum_payload(spec1d, sci, err, ypos, opt_weight) -> dict:
 # #508): everything but the 2-D S/N array, which is 80-95 % of the bytes. The
 # web fetches `<stem>_1d.json` first and paints the primary trace, then the
 # full `<stem>.json` for the heatmap.
-SPECTRUM_1D_KEYS = (
+SPECTRUM_1D_KEYS = (   # `mode` only in an IFU payload
     'wave', 'fnu', 'fnu_err', 'n_spatial', 'n_wave',
-    'profile', 'profile_fit', 'profile_pix',
+    'profile', 'profile_fit', 'profile_pix', 'mode',
 )
 
 
