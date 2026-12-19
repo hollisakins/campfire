@@ -1,6 +1,7 @@
 'use client';
 
 import React, { useState, useEffect, useMemo } from 'react';
+import dynamic from 'next/dynamic';
 import { Loader2, AlertCircle } from 'lucide-react';
 import { usePreferences } from '@/lib/contexts/PreferencesContext';
 import { useSpectrumJson, useSpectrum1d, useRedshiftFit, useLineFit, useSpectrumSidecarUrls, fullPayloadIsSeparate } from '@/lib/hooks/useSpectrumJson';
@@ -29,6 +30,20 @@ import {
 } from './PlottingControls';
 import { FullscreenPlot, ResizablePlot as Plot } from '@/components/plot/FullscreenPlot';
 import { usePlotView } from '@/components/plot/usePlotView';
+import { EMPTY_OVERLAY, type CubeOverlay } from './cube/overlay';
+
+/** Longer than Plotly's double-click window (300 ms). */
+const DOUBLE_CLICK_MS = 350;
+
+// The cube viewer of an IFU spectrum: its own chunk, loaded only for one.
+const CubePanel = dynamic(() => import('./cube/CubePanel'), {
+  ssr: false,
+  loading: () => (
+    <div className="flex h-full items-center justify-center text-text-secondary">
+      <Loader2 className="h-5 w-5 animate-spin" />
+    </div>
+  ),
+});
 
 // Module constants: a new config identity makes react-plotly re-run Plotly.react.
 const SPECTRUM_PLOT_CONFIG = {
@@ -209,6 +224,29 @@ export const SpectrumPlot: React.FC<SpectrumPlotProps> = ({
   // spikes and the full flux range are visible. The 'y' key toggles it in
   // inspection mode (issue #245).
   const [autoStretch, setAutoStretch] = useState(true);
+  // An IFU spectrum: what its cube panel draws over the plot, and the last
+  // wavelength clicked on the spectrum (the panel moves its channel there).
+  const isIfu = data?.mode === 'ifu';
+  const [cubeOverlay, setCubeOverlay] = useState<CubeOverlay>(EMPTY_OVERLAY);
+  const [pickedWave, setPickedWave] = useState<{ um: number; at: number } | null>(null);
+  useEffect(() => { setCubeOverlay(EMPTY_OVERLAY); setPickedWave(null); }, [fitsPath]);
+  // A click picks a wavelength once it is clearly not half of a double-click
+  // (which resets the view). Plotly reports a double-click's second click
+  // after the double-click itself.
+  const pickTimer = React.useRef<number | undefined>(undefined);
+  const doubleClickAt = React.useRef(0);
+  useEffect(() => () => window.clearTimeout(pickTimer.current), []);
+  const onSpectrumClick = React.useCallback((e: Readonly<Plotly.PlotMouseEvent>) => {
+    const x = e.points?.[0]?.x;
+    window.clearTimeout(pickTimer.current);
+    if (typeof x === 'number' && performance.now() - doubleClickAt.current > 100) {
+      pickTimer.current = window.setTimeout(() => setPickedWave({ um: x, at: Date.now() }), DOUBLE_CLICK_MS);
+    }
+  }, []);
+  const cancelPick = React.useCallback(() => {
+    window.clearTimeout(pickTimer.current);
+    doubleClickAt.current = performance.now();
+  }, []);
 
   // The user's zoom (components/plot/usePlotView). The layout below always
   // describes the home view; a zoom survives every re-render until the axis
@@ -380,24 +418,31 @@ export const SpectrumPlot: React.FC<SpectrumPlotProps> = ({
       return { stepX, stepY };
     };
 
+    // The 2-D panel: the deployed 2-D spectrum, or a pseudo-slit drawn on the
+    // cube (IFU), with its profile and extraction weights.
+    const slit = cubeOverlay.slit;
+    const twoD = slit
+      ? { snr_2d: slit.snr_2d, profile: slit.profile, profile_fit: slit.profile_fit, profile_pix: slit.profile_pix }
+      : heat ? { snr_2d: heat.snr_2d, profile: data.profile, profile_fit: data.profile_fit, profile_pix: data.profile_pix } : null;
+    const spatialUnit = isIfu ? 'spaxel' : 'pix';
     // Check if profile data exists (for backwards compatibility)
-    const hasProfile = data.profile && data.profile_fit && data.profile_pix;
+    const hasProfile = slit !== null || Boolean(data.profile && data.profile_fit && data.profile_pix);
 
     // Combined traces for stacked subplots
     // eslint-disable-next-line @typescript-eslint/no-explicit-any
     const traces: any[] = [
       // 2D S/N heatmap (top-left subplot, shares xaxis with 1D spectrum) —
       // only once the full payload is in; the panel stays empty until then.
-      ...(heat ? [{
-        z: heat.snr_2d,
-        x: heat.wave,
-        y: hasProfile ? data.profile_pix : undefined,
+      ...(twoD ? [{
+        z: twoD.snr_2d,
+        x: data.wave,
+        y: hasProfile ? twoD.profile_pix : undefined,
         type: 'heatmap' as const,
         colorscale: getPlotlyColorscale(colorscale),
         zmin: colorMin,
         zmax: colorMax,
         showscale: false, // Remove colorbar - using profile panel instead
-        hovertemplate: 'λ: %{x:.3f} μm<br>y: %{y:.1f} pix<br>S/N: %{z:.1f}<extra></extra>',
+        hovertemplate: `λ: %{x:.3f} μm<br>y: %{y:.1f} ${spatialUnit}<br>S/N: %{z:.1f}<extra></extra>`,
         xaxis: 'x',
         yaxis: 'y2',
       }] : []),
@@ -437,9 +482,9 @@ export const SpectrumPlot: React.FC<SpectrumPlotProps> = ({
     ];
 
     // Add cross-dispersion profile traces if data exists
-    if (hasProfile) {
-      const { stepX: profStepX, stepY: profStepY } = buildStepCoords(data.profile, data.profile_pix);
-      const { stepX: fitStepX, stepY: fitStepY } = buildStepCoords(data.profile_fit, data.profile_pix);
+    if (hasProfile && twoD) {
+      const { stepX: profStepX, stepY: profStepY } = buildStepCoords(twoD.profile, twoD.profile_pix);
+      const { stepX: fitStepX, stepY: fitStepY } = buildStepCoords(twoD.profile_fit, twoD.profile_pix);
 
       // Optimal extraction weight fill (red, behind the profile line)
       traces.push({
@@ -466,7 +511,7 @@ export const SpectrumPlot: React.FC<SpectrumPlotProps> = ({
           color: plotColors.text,
           width: 1.5,
         },
-        hovertemplate: 'Profile: %{x:.2f}<br>y: %{y:.1f} pix<extra></extra>',
+        hovertemplate: `Profile: %{x:.2f}<br>y: %{y:.1f} ${spatialUnit}<extra></extra>`,
         showlegend: false,
         xaxis: 'x2',
         yaxis: 'y3',
@@ -610,7 +655,7 @@ export const SpectrumPlot: React.FC<SpectrumPlotProps> = ({
       },
       // Y-axis for 2D heatmap (top-left)
       yaxis2: {
-        title: { text: 'y [pix]' },
+        title: { text: slit ? slit.label : isIfu ? 'y [spaxel]' : 'y [pix]' },
         gridcolor: plotColors.grid,
         domain: [0.78, 1],
         anchor: 'x' as const,
@@ -647,7 +692,7 @@ export const SpectrumPlot: React.FC<SpectrumPlotProps> = ({
     };
 
     return { traces, layout, waveMin, waveMax };
-  }, [data, heat, processedData, fluxUnit, colorscale, colorMin, colorMax, accentColorHex, plotColors, grating, showModel, showLines, lineFitData, lineFitStale, autoStretch]);
+  }, [data, heat, processedData, fluxUnit, colorscale, colorMin, colorMax, accentColorHex, plotColors, grating, showModel, showLines, lineFitData, lineFitStale, autoStretch, cubeOverlay.slit, isIfu]);
 
   // Emission line markers (drawn on the hidden overlay yaxis4 so they never
   // affect autoscaling or double-click reset) — the only traces that move
@@ -676,13 +721,51 @@ export const SpectrumPlot: React.FC<SpectrumPlotProps> = ({
     });
   }, [basePlotData, redshift, obsRange, plotColors]);
 
+  // The cube panel's spectra (spaxels, a drawn aperture) in the plot's flux
+  // unit, and its channel / band as shapes on the 1-D and 2-D panels.
+  const cubeTraces = useMemo(() => {
+    const hover = getHoverLabel(fluxUnit);
+    return cubeOverlay.spectra.map((s) => ({
+      x: s.wave,
+      y: fluxUnit === 'fnu' ? s.fnu : s.fnu.map((f, i) => (f === null ? null : convertToFlambda(f, s.wave[i]!))),
+      type: 'scatter' as const,
+      mode: 'lines' as const,
+      name: s.name,
+      uid: `cube-${s.id}`,
+      line: { color: s.color, width: 1, shape: 'hvh' as const, dash: s.dash ?? 'solid' },
+      hovertemplate: `λ: %{x:.4f} μm<br>${s.name} ${hover}: %{y:.3e}<extra></extra>`,
+      xaxis: 'x',
+      yaxis: 'y',
+    }));
+  }, [cubeOverlay.spectra, fluxUnit]);
+  const cubeShapes = useMemo(() => {
+    const shapes: object[] = [];
+    const span = (x0: number, x1: number, color: string, opacity: number) => ({
+      type: 'rect', xref: 'x', yref: 'paper', x0, x1, y0: 0, y1: 1, fillcolor: color, opacity, line: { width: 0 }, layer: 'below',
+    });
+    for (const [a, b] of cubeOverlay.sides) shapes.push(span(a, b, '#94a3b8', 0.18));
+    if (cubeOverlay.band) shapes.push(span(cubeOverlay.band[0], cubeOverlay.band[1], '#f59e0b', 0.22));
+    if (cubeOverlay.cursor !== null) {
+      shapes.push({
+        type: 'line', xref: 'x', yref: 'paper', x0: cubeOverlay.cursor, x1: cubeOverlay.cursor, y0: 0, y1: 1,
+        line: { color: '#f59e0b', width: 1.5 },
+      });
+    }
+    return shapes;
+  }, [cubeOverlay.band, cubeOverlay.sides, cubeOverlay.cursor]);
+
   const plotData = useMemo(() => {
     if (!basePlotData) return null;
+    const extra = [...cubeTraces, ...emissionTraces];
     return {
-      traces: emissionTraces.length > 0 ? [...basePlotData.traces, ...emissionTraces] : basePlotData.traces,
-      layout: { ...basePlotData.layout, xaxis3: restFrameAxis },
+      traces: extra.length > 0 ? [...basePlotData.traces, ...extra] : basePlotData.traces,
+      layout: {
+        ...basePlotData.layout,
+        xaxis3: restFrameAxis,
+        ...(cubeShapes.length > 0 ? { shapes: cubeShapes } : {}),
+      },
     };
-  }, [basePlotData, emissionTraces, restFrameAxis]);
+  }, [basePlotData, cubeTraces, emissionTraces, restFrameAxis, cubeShapes]);
 
   // χ²(z) panel data — only built when the user toggles the Model overlay on.
   const chi2PlotData = useMemo(() => {
@@ -939,14 +1022,39 @@ export const SpectrumPlot: React.FC<SpectrumPlotProps> = ({
         {fullscreenButton}
       </div>
 
-      {/* Plot */}
-      <Plot
-        data={plotData.traces}
-        layout={plotData.layout}
-        config={SPECTRUM_PLOT_CONFIG}
-        className={fullscreen ? 'min-h-[300px] flex-1' : 'h-[700px]'}
-        view={view}
-      />
+      {/* Plot; an IFU spectrum's cube panel beside it */}
+      {isIfu ? (
+        <div className={`flex flex-col lg:flex-row ${fullscreen ? 'min-h-[300px] flex-1' : 'lg:h-[700px]'}`}>
+          <div className="shrink-0 border-b border-border lg:w-[360px] lg:border-b-0 lg:border-r">
+            <CubePanel
+              fitsPath={fitsPath}
+              grating={grating}
+              payload={heat}
+              wave={data.wave}
+              redshift={redshift}
+              pickedWave={pickedWave}
+              onOverlay={setCubeOverlay}
+            />
+          </div>
+          <Plot
+            data={plotData.traces}
+            layout={plotData.layout}
+            config={SPECTRUM_PLOT_CONFIG}
+            className="h-[700px] min-w-0 flex-1 lg:h-auto"
+            view={view}
+            onClick={onSpectrumClick}
+            onDoubleClick={cancelPick}
+          />
+        </div>
+      ) : (
+        <Plot
+          data={plotData.traces}
+          layout={plotData.layout}
+          config={SPECTRUM_PLOT_CONFIG}
+          className={fullscreen ? 'min-h-[300px] flex-1' : 'h-[700px]'}
+          view={view}
+        />
+      )}
 
       {/* χ²(z) panel — appears below the spectrum when Model is on. */}
       {chi2PlotData && (

@@ -102,8 +102,8 @@ the extraction sits) is taken by the aperture on the image and the pseudo-slit's
   band. Stretch linear/sqrt/log/asinh and zscale, colormaps from `lib/fits/`.
 - **Slicing**: a channel cursor on the spectrum, ←/→ to step, shift for ×10, a play button, a band
   width control, and **jump to line**: the line list at the current z sets the band to that line.
-- **Spaxel spectra**: hover a spaxel to overlay its spectrum (scaled to the aperture spectrum's level
-  or in its own units, toggle); click to pin (colored, up to ~5); a readout of RA/Dec, value, S/N.
+- **Spaxel spectra**: hover a spaxel to overlay its spectrum, in its own units (never scaled: a
+  scaled spaxel reads as a flux it is not); click to pin (colored, up to ~5); a readout of RA/Dec, value, S/N.
 - **Drawn apertures**: drag a circle on the image for a live sum, overlaid dashed and labelled as a
   display extraction (no missing-spaxel correction, no covariance), with a `.csv`/`.reg` export.
 - **Pseudo-2D (position–wavelength)**: the default slit along the slices (§2.2); with the cube
@@ -142,6 +142,23 @@ from the `shutters` rows of §2.1; `.reg` export gets `ellipse` and `box`.
 2. **Viewer**: image modes, slicing, spaxel hover/pin, drawn apertures, pseudo-2D, all parity items;
    release/snapshot parity; plot-harness views for the cube viewer.
 3. **Extras**: channel maps, NIRCam contours, velocity axis polish.
+
+Phase 2 as built (`web/ifu-cube-viewer`, stacked on phase 1):
+
+- The panel sits beside `SpectrumPlot` (`components/spectra/cube/CubePanel.tsx`, a 28 KB lazy chunk)
+  and hands it overlay traces, cursor/band shapes and a drawn pseudo-slit (`cube/overlay.ts`); the
+  plot keeps every parity item, and its zoom (`usePlotView`) holds through all of it (plot-harness
+  scenarios `cube viewer: …`).
+- The cube is read by `lib/cube/fits.ts` with one Range request for SCI+ERR, from the delivery
+  front when it answers, else through `/api/spectrum/fits` (live) or
+  `/api/catalog/<kind>/<tag>/spectrum/fits` (release, snapshot), which stream the range. GS-3073
+  read locally in 0.13 s (prism) / 0.22 s (G395H).
+- `lib/cube/cube.ts` mirrors `pseudo_slit_weights` / `pseudo_slit_spectrum`: on GS-3073 the
+  browser's pseudo-slit matches the file's `P2D_SCI` to 6e-8 (both gratings). Arithmetic stays on
+  the main thread: a G395H band image takes ~13 ms, a pseudo-slit ~30 ms.
+- Deferred from §3.2: the band dragged on the spectrum (a drag zooms; the band is the cursor ±N
+  channels), the velocity axis of the pseudo-2D, and the other targets' apertures on the image
+  (needs the cube's `shutters` rows).
 
 ## 5. Open
 

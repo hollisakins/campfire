@@ -211,6 +211,56 @@ const scenarios = {
     await page.locator('button', { hasText: /^Reset view$/ }).click(); await settle();
     await expectSame('Reset view', landed, ['xaxis', 'yaxis']);
   }],
+  'cube viewer: loading and slicing keep the view': ['?view=ifu&cubeDelay=30', async () => {
+    const traces = () => page.evaluate(() => document.querySelector('.js-plotly-plot')._fullData.map(t => t.name));
+    const shapes = () => page.evaluate(() => (document.querySelector('.js-plotly-plot')._fullLayout.shapes ?? []).length);
+    await page.waitForSelector('canvas');
+    await boxZoom();
+    const zoomed = await ranges();
+    await page.locator('button', { hasText: /^Load cube/ }).click();
+    await page.waitForSelector('text=MB', { timeout: 3000 });            // the progress bar
+    await page.waitForSelector('input[aria-label="Channel"]', { timeout: 15000 });
+    await settle();
+    await expectSame('cube loaded', zoomed, XY);
+    if ((await shapes()) < 1) fail('no channel cursor on the plot');
+    await page.locator('[aria-label="IFU cube"]').focus();
+    await page.keyboard.press('ArrowRight'); await page.keyboard.press('Shift+ArrowRight'); await settle();
+    await expectSame('stepping channels', zoomed, XY);
+    const box = await page.locator('[aria-label="IFU cube"] svg').first().boundingBox();
+    await page.mouse.move(box.x + box.width * 0.5, box.y + box.height * 0.5); await settle();
+    if (!(await traces()).some(n => n.startsWith('spaxel'))) fail('no spectrum under the pointer');
+    await page.mouse.click(box.x + box.width * 0.6, box.y + box.height * 0.4); await settle();
+    await page.mouse.move(box.x + box.width * 0.3, box.y + box.height * 0.6); await settle();
+    if ((await traces()).filter(n => n.startsWith('spaxel')).length !== 2) fail('a pinned spaxel and the hovered one are not two spectra');
+    await expectSame('pin', zoomed, XY);
+    await page.locator('select[title="Image"]').selectOption('contsub');
+    await page.locator('select[title^="Lines at z"]').selectOption('Hα'); await settle();
+    if ((await shapes()) < 4) fail('band minus continuum did not shade the band and its side bands');
+    const channel = () => page.locator('input[aria-label="Channel"]').inputValue();
+    const before = await channel();
+    await dblclick(); await expectSame('double-click', home, XY);
+    await page.waitForTimeout(400);
+    if ((await channel()) !== before) fail('the double-click moved the channel');
+    const b = await page.locator('.nsewdrag.drag[data-subplot="xy"]').first().boundingBox();
+    await page.mouse.click(b.x + b.width * 0.2, b.y + b.height * 0.5); await page.waitForTimeout(500);
+    if ((await channel()) === before) fail('a click on the spectrum did not move the channel');
+  }],
+  'cube viewer: a drawn slit replaces the 2-D panel': ['?view=ifu', async () => {
+    const y2 = () => page.evaluate(() => document.querySelector('.js-plotly-plot')._fullLayout.yaxis2.title.text);
+    await page.locator('button', { hasText: /^Load cube/ }).click();
+    await page.waitForSelector('input[aria-label="Channel"]', { timeout: 15000 });
+    await drag([0.25, 0.2], [0.5, 0.8], 'xy2');
+    const zoomed = await ranges();
+    await page.locator('button', { hasText: /^Slit$/ }).click();
+    const box = await page.locator('[aria-label="IFU cube"] svg').first().boundingBox();
+    await page.mouse.move(box.x + box.width * 0.5, box.y + box.height * 0.5); await page.mouse.down();
+    await page.mouse.move(box.x + box.width * 0.9, box.y + box.height * 0.5, { steps: 5 }); await page.mouse.up();
+    await settle();
+    if (!/PA/.test(await y2())) fail(`2-D panel is still the deployed one (${await y2()})`);
+    await expectSame('slit drawn', zoomed, ['xaxis', 'xaxis3', 'yaxis']);
+    await page.locator('button', { hasText: /^Clear$/ }).click(); await settle();
+    if (/PA/.test(await y2())) fail('Clear left the drawn slit in the 2-D panel');
+  }],
   'comparison plot': ['?view=multi', async () => {
     const MX = ['xaxis', 'xaxis2'];
     await boxZoom();
