@@ -18,6 +18,7 @@ export default defineConfig({
         replacement: here('./mocks/misc.tsx'),
       },
       { find: 'next/dynamic', replacement: here('./mocks/misc.tsx') },
+      { find: '@/lib/sources/client', replacement: here('./mocks/sources.tsx') },
       { find: /^@\//, replacement: here('../..') + '/' },
     ],
   },

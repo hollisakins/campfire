@@ -208,7 +208,9 @@ def test_generate_spectrum_jsons_writes_full_and_1d_siblings(tmp_path):
     oned = json.loads(json_1d_path.read_text(), parse_constant=_strict_constant)
     assert 'snr_2d' in full
     assert 'snr_2d' not in oned
-    for k in SPECTRUM_1D_KEYS:
+    # every 1-D key the full payload has (`mode` is an IFU payload's alone)
+    assert set(oned) == {k for k in SPECTRUM_1D_KEYS if k in full}
+    for k in oned:
         assert oned[k] == full[k]
     assert json_1d_path.stat().st_size < json_path.stat().st_size
 
@@ -376,7 +378,8 @@ def _write_ifu_spec_fits(path, *, p2d=True, n=7, nw=4, npos=5):
         fits.Column(name="fnu", format="D", array=np.ones(nw)),
         fits.Column(name="fnu_err", format="D", array=np.full(nw, 0.1)),
     ], name="SPEC1D")
-    hdus = [fits.PrimaryHDU(header=fits.Header({'EXP_TYPE': 'NRS_IFU'})), spec1d,
+    h0 = fits.Header({'EXP_TYPE': 'NRS_IFU', 'SRCRA': 53.0, 'SRCDEC': -27.0, 'CFAPA': 0.3, 'CFAPB': 0.2, 'CFAPPA': 40.0})
+    hdus = [fits.PrimaryHDU(header=h0), spec1d,
             fits.ImageHDU(cube, name="SCI"), fits.ImageHDU(cube * 0.1, name="ERR"),
             fits.ImageHDU(np.where(np.isfinite(cube[0]), 0, 255).astype(np.uint8),
                           header=cel, name="SRCMASK"),
@@ -409,8 +412,10 @@ def test_ifu_spectrum_json_is_its_pseudo_slit_and_its_images(tmp_path):
     assert ifu["white"][0][0] is None and ifu["white"][3][3] == 1.0
     assert ifu["srcmask"][0][0] == 255 and ifu["wcs"]["crpix"] == [4.0, 4.0]
     assert ifu["wcs"]["cd"][0][0] == pytest.approx(-0.1 / 3600)
-    # the 1-D sidecar stays the 1-D sidecar
-    assert "ifu" not in spectrum_1d_payload(data) and "snr_2d" not in spectrum_1d_payload(data)
+    assert ifu["target"] == {"ra": 53.0, "dec": -27.0, "a": 0.3, "b": 0.2, "pa": 40.0}
+    # the 1-D sidecar stays the 1-D sidecar, and says what it is
+    one_d = spectrum_1d_payload(data)
+    assert "ifu" not in one_d and "snr_2d" not in one_d and one_d["mode"] == "ifu"
 
 
 def test_ifu_spectrum_without_a_pseudo_slit_is_refused(tmp_path):
