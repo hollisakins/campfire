@@ -1,6 +1,6 @@
 import { describe, it, expect } from 'vitest';
 import {
-  bandMean, bandMinusContinuum, bandSnr, channelOf, circleWeights, makeCube, pseudo2d, sideBands,
+  bandMean, bandMinusContinuum, bandSnr, channelOf, channelWidths, circleWeights, makeCube, pseudo2d, sideBands,
   slitBins, spaxelSpectrum, weightedSpectrum, type Cube,
 } from './cube';
 import { pixToSky, skyToPix, positionAngle, pixelDirection, spaxelScale, type CubeWcs } from './wcs';
@@ -16,11 +16,14 @@ function turned(pa = 30): CubeWcs {
   };
 }
 
-function cube(nx: number, ny: number, nw: number, f: (w: number, y: number, x: number) => number, e = 1, wcs = turned()): Cube {
+function cube(
+  nx: number, ny: number, nw: number, f: (w: number, y: number, x: number) => number, e = 1, wcs = turned(),
+  wave = Array.from({ length: nw }, (_, i) => 1 + i * 0.01),
+): Cube {
   const sci = new Float32Array(nx * ny * nw);
   const err = new Float32Array(nx * ny * nw).fill(e);
   for (let w = 0; w < nw; w++) for (let y = 0; y < ny; y++) for (let x = 0; x < nx; x++) sci[(w * ny + y) * nx + x] = f(w, y, x);
-  return makeCube({ sci, err, nx, ny, nw, bunit: 'MJy/sr', pixarSr: 1e-12 }, Array.from({ length: nw }, (_, i) => 1 + i * 0.01), wcs);
+  return makeCube({ sci, err, nx, ny, nw, bunit: 'MJy/sr', pixarSr: 1e-12 }, wave, wcs);
 }
 
 describe('wcs', () => {
@@ -46,6 +49,17 @@ describe('cube images', () => {
     expect(bandMean(c, [0, 9])[0]).toBeCloseTo((2 * 10 + 8) / 10);
     // two channels of 11: 22 / sqrt(2 · 0.25)
     expect(bandSnr(c, [4, 5])[1]).toBeCloseTo(22 / Math.sqrt(0.5));
+  });
+
+  it('weights channels by their width on an uneven grid', () => {
+    // channels that widen, as the prism's do from 0.6 to 1.5 µm
+    const wave = [1.0, 1.15, 1.45];
+    expect(Array.from(channelWidths(wave))).toEqual([0.15, 0.225, 0.3].map((v) => expect.closeTo(v, 12)));
+    const u = cube(1, 1, 3, (w) => [1, 2, 4][w]!, 1, turned(), wave);
+    const dw = channelWidths(wave);
+    const integral = 1 * dw[0]! + 2 * dw[1]! + 4 * dw[2]!;
+    expect(bandMean(u, [0, 2])[0]).toBeCloseTo(integral / (dw[0]! + dw[1]! + dw[2]!));
+    expect(bandSnr(u, [0, 2])[0]).toBeCloseTo(integral / Math.hypot(dw[0]!, dw[1]!, dw[2]!));
   });
 
   it('subtracts the continuum of the side bands, clipped to the cube', () => {

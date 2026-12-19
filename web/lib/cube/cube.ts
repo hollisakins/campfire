@@ -9,6 +9,10 @@
  * cover, NaN below `minCoverage`; errors in quadrature without covariance.
  * They are display-grade, not the published extraction: no correction of
  * missing spaxels from the source profile, no aperture correction.
+ *
+ * Channels need not be equally wide (the prism's grid follows its
+ * dispersion), so a band's mean and S/N weight each channel by its width:
+ * the mean is Σ v Δλ / Σ Δλ and the S/N that of Σ v Δλ.
  */
 
 import type { CubeArrays } from './fits';
@@ -17,6 +21,8 @@ import { pixToPlane, spaxelScale, type CubeWcs } from './wcs';
 export interface Cube extends CubeArrays {
   /** Wavelength of each channel, µm (the spectrum's `wave`; channel i is SPEC1D row i). */
   wave: number[];
+  /** Width of each channel, µm: between the midpoints to its neighbors. */
+  dw: Float64Array;
   wcs: CubeWcs;
   /** MJy/sr to µJy in one spaxel. */
   toUjy: number;
@@ -30,7 +36,21 @@ export function makeCube(arrays: CubeArrays, wave: number[], wcs: CubeWcs): Cube
   if (arrays.bunit.replace(/\s/g, '').toLowerCase() !== 'mjy/sr' || !arrays.pixarSr) {
     throw new Error(`Unsupported cube units: ${arrays.bunit || 'none'}${arrays.pixarSr ? '' : ', no PIXAR_SR'}`);
   }
-  return { ...arrays, wave, wcs, toUjy: arrays.pixarSr * 1e12 };
+  return { ...arrays, wave, dw: channelWidths(wave), wcs, toUjy: arrays.pixarSr * 1e12 };
+}
+
+/** Each channel's width (µm): half the distance to each neighbor, the end
+ * channels taking their one neighbor's spacing on both sides. */
+export function channelWidths(wave: ArrayLike<number>): Float64Array {
+  const n = wave.length;
+  const out = new Float64Array(n);
+  if (n < 2) return out.fill(1);
+  for (let i = 0; i < n; i++) {
+    const lo = i > 0 ? (wave[i]! - wave[i - 1]!) / 2 : (wave[1]! - wave[0]!) / 2;
+    const hi = i < n - 1 ? (wave[i + 1]! - wave[i]!) / 2 : (wave[n - 1]! - wave[n - 2]!) / 2;
+    out[i] = lo + hi;
+  }
+  return out;
 }
 
 /** Channel range [i0, i1] (inclusive), clipped to the cube. */
@@ -42,25 +62,26 @@ function clip(c: Cube, [i0, i1]: Band): Band {
   return [lo, hi];
 }
 
-/** Mean of SCI over a band, per spaxel (MJy/sr); NaN where the band has no data. */
+/** Width-weighted mean of SCI over a band, per spaxel (MJy/sr); NaN where the band has no data. */
 export function bandMean(c: Cube, band: Band): Float32Array {
   const [i0, i1] = clip(c, band);
   const np = c.nx * c.ny;
   const sum = new Float64Array(np);
-  const n = new Uint32Array(np);
+  const wsum = new Float64Array(np);
   for (let w = i0; w <= i1; w++) {
     const base = w * np;
+    const dw = c.dw[w]!;
     for (let p = 0; p < np; p++) {
       const v = c.sci[base + p]!;
-      if (Number.isFinite(v)) { sum[p] += v; n[p]++; }
+      if (Number.isFinite(v)) { sum[p] += v * dw; wsum[p] += dw; }
     }
   }
   const out = new Float32Array(np);
-  for (let p = 0; p < np; p++) out[p] = n[p] ? sum[p]! / n[p]! : NaN;
+  for (let p = 0; p < np; p++) out[p] = wsum[p]! > 0 ? sum[p]! / wsum[p]! : NaN;
   return out;
 }
 
-/** S/N of a band's sum, per spaxel: Σ sci / √Σ err², over channels with both. */
+/** S/N of a band's integral, per spaxel: Σ sci Δλ / √Σ (err Δλ)², over channels with both. */
 export function bandSnr(c: Cube, band: Band): Float32Array {
   const [i0, i1] = clip(c, band);
   const np = c.nx * c.ny;
@@ -69,10 +90,11 @@ export function bandSnr(c: Cube, band: Band): Float32Array {
   const n = new Uint32Array(np);
   for (let w = i0; w <= i1; w++) {
     const base = w * np;
+    const dw = c.dw[w]!;
     for (let p = 0; p < np; p++) {
       const a = c.sci[base + p]!;
       const e = c.err[base + p]!;
-      if (Number.isFinite(a) && Number.isFinite(e)) { s[p] += a; v[p] += e * e; n[p]++; }
+      if (Number.isFinite(a) && Number.isFinite(e)) { s[p] += a * dw; v[p] += e * e * dw * dw; n[p]++; }
     }
   }
   const out = new Float32Array(np);
