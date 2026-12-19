@@ -2206,7 +2206,8 @@
      "signal_to_noise": 10.2120056152344,
      "spectrum_id": 54821,
      "spectrum_name": "castellano3073_p10_prism_clear_16876",
-     "target_name": "castellano3073_p10_16876"
+     "target_name": "castellano3073_p10_16876",
+     "mode": "msa"
     },
     {
      "cfpipe_version": "v0.2",
@@ -2233,7 +2234,8 @@
      "signal_to_noise": 5.86340618133545,
      "spectrum_id": 24791,
      "spectrum_name": "ceers2_prism_clear_80041",
-     "target_name": "ceers2_80041"
+     "target_name": "ceers2_80041",
+     "mode": "msa"
     },
     {
      "cfpipe_version": "0.6.1.dev12+g46e8959",
@@ -2260,7 +2262,8 @@
      "signal_to_noise": 2.33855228396866,
      "spectrum_id": 145254,
      "spectrum_name": "go1871_g235h_f170lp_1032",
-     "target_name": "go1871_1032"
+     "target_name": "go1871_1032",
+     "mode": "msa"
     },
     {
      "cfpipe_version": "0.6.1.dev12+g46e8959",
@@ -2287,7 +2290,8 @@
      "signal_to_noise": 11.6778049468994,
      "spectrum_id": 145280,
      "spectrum_name": "go1871_g395h_f290lp_1032",
-     "target_name": "go1871_1032"
+     "target_name": "go1871_1032",
+     "mode": "msa"
     }
    ]
   },
@@ -2457,7 +2461,8 @@
      "shutter_idx": 0,
      "shutter_state": "open",
      "source_id": 16876,
-     "target_name": "castellano3073_p10_16876"
+     "target_name": "castellano3073_p10_16876",
+     "shape": "rect"
     },
     {
      "aperture_height_arcsec": 0.46,
@@ -2473,7 +2478,8 @@
      "shutter_idx": 1,
      "shutter_state": "source",
      "source_id": 16876,
-     "target_name": "castellano3073_p10_16876"
+     "target_name": "castellano3073_p10_16876",
+     "shape": "rect"
     },
     {
      "aperture_height_arcsec": 0.46,
@@ -2489,7 +2495,8 @@
      "shutter_idx": 2,
      "shutter_state": "open",
      "source_id": 16876,
-     "target_name": "castellano3073_p10_16876"
+     "target_name": "castellano3073_p10_16876",
+     "shape": "rect"
     },
     {
      "aperture_height_arcsec": 0.46,
@@ -2505,7 +2512,8 @@
      "shutter_idx": 0,
      "shutter_state": "open",
      "source_id": 16876,
-     "target_name": "castellano3073_p10_16876"
+     "target_name": "castellano3073_p10_16876",
+     "shape": "rect"
     },
     {
      "aperture_height_arcsec": 0.46,
@@ -2521,7 +2529,8 @@
      "shutter_idx": 1,
      "shutter_state": "source",
      "source_id": 16876,
-     "target_name": "castellano3073_p10_16876"
+     "target_name": "castellano3073_p10_16876",
+     "shape": "rect"
     },
     {
      "aperture_height_arcsec": 0.46,
@@ -2537,7 +2546,8 @@
      "shutter_idx": 2,
      "shutter_state": "open",
      "source_id": 16876,
-     "target_name": "castellano3073_p10_16876"
+     "target_name": "castellano3073_p10_16876",
+     "shape": "rect"
     },
     {
      "aperture_height_arcsec": 0.46,
@@ -2553,7 +2563,8 @@
      "shutter_idx": 0,
      "shutter_state": "open",
      "source_id": 80041,
-     "target_name": "ceers2_80041"
+     "target_name": "ceers2_80041",
+     "shape": "rect"
     },
     {
      "aperture_height_arcsec": 0.46,
@@ -2569,7 +2580,8 @@
      "shutter_idx": 1,
      "shutter_state": "source",
      "source_id": 80041,
-     "target_name": "ceers2_80041"
+     "target_name": "ceers2_80041",
+     "shape": "rect"
     },
     {
      "aperture_height_arcsec": 0.46,
@@ -2585,7 +2597,8 @@
      "shutter_idx": 2,
      "shutter_state": "open",
      "source_id": 80041,
-     "target_name": "ceers2_80041"
+     "target_name": "ceers2_80041",
+     "shape": "rect"
     },
     {
      "aperture_height_arcsec": 0.46,
@@ -2601,7 +2614,8 @@
      "shutter_idx": 0,
      "shutter_state": "open",
      "source_id": 80041,
-     "target_name": "ceers2_80041"
+     "target_name": "ceers2_80041",
+     "shape": "rect"
     },
     {
      "aperture_height_arcsec": 0.46,
@@ -2617,7 +2631,8 @@
      "shutter_idx": 1,
      "shutter_state": "source",
      "source_id": 80041,
-     "target_name": "ceers2_80041"
+     "target_name": "ceers2_80041",
+     "shape": "rect"
     },
     {
      "aperture_height_arcsec": 0.46,
@@ -2633,7 +2648,8 @@
      "shutter_idx": 2,
      "shutter_state": "open",
      "source_id": 80041,
-     "target_name": "ceers2_80041"
+     "target_name": "ceers2_80041",
+     "shape": "rect"
     },
     {
      "aperture_height_arcsec": 0.46,
@@ -2649,7 +2665,8 @@
      "shutter_idx": 0,
      "shutter_state": "open",
      "source_id": 1032,
-     "target_name": "go1871_1032"
+     "target_name": "go1871_1032",
+     "shape": "rect"
     },
     {
      "aperture_height_arcsec": 0.46,
@@ -2665,7 +2682,8 @@
      "shutter_idx": 1,
      "shutter_state": "source",
      "source_id": 1032,
-     "target_name": "go1871_1032"
+     "target_name": "go1871_1032",
+     "shape": "rect"
     },
     {
      "aperture_height_arcsec": 0.46,
@@ -2681,7 +2699,8 @@
      "shutter_idx": 2,
      "shutter_state": "open",
      "source_id": 1032,
-     "target_name": "go1871_1032"
+     "target_name": "go1871_1032",
+     "shape": "rect"
     },
     {
      "aperture_height_arcsec": 0.46,
@@ -2697,7 +2716,8 @@
      "shutter_idx": 0,
      "shutter_state": "open",
      "source_id": 1032,
-     "target_name": "go1871_1032"
+     "target_name": "go1871_1032",
+     "shape": "rect"
     },
     {
      "aperture_height_arcsec": 0.46,
@@ -2713,7 +2733,8 @@
      "shutter_idx": 1,
      "shutter_state": "source",
      "source_id": 1032,
-     "target_name": "go1871_1032"
+     "target_name": "go1871_1032",
+     "shape": "rect"
     },
     {
      "aperture_height_arcsec": 0.46,
@@ -2729,7 +2750,8 @@
      "shutter_idx": 2,
      "shutter_state": "open",
      "source_id": 1032,
-     "target_name": "go1871_1032"
+     "target_name": "go1871_1032",
+     "shape": "rect"
     },
     {
      "aperture_height_arcsec": 0.46,
@@ -2745,7 +2767,8 @@
      "shutter_idx": 1,
      "shutter_state": "source",
      "source_id": 9999,
-     "target_name": "go1871_9999"
+     "target_name": "go1871_9999",
+     "shape": "rect"
     }
    ],
    "dr_spectra": [

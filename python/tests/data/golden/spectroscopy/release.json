@@ -70,9 +70,9 @@
     {
       "file": "tables/spectra.ecsv",
       "fits": "tables/spectra.fits",
-      "fits_sha256": "sha256:7892ad515f0787b989236773ec462fee375a4cb8755248c50a827accad83d91b",
+      "fits_sha256": "sha256:c9cabfec7124621a28e8ac7ad127d79a4194ca8142b9cad3fad3c879c380a437",
       "rows": 4,
-      "sha256": "sha256:5cc84bd5b52f6bc9fd61ba76ed6d125bc158635fe23a467dcf96fed11361a0af"
+      "sha256": "sha256:e1a67022ffd4b54dbdbdd3a4c0f597c6ee462f2f432135a93e7123a488dc3c8e"
     },
     {
       "file": "tables/line_fits.ecsv",
@@ -112,9 +112,9 @@
     {
       "file": "tables/shutters.ecsv",
       "fits": "tables/shutters.fits",
-      "fits_sha256": "sha256:e627b59e0d4bf5dfa49720e85f710ed6a50778760e555bec2383c8dc9991151f",
+      "fits_sha256": "sha256:f86780bde8748e989d431ea46fe8e9af1bb3cefc068f3b8d5eeaf68ada67e97b",
       "rows": 18,
-      "sha256": "sha256:4883602f8553af141ec93ffdf3a4584d0013d263c3ce22abc65c403cac77a8d5"
+      "sha256": "sha256:282b4b2f2f791c726c34694f4b8136e6f59c442f70267736c4d9aeb7d41beca1"
     },
     {
       "file": "tables/files.ecsv",

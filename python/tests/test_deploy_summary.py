@@ -275,3 +275,39 @@ def test_spectrum_key_and_filter_parser():
                          'fits_path': 'x/o_g140m_f100lp_1_spec.fits'}) == ('t', 'G140M', 'F100LP')
     assert spectrum_key({'target_name': 't', 'grating': 'g395m'}) == ('t', 'g395m', 'F290LP')
     assert spectrum_key({'target_name': 't', 'grating': 'G140H'}) == ('t', 'G140H', None)
+
+
+def test_get_spectra_records_carries_the_mode_when_present():
+    t = _spectra_table()
+    t['mode'] = ['ifu', '']
+    r1, r2 = get_spectra_records(t, 'obs1')
+    assert r1['mode'] == 'ifu' and r2['mode'] == 'msa'
+    # a summary written before the column leaves the row's value alone
+    assert 'mode' not in get_spectra_records(_spectra_table(), 'obs1')[0]
+
+
+def test_shutters_ecsv_carries_the_shape(tmp_path):
+    from campfire.deploy.discover import load_shutters_ecsv
+
+    t = Table()
+    t['object_id'] = ['o_1', 'o_1']
+    t['source_id'] = [1, 1]
+    t['observation'] = ['o', 'o']
+    t['field'] = ['f', 'f']
+    t['grating'] = ['PRISM', 'PRISM']
+    t['center_ra'] = [53.0, 53.0001]
+    t['center_dec'] = [-27.0, -27.0]
+    t['position_angle'] = [30.0, 70.0]
+    t['shutter_idx'] = [0, 1]
+    t['shutter_state'] = ['source', 'open']
+    t['v3pa'] = [291.0, 291.0]
+    t['aperture_name'] = ['IFU', 'IFU_FOV']
+    t['aperture_width_arcsec'] = [0.4, 3.9]
+    t['aperture_height_arcsec'] = [0.8, 4.0]
+    path = tmp_path / 'o_shutters.ecsv'
+    t.write(path, format='ascii.ecsv')
+    assert {r['shape'] for r in load_shutters_ecsv(path)} == {'rect'}    # an older ECSV
+    t['shape'] = ['ellipse', 'rect']
+    t.write(path, format='ascii.ecsv', overwrite=True)
+    rows = load_shutters_ecsv(path)
+    assert [(r['aperture_name'], r['shape']) for r in rows] == [('IFU', 'ellipse'), ('IFU_FOV', 'rect')]

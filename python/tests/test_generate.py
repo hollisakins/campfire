@@ -355,3 +355,66 @@ def test_uncovered_spatial_rows_give_a_zero_profile_without_warning(tmp_path):
 
     assert data["profile"][0] == 0.0 and data["profile"][-1] == 0.0
     assert data["profile"][1:4] == [1.0, 1.0, 1.0]
+
+
+def _write_ifu_spec_fits(path, *, p2d=True, n=7, nw=4, npos=5):
+    """A minimal IFU spectrum file (``EXP_TYPE = 'NRS_IFU'``): SPEC1D, the cube
+    (SCI 3D), SRCMASK and APERTURE with a celestial WCS, and the pseudo-slit."""
+    from astropy.wcs import WCS
+
+    w = WCS(naxis=2)
+    w.wcs.ctype = ['RA---TAN', 'DEC--TAN']
+    w.wcs.crval = [53.0, -27.0]
+    w.wcs.crpix = [4.0, 4.0]
+    w.wcs.cdelt = [-0.1 / 3600, 0.1 / 3600]
+    cel = w.to_header()
+    wave = np.linspace(1.0, 5.0, nw)
+    cube = np.ones((nw, n, n))
+    cube[:, 0, 0] = np.nan                     # a spaxel off the footprint
+    spec1d = fits.BinTableHDU.from_columns([
+        fits.Column(name="wave", format="D", array=wave),
+        fits.Column(name="fnu", format="D", array=np.ones(nw)),
+        fits.Column(name="fnu_err", format="D", array=np.full(nw, 0.1)),
+    ], name="SPEC1D")
+    hdus = [fits.PrimaryHDU(header=fits.Header({'EXP_TYPE': 'NRS_IFU'})), spec1d,
+            fits.ImageHDU(cube, name="SCI"), fits.ImageHDU(cube * 0.1, name="ERR"),
+            fits.ImageHDU(np.where(np.isfinite(cube[0]), 0, 255).astype(np.uint8),
+                          header=cel, name="SRCMASK"),
+            fits.ImageHDU(np.zeros((n, n), np.float32), header=cel, name="APERTURE")]
+    if p2d:
+        h = fits.Header({'CFP2DPA': 70.0, 'CFP2DHW': 0.25, 'CFP2DBIN': 0.1})
+        pos = (np.arange(npos) - npos // 2) * 0.1
+        hdus += [fits.ImageHDU(np.ones((npos, nw)), header=h, name="P2D_SCI"),
+                 fits.ImageHDU(np.full((npos, nw), 0.5), header=h, name="P2D_ERR"),
+                 fits.BinTableHDU.from_columns([
+                     fits.Column(name="pos", format="D", array=pos),
+                     fits.Column(name="aperture", format="D", array=[0, 1, 3, 1, 0])],
+                     name="P2D_PROF")]
+    fits.HDUList(hdus).writeto(path)
+
+
+def test_ifu_spectrum_json_is_its_pseudo_slit_and_its_images(tmp_path):
+    """An IFU file's 2D spectrum is its pseudo-slit, in spaxels along the slit,
+    and the payload carries what the portal draws of the cube."""
+    path = tmp_path / "obs_prism_clear_1_spec.fits"
+    _write_ifu_spec_fits(path)
+    data = json.loads(generate_spectrum_json(path, tmp_path).read_text(),
+                      parse_constant=_strict_constant)
+    assert (data["n_spatial"], data["n_wave"]) == (5, 4)
+    assert data["snr_2d"][0] == [2.0] * 4
+    assert data["profile_pix"] == [-2.0, -1.0, 0.0, 1.0, 2.0]
+    assert data["profile_fit"] == [0.0, 0.333, 1.0, 0.333, 0.0]
+    ifu = data["ifu"]
+    assert ifu["shape"] == [7, 7] and ifu["slit"] == {"pa": 70.0, "half_width": 0.25, "bin": 0.1}
+    assert ifu["white"][0][0] is None and ifu["white"][3][3] == 1.0
+    assert ifu["srcmask"][0][0] == 255 and ifu["wcs"]["crpix"] == [4.0, 4.0]
+    assert ifu["wcs"]["cd"][0][0] == pytest.approx(-0.1 / 3600)
+    # the 1-D sidecar stays the 1-D sidecar
+    assert "ifu" not in spectrum_1d_payload(data) and "snr_2d" not in spectrum_1d_payload(data)
+
+
+def test_ifu_spectrum_without_a_pseudo_slit_is_refused(tmp_path):
+    path = tmp_path / "obs_prism_clear_1_spec.fits"
+    _write_ifu_spec_fits(path, p2d=False)
+    with pytest.raises(ValueError, match="rerun cfpipe nirspec stage3"):
+        read_spectrum_data(path)

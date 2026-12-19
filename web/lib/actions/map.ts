@@ -5,6 +5,7 @@ import { getAccessContext } from '@/lib/auth/access-context';
 import { getRequestIdentity } from '@/lib/auth/identity';
 import { paginateRpc, paginateRpcKeyset } from '@/lib/supabase/paginate';
 import type { WCSParams } from '@/lib/utils/wcs';
+import type { ApertureShape, ShutterState } from '@/lib/utils/shutter-overlay';
 import type { FilterOptions } from './filter-params';
 import { normalizeFilters } from '@/lib/catalog-query/legacy';
 import { resolveSelection } from '@/lib/server/catalog-query';
@@ -93,10 +94,12 @@ export interface Shutter {
   position_angle: number;
   shutter_idx: number;
   dither_id: number;
-  shutter_state: 'source' | 'open' | 'stuck_closed';
+  shutter_state: ShutterState;
   observation: string;
-  /** Aperture name (e.g. 'MSA', 'S200A2'). May be absent on legacy rows. */
+  /** Aperture name (e.g. 'MSA', 'S200A2', 'IFU'). May be absent on legacy rows. */
   aperture_name?: string;
+  /** Outline; absent on rows from before the column (rectangles). */
+  shape?: ApertureShape;
   /** Across-slit (dispersion) extent in arcsec; falls back to the MSA shutter width. */
   aperture_width_arcsec?: number;
   /** Along-slit (spatial) extent in arcsec; falls back to the MSA shutter height. */

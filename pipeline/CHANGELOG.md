@@ -189,11 +189,25 @@ published to PyPI when that PR merges.
   - *QA plots* (`plot = true` in `[nirspec.ifu.stage2]` and `.stage3`): the
     source mask, the per-slice pattern, one per cube and one per spectrum.
   - *Readers of `_spec.fits`* find `EXPOSURES` by name, not index 7
-    (`slits.py`, `metadata/shutters.py`, which also leaves IFU files out of
-    the shutters table); `metadata/reader.py` takes `SRCRA`/`SRCDEC` from the
-    primary header when there is no 2D `SCI` header to read; `summary`
-    writes no shutters or pointings for an IFU observation.
-  - The portal and `campfire deploy` do not read IFU files yet.
+    (`slits.py`, `metadata/shutters.py`); `metadata/reader.py` takes
+    `SRCRA`/`SRCDEC` from the primary header when there is no 2D `SCI`
+    header to read; `summary` writes no pointings for an IFU observation.
+
+- **IFU spectra carry a pseudo-slit, and the summary records their
+  apertures.** For `campfire deploy` and the portal.
+  - Stage 3 records the slice direction of each cube (`CFSLCPA`, degrees E
+    of N; stamped on existing cubes without rebuilding them), and the
+    spectrum file gains `P2D_SCI` / `P2D_ERR` (after `APERTURE`): a 2D
+    spectrum in µJy along a slit through the target, along the slices, as
+    wide as the aperture across them, in bins one spaxel long
+    (`CFP2DPA`, `CFP2DHW`, `CFP2DBIN`), and `P2D_PROF`, the position of
+    each bin and the aperture's spaxel area in it.
+  - The shutters table of an IFU observation has two rows per target:
+    the extraction aperture (`aperture_name = 'IFU'`, `shutter_state =
+    'source'`) and the field of the cube (`'IFU_FOV'`, `'field'`, the
+    smallest rectangle along the slices that bounds the footprint). A new
+    `shape` column says `ellipse` or `rect`.
+  - The summary gains `mode`: `msa`, `fixed_slit` or `ifu`.
 
 - **One route into the mosaic drizzle: NIRCam and MIRI mosaics change at
   rounding level.** The drizzle read JWST files as datamodels and mapped them

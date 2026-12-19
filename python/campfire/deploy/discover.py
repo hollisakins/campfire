@@ -144,6 +144,9 @@ def load_shutters_ecsv(ecsv_path: Path) -> list[dict]:
                                       if 'aperture_width_arcsec' in row else 0.22),
             'aperture_height_arcsec': (float(row['aperture_height_arcsec'])
                                        if 'aperture_height_arcsec' in row else 0.46),
+            # How the row is drawn: rect (a shutter, a slit, an IFU field) or
+            # ellipse (an IFU extraction aperture). Older ECSVs are all rect.
+            'shape': str(row['shape']) if 'shape' in row else 'rect',
         })
     return records
 

@@ -13,15 +13,37 @@ export const SHUTTER_WIDTH_ARCSEC = 0.22;
 /** Fallback MSA shutter height in arcseconds (used when a row omits aperture dims) */
 export const SHUTTER_HEIGHT_ARCSEC = 0.46;
 
+/**
+ * Role of a shutters row: the aperture holding the target, another open shutter,
+ * a shutter failed closed, or the field of view of an IFU cube (an outline, not an
+ * aperture: drawn unfilled).
+ */
+export type ShutterState = 'source' | 'open' | 'stuck_closed' | 'field';
+
+/** Outline of an aperture: a rectangle, or an ellipse (an extraction aperture on an IFU cube). */
+export type ApertureShape = 'rect' | 'ellipse';
+
+/** A row's shape: anything but 'ellipse' (including rows from before the column) is a rectangle. */
+export function apertureShape(value: unknown): ApertureShape {
+  return value === 'ellipse' ? 'ellipse' : 'rect';
+}
+
+/** A row's state, read from an untyped value (a release table, an RPC row). */
+export function shutterState(value: unknown): ShutterState {
+  return value === 'source' || value === 'stuck_closed' || value === 'field' ? value : 'open';
+}
+
 export interface ShutterGeometry {
   /** The name of the target the shutter observed (shutters.target_name). */
   target_name: string;
   ra: number;
   dec: number;
   position_angle: number;
-  shutter_state: 'source' | 'open' | 'stuck_closed';
-  /** Aperture name (e.g. 'MSA', 'S200A2'); informational */
+  shutter_state: ShutterState;
+  /** Aperture name (e.g. 'MSA', 'S200A2', 'IFU'); informational */
   aperture_name?: string;
+  /** Outline; rows without it are rectangles. */
+  shape?: ApertureShape;
   /** Across-slit (dispersion) extent in arcsec. Falls back to the MSA shutter width. */
   aperture_width_arcsec?: number;
   /** Along-slit (spatial) extent in arcsec. Falls back to the MSA shutter height. */
@@ -43,19 +65,54 @@ export function shutterCorners(
   widthArcsec: number,
   heightArcsec: number,
 ): Array<{ ra: number; dec: number }> {
-  const pa = (paDeg * Math.PI) / 180;
-  const sinPa = Math.sin(pa);
-  const cosPa = Math.cos(pa);
-  const hw = widthArcsec / 2;
-  const hh = heightArcsec / 2;
-  const cosDec = Math.cos((dec * Math.PI) / 180) || 1e-8;
-  // width axis û_w = (cosPa, -sinPa); height axis û_h = (sinPa, cosPa) in (East, North).
-  return [
+  return toSky(ra, dec, paDeg, widthArcsec / 2, heightArcsec / 2, [
     [-1, -1],
     [1, -1],
     [1, 1],
     [-1, 1],
-  ].map(([i, j]) => {
+  ]);
+}
+
+/** Vertices of the sky polygon that stands for an ellipse (FitsGL regions and the
+ *  cutout figure's SVG are polygons); 64 keep the edge within 0.12% of the radius. */
+export const ELLIPSE_SEGMENTS = 64;
+
+/**
+ * The sky outline (ICRS deg, CCW) of an aperture: its four corners for a rectangle, or
+ * a polygon on the ellipse whose diameters are `heightArcsec` along `paDeg` and
+ * `widthArcsec` across it (the same axes as a rectangle's).
+ */
+export function shutterOutline(
+  ra: number,
+  dec: number,
+  paDeg: number,
+  widthArcsec: number,
+  heightArcsec: number,
+  shape: ApertureShape = 'rect',
+): Array<{ ra: number; dec: number }> {
+  if (shape !== 'ellipse') return shutterCorners(ra, dec, paDeg, widthArcsec, heightArcsec);
+  const unit = Array.from({ length: ELLIPSE_SEGMENTS }, (_, k) => {
+    const t = (2 * Math.PI * k) / ELLIPSE_SEGMENTS;
+    return [Math.cos(t), Math.sin(t)];
+  });
+  return toSky(ra, dec, paDeg, widthArcsec / 2, heightArcsec / 2, unit);
+}
+
+/** Points given in units of the half-extents along the (width, height) axes, as ICRS deg. */
+function toSky(
+  ra: number,
+  dec: number,
+  paDeg: number,
+  hw: number,
+  hh: number,
+  unit: number[][],
+): Array<{ ra: number; dec: number }> {
+  const pa = (paDeg * Math.PI) / 180;
+  const sinPa = Math.sin(pa);
+  const cosPa = Math.cos(pa);
+  const cosDec = Math.cos((dec * Math.PI) / 180) || 1e-8;
+  // width axis û_w = (cosPa, -sinPa); height axis û_h = (sinPa, cosPa) in (East, North).
+  return unit.map(([i, j]) => {
     const dEast = i * hw * cosPa + j * hh * sinPa;
     const dNorth = -i * hw * sinPa + j * hh * cosPa;
     return { ra: ra + dEast / 3600 / cosDec, dec: dec + dNorth / 3600 };
@@ -63,6 +120,8 @@ export function shutterCorners(
 }
 
 export interface ShutterRect {
+  /** Outline drawn: a rectangle, or the ellipse inscribed in it */
+  shape: ApertureShape;
   /** Center X in output pixels */
   x: number;
   /** Center Y in output pixels */
@@ -138,7 +197,7 @@ export function computeShutterRects(
     // When memberColors is provided, skip shutters that don't belong to a listed member
     if (memberColors && !memberColor && !isStuck) continue;
 
-    let rect: ShutterRect;
+    let rect: Omit<ShutterRect, 'shape'>;
 
     if (isStuck) {
       rect = {
@@ -147,6 +206,15 @@ export function computeShutterRects(
         fill: 'none', fillOpacity: 0,
         stroke: '#ef4444', strokeOpacity: 1, strokeWidth: 1.5,
         strokeDasharray: '3,2',
+      };
+    } else if (shutter.shutter_state === 'field') {
+      // the field of an IFU cube: an outline in the target's colour, never a tint
+      const color = memberColor ?? (isCurrentObject ? '#00ff00' : '#cccccc');
+      rect = {
+        x, y, width: wPx, height: hPx,
+        rotation: -shutter.position_angle,
+        fill: 'none', fillOpacity: 0,
+        stroke: color, strokeOpacity: 0.8, strokeWidth: 1,
       };
     } else if (memberColor) {
       // Multi-target coloring: use assigned member color
@@ -172,7 +240,7 @@ export function computeShutterRects(
       };
     }
 
-    rects.push(rect);
+    rects.push({ ...rect, shape: apertureShape(shutter.shape) });
   }
 
   return rects;
