@@ -432,7 +432,7 @@ def generate_observation_summary(obs_name: str, obs_dir: Path,
     # Phase 3: build astropy Table
     # ------------------------------------------------------------------
     columns = [
-        'object_id', 'source_id', 'grating', 'filter',
+        'object_id', 'source_id', 'grating', 'filter', 'mode',
         'ra', 'dec',
         'redshift_auto', 'redshift_confidence', 'chi2_min',
         'redshift_best',

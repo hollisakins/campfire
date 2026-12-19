@@ -17,6 +17,20 @@ pip install campfire-jwst==X.Y.Z
 
 ## Unreleased
 
+- **Deploy: NIRSpec IFU observations.** `campfire deploy --obs` deploys an IFU
+  observation's spectra like an MSA one's. The 2D spectrum of the spectrum
+  JSON is the file's pseudo-slit (`P2D_SCI`, offsets in spaxels), and the JSON
+  carries an `ifu` block: the cube's white-light image, source mask, aperture
+  weights, WCS and slit. A file reduced before the pseudo-slit is refused
+  ("rerun cfpipe nirspec stage3"). `spectra.mode` (`msa`, `fixed_slit`,
+  `ifu`) and `shutters.shape` (`rect`, `ellipse`) are new catalog columns,
+  carried into data releases; spectra deployed before keep `mode = 'msa'`
+  until redeployed. The data model is catalog version 2.1.
+- **Shutter overlays draw IFU apertures.** `plot_cutout` draws an IFU
+  extraction aperture as its ellipse and the cube's field as an outline;
+  `shutters_to_ds9_region` writes each region at its own size (fixed slits
+  were written at the MSA shutter size) and an IFU aperture as an `ellipse`.
+
 - **Deploy: a redeploy prunes stale targets that were only inspected.** The
   prune step counted the target-level `redshift_quality` / `redshift_inspected`
   rows in the flag history (left from before inspection moved to objects) as

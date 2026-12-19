@@ -154,22 +154,29 @@ export const TileThumbnail: React.FC<TileThumbnailProps> = ({
           className="absolute inset-0 pointer-events-none"
           style={{ width: cssSize, height: cssSize }}
         >
-          {shutterRects.map((rect, i) => (
-            <rect
-              key={i}
-              x={-rect.width / 2}
-              y={-rect.height / 2}
-              width={rect.width}
-              height={rect.height}
-              fill={rect.fill}
-              fillOpacity={rect.fillOpacity}
-              stroke={rect.stroke}
-              strokeOpacity={rect.strokeOpacity}
-              strokeWidth={rect.strokeWidth}
-              strokeDasharray={rect.strokeDasharray}
-              transform={`translate(${rect.x},${rect.y}) rotate(${rect.rotation})`}
-            />
-          ))}
+          {shutterRects.map((rect, i) => {
+            const paint = {
+              fill: rect.fill,
+              fillOpacity: rect.fillOpacity,
+              stroke: rect.stroke,
+              strokeOpacity: rect.strokeOpacity,
+              strokeWidth: rect.strokeWidth,
+              strokeDasharray: rect.strokeDasharray,
+              transform: `translate(${rect.x},${rect.y}) rotate(${rect.rotation})`,
+            };
+            return rect.shape === 'ellipse' ? (
+              <ellipse key={i} cx={0} cy={0} rx={rect.width / 2} ry={rect.height / 2} {...paint} />
+            ) : (
+              <rect
+                key={i}
+                x={-rect.width / 2}
+                y={-rect.height / 2}
+                width={rect.width}
+                height={rect.height}
+                {...paint}
+              />
+            );
+          })}
         </svg>
       )}
     </div>

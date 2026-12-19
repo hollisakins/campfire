@@ -21,7 +21,7 @@ import {
   type TrilogyStats,
 } from '@fitsgl/core';
 import { getObservationColor } from '@/components/map/observation-colors';
-import { shutterCorners } from '@/lib/utils/shutter-overlay';
+import { shutterOutline } from '@/lib/utils/shutter-overlay';
 import { bandToOutput } from './index';
 import { labelAscent, labelSvg, labelWidth } from './label-text';
 import {
@@ -254,7 +254,8 @@ export async function renderFigurePng(src: FieldScienceSource, req: FigureReques
  * SVG polygons for the shutters on one panel, in that panel's raster frame
  * (exported for tests). Colours follow the map: a per-observation hue indexed
  * into `observations` — the field's FULL list when the caller supplies it, so
- * the palette does not reshuffle with the FOV — and stuck-closed red dashed.
+ * the palette does not reshuffle with the FOV — and stuck-closed red dashed. An
+ * IFU aperture is its ellipse (a polygon) and the cube's field is left unfilled.
  * An observation missing from the list is appended, never dropped.
  */
 export function shuttersSvg(
@@ -273,12 +274,13 @@ export function shuttersSvg(
     : inView;
   const strokeWidth = Math.max(1, size / 300);
   const polys = shutters.map((s) => {
-    const corners = shutterCorners(
+    const corners = shutterOutline(
       s.ra,
       s.dec,
       s.position_angle,
       s.aperture_width_arcsec,
       s.aperture_height_arcsec,
+      s.shape,
     );
     const points = corners
       .map((c) => {
@@ -289,8 +291,10 @@ export function shuttersSvg(
       .join(' ');
     const stuck = s.shutter_state === 'stuck_closed';
     const color = stuck ? SHUTTER_STUCK_COLOR : getObservationColor(s.observation, observations);
+    // stuck-closed and an IFU field are outlines
+    const unfilled = stuck || s.shutter_state === 'field';
     return (
-      `<polygon points="${points}" fill="${color}" fill-opacity="${stuck ? 0 : 0.15}" ` +
+      `<polygon points="${points}" fill="${color}" fill-opacity="${unfilled ? 0 : 0.15}" ` +
       `stroke="${color}" stroke-width="${stuck ? strokeWidth * 1.5 : strokeWidth}"` +
       (stuck ? ` stroke-dasharray="${3 * strokeWidth} ${2 * strokeWidth}"` : '') +
       '/>'

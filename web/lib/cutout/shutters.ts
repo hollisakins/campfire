@@ -7,6 +7,7 @@
 
 import type { SupabaseClient } from '@supabase/supabase-js';
 import type { Database } from "@/lib/supabase/database.types";
+import type { ApertureShape, ShutterState } from '@/lib/utils/shutter-overlay';
 
 /** Widest field of view (arcsec) the shutter overlay is drawn for. Beyond
  *  this a 0.2″ shutter is well under a pixel on a default panel, and the
@@ -23,9 +24,10 @@ export interface FigureShutter {
   ra: number;
   dec: number;
   position_angle: number;
-  shutter_state: 'source' | 'open' | 'stuck_closed';
+  shutter_state: ShutterState;
   aperture_width_arcsec: number;
   aperture_height_arcsec: number;
+  shape: ApertureShape;
 }
 
 /**
@@ -46,7 +48,7 @@ export async function fetchShuttersInBox(
   let query = supabase
     .from('shutters')
     .select(
-      'target_name, observation, ra, dec, position_angle, shutter_state, aperture_width_arcsec, aperture_height_arcsec',
+      'target_name, observation, ra, dec, position_angle, shutter_state, aperture_width_arcsec, aperture_height_arcsec, shape',
     )
     .eq('field', field)
     .gte('ra', ra - dRa)

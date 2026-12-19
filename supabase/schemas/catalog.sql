@@ -106,6 +106,7 @@ SELECT s.spectrum_id,
        t.field,
        s.grating,
        s.filter,
+       s.mode,
        s.signal_to_noise,
        s.exposure_time,
        s.redshift_auto,
@@ -136,6 +137,7 @@ COMMENT ON COLUMN "catalog"."spectra"."observation" IS 'Observation the spectrum
 COMMENT ON COLUMN "catalog"."spectra"."field" IS 'Field of the target.';
 COMMENT ON COLUMN "catalog"."spectra"."grating" IS 'NIRSpec disperser.';
 COMMENT ON COLUMN "catalog"."spectra"."filter" IS 'NIRSpec filter.';
+COMMENT ON COLUMN "catalog"."spectra"."mode" IS 'How the spectrum was taken: through an MSA slitlet, a fixed slit, or an aperture on an IFU cube (its file then carries the cube).';
 COMMENT ON COLUMN "catalog"."spectra"."signal_to_noise" IS 'Peak signal-to-noise of the extracted 1D spectrum.';
 COMMENT ON COLUMN "catalog"."spectra"."exposure_time" IS 'Effective exposure time (FITS keyword EFFEXPTM). [s]';
 COMMENT ON COLUMN "catalog"."spectra"."redshift_auto" IS 'Redshift derived from automatic template-fitting of this spectrum.';
@@ -471,12 +473,13 @@ SELECT sh.shutter_id,
        sh.shutter_state,
        sh.aperture_name,
        sh.aperture_width_arcsec,
-       sh.aperture_height_arcsec
+       sh.aperture_height_arcsec,
+       sh.shape
 FROM public.shutters sh
 WHERE EXISTS (SELECT 1 FROM public.targets t
           WHERE t.target_name = sh.target_name AND t.is_public AND t.has_published_spectrum);
 ALTER VIEW "catalog"."shutters" OWNER TO "postgres";
-COMMENT ON VIEW "catalog"."shutters" IS 'One row per aperture placed on a target of this catalog: an MSA shutter of its slitlet at one nod position, or a fixed slit. Joins to spectra on target_name.';
+COMMENT ON VIEW "catalog"."shutters" IS 'One row per aperture placed on a target of this catalog: an MSA shutter of its slitlet at one nod position, a fixed slit, or, for a target on an IFU cube, its extraction aperture and the cube''s field. Joins to spectra on target_name.';
 COMMENT ON COLUMN "catalog"."shutters"."shutter_id" IS 'Numeric identifier: the key of this table. Only valid within this catalog.';
 COMMENT ON COLUMN "catalog"."shutters"."target_name" IS 'Target the aperture was placed for (spectra.target_name).';
 COMMENT ON COLUMN "catalog"."shutters"."observation" IS 'Observation of the target (observations.observation).';
@@ -488,9 +491,10 @@ COMMENT ON COLUMN "catalog"."shutters"."position_angle" IS 'Position angle of th
 COMMENT ON COLUMN "catalog"."shutters"."shutter_idx" IS 'Index of the shutter within its slitlet.';
 COMMENT ON COLUMN "catalog"."shutters"."dither_id" IS 'Nod position the row belongs to.';
 COMMENT ON COLUMN "catalog"."shutters"."shutter_state" IS 'Role of the shutter.';
-COMMENT ON COLUMN "catalog"."shutters"."aperture_name" IS 'Aperture: MSA for a micro-shutter, else the fixed slit (for example S200A2).';
+COMMENT ON COLUMN "catalog"."shutters"."aperture_name" IS 'Aperture: MSA for a micro-shutter, IFU for an extraction aperture on an IFU cube, IFU_FOV for the field of the cube, else the fixed slit (for example S200A2).';
 COMMENT ON COLUMN "catalog"."shutters"."aperture_width_arcsec" IS 'Extent of the aperture across the slit (dispersion direction). [arcsec]';
 COMMENT ON COLUMN "catalog"."shutters"."aperture_height_arcsec" IS 'Extent of the aperture along the slit (spatial direction). [arcsec]';
+COMMENT ON COLUMN "catalog"."shutters"."shape" IS 'Shape of the aperture: a rectangle (a shutter, a fixed slit, the field of an IFU cube) or an ellipse (an extraction aperture on an IFU cube, whose diameters are aperture_height_arcsec along position_angle and aperture_width_arcsec across it).';
 REVOKE ALL ON TABLE "catalog"."shutters" FROM PUBLIC, "anon", "authenticated";
 GRANT SELECT ON TABLE "catalog"."shutters" TO "campfire_reader", "service_role";
 
@@ -569,7 +573,7 @@ FROM (VALUES ('objects'::text, ARRAY['spectroscopy/1']::text[], 1::integer, 'One
              ('programs', ARRAY['spectroscopy/1'], 8, 'One row per program with a spectrum in this catalog: its name, principal investigator and JWST program numbers. Joins to spectra on program_slug.', ARRAY['program_slug'], ARRAY['catalog', 'release']),
              ('observations', ARRAY['spectroscopy/1'], 9, 'One row per observation with a spectrum in this catalog: a set of NIRSpec MSA pointings of one program in one field, reduced together. Joins to spectra on observation.', ARRAY['observation'], ARRAY['catalog', 'release']),
              ('pointings', ARRAY['spectroscopy/1'], 10, 'One row per NIRSpec MSA pointing of an observation in this catalog: one mask configuration observed in one visit, with where the instrument pointed, what was taken and the outline of the four MSA quadrants on the sky. Joins to observations on observation.', ARRAY['observation', 'pointing_id'], ARRAY['catalog', 'release']),
-             ('shutters', ARRAY['spectroscopy/1'], 11, 'One row per aperture placed on a target of this catalog: an MSA shutter of its slitlet at one nod position, or a fixed slit. Joins to spectra on target_name.', ARRAY['shutter_id'], ARRAY['catalog', 'release']),
+             ('shutters', ARRAY['spectroscopy/1'], 11, 'One row per aperture placed on a target of this catalog: an MSA shutter of its slitlet at one nod position, a fixed slit, or, for a target on an IFU cube, its extraction aperture and the cube''s field. Joins to spectra on target_name.', ARRAY['shutter_id'], ARRAY['catalog', 'release']),
              ('files', ARRAY['spectroscopy/1', 'imaging-field/1'], 12, 'One row per file of the release: where it is, how large, and the sha256 that verifies it.', ARRAY['path'], ARRAY['release']),
              ('mosaics', ARRAY['imaging-field/1'], 13, 'One row per mosaic: one filter of one instrument on one tile at one pixel scale (and epoch), with the path of each of its images (in a release, a path of the files table). An epoch whose mosaic is the mosaic of all epochs has a row of its own that names the same files.', ARRAY['instrument', 'field', 'tile', 'filter', 'pixel_scale', 'epoch'], ARRAY['catalog', 'release']),
              ('mosaic_inputs', ARRAY['imaging-field/1'], 14, 'One row per exposure that went into a mosaic, from the mosaic''s manifest file. The exposures are not files of the release; their names are the pipeline''s, which start with the archive''s exposure name.', ARRAY['instrument', 'field', 'tile', 'filter', 'pixel_scale', 'epoch', 'exposure'], ARRAY['release']),
@@ -618,20 +622,21 @@ FROM (VALUES ('objects'::text, 'object_id'::text, 1::integer, 'int64'::text, NUL
              ('spectra', 'field', 8, 'string', NULL, 'Field of the target.', false, ARRAY['catalog', 'release'], NULL, NULL),
              ('spectra', 'grating', 9, 'string', NULL, 'NIRSpec disperser.', false, ARRAY['catalog', 'release'], NULL, NULL),
              ('spectra', 'filter', 10, 'string', NULL, 'NIRSpec filter.', false, ARRAY['catalog', 'release'], NULL, NULL),
-             ('spectra', 'signal_to_noise', 11, 'float64', NULL, 'Peak signal-to-noise of the extracted 1D spectrum.', false, ARRAY['catalog', 'release'], NULL, NULL),
-             ('spectra', 'exposure_time', 12, 'float64', 's', 'Effective exposure time (FITS keyword EFFEXPTM).', false, ARRAY['catalog', 'release'], NULL, NULL),
-             ('spectra', 'redshift_auto', 13, 'float64', NULL, 'Redshift derived from automatic template-fitting of this spectrum.', false, ARRAY['catalog', 'release'], NULL, NULL),
-             ('spectra', 'chi2_min', 14, 'float64', NULL, 'Chi-squared of the best template fit.', false, ARRAY['catalog', 'release'], NULL, NULL),
-             ('spectra', 'confidence', 15, 'float64', NULL, 'Confidence of the template-fit redshift.', false, ARRAY['catalog', 'release'], NULL, NULL),
-             ('spectra', 'dq_flags', 16, 'int64', NULL, 'Data quality flags of the spectrum (bitmask; the bits are listed in model_columns and a release''s docs/data-model.md).', false, ARRAY['catalog', 'release'], NULL, '{"1": "chip_gap: spectrum affected by a detector chip gap", "2": "contamination: contamination from a nearby source or open shutter", "4": "stuck_shutter: possible stuck closed shutter", "8": "multiple_sources: multiple sources in the slitlet", "16": "no_detection: no source detected in the spectrum", "32": "low_snr: low signal-to-noise ratio", "64": "spectral_overlap: spectral overlap in a grating spectrum", "128": "prism_corrupted: PRISM data corrupted or unusable", "256": "grating_corrupted: grating data corrupted or unusable"}'),
-             ('spectra', 'date_obs', 17, 'string', NULL, 'Date of the observation.', false, ARRAY['catalog', 'release'], NULL, NULL),
-             ('spectra', 'reduced_at', 18, 'timestamp', NULL, 'Time the spectrum was reduced (UTC).', false, ARRAY['catalog', 'release'], NULL, NULL),
-             ('spectra', 'cfpipe_version', 19, 'string', NULL, 'Version of the CAMPFIRE pipeline that reduced it.', false, ARRAY['catalog', 'release'], NULL, NULL),
-             ('spectra', 'cal_version', 20, 'string', NULL, 'Version of the calibration software (the jwst package for JWST data).', false, ARRAY['catalog', 'release'], NULL, NULL),
-             ('spectra', 'crds_context', 21, 'string', NULL, 'CRDS calibration context.', false, ARRAY['catalog', 'release'], NULL, NULL),
-             ('spectra', 'file_size', 22, 'int64', 'byte', 'Size of the spec.fits file.', false, ARRAY['catalog', 'release'], NULL, NULL),
-             ('spectra', 'file_hash', 23, 'string', NULL, 'sha256 of the spec.fits as reduced (including all header info).', false, ARRAY['catalog', 'release'], NULL, NULL),
-             ('spectra', 'science_hash', 24, 'string', NULL, 'sha256 of the science content within spec.fits (extensions with data, science-relevant header keywords).', false, ARRAY['catalog', 'release'], NULL, NULL),
+             ('spectra', 'mode', 11, 'string', NULL, 'How the spectrum was taken: through an MSA slitlet, a fixed slit, or an aperture on an IFU cube (its file then carries the cube).', false, ARRAY['catalog', 'release'], '{"msa": "MSA slitlet", "fixed_slit": "fixed slit", "ifu": "aperture on an IFU cube"}', NULL),
+             ('spectra', 'signal_to_noise', 12, 'float64', NULL, 'Peak signal-to-noise of the extracted 1D spectrum.', false, ARRAY['catalog', 'release'], NULL, NULL),
+             ('spectra', 'exposure_time', 13, 'float64', 's', 'Effective exposure time (FITS keyword EFFEXPTM).', false, ARRAY['catalog', 'release'], NULL, NULL),
+             ('spectra', 'redshift_auto', 14, 'float64', NULL, 'Redshift derived from automatic template-fitting of this spectrum.', false, ARRAY['catalog', 'release'], NULL, NULL),
+             ('spectra', 'chi2_min', 15, 'float64', NULL, 'Chi-squared of the best template fit.', false, ARRAY['catalog', 'release'], NULL, NULL),
+             ('spectra', 'confidence', 16, 'float64', NULL, 'Confidence of the template-fit redshift.', false, ARRAY['catalog', 'release'], NULL, NULL),
+             ('spectra', 'dq_flags', 17, 'int64', NULL, 'Data quality flags of the spectrum (bitmask; the bits are listed in model_columns and a release''s docs/data-model.md).', false, ARRAY['catalog', 'release'], NULL, '{"1": "chip_gap: spectrum affected by a detector chip gap", "2": "contamination: contamination from a nearby source or open shutter", "4": "stuck_shutter: possible stuck closed shutter", "8": "multiple_sources: multiple sources in the slitlet", "16": "no_detection: no source detected in the spectrum", "32": "low_snr: low signal-to-noise ratio", "64": "spectral_overlap: spectral overlap in a grating spectrum", "128": "prism_corrupted: PRISM data corrupted or unusable", "256": "grating_corrupted: grating data corrupted or unusable"}'),
+             ('spectra', 'date_obs', 18, 'string', NULL, 'Date of the observation.', false, ARRAY['catalog', 'release'], NULL, NULL),
+             ('spectra', 'reduced_at', 19, 'timestamp', NULL, 'Time the spectrum was reduced (UTC).', false, ARRAY['catalog', 'release'], NULL, NULL),
+             ('spectra', 'cfpipe_version', 20, 'string', NULL, 'Version of the CAMPFIRE pipeline that reduced it.', false, ARRAY['catalog', 'release'], NULL, NULL),
+             ('spectra', 'cal_version', 21, 'string', NULL, 'Version of the calibration software (the jwst package for JWST data).', false, ARRAY['catalog', 'release'], NULL, NULL),
+             ('spectra', 'crds_context', 22, 'string', NULL, 'CRDS calibration context.', false, ARRAY['catalog', 'release'], NULL, NULL),
+             ('spectra', 'file_size', 23, 'int64', 'byte', 'Size of the spec.fits file.', false, ARRAY['catalog', 'release'], NULL, NULL),
+             ('spectra', 'file_hash', 24, 'string', NULL, 'sha256 of the spec.fits as reduced (including all header info).', false, ARRAY['catalog', 'release'], NULL, NULL),
+             ('spectra', 'science_hash', 25, 'string', NULL, 'sha256 of the science content within spec.fits (extensions with data, science-relevant header keywords).', false, ARRAY['catalog', 'release'], NULL, NULL),
              ('line_fits', 'spectrum_id', 1, 'int64', NULL, 'Numeric identifier of the fitted spectrum (spectra.spectrum_id): the key of this table.', true, ARRAY['catalog', 'release'], NULL, NULL),
              ('line_fits', 'spectrum_name', 2, 'string', NULL, 'Name of the fitted spectrum (spectra.spectrum_name).', false, ARRAY['catalog', 'release'], NULL, NULL),
              ('line_fits', 'target_name', 3, 'string', NULL, 'Target of the fitted spectrum (spectra.target_name).', false, ARRAY['catalog', 'release'], NULL, NULL),
@@ -755,10 +760,11 @@ FROM (VALUES ('objects'::text, 'object_id'::text, 1::integer, 'int64'::text, NUL
              ('shutters', 'position_angle', 8, 'float64', 'deg', 'Position angle of the aperture on the sky, east of north.', false, ARRAY['catalog', 'release'], NULL, NULL),
              ('shutters', 'shutter_idx', 9, 'int64', NULL, 'Index of the shutter within its slitlet.', false, ARRAY['catalog', 'release'], NULL, NULL),
              ('shutters', 'dither_id', 10, 'int64', NULL, 'Nod position the row belongs to.', false, ARRAY['catalog', 'release'], NULL, NULL),
-             ('shutters', 'shutter_state', 11, 'string', NULL, 'Role of the shutter.', false, ARRAY['catalog', 'release'], '{"source": "holds the target", "open": "open, on sky", "stuck_closed": "failed closed"}', NULL),
-             ('shutters', 'aperture_name', 12, 'string', NULL, 'Aperture: MSA for a micro-shutter, else the fixed slit (for example S200A2).', false, ARRAY['catalog', 'release'], NULL, NULL),
+             ('shutters', 'shutter_state', 11, 'string', NULL, 'Role of the shutter.', false, ARRAY['catalog', 'release'], '{"source": "holds the target", "open": "open, on sky", "stuck_closed": "failed closed", "field": "the field of view of an IFU cube"}', NULL),
+             ('shutters', 'aperture_name', 12, 'string', NULL, 'Aperture: MSA for a micro-shutter, IFU for an extraction aperture on an IFU cube, IFU_FOV for the field of the cube, else the fixed slit (for example S200A2).', false, ARRAY['catalog', 'release'], NULL, NULL),
              ('shutters', 'aperture_width_arcsec', 13, 'float64', 'arcsec', 'Extent of the aperture across the slit (dispersion direction).', false, ARRAY['catalog', 'release'], NULL, NULL),
              ('shutters', 'aperture_height_arcsec', 14, 'float64', 'arcsec', 'Extent of the aperture along the slit (spatial direction).', false, ARRAY['catalog', 'release'], NULL, NULL),
+             ('shutters', 'shape', 15, 'string', NULL, 'Shape of the aperture: a rectangle (a shutter, a fixed slit, the field of an IFU cube) or an ellipse (an extraction aperture on an IFU cube, whose diameters are aperture_height_arcsec along position_angle and aperture_width_arcsec across it).', false, ARRAY['catalog', 'release'], '{"rect": "rectangle", "ellipse": "ellipse"}', NULL),
              ('files', 'path', 1, 'string', NULL, 'Path of the file within the release: the key of this table.', true, ARRAY['release'], NULL, NULL),
              ('files', 'url', 2, 'string', NULL, 'Address the file downloads from, signed out. Empty while the release''s copy is not made.', false, ARRAY['release'], NULL, NULL),
              ('files', 'size_bytes', 3, 'int64', 'byte', 'Size of the file as it downloads.', false, ARRAY['release'], NULL, NULL),
@@ -817,7 +823,7 @@ GRANT SELECT ON TABLE "catalog"."model_columns" TO "anon", "authenticated", "ser
 
 CREATE OR REPLACE VIEW "catalog"."model_version" AS
 SELECT v.major, v.minor
-FROM (VALUES (2::integer, 0::integer)) AS v(major, minor);
+FROM (VALUES (2::integer, 1::integer)) AS v(major, minor);
 ALTER VIEW "catalog"."model_version" OWNER TO "postgres";
 COMMENT ON VIEW "catalog"."model_version" IS 'Version of the live catalog''s tables as (major, minor): the same as public.catalog_model_version().';
 REVOKE ALL ON TABLE "catalog"."model_version" FROM PUBLIC, "anon", "authenticated";
@@ -832,7 +838,7 @@ CREATE OR REPLACE FUNCTION public.catalog_model_version()
 RETURNS TABLE (major integer, minor integer)
 LANGUAGE sql IMMUTABLE
 SET search_path = public, pg_temp
-AS $$ SELECT 2, 0 $$;
+AS $$ SELECT 2, 1 $$;
 
 COMMENT ON FUNCTION public.catalog_model_version() IS 'Version of the live catalog tables as (major, minor), from model/model.json (catalog.model_version reports the same). A new major is a breaking change (rename, removal, changed meaning); a minor adds columns or tables. Major 0 is the tables before the primary data model; major 1 the tables under its names.';
 

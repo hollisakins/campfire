@@ -5,6 +5,7 @@ import { treeOf, type TreeNode } from '@/lib/catalog-query/tree';
 import { deriveSibling } from '@/lib/layout';
 import type { PaginatedSpectraResult } from '@/lib/actions/spectra';
 import { cdnFrontBase } from '@/lib/server/cdn-front';
+import { apertureShape, shutterState } from '@/lib/utils/shutter-overlay';
 import { archivedMember, canonicalOrNull, releaseFrontUrls, type ReleaseMember } from '@/lib/server/dr-files';
 import type { SpectrumSidecarUrls } from '@/lib/spectrum-sidecars';
 import type { ObjectHeader, ObjectMemberTarget, Spectrum, SpectrumTarget } from '@/lib/types';
@@ -448,11 +449,12 @@ export function workspace1(reader: SchemaReader): CatalogAdapter {
           position_angle: Number(s.position_angle),
           shutter_idx: Number(s.shutter_idx),
           dither_id: Number(s.dither_id),
-          shutter_state: (str(s.shutter_state) ?? 'open') as 'source' | 'open' | 'stuck_closed',
+          shutter_state: shutterState(s.shutter_state),
           observation: str(s.observation) ?? '',
           aperture_name: str(s.aperture_name) ?? undefined,
           aperture_width_arcsec: num(s.aperture_width_arcsec) ?? undefined,
           aperture_height_arcsec: num(s.aperture_height_arcsec) ?? undefined,
+          shape: apertureShape(s.shape),
         }));
     },
     async near(ra, dec, radiusArcsec, limit, exclude) {

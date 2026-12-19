@@ -665,18 +665,17 @@ def _run_summary(cfg, obs_obj):
     write_effective_config(cfg, obs_dir, obs_obj.name,
                            obs_stage_overrides=obs_obj.stage_overrides)
 
-    if obs_obj.mode == 'ifu':
-        # Shutters and pointings are MSA footprints; an IFU footprint is not
-        # recorded yet.
-        log(f"{obs_obj.name} is an IFU observation: no shutters or pointings")
-        return
-
-    # Generate shutters ECSV
+    # Generate shutters ECSV (for IFU: each target's aperture and the cube's field)
     shutters_table = generate_shutters_table(obs_obj.name, obs_dir, obs_obj.field)
     if len(shutters_table) > 0:
         write_shutters_ecsv(shutters_table, obs_dir, obs_obj.name)
     else:
         log(f"No shutters generated for {obs_obj.name}")
+
+    if obs_obj.mode == 'ifu':
+        # Pointings are MSA quadrant footprints.
+        log(f"{obs_obj.name} is an IFU observation: no pointings")
+        return
 
     # Generate pointings ECSV
     pointings_table = generate_pointings_table(obs_obj.name, obs_dir, obs_obj.field)

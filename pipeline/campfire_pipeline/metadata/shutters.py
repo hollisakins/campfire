@@ -6,6 +6,11 @@ exposure. Each shutter is either 'source' (contains the target) or 'open'
 (background shutter), determined by parsing the shutter_state string from
 the exposure table.
 
+An IFU spectrum file has no shutters; its rows are its extraction aperture
+(an ellipse) and the cube's field (``nirspec/ifu/spectrum.py:sky_apertures``).
+The ``shape`` column says how a row is drawn: ``rect`` (a shutter, a slit,
+the IFU field) or ``ellipse``.
+
 No deduplication is performed here — the ECSV is a faithful record of all
 open shutters across all exposures and gratings. Deduplication is done at
 deployment time.
@@ -33,7 +38,7 @@ def _is_fixed_slit(spec_file):
 
 
 def _is_ifu(spec_file):
-    """True for an IFU spectrum file: it has no shutters or slit."""
+    """True for an IFU spectrum file: its apertures are not shutters."""
     try:
         return fits.getval(spec_file, 'EXP_TYPE') == 'NRS_IFU'
     except Exception:
@@ -65,7 +70,7 @@ def generate_shutters_table(obs_name, obs_dir, field):
     obs_dir = Path(obs_dir)
 
     # Discover all spec files
-    spec_files = sorted(f for f in obs_dir.glob('*_spec.fits') if not _is_ifu(f))
+    spec_files = sorted(obs_dir.glob('*_spec.fits'))
     if not spec_files:
         log(f"No spec files found in {obs_dir}")
         return Table()
@@ -102,7 +107,10 @@ def generate_shutters_table(obs_name, obs_dir, field):
                 # Fixed-slit sources (standalone or inside an MSA exposure) are a
                 # single aperture, not a multi-shutter slitlet; MSA shutter
                 # geometry would be wrong for them.
-                if _is_fixed_slit(spec_file):
+                if _is_ifu(spec_file):
+                    from campfire_pipeline.nirspec.ifu.spectrum import sky_apertures
+                    slit_data = sky_apertures(spec_file)
+                elif _is_fixed_slit(spec_file):
                     slit_data = compute_fixed_slit_apertures(
                         spec_file,
                         corrected_pos=(source_ra, source_dec),
@@ -133,6 +141,7 @@ def generate_shutters_table(obs_name, obs_dir, field):
                     'aperture_name': sd['aperture_name'],
                     'aperture_width_arcsec': sd['aperture_width_arcsec'],
                     'aperture_height_arcsec': sd['aperture_height_arcsec'],
+                    'shape': sd.get('shape', 'rect'),
                 })
 
     if not rows:
@@ -143,7 +152,7 @@ def generate_shutters_table(obs_name, obs_dir, field):
         'object_id', 'source_id', 'observation', 'field', 'grating',
         'center_ra', 'center_dec', 'position_angle',
         'shutter_idx', 'shutter_state', 'v3pa',
-        'aperture_name', 'aperture_width_arcsec', 'aperture_height_arcsec',
+        'aperture_name', 'aperture_width_arcsec', 'aperture_height_arcsec', 'shape',
     ]
     table_data = {col: [r[col] for r in rows] for col in col_order}
     table = Table(table_data)

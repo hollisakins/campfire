@@ -2627,7 +2627,7 @@ BEGIN
   RETURN QUERY
   WITH matched AS MATERIALIZED (
     SELECT s.spectrum_id, s.spectrum_name, s.target_name, o.object_name AS object_name, o.object_id AS object_id,
-           s.grating, s.filter, s.fits_path, s.file_hash, s.science_hash, s.file_size,
+           s.grating, s.filter, s.mode, s.fits_path, s.file_hash, s.science_hash, s.file_size,
            s.signal_to_noise, s.exposure_time,
            s.cfpipe_version, s.crds_context, s.cal_version, s.date_obs, s.reduced_at,
            s.redshift_auto, s.dq_flags,
@@ -2740,6 +2740,7 @@ BEGIN
         'object_id', m.object_id,
         'grating', m.grating,
         'filter', m.filter,
+        'mode', m.mode,
         'fits_path', m.fits_path,
         'file_hash', m.file_hash,
         'science_hash', m.science_hash,
@@ -8824,12 +8825,13 @@ RETURNS TABLE (
   observation text,
   aperture_name text,
   aperture_width_arcsec double precision,
-  aperture_height_arcsec double precision
+  aperture_height_arcsec double precision,
+  shape text
 )
 LANGUAGE sql STABLE AS $$
   SELECT s.target_name, s.source_id, s.ra, s.dec,
          s.position_angle, s.shutter_idx, s.dither_id, s.shutter_state, s.observation,
-         s.aperture_name, s.aperture_width_arcsec, s.aperture_height_arcsec
+         s.aperture_name, s.aperture_width_arcsec, s.aperture_height_arcsec, s.shape
   FROM shutters s
   WHERE (p_field IS NULL OR s.field = p_field)
     AND s.ra BETWEEN p_ra - p_radius_arcsec / 3600.0 / COS(RADIANS(p_dec))
@@ -9072,13 +9074,14 @@ RETURNS TABLE (
   observation      TEXT,
   aperture_name           TEXT,
   aperture_width_arcsec    DOUBLE PRECISION,
-  aperture_height_arcsec   DOUBLE PRECISION
+  aperture_height_arcsec   DOUBLE PRECISION,
+  shape                    TEXT
 )
 LANGUAGE sql STABLE
 AS $$
   SELECT s.shutter_id, s.target_name, s.source_id, s.ra, s.dec,
          s.position_angle, s.shutter_idx, s.dither_id, s.shutter_state, s.observation,
-         s.aperture_name, s.aperture_width_arcsec, s.aperture_height_arcsec
+         s.aperture_name, s.aperture_width_arcsec, s.aperture_height_arcsec, s.shape
   FROM public.shutters s
   WHERE s.field = p_field
     AND (p_cursor IS NULL OR s.shutter_id > p_cursor)
@@ -13394,8 +13397,8 @@ BEGIN
                           AND p.redshift_auto = o.redshift_auto)
     ),
     ins_spectra AS (
-      INSERT INTO dr_spectra (tag, spectrum_id, grating, fits_path, signal_to_noise, created_at, updated_at, target_name, thumbnail_svg_fnu, thumbnail_svg_flambda, file_hash, science_hash, file_size, exposure_time, crds_context, cal_version, cfpipe_version, date_obs, reduced_at, redshift_auto, chi2_min, confidence, dq_flags, deploy_status, program_slug, observation, spectrum_name, search_text, is_public, filter)
-      SELECT p_tag, s.spectrum_id, s.grating, s.fits_path, s.signal_to_noise, s.created_at, s.updated_at, s.target_name, s.thumbnail_svg_fnu, s.thumbnail_svg_flambda, s.file_hash, s.science_hash, s.file_size, s.exposure_time, s.crds_context, s.cal_version, s.cfpipe_version, s.date_obs, s.reduced_at, s.redshift_auto, s.chi2_min, s.confidence, s.dq_flags, s.deploy_status, s.program_slug, s.observation, s.spectrum_name, s.search_text, s.is_public, s.filter
+      INSERT INTO dr_spectra (tag, spectrum_id, grating, fits_path, signal_to_noise, created_at, updated_at, target_name, thumbnail_svg_fnu, thumbnail_svg_flambda, file_hash, science_hash, file_size, exposure_time, crds_context, cal_version, cfpipe_version, date_obs, reduced_at, redshift_auto, chi2_min, confidence, dq_flags, deploy_status, program_slug, observation, spectrum_name, search_text, is_public, filter, mode)
+      SELECT p_tag, s.spectrum_id, s.grating, s.fits_path, s.signal_to_noise, s.created_at, s.updated_at, s.target_name, s.thumbnail_svg_fnu, s.thumbnail_svg_flambda, s.file_hash, s.science_hash, s.file_size, s.exposure_time, s.crds_context, s.cal_version, s.cfpipe_version, s.date_obs, s.reduced_at, s.redshift_auto, s.chi2_min, s.confidence, s.dq_flags, s.deploy_status, s.program_slug, s.observation, s.spectrum_name, s.search_text, s.is_public, s.filter, s.mode
       FROM spectra s JOIN pub p ON p.spectrum_id = s.spectrum_id
       RETURNING 1
     ),
@@ -13473,8 +13476,8 @@ BEGIN
       RETURNING 1
     ),
     ins_shutters AS (
-      INSERT INTO dr_shutters (tag, shutter_id, field, observation, target_name, source_id, ra, dec, position_angle, shutter_idx, dither_id, shutter_state, aperture_name, aperture_width_arcsec, aperture_height_arcsec, created_at, has_published_spectrum)
-      SELECT p_tag, sh.shutter_id, sh.field, sh.observation, sh.target_name, sh.source_id, sh.ra, sh.dec, sh.position_angle, sh.shutter_idx, sh.dither_id, sh.shutter_state, sh.aperture_name, sh.aperture_width_arcsec, sh.aperture_height_arcsec, sh.created_at, sh.has_published_spectrum
+      INSERT INTO dr_shutters (tag, shutter_id, field, observation, target_name, source_id, ra, dec, position_angle, shutter_idx, dither_id, shutter_state, aperture_name, aperture_width_arcsec, aperture_height_arcsec, created_at, has_published_spectrum, shape)
+      SELECT p_tag, sh.shutter_id, sh.field, sh.observation, sh.target_name, sh.source_id, sh.ra, sh.dec, sh.position_angle, sh.shutter_idx, sh.dither_id, sh.shutter_state, sh.aperture_name, sh.aperture_width_arcsec, sh.aperture_height_arcsec, sh.created_at, sh.has_published_spectrum, sh.shape
       FROM shutters sh
       WHERE EXISTS (SELECT 1 FROM pub p WHERE p.target_name = sh.target_name)
       RETURNING 1
@@ -14771,6 +14774,7 @@ BEGIN
              'cal_version', s.cal_version, 'date_obs', s.date_obs, 'reduced_at', s.reduced_at,
              'redshift_auto', s.redshift_auto, 'chi2_min', s.chi2_min, 'confidence', s.confidence,
              'dq_flags', s.dq_flags, 'program_slug', s.program_slug, 'observation', s.observation,
+             'mode', s.mode,
              -- the frozen target's field: an objectless spectrum has no object row
              'field', COALESCE(t.field, o.field))
     FROM dr_spectra s
