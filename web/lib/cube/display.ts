@@ -92,3 +92,27 @@ export function regionEdges(
   }
   return edges;
 }
+
+/** Pin colors, clear of the drawn aperture's amber. */
+const PIN_PALETTE = ['#ef4444', '#2563eb', '#10b981', '#a855f7', '#ec4899', '#0891b2', '#78716c'];
+const PINS_MAX = 5;
+
+function hue(hex: string): number | null {
+  const n = parseInt(hex.replace('#', ''), 16);
+  if (!Number.isFinite(n)) return null;
+  const [r, g, b] = [(n >> 16) & 255, (n >> 8) & 255, n & 255].map((v) => v / 255);
+  const max = Math.max(r!, g!, b!);
+  const d = max - Math.min(r!, g!, b!);
+  if (d < 0.15) return null;   // grey: no hue to clash with
+  const h = max === r ? ((g! - b!) / d) % 6 : max === g ? (b! - r!) / d + 2 : (r! - g!) / d + 4;
+  return (h * 60 + 360) % 360;
+}
+
+/** The pin colors for a spectrum drawn in `accent`: none within 40° of its hue. */
+export function pinColors(accent: string): string[] {
+  const a = hue(accent);
+  return PIN_PALETTE.filter((c) => {
+    const h = hue(c);
+    return a === null || h === null || Math.min(Math.abs(h - a), 360 - Math.abs(h - a)) > 40;
+  }).slice(0, PINS_MAX);
+}

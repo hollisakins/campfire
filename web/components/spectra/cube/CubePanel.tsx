@@ -30,7 +30,7 @@ import {
   slitBins, spaxelSpectrum, weightedSpectrum, type Band, type Cube, type Spectrum1d,
 } from '@/lib/cube/cube';
 import { pixelDirection, pixToSky, positionAngle, skyToPix, spaxelScale, type CubeWcs } from '@/lib/cube/wcs';
-import { apertureRegion, displayLimits, RANGE_MODES, regionEdges, slitOutline, spectrumCsv, type RangeMode } from '@/lib/cube/display';
+import { apertureRegion, displayLimits, pinColors, RANGE_MODES, regionEdges, slitOutline, spectrumCsv, type RangeMode } from '@/lib/cube/display';
 import { paintToImageData } from '@/lib/fits/paint';
 import { STRETCH_MODES, type StretchMode } from '@/lib/fits/stretch';
 import { COLORMAP_NAMES, type ColormapName } from '@/lib/fits/colormaps';
@@ -49,8 +49,6 @@ const MODES: Array<{ id: ImageMode; label: string; cube: boolean }> = [
   { id: 'contsub', label: 'Band − continuum', cube: true },
   { id: 'snr', label: 'Band S/N', cube: true },
 ];
-// clear of the extracted spectrum's accent blue and the aperture's amber
-const PIN_COLORS = ['#ef4444', '#10b981', '#a855f7', '#ec4899', '#78716c'];
 const HOVER_COLOR = '#9ca3af';
 const APERTURE_COLOR = '#f59e0b';
 const IMAGE_BOX = 328;
@@ -64,6 +62,8 @@ interface Props {
   /** the spectrum's wavelengths, µm: channel i of the cube */
   wave: number[];
   redshift: number;
+  /** the color the spectrum is drawn in */
+  accent: string;
   /** the last wavelength clicked on the spectrum */
   pickedWave: { um: number; at: number } | null;
   onOverlay: (overlay: CubeOverlay) => void;
@@ -114,7 +114,8 @@ async function cubeUrls(fitsPath: string, route: string): Promise<string[]> {
   return [route];
 }
 
-export default function CubePanel({ fitsPath, grating, payload, wave, redshift, pickedWave, onOverlay }: Props) {
+export default function CubePanel({ fitsPath, grating, payload, wave, redshift, accent, pickedWave, onOverlay }: Props) {
+  const PIN_COLORS = useMemo(() => pinColors(accent), [accent]);
   const source = useCatalogSource();
   const ifu = payload?.ifu ?? null;
   const wcs = (ifu?.wcs ?? null) as CubeWcs | null;
