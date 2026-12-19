@@ -80,7 +80,11 @@ def test_missing_spaxels_are_made_up_from_the_profile_or_left_nan():
 
 # --- the spectrum file --------------------------------------------------------
 
-def _cube_file(path, n=21, nw=30):
+# a prism-like non-linear wavelength grid, as cube_build writes it with linear_wave=False
+TABLE_WAVE = 0.6 + 0.004 * np.arange(30) ** 1.5
+
+
+def _cube_file(path, n=21, nw=30, table=False):
     from astropy.io import fits
     w = WCS(naxis=3)
     w.wcs.ctype = ['RA---TAN', 'DEC--TAN', 'WAVE']
@@ -91,6 +95,13 @@ def _cube_file(path, n=21, nw=30):
     h = w.to_header()
     h['BUNIT'] = 'MJy/sr'
     h['PIXAR_SR'] = (SCALE / 206264.806) ** 2
+    extra = []
+    if table:
+        del h['CDELT3']
+        h['CTYPE3'], h['CUNIT3'], h['CRVAL3'] = 'WAVE-TAB', 'um', 1.0
+        h['PS3_0'], h['PS3_1'] = 'WCS-TABLE', 'wavelength'
+        col = fits.Column('wavelength', f'{nw}E', dim=f'(1,{nw})', array=TABLE_WAVE[None, None, :nw])
+        extra = [fits.BinTableHDU.from_columns([col], name='WCS-TABLE')]
     yy, xx = np.mgrid[:n, :n]
     c = (n - 1) / 2
     # a source elongated north-south: brighter along the strip of pa=0
@@ -112,25 +123,34 @@ def _cube_file(path, n=21, nw=30):
                   hdrtab,
                   fits.ImageHDU(np.zeros_like(sci), header=h, name='BKG'),
                   fits.ImageHDU(np.zeros((n, n), np.uint8), name='SRCMASK'),
-                  fits.ImageHDU(np.ones(nw, np.float32), name='ERRRATIO')]).writeto(path)
+                  fits.ImageHDU(np.ones(nw, np.float32), name='ERRRATIO')] + extra).writeto(path)
 
 
-def test_spectrum_file_is_the_spectrum_and_its_cube(tmp_path):
+@pytest.mark.parametrize('table', [False, True], ids=['linear', 'table'])
+def test_spectrum_file_is_the_spectrum_and_its_cube(tmp_path, table):
+    """The spectrum file holds the spectrum and its cube; a prism cube's
+    table wavelength axis comes with its table, so the header still parses."""
     from astropy.io import fits
     from campfire_pipeline.metadata.reader import read_fits_metadata
     from campfire_pipeline.nirspec.ifu import spectrum
     from campfire_pipeline.nirspec.redshift_fitting import _load_and_prepare_spectrum
 
     cube = str(tmp_path / 'obs_prism_clear_s3d.fits')
-    _cube_file(cube)
+    _cube_file(cube, table=table)
     target = dict(id=3, ra=53.0, dec=-27.0)
     path, spec = spectrum.write_target_spectrum(
         cube, target, dict(radius=0.25, oversample=4, min_coverage=0.8))
     assert path.endswith('obs_prism_clear_3_spec.fits')
     with fits.open(path) as h:
         assert [x.name for x in h] == ['PRIMARY', 'SPEC1D', 'SCI', 'ERR', 'DQ', 'WMAP', 'BKG',
-                                       'SRCMASK', 'APERTURE', 'ERRRATIO', 'EXPOSURES']
-        assert h['SCI'].data.shape == (30, 21, 21) and h['SCI'].header['CTYPE3'] == 'WAVE'
+                                       'SRCMASK', 'APERTURE', 'ERRRATIO', 'EXPOSURES'] + (
+                                           ['WCS-TABLE'] if table else [])
+        assert h['SCI'].data.shape == (30, 21, 21)
+        wave = TABLE_WAVE if table else 1.0 + 0.1 * np.arange(30)
+        assert np.allclose(h['SPEC1D'].data['wave'], wave)
+        w3 = WCS(h['SCI'].header, h)
+        assert np.allclose(w3.sub([3]).all_pix2world(np.arange(30), 0)[0] * (1 if table else 1e6),
+                           wave)
         p = h[0].header
         assert p['SRCRA'] == 53.0 and p['CFTARGID'] == 3 and p['CFAPA'] == 0.25
         assert p['FILENAME'] == 'obs_prism_clear_3_spec.fits'
@@ -153,7 +173,8 @@ def test_exposure_time_counts_each_exposure_once():
     assert exposure_time(rows) == 200.0
 
 
-def test_qa_plots_are_written(tmp_path):
+@pytest.mark.parametrize('table', [False, True], ids=['linear', 'table'])
+def test_qa_plots_are_written(tmp_path, table):
     """Each IFU QA plot runs on the files its stage writes."""
     import matplotlib
     matplotlib.use('Agg')
@@ -161,7 +182,7 @@ def test_qa_plots_are_written(tmp_path):
     from campfire_pipeline.nirspec.ifu import sourcemask, spectrum
 
     cube = str(tmp_path / 'obs_prism_clear_s3d.fits')
-    _cube_file(cube)
+    _cube_file(cube, table=table)
     target = dict(id=1, ra=53.0, dec=-27.0, a=0.4, b=0.2, pa=30.0)
     path, _ = spectrum.write_target_spectrum(cube, target,
                                              dict(radius=0.25, oversample=4, min_coverage=0.8))

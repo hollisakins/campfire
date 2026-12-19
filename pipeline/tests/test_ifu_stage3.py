@@ -30,7 +30,7 @@ def test_blot_interpolates_the_cube():
     data = 2 * x - 3 * y + 0.5 * z
     data[:, :3, :] = np.nan
     wcs = _celestial()
-    cube = outlier.ModelCube(data, wcs, crval3=3.0, cdelt3=0.01, crpix3=1.0)
+    cube = outlier.ModelCube(data, wcs, 3.0 + 0.01 * np.arange(30))
     px = np.array([7.3, 12.8, 5.0, 40.0, 9.0])
     py = np.array([8.6, 10.1, 2.4, 10.0, 9.0])
     pz = np.array([4.2, 20.7, 10.0, 10.0, np.nan])
@@ -40,14 +40,23 @@ def test_blot_interpolates_the_cube():
     assert np.isnan(blot[2:]).all()
 
 
-def test_model_cube_needs_a_linear_wavelength_axis(tmp_path):
-    header = _celestial().to_header()
-    header['CTYPE3'] = 'WAVE-TAB'
+def test_model_cube_reads_a_table_wavelength_axis(tmp_path):
+    """A prism cube's wavelengths are a table: the model cube places a
+    wavelength between two channels by interpolating the channel index."""
+    wave = 0.6 + 0.01 * np.arange(12) ** 1.5
+    data = np.repeat(np.arange(12, dtype=np.float32)[:, None, None], 6, axis=1).repeat(6, axis=2)
+    header = _celestial(n=6).to_header()
+    header['CTYPE3'], header['CUNIT3'], header['CRPIX3'], header['CRVAL3'] = 'WAVE-TAB', 'um', 1.0, 1.0
+    header['PS3_0'], header['PS3_1'] = 'WCS-TABLE', 'wavelength'
+    col = fits.Column('wavelength', '12E', dim='(1,12)', array=wave[None, None, :])
     path = tmp_path / 'cube.fits'
-    fits.HDUList([fits.PrimaryHDU(), fits.ImageHDU(np.zeros((3, 4, 4), np.float32),
-                                                   header=header, name='SCI')]).writeto(path)
-    with pytest.raises(ValueError, match='linear'):
-        outlier.ModelCube.read(str(path))
+    fits.HDUList([fits.PrimaryHDU(), fits.ImageHDU(data, header=header, name='SCI'),
+                  fits.BinTableHDU.from_columns([col], name='WCS-TABLE')]).writeto(path)
+    cube = outlier.ModelCube.read(str(path))
+    ra, dec = cube.celestial.all_pix2world([2.5, 2.5, 2.5], [2.5, 2.5, 2.5], 0)
+    lam = np.array([wave[3], (wave[7] + wave[8]) / 2, wave[-1] + 0.5])
+    assert np.allclose(cube.blot(ra, dec, lam)[:2], [3.0, 7.5], atol=1e-4)
+    assert np.isnan(cube.blot(ra, dec, lam)[2])
 
 
 # --- flags ------------------------------------------------------------------

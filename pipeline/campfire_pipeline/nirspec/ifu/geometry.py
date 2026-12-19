@@ -1,8 +1,15 @@
-"""Where each detector pixel of an IFU exposure falls on the sky.
+"""Where each detector pixel of an IFU exposure falls on the sky, and
+where each spaxel and channel of a cube does.
 
 Every step that works at the detector but needs a sky position (the source
 mask lookup, the outlier model, the quick image used for registration) reads
 it from here, so they all use the same slice WCS.
+
+A cube's wavelengths are read with ``cube_wave`` and its sky WCS with
+``cube_celestial``, never with ``WCS(header)`` alone: a prism cube's
+wavelength axis is a table (``CTYPE3 = 'WAVE-TAB'``, values in the
+``WCS-TABLE`` extension), and astropy cannot parse even the celestial axes
+of such a header without the file it refers to.
 """
 
 import numpy as np
@@ -35,3 +42,30 @@ def detector_sky(model):
         dec[yi, xi] = d[ok][inside]
         lam[yi, xi] = w[ok][inside]
     return slicemap, ra, dec, lam
+
+
+def cube_wave(hdul, name='SCI'):
+    """Wavelength of each channel of the cube in *hdul*, in micron.
+
+    ``cube_build`` writes every cube's wavelengths to ``WCS-TABLE``, which is
+    the only description of a non-linear axis; without it the axis is linear
+    in the header of extension *name*.
+    """
+    import astropy.units as u
+
+    header = hdul[name].header
+    n = header['NAXIS3']
+    unit = u.Unit(header.get('CUNIT3', 'um')).to(u.um)
+    if 'WCS-TABLE' in hdul:
+        wave = np.asarray(hdul['WCS-TABLE'].data['wavelength'][0], float).ravel()
+        if wave.size != n:
+            raise ValueError(f"WCS-TABLE has {wave.size} wavelengths for {n} channels")
+        return wave * unit
+    return (header['CRVAL3'] + (np.arange(n) + 1 - header['CRPIX3']) * header['CDELT3']) * unit
+
+
+def cube_celestial(hdul, name='SCI'):
+    """The celestial WCS of extension *name* of the cube in *hdul*."""
+    from astropy.wcs import WCS
+
+    return WCS(hdul[name].header, hdul).celestial

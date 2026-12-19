@@ -1281,17 +1281,15 @@ def plot_ifu_cube_qa(cube_file, out_path, targets=(), default_radius=0.25, title
     """Cube QA: white-light image with the targets' apertures and the
     source mask; the background subtracted; the median of the sky spaxels
     (stripes or a gradient show here); sky scatter over ERR per channel."""
-    from astropy.wcs import WCS
+    from campfire_pipeline.nirspec.ifu.geometry import cube_celestial, cube_wave
 
     with fits.open(cube_file) as h:
-        sci, hdr = h['SCI'].data, h['SCI'].header
+        sci = h['SCI'].data
         bkg = h['BKG'].data if 'BKG' in h else None
         srcmask = h['SRCMASK'].data if 'SRCMASK' in h else None
         ratio = h['ERRRATIO'].data if 'ERRRATIO' in h else None
         ph = h[0].header
-    w3 = WCS(hdr)
-    wcs = w3.celestial
-    wave = w3.sub([3]).all_pix2world(np.arange(sci.shape[0]), 0)[0] * 1e6
+        wcs, wave = cube_celestial(h), cube_wave(h)
     with warnings.catch_warnings():
         warnings.simplefilter('ignore', RuntimeWarning)
         white = np.nanmedian(sci, axis=0)
@@ -1345,14 +1343,14 @@ def plot_ifu_cube_qa(cube_file, out_path, targets=(), default_radius=0.25, title
 def plot_ifu_spectrum_qa(spec_file, out_path, title=None):
     """Per-target QA: f_nu and f_lambda with errors, the aperture on the
     white-light image, and the coverage of each channel."""
-    from astropy.wcs import WCS
+    from campfire_pipeline.nirspec.ifu.geometry import cube_celestial
 
     with fits.open(spec_file) as h:
         s = h['SPEC1D'].data
-        sci, hdr = h['SCI'].data, h['SCI'].header
+        sci = h['SCI'].data
         weights = h['APERTURE'].data
         ph = h[0].header
-    wcs = WCS(hdr).celestial
+        wcs = cube_celestial(h)
     target = dict(id=ph.get('CFTARGID', '?'), ra=ph['SRCRA'], dec=ph['SRCDEC'],
                   a=ph.get('CFAPA', 0.25), b=ph.get('CFAPB', 0.25), pa=ph.get('CFAPPA', 0.0))
     with warnings.catch_warnings():

@@ -26,6 +26,8 @@ is the cube, not a 2D slit spectrum. Readers tell the two apart by
  8    APERTURE     the aperture's weights on the spaxels
  9    ERRRATIO     per channel, sky scatter over ERR before any rescaling
  10   EXPOSURES    one row per exposure and detector
+ 11   WCS-TABLE    the wavelength of each channel, which the prism's
+                   SCI header refers to (``CTYPE3 = 'WAVE-TAB'``)
 ====  ===========  ==========================================================
 
 ``SPEC1D`` stays at index 1, where zfit and the client read it. Other HDUs
@@ -37,9 +39,9 @@ import os
 import numpy as np
 from astropy.io import fits
 from astropy.table import Table
-from astropy.wcs import WCS
 
 from campfire_pipeline.nirspec.ifu import extract
+from campfire_pipeline.nirspec.ifu.geometry import cube_celestial, cube_wave
 
 CUBE_HDUS = ('SCI', 'ERR', 'DQ', 'WMAP', 'BKG', 'SRCMASK')
 
@@ -88,9 +90,8 @@ def write_target_spectrum(cube_file, target, settings, out_path=None):
     with fits.open(cube_file) as cube:
         sci, err = cube['SCI'].data, cube['ERR'].data
         sh = cube['SCI'].header
-        w3 = WCS(sh)
-        wcs = w3.celestial
-        wave = w3.sub([3]).all_pix2world(np.arange(sci.shape[0]), 0)[0] * 1e6
+        wcs = cube_celestial(cube)
+        wave = cube_wave(cube)
         a, b, pa = extract.aperture(target, settings['radius'])
         weights = extract.aperture_weights(wcs, sci.shape[1:], target['ra'], target['dec'],
                                            a, b, pa, oversample=settings['oversample'])
@@ -129,6 +130,9 @@ def write_target_spectrum(cube_file, target, settings, out_path=None):
                                       name='ERRRATIO'))
         hdus.append(fits.BinTableHDU(exposures_table(cube['HDRTAB'].data, target['ra'], target['dec']),
                                      name='EXPOSURES'))
+        if 'WCS-TABLE' in cube:
+            hdus.append(fits.BinTableHDU(cube['WCS-TABLE'].data, header=cube['WCS-TABLE'].header,
+                                         name='WCS-TABLE'))
         tmp = out_path + '.tmp'
         fits.HDUList(hdus).writeto(tmp, overwrite=True)
         os.replace(tmp, out_path)

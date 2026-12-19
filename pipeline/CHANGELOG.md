@@ -172,7 +172,9 @@ published to PyPI when that PR merges.
     subtracts a per-slice background with sources masked: a fixed pattern per
     disperser and detector, then each exposure's own offset.
   - *Stage 3* rejects outliers by comparing each exposure with a cube built
-    from all dithers, builds one cube per grating/filter, subtracts a sky
+    from all dithers, builds one cube per grating/filter (the gratings on
+    `cube_build`'s linear wavelength grid, the prism on its non-linear one,
+    about the MSA spectra's sampling: 367 channels for 941), subtracts a sky
     spectrum and a smooth 2D background, and checks ERR against the scatter
     of blank sky. It then sums the cube over each target's aperture, a
     circle or ellipse set per target in `[[<obs>.targets]]` (default
@@ -181,8 +183,9 @@ published to PyPI when that PR merges.
   - *The product* is `<obs>_<grating>_<filter>_<id>_spec.fits`: the MSA
     file's name, primary header and `SPEC1D`, followed by the cube (`SCI`,
     `ERR`, `DQ`, `WMAP`, `BKG`, `SRCMASK`), the aperture weights, the
-    per-channel error ratio and `EXPOSURES`. `EXP_TYPE = 'NRS_IFU'` tells it
-    apart. Each target carries its own copy of the cube.
+    per-channel error ratio, `EXPOSURES` and, for the prism, `WCS-TABLE`
+    (the wavelengths its SCI header refers to). `EXP_TYPE = 'NRS_IFU'` tells
+    it apart. Each target carries its own copy of the cube.
   - *QA plots* (`plot = true` in `[nirspec.ifu.stage2]` and `.stage3`): the
     source mask, the per-slice pattern, one per cube and one per spectrum.
   - *Readers of `_spec.fits`* find `EXPOSURES` by name, not index 7

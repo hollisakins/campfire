@@ -49,27 +49,26 @@ dithers): 95% (G395H) / 88% (prism) at 8, 86% / 73% at 4, 76% / 61% at 2.
 
 import numpy as np
 from astropy.io import fits
-from astropy.wcs import WCS
 from scipy import ndimage
 
 
 class ModelCube:
-    """A cube to predict exposures from (linear wavelength axis only)."""
+    """A cube to predict exposures from. Its wavelength axis may be linear
+    or a table (the prism's); a wavelength is placed on it by interpolating
+    the channel index."""
 
-    def __init__(self, data, celestial, crval3, cdelt3, crpix3):
+    def __init__(self, data, celestial, wave):
         self.filled = np.nan_to_num(data).astype(np.float32)
         self.covered = np.isfinite(data).astype(np.float32)
         self.celestial = celestial
-        self.crval3, self.cdelt3, self.crpix3 = crval3, cdelt3, crpix3
+        self.wave = np.asarray(wave, float)
 
     @classmethod
     def read(cls, path):
+        from campfire_pipeline.nirspec.ifu.geometry import cube_celestial, cube_wave
+
         with fits.open(path) as hdul:
-            header = hdul['SCI'].header
-            if not header.get('CTYPE3', 'WAVE').strip().startswith('WAVE') or 'CDELT3' not in header:
-                raise ValueError(f"{path}: the model cube needs a linear wavelength axis")
-            return cls(hdul['SCI'].data, WCS(header).celestial,
-                       header['CRVAL3'], header['CDELT3'], header['CRPIX3'])
+            return cls(hdul['SCI'].data, cube_celestial(hdul), cube_wave(hdul))
 
     def blot(self, ra, dec, lam, min_coverage=0.9):
         """The cube at the sky positions and wavelengths of detector pixels.
@@ -82,7 +81,9 @@ class ModelCube:
         if not ok.any():
             return out
         cx, cy = self.celestial.all_world2pix(ra[ok], dec[ok], 0)
-        cz = (lam[ok] - self.crval3) / self.cdelt3 + self.crpix3 - 1
+        # off the wavelength range: an index off the cube, so no coverage
+        cz = np.interp(lam[ok], self.wave, np.arange(self.wave.size),
+                       left=-2, right=self.wave.size + 1)
         coords = [cz, cy, cx]
         value = ndimage.map_coordinates(self.filled, coords, order=1, mode='constant', cval=0)
         cover = ndimage.map_coordinates(self.covered, coords, order=1, mode='constant', cval=0)

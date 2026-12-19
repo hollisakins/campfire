@@ -12,6 +12,15 @@ dithers as input:
    frame's ``CFOUTLR`` extension (the frame's SCI is left as it was) and
    applied in memory for the final cube.
 4. The final cube (``cube_build``, drizzle weighting, one band).
+   The gratings' cubes have a linear wavelength axis, with a step about
+   one detector pixel wide (``cube_build``'s default). The prism's has
+   ``cube_build``'s non-linear one (``linear_wave=False``): the prism's
+   dispersion changes several-fold over its range, and the linear
+   default, 0.005 micron, the width of its bluest pixels, oversamples
+   the rest up to 4.5 times. On GS-3073 (PID 1216) the non-linear cube
+   has 367 channels for 941, about the MSA spectra's sampling; adjacent
+   channels in the sky correlate at 0.27 for 0.54; aperture and line
+   fluxes agree within 0.1%.
 5. Background (``background.py``): sky spectrum and smooth 2D term from the
    spaxels off the source mask; then the error check.
 6. One spectrum file per target (``extract.py``, ``spectrum.py``),
@@ -40,6 +49,7 @@ from astropy.wcs import WCS
 
 from campfire_pipeline.common.io import log
 from campfire_pipeline.nirspec.ifu import background, outlier
+from campfire_pipeline.nirspec.ifu.geometry import cube_celestial
 
 
 def group_by_disperser(cal_files):
@@ -51,7 +61,8 @@ def group_by_disperser(cal_files):
     return groups
 
 
-def build_cube(cal_files, out_path, flags=None, scale=0.0, coord_system='skyalign'):
+def build_cube(cal_files, out_path, flags=None, scale=0.0, coord_system='skyalign',
+               linear_wave=True):
     """Run ``cube_build`` on *cal_files*, with *flags* applied in memory."""
     from jwst.cube_build import CubeBuildStep
     from stdatamodels.jwst import datamodels
@@ -74,7 +85,7 @@ def build_cube(cal_files, out_path, flags=None, scale=0.0, coord_system='skyalig
                 model.dq[flag] |= bad
         cubes = CubeBuildStep.call(container, save_results=False, weighting='drizzle',
                                    output_type='band', scalexy=scale,
-                                   coord_system=coord_system, linear_wave=True)
+                                   coord_system=coord_system, linear_wave=linear_wave)
         cube = cubes[0] if hasattr(cubes, '__getitem__') else cubes
         cube.save(out_path)
         cube.close()
@@ -121,7 +132,8 @@ def finish_cube(cube_path, mask_file, settings, provenance):
     sci = hdul['SCI'].data.astype(np.float32)
     err = hdul['ERR'].data.astype(np.float32)
     footprint = np.isfinite(sci).mean(axis=0) > settings['footprint_coverage']
-    source = mask_on_cube(mask_file, WCS(hdul['SCI'].header).celestial, sci.shape[1:])
+    celestial = cube_celestial(hdul)
+    source = mask_on_cube(mask_file, celestial, sci.shape[1:])
     sky = footprint & ~source
     stats = {'sky_spaxels': int(sky.sum()), 'footprint_spaxels': int(footprint.sum())}
     if sky.sum() < settings['min_sky_spaxels']:
@@ -146,7 +158,7 @@ def finish_cube(cube_path, mask_file, settings, provenance):
     header = hdul['SCI'].header.copy()
     srcmask = np.where(footprint, source, 255).astype(np.uint8)
     hdul.append(fits.ImageHDU(model, header=header, name='BKG'))
-    hdul.append(fits.ImageHDU(srcmask, header=WCS(header).celestial.to_header(), name='SRCMASK'))
+    hdul.append(fits.ImageHDU(srcmask, header=celestial.to_header(), name='SRCMASK'))
     hdul.append(fits.ImageHDU(ratio, name='ERRRATIO'))
     ph = hdul[0].header
     ph['CFBKGORD'] = (order, 'order of the 2D background polynomial (-1: none)')
@@ -200,6 +212,7 @@ def run_stage3(obs, stage_config, n_processes=1, overwrite=False, stage2_config=
     cubes = []
     for (grating, filt), files in group_by_disperser(cal_files).items():
         out = os.path.join(obs.workspace_dir, f'{obs.name}_{grating}_{filt}_s3d.fits')
+        geometry['linear_wave'] = grating != 'prism'
         if os.path.exists(out) and not overwrite:
             log(f"{os.path.basename(out)} exists, skipped")
             cubes.append(out)
