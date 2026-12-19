@@ -52,6 +52,7 @@ Key: `spectrum_id`.
 | `field` | string |  | Field of the target. |
 | `grating` | string |  | NIRSpec disperser. |
 | `filter` | string |  | NIRSpec filter. |
+| `mode` | string |  | How the spectrum was taken: through an MSA slitlet, a fixed slit, or an aperture on an IFU cube (its file then carries the cube). Values: msa = MSA slitlet; fixed_slit = fixed slit; ifu = aperture on an IFU cube. |
 | `signal_to_noise` | float64 |  | Peak signal-to-noise of the extracted 1D spectrum. |
 | `exposure_time` | float64 | s | Effective exposure time (FITS keyword EFFEXPTM). |
 | `redshift_auto` | float64 |  | Redshift derived from automatic template-fitting of this spectrum. |
@@ -233,7 +234,7 @@ Key: `observation`, `pointing_id`.
 
 ## shutters
 
-One row per aperture placed on a target of this catalog: an MSA shutter of its slitlet at one nod position, or a fixed slit. Joins to spectra on target_name.
+One row per aperture placed on a target of this catalog: an MSA shutter of its slitlet at one nod position, a fixed slit, or, for a target on an IFU cube, its extraction aperture and the cube's field. Joins to spectra on target_name.
 
 Key: `shutter_id`.
 
@@ -249,10 +250,11 @@ Key: `shutter_id`.
 | `position_angle` | float64 | deg | Position angle of the aperture on the sky, east of north. |
 | `shutter_idx` | int64 |  | Index of the shutter within its slitlet. |
 | `dither_id` | int64 |  | Nod position the row belongs to. |
-| `shutter_state` | string |  | Role of the shutter. Values: source = holds the target; open = open, on sky; stuck_closed = failed closed. |
-| `aperture_name` | string |  | Aperture: MSA for a micro-shutter, else the fixed slit (for example S200A2). |
+| `shutter_state` | string |  | Role of the shutter. Values: source = holds the target; open = open, on sky; stuck_closed = failed closed; field = the field of view of an IFU cube. |
+| `aperture_name` | string |  | Aperture: MSA for a micro-shutter, IFU for an extraction aperture on an IFU cube, IFU_FOV for the field of the cube, else the fixed slit (for example S200A2). |
 | `aperture_width_arcsec` | float64 | arcsec | Extent of the aperture across the slit (dispersion direction). |
 | `aperture_height_arcsec` | float64 | arcsec | Extent of the aperture along the slit (spatial direction). |
+| `shape` | string |  | Shape of the aperture: a rectangle (a shutter, a fixed slit, the field of an IFU cube) or an ellipse (an extraction aperture on an IFU cube, whose diameters are aperture_height_arcsec along position_angle and aperture_width_arcsec across it). Values: rect = rectangle; ellipse = ellipse. |
 
 ## files
 

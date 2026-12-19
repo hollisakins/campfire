@@ -81,6 +81,74 @@ def aperture_weights(wcs, shape, ra, dec, a, b, pa, oversample=8):
     return weights
 
 
+def slit_half_width(a, b, ap_pa, slit_pa):
+    """Half the width across a slit at *slit_pa* of an ellipse (semi-axes *a*,
+    *b* arcsec, *a* at *ap_pa*): the slit is as wide as the aperture."""
+    d = np.radians(ap_pa - slit_pa)
+    return float(np.hypot(a * np.sin(d), b * np.cos(d)))
+
+
+def pseudo_slit_weights(wcs, shape, ra, dec, pa, half_width, oversample=8):
+    """Fractional weights of the spaxels of a (ny, nx) grid in the bins of a
+    pseudo-slit through (*ra*, *dec*) at position angle *pa* (deg east of
+    north), *half_width* arcsec to each side.
+
+    The bins are one spaxel long, the middle one centered on (*ra*, *dec*),
+    and run as far as the grid does. Returns ``(pos, weights)``: the bins'
+    centers along the slit in arcsec (positive toward *pa*) and an array
+    (npos, ny, nx) of the fraction of each spaxel's area in each bin.
+    """
+    ny, nx = shape
+    scale = abs(wcs.proj_plane_pixel_scales()[0].value) * 3600
+    sub = (np.arange(oversample) + 0.5) / oversample - 0.5
+    ys, xs = np.mgrid[:ny, :nx]
+    full = (ny, nx, oversample, oversample)
+    px = np.broadcast_to(xs[..., None, None] + sub[None, None, None, :], full).ravel()
+    py = np.broadcast_to(ys[..., None, None] + sub[None, None, :, None], full).ravel()
+    pra, pdec = wcs.all_pix2world(px, py, 0)
+    east = ((pra - ra + 180) % 360 - 180) * np.cos(np.radians(dec)) * 3600
+    north = (pdec - dec) * 3600
+    t = np.radians(pa)
+    along = east * np.sin(t) + north * np.cos(t)
+    across = east * np.cos(t) - north * np.sin(t)
+    k = np.floor(along / scale + 0.5).astype(int)
+    inside = np.abs(across) <= half_width
+    k0, k1 = k[inside].min(), k[inside].max()
+    pos = np.arange(k0, k1 + 1) * scale
+    spaxel = np.repeat(np.arange(ny * nx), oversample * oversample)
+    weights = np.zeros((pos.size, ny * nx))
+    np.add.at(weights, (k[inside] - k0, spaxel[inside]), 1.0 / oversample ** 2)
+    return pos, weights.reshape(pos.size, ny, nx)
+
+
+def pseudo_slit_spectrum(sci, err, weights, spaxel_sr, min_coverage=0.8):
+    """The cube summed into the bins of a pseudo-slit (``pseudo_slit_weights``):
+    ``(fnu, fnu_err)``, each (npos, nwave), in uJy per bin.
+
+    As for an aperture (``extract_spectrum``): a bin's sum over the spaxels
+    with data is divided by the fraction of the bin's area they cover, and a
+    bin covered below *min_coverage* is NaN; errors are the quadrature sum,
+    without covariance.
+    """
+    nw = sci.shape[0]
+    w = weights.reshape(weights.shape[0], -1)
+    s = sci.reshape(nw, -1)
+    e = err.reshape(nw, -1)
+    ok = np.isfinite(s) & np.isfinite(e)
+    total = w.sum(axis=1)
+    covered = w @ ok.T                       # (npos, nwave)
+    frac = np.divide(covered, total[:, None], out=np.zeros_like(covered),
+                     where=total[:, None] > 0)
+    flux = w @ np.where(ok, s, 0.0).T
+    var = (w ** 2) @ np.where(ok, e, 0.0).T ** 2
+    to_ujy = spaxel_sr * 1e12
+    good = frac >= min_coverage
+    with np.errstate(invalid='ignore', divide='ignore'):
+        fnu = np.where(good, flux / frac, np.nan) * to_ujy
+        fnu_err = np.where(good, np.sqrt(var) / frac, np.nan) * to_ujy
+    return fnu, fnu_err
+
+
 def extract_spectrum(sci, err, wave, weights, spaxel_sr, min_coverage=0.8):
     """Sum *sci* (MJy/sr, (nwave, ny, nx)) over *weights*.
 

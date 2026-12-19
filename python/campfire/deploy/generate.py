@@ -8,6 +8,7 @@ because the ECSV doesn't contain spectrum arrays.
 
 import json
 import tempfile
+import warnings
 from pathlib import Path
 
 import numpy as np
@@ -167,12 +168,70 @@ def read_spectrum_data(fits_path: Path) -> dict:
         return _spectrum_data_from_hdul(hdul)
 
 
+def is_ifu(hdul) -> bool:
+    """True for a NIRSpec IFU spectrum file (``EXP_TYPE = 'NRS_IFU'``): its
+    SCI is the cube, and its 2D spectrum is the pseudo-slit (``P2D_*``)."""
+    return hdul[0].header.get('EXP_TYPE') == 'NRS_IFU'
+
+
 def _spectrum_data_from_hdul(hdul) -> dict:
-    """JSON-export payload from an already-open HDUList (single-read path)."""
-    spec1d = hdul['SPEC1D'].data
+    """JSON-export payload from an already-open HDUList (single-read path).
+
+    An MSA or fixed-slit file's 2D spectrum is ``SCI``/``ERR`` with the
+    extraction profile ``PROF1D``. An IFU file's is its pseudo-slit
+    (``P2D_SCI``/``P2D_ERR``, positions and aperture weights in
+    ``P2D_PROF``), in spaxels where an MSA file has pixels; the payload adds
+    an ``ifu`` block (``_ifu_payload``).
+    """
+    if not is_ifu(hdul):
+        prof1d = hdul['PROF1D'].data
+        return _spectrum_payload(hdul['SPEC1D'].data, hdul['SCI'].data, hdul['ERR'].data,
+                                 prof1d['ypos'], prof1d['opt'])
+    if 'P2D_SCI' not in hdul:
+        raise ValueError(f"{hdul.filename()}: IFU spectrum without a pseudo-slit (P2D_SCI); "
+                         "rerun cfpipe nirspec stage3")
+    step = float(hdul['P2D_SCI'].header['CFP2DBIN']) or 1.0
+    prof = hdul['P2D_PROF'].data
+    data = _spectrum_payload(hdul['SPEC1D'].data, hdul['P2D_SCI'].data, hdul['P2D_ERR'].data,
+                             np.asarray(prof['pos']) / step, np.asarray(prof['aperture']))
+    data['ifu'] = _ifu_payload(hdul)
+    return data
+
+
+def _ifu_payload(hdul) -> dict:
+    """What the portal draws of an IFU cube before the cube itself is read:
+    the white-light image (median over wavelength, MJy/sr), the source mask,
+    the aperture's weights, their celestial WCS (FITS conventions: crpix
+    1-based, cd in deg per spaxel), and the pseudo-slit."""
+    from astropy.wcs import WCS
+
     sci = hdul['SCI'].data
-    err = hdul['ERR'].data
-    prof1d = hdul['PROF1D'].data
+    with warnings.catch_warnings():
+        warnings.simplefilter('ignore', RuntimeWarning)
+        white = np.nanmedian(sci, axis=0)
+    cel = WCS(hdul['APERTURE'].header)
+    cd = cel.pixel_scale_matrix
+    p2d = hdul['P2D_SCI'].header
+
+    def grid(a, nd):
+        return [[None if not np.isfinite(v) else round(float(v), nd) for v in row] for row in a]
+
+    return {
+        'shape': [int(sci.shape[1]), int(sci.shape[2])],
+        'wcs': {'crval': [float(v) for v in cel.wcs.crval],
+                'crpix': [float(v) for v in cel.wcs.crpix],
+                'cd': [[float(v) for v in row] for row in cd]},
+        'white': grid(white, 5),
+        'srcmask': [[int(v) for v in row] for row in hdul['SRCMASK'].data],
+        'aperture': grid(hdul['APERTURE'].data, 3),
+        'slit': {'pa': float(p2d['CFP2DPA']), 'half_width': float(p2d['CFP2DHW']),
+                 'bin': float(p2d['CFP2DBIN'])},
+    }
+
+
+def _spectrum_payload(spec1d, sci, err, ypos, opt_weight) -> dict:
+    """The payload from a 1D spectrum, a 2D spectrum (spatial x wavelength)
+    with its error, and the extraction weights at each spatial position."""
 
     # 1D spectrum. Any non-finite flux (NaN *or* ±inf) becomes JSON null —
     # inf is just as invalid as NaN under strict JSON, and json.dump below
@@ -197,9 +256,6 @@ def _spectrum_data_from_hdul(hdul) -> dict:
     covered = np.isfinite(sci).any(axis=1)
     if covered.any():
         collapsed[covered] = np.nanmedian(sci[covered], axis=1)
-
-    ypos = prof1d['ypos']
-    opt_weight = prof1d['opt']
 
     # An inf weight passes a bare `> 0` cut and would poison the centroid
     # (and with it every centered pixel), so require finiteness up front.

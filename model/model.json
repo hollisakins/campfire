@@ -2,7 +2,7 @@
  "_comment": "The CAMPFIRE data model: every table of the live catalog (the views of schema catalog) and of a data release, with its columns, types, units and descriptions. Source of truth; scripts/sync_model.py generates supabase/schemas/catalog.sql and python/campfire/model.json from it (--check fails on drift). catalog_version is the live catalog's (major, minor) (catalog_model_version(), catalog.model_version). types maps each model type to its SQL type in a release schema (release_sql), the SQL types a catalog view may give it (live_sql) and its ECSV datatype; a list is written to ECSV as a comma-separated string. A table: description, key, models (the data models that hold it), surfaces ('catalog': a view in schema catalog; 'release': a table of a release), catalog (the view's distinct_on, from, where, group_by and order_by, as SQL) and release (how a release builds it: an export stream, or the builder that makes its rows, with explode (one row per entry of a nested map), group (one row per distinct key), wide (a <key>_<field> column per key of a nested map) and drop (wire keys left out; any other wire key the model does not read fails the build); python/campfire/model.py applies them) or, on a table of the catalog alone, wire (how the mirror shapes the sync stream's rows: explode, as above). A column: name, type, unit (null: dimensionless or not applicable), description, kind (direct: a column of one table; join: a column of a joined table; computed) and sql (its expression in the view), optional values / bits (an enumeration / a bitmask), references (the table and column it refers to), surfaces (when narrower than its table's) and release.from (the export key it is read from, when that differs from its name).",
  "catalog_version": {
   "major": 2,
-  "minor": 0
+  "minor": 1
  },
  "types": {
   "int64": {
@@ -502,6 +502,19 @@
      "description": "NIRSpec filter.",
      "kind": "direct",
      "sql": "s.filter"
+    },
+    {
+     "name": "mode",
+     "type": "string",
+     "unit": null,
+     "description": "How the spectrum was taken: through an MSA slitlet, a fixed slit, or an aperture on an IFU cube (its file then carries the cube).",
+     "kind": "direct",
+     "sql": "s.mode",
+     "values": {
+      "msa": "MSA slitlet",
+      "fixed_slit": "fixed slit",
+      "ifu": "aperture on an IFU cube"
+     }
     },
     {
      "name": "signal_to_noise",
@@ -1874,7 +1887,7 @@
    ]
   },
   "shutters": {
-   "description": "One row per aperture placed on a target of this catalog: an MSA shutter of its slitlet at one nod position, or a fixed slit. Joins to spectra on target_name.",
+   "description": "One row per aperture placed on a target of this catalog: an MSA shutter of its slitlet at one nod position, a fixed slit, or, for a target on an IFU cube, its extraction aperture and the cube's field. Joins to spectra on target_name.",
    "key": [
     "shutter_id"
    ],
@@ -1996,14 +2009,15 @@
      "values": {
       "source": "holds the target",
       "open": "open, on sky",
-      "stuck_closed": "failed closed"
+      "stuck_closed": "failed closed",
+      "field": "the field of view of an IFU cube"
      }
     },
     {
      "name": "aperture_name",
      "type": "string",
      "unit": null,
-     "description": "Aperture: MSA for a micro-shutter, else the fixed slit (for example S200A2).",
+     "description": "Aperture: MSA for a micro-shutter, IFU for an extraction aperture on an IFU cube, IFU_FOV for the field of the cube, else the fixed slit (for example S200A2).",
      "kind": "direct",
      "sql": "sh.aperture_name"
     },
@@ -2022,6 +2036,18 @@
      "description": "Extent of the aperture along the slit (spatial direction).",
      "kind": "direct",
      "sql": "sh.aperture_height_arcsec"
+    },
+    {
+     "name": "shape",
+     "type": "string",
+     "unit": null,
+     "description": "Shape of the aperture: a rectangle (a shutter, a fixed slit, the field of an IFU cube) or an ellipse (an extraction aperture on an IFU cube, whose diameters are aperture_height_arcsec along position_angle and aperture_width_arcsec across it).",
+     "kind": "direct",
+     "sql": "sh.shape",
+     "values": {
+      "rect": "rectangle",
+      "ellipse": "ellipse"
+     }
     }
    ]
   },

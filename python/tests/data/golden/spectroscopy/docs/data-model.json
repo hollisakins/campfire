@@ -258,6 +258,17 @@
      "description": "NIRSpec filter."
     },
     {
+     "name": "mode",
+     "type": "string",
+     "unit": null,
+     "description": "How the spectrum was taken: through an MSA slitlet, a fixed slit, or an aperture on an IFU cube (its file then carries the cube).",
+     "values": {
+      "msa": "MSA slitlet",
+      "fixed_slit": "fixed slit",
+      "ifu": "aperture on an IFU cube"
+     }
+    },
+    {
      "name": "signal_to_noise",
      "type": "float64",
      "unit": null,
@@ -1035,7 +1046,7 @@
   },
   "shutters": {
    "name": "shutters",
-   "description": "One row per aperture placed on a target of this catalog: an MSA shutter of its slitlet at one nod position, or a fixed slit. Joins to spectra on target_name.",
+   "description": "One row per aperture placed on a target of this catalog: an MSA shutter of its slitlet at one nod position, a fixed slit, or, for a target on an IFU cube, its extraction aperture and the cube's field. Joins to spectra on target_name.",
    "key": [
     "shutter_id"
    ],
@@ -1123,14 +1134,15 @@
      "values": {
       "source": "holds the target",
       "open": "open, on sky",
-      "stuck_closed": "failed closed"
+      "stuck_closed": "failed closed",
+      "field": "the field of view of an IFU cube"
      }
     },
     {
      "name": "aperture_name",
      "type": "string",
      "unit": null,
-     "description": "Aperture: MSA for a micro-shutter, else the fixed slit (for example S200A2)."
+     "description": "Aperture: MSA for a micro-shutter, IFU for an extraction aperture on an IFU cube, IFU_FOV for the field of the cube, else the fixed slit (for example S200A2)."
     },
     {
      "name": "aperture_width_arcsec",
@@ -1143,6 +1155,16 @@
      "type": "float64",
      "unit": "arcsec",
      "description": "Extent of the aperture along the slit (spatial direction)."
+    },
+    {
+     "name": "shape",
+     "type": "string",
+     "unit": null,
+     "description": "Shape of the aperture: a rectangle (a shutter, a fixed slit, the field of an IFU cube) or an ellipse (an extraction aperture on an IFU cube, whose diameters are aperture_height_arcsec along position_angle and aperture_width_arcsec across it).",
+     "values": {
+      "rect": "rectangle",
+      "ellipse": "ellipse"
+     }
     }
    ]
   },

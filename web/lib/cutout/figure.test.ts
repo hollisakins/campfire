@@ -16,6 +16,7 @@ function shutter(over: Partial<FigureShutter> = {}): FigureShutter {
     shutter_state: 'open',
     aperture_width_arcsec: 0.2,
     aperture_height_arcsec: 0.46,
+    shape: 'rect',
     ...over,
   };
 }
@@ -43,6 +44,29 @@ describe('shuttersSvg', () => {
     // PA 0: the 0.46" along-slit axis runs North–South ⇒ taller than wide.
     expect(Math.max(...xs) - Math.min(...xs)).toBeCloseTo(0.2 / scale, 1);
     expect(Math.max(...ys) - Math.min(...ys)).toBeCloseTo(0.46 / scale, 1);
+  });
+
+  it('draws an IFU aperture as its ellipse and the cube field unfilled', () => {
+    // PA 90: the 0.8" axis runs East–West
+    const svg = shuttersSvg(
+      [
+        shutter({ shape: 'ellipse', shutter_state: 'source', position_angle: 90, aperture_width_arcsec: 0.4, aperture_height_arcsec: 0.8 }),
+        shutter({ shutter_state: 'field', aperture_width_arcsec: 4, aperture_height_arcsec: 4 }),
+      ],
+      CENTER.ra, CENTER.dec, scale, size,
+    );
+    const pts = firstPolygon(svg);
+    expect(pts).toHaveLength(64);
+    const xs = pts.map((p) => p[0]);
+    const ys = pts.map((p) => p[1]);
+    expect(Math.max(...xs) - Math.min(...xs)).toBeCloseTo(0.8 / scale, 0);
+    expect(Math.max(...ys) - Math.min(...ys)).toBeCloseTo(0.4 / scale, 0);
+    for (const [x, y] of pts) {
+      expect(((x - size / 2) * scale / 0.4) ** 2 + ((y - size / 2) * scale / 0.2) ** 2).toBeCloseTo(1, 2); // points are written to 0.01 px
+    }
+    const polys = svg.split('<polygon').slice(1);
+    expect(polys[0]).toContain('fill-opacity="0.15"');
+    expect(polys[1]).toContain('fill-opacity="0"');
   });
 
   it('is North-up, East-left in the raster frame', () => {

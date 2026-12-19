@@ -35,3 +35,27 @@ def detector_sky(model):
         dec[yi, xi] = d[ok][inside]
         lam[yi, xi] = w[ok][inside]
     return slicemap, ra, dec, lam
+
+
+def slice_position_angle(slicemap, ra, dec):
+    """Position angle of the slices' long axis on the sky, in degrees east of
+    north, in [0, 180).
+
+    Each pixel's offset from the centroid of its own slice runs along the
+    slice (3 arcsec) far more than across it (0.1 arcsec), so the principal
+    axis of the pooled offsets is the slices' direction, whatever the
+    telescope's roll.
+    """
+    on = slicemap >= 0
+    k, r, d = slicemap[on], ra[on], dec[on]
+    dec0 = np.deg2rad(np.nanmedian(d))
+    east = np.zeros_like(r)
+    north = np.zeros_like(d)
+    for s in np.unique(k):
+        sel = k == s
+        east[sel] = (r[sel] - np.mean(r[sel])) * np.cos(dec0)
+        north[sel] = d[sel] - np.mean(d[sel])
+    cov = np.cov(np.vstack([east, north]))
+    w, v = np.linalg.eigh(cov)
+    e, n = v[:, np.argmax(w)]
+    return float(np.degrees(np.arctan2(e, n)) % 180.0)

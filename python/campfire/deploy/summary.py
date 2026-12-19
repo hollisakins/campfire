@@ -262,7 +262,8 @@ def get_spectra_records(summary: Table, obs_name: str) -> list[dict]:
         signal_to_noise, exposure_time, file_hash, file_size,
         science_hash (when the summary carries the column; P0b),
         cfpipe_version, crds_context, cal_version, date_obs, reduced_at,
-        redshift_auto (per-grating zfit; Phase B)
+        redshift_auto (per-grating zfit; Phase B),
+        mode (msa, fixed_slit, ifu; when the summary carries the column)
 
     All provenance fields are carried verbatim from the FITS primary header
     (via the summary ECSV) — never recomputed — so a flux value traces back to
@@ -306,6 +307,9 @@ def get_spectra_records(summary: Table, obs_name: str) -> list[dict]:
     # written before P0b have no column; those deploys leave the row's value
     # alone (the backfill fills it).
     has_science_hash = 'science_hash' in summary.colnames
+    # How the spectrum was taken (msa, fixed_slit, ifu). Summaries written
+    # before the column leave the row's value alone (msa on a new row).
+    has_mode = 'mode' in summary.colnames
     # #683: the NIRSpec filter (G140M takes F070LP or F100LP) is part of the
     # spectrum's unique key, so every record carries one (summary_row_filter).
 
@@ -374,6 +378,8 @@ def get_spectra_records(summary: Table, obs_name: str) -> list[dict]:
                 f"name; the spectra key is (target_name, grating, filter)"
             )
         rec['filter'] = filt
+        if has_mode:
+            rec['mode'] = _clean_str(row['mode']) or 'msa'
 
         records.append(rec)
     return records
