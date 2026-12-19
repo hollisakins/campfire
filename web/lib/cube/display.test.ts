@@ -44,3 +44,12 @@ it('outlines a region of spaxels', async () => {
   expect(e.length).toBe(6);
   expect(e).not.toContainEqual([1.5, 0.5, 1.5, 1.5]);
 });
+
+it('keeps pin colors clear of the spectrum accent', async () => {
+  const { pinColors } = await import('./display');
+  const orange = pinColors('#e2581d');
+  expect(orange).not.toContain('#ef4444');
+  expect(orange).toHaveLength(5);
+  expect(pinColors('#2563eb')).not.toContain('#2563eb');
+  expect(pinColors('#2563eb')).toContain('#ef4444');
+});

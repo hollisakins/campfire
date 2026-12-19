@@ -1032,6 +1032,7 @@ export const SpectrumPlot: React.FC<SpectrumPlotProps> = ({
               payload={heat}
               wave={data.wave}
               redshift={redshift}
+              accent={accentColorHex}
               pickedWave={pickedWave}
               onOverlay={setCubeOverlay}
             />
