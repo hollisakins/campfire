@@ -5,12 +5,13 @@ import { openCatalog, type OpenCatalog } from '@/lib/server/sources';
 import {
   filterOptionsOf, observationStatsOf, observationsOf, overviewOf, programsOf, type SidecarKind,
 } from '@/lib/server/sources/adapter';
-import { BULK_FILE_LIMIT, bulkDownload, type FitsRef } from '@/lib/server/sources/bulk';
+import { BULK_FILE_LIMIT, bulkDownload, publicPoolKey, type FitsRef } from '@/lib/server/sources/bulk';
+import { publicFrontUrls } from '@/lib/server/dr-files';
 import { exportList } from '@/lib/server/sources/export';
 import { SourceNotFound } from '@/lib/server/sources/reader';
 import { streamSidecar } from '@/lib/server/sidecar-stream';
 import { frontUrlFor } from '@/lib/server/cdn-front';
-import { streamObjectRange, streamUrlRange } from '@/lib/server/object-range';
+import { streamObjectRange } from '@/lib/server/object-range';
 import { NO_FRONT } from '@/lib/spectrum-sidecars';
 import {
   parseFiltersFromURL, parsePaginationFromURL, parseSortingFromURL, parseViewModeFromURL,
@@ -172,20 +173,20 @@ async function respond(catalog: OpenCatalog, path: string[], request: NextReques
     }
     case 'spectrum/fits': {
       // the in-browser FITS reader (the cube viewer), as /api/spectrum/fits:
-      // `resolve=1` names a url the page may range-read itself, else this
-      // streams the range (the page's fallback when that url fails it)
+      // `resolve=1` names a front url the page may range-read itself, else
+      // this streams the range (the page's fallback when that url fails it).
+      // A release file's address is its public download address, which
+      // redirects through the download route: read its stored object instead.
       const p = q.get('path');
       if (!p) return fail(400, 'path is required');
       const fits = await adapter.fits(p);
-      if (!fits) return fail(404, 'Not found');
+      const key = !fits ? null : 'url' in fits ? publicPoolKey(fits.url) : fits.key;
+      if (!fits || !key) return fail(404, 'Not found');
       if (q.get('resolve') === '1') {
-        const url = 'url' in fits ? localizeUrl(fits.url, request.headers.get('host')) : await frontUrlFor(fits.key);
+        const url = 'url' in fits ? (await publicFrontUrls([key])).get(key) ?? null : await frontUrlFor(key);
         return json({ url }, LONG);
       }
-      const range = request.headers.get('range');
-      return 'url' in fits
-        ? streamUrlRange(fits.url, range, LONG['Cache-Control'])
-        : streamObjectRange(fits.key, range, LONG['Cache-Control']);
+      return streamObjectRange(key, request.headers.get('range'), LONG['Cache-Control']);
     }
     case 'download': {
       const p = q.get('path');
