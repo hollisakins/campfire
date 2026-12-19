@@ -2627,7 +2627,7 @@ BEGIN
   RETURN QUERY
   WITH matched AS MATERIALIZED (
     SELECT s.spectrum_id, s.spectrum_name, s.target_name, o.object_name AS object_name, o.object_id AS object_id,
-           s.grating, s.filter, s.fits_path, s.file_hash, s.science_hash, s.file_size,
+           s.grating, s.filter, s.mode, s.fits_path, s.file_hash, s.science_hash, s.file_size,
            s.signal_to_noise, s.exposure_time,
            s.cfpipe_version, s.crds_context, s.cal_version, s.date_obs, s.reduced_at,
            s.redshift_auto, s.dq_flags,
@@ -2740,6 +2740,7 @@ BEGIN
         'object_id', m.object_id,
         'grating', m.grating,
         'filter', m.filter,
+        'mode', m.mode,
         'fits_path', m.fits_path,
         'file_hash', m.file_hash,
         'science_hash', m.science_hash,
