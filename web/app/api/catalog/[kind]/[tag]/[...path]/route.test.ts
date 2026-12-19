@@ -12,10 +12,9 @@ vi.mock('@/lib/server/cdn-front', () => ({ cdnFrontBase: () => null, frontUrlFor
 const ranges = vi.hoisted(() => [] as string[]);
 vi.mock('@/lib/server/object-range', () => ({
   streamObjectRange: async (key: string, range: string | null) => { ranges.push(`key ${key} ${range}`); return new Response('', { status: 206 }); },
-  streamUrlRange: async (url: string, range: string | null) => { ranges.push(`url ${url} ${range}`); return new Response('', { status: 206 }); },
 }));
 vi.mock('@/lib/server/dr-files', () => ({
-  publicFrontUrls: async () => new Map(), releaseFrontUrls: async () => new Map(),
+  publicFrontUrls: async (keys: string[]) => new Map(keys.map((k) => [k, `https://front/o/${k}`])), releaseFrontUrls: async () => new Map(),
   archivedMember: () => null, canonicalOrNull: (k: string) => k,
 }));
 
@@ -51,8 +50,10 @@ describe('the catalog routes of a release and its proprietary data', () => {
 });
 
 describe('a spectrum file for the in-browser reader', () => {
+  const PUB = `public/${'a'.repeat(64)}/pub_spec.fits`;
   const files: Record<string, { url: string } | { key: string }> = {
-    'pub_spec.fits': { url: 'https://download.example/dr/pub_spec.fits' },
+    'pub_spec.fits': { url: `https://download.example/${PUB}` },     // a release's public download address
+    'odd_spec.fits': { url: 'https://elsewhere.example/odd_spec.fits' },
     'own_spec.fits': { key: 'spectra/own_spec.fits' },
   };
   const fitsOf = async (p: string) => files[p] ?? null;
@@ -61,14 +62,16 @@ describe('a spectrum file for the in-browser reader', () => {
       params: Promise.resolve({ kind: 'release', tag: 'DR-t', path: ['spectrum', 'fits'] }),
     });
 
-  it('names a url to read, and streams the range itself as the fallback', async () => {
+  it('reads the stored object: a front url to read, and the range streamed as the fallback', async () => {
     opened.catalog = { kind: 'release', tag: 'DR-t', reader: {}, adapter: { fits: fitsOf }, hasSnapshot: false };
-    expect(await (await getFits('?path=pub_spec.fits&resolve=1')).json()).toEqual({ url: 'https://download.example/dr/pub_spec.fits' });
+    // never the public download address, which redirects through a signed-in route
+    expect(await (await getFits('?path=pub_spec.fits&resolve=1')).json()).toEqual({ url: `https://front/o/${PUB}` });
     expect(await (await getFits('?path=own_spec.fits&resolve=1')).json()).toEqual({ url: 'https://front/o/spectra/own_spec.fits' });
     ranges.length = 0;
     expect((await getFits('?path=pub_spec.fits', 'bytes=0-9')).status).toBe(206);
     expect((await getFits('?path=own_spec.fits', 'bytes=5-9')).status).toBe(206);
-    expect(ranges).toEqual(['url https://download.example/dr/pub_spec.fits bytes=0-9', 'key spectra/own_spec.fits bytes=5-9']);
+    expect(ranges).toEqual([`key ${PUB} bytes=0-9`, 'key spectra/own_spec.fits bytes=5-9']);
+    expect((await getFits('?path=odd_spec.fits&resolve=1')).status).toBe(404);
     expect((await getFits('?path=none_spec.fits')).status).toBe(404);
   });
 });
