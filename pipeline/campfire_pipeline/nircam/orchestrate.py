@@ -121,28 +121,29 @@ _CRDS_STEPS = INSTRUMENT.crds_steps
 
 
 # Per-exposure steps dispatched through the generic ``_run_per_exposure``
-# helper: step_name -> (step module basename, worker callable, CFP key). The
-# module is imported lazily inside the runner so ``orchestrate`` import never
-# drags in a step the current phase won't run.
+# helper: step_name -> (step module, worker callable, CFP key). The module is
+# imported lazily inside the runner so ``orchestrate`` import never drags in a
+# step the current phase won't run.
+_NIRCAM_STEPS = 'campfire_pipeline.nircam.steps'
 _PER_EXPOSURE_STEPS = {
-    'jackknife':  ('jackknife',   'jackknife_step',   'CFP_JACK'),
-    'wisp':       ('wisp',        'wisp_step',        'CFP_WISP'),
-    'image2':     ('image2',      'image2_step',      'CFP_IMG2'),
-    'edge':       ('edge',        'edge_step',        'CFP_EDGE'),
-    'bkg':        ('bkg',         'bkg_step',         'CFP_BKG'),
-    'preview':    ('preview',     'preview_step',     'CFP_PREV'),
+    'jackknife':  (f'{_NIRCAM_STEPS}.jackknife', 'jackknife_step', 'CFP_JACK'),
+    'wisp':       (f'{_NIRCAM_STEPS}.wisp',      'wisp_step',      'CFP_WISP'),
+    'image2':     (f'{_NIRCAM_STEPS}.image2',    'image2_step',    'CFP_IMG2'),
+    'edge':       (f'{_NIRCAM_STEPS}.edge',      'edge_step',      'CFP_EDGE'),
+    'bkg':        (f'{_NIRCAM_STEPS}.bkg',       'bkg_step',       'CFP_BKG'),
+    'preview':    ('campfire_pipeline.imaging.steps.preview', 'preview_step',
+                   'CFP_PREV'),
 }
 
 
-def _load_step(module_basename, func_name):
+def _load_step(module, func_name):
     """Import and return a step's worker callable on demand.
 
     Kept tiny and explicit so the lazy-import intent is obvious at each call
     site — see the module docstring for why step modules are not imported at
     the top of ``orchestrate``.
     """
-    module = import_module(f'campfire_pipeline.nircam.steps.{module_basename}')
-    return getattr(module, func_name)
+    return getattr(import_module(module), func_name)
 
 
 # ---------------------------------------------------------------------------
@@ -290,7 +291,7 @@ def _run_per_exposure(step_name, field, config, filtname,
     step's worker callable is imported lazily here (after the early-out
     checks), so a no-op pass doesn't import the step's heavy deps at all.
     """
-    module_basename, func_name, cfp_key = _PER_EXPOSURE_STEPS[step_name]
+    module, func_name, cfp_key = _PER_EXPOSURE_STEPS[step_name]
     exposures = field.get_exposure_files(filtname, tiles=tiles, epoch=epoch)
     if not exposures:
         log(f"{step_name}: no exposures for {filtname}")
@@ -299,7 +300,7 @@ def _run_per_exposure(step_name, field, config, filtname,
                                  overwrite)
     if not pending:
         return
-    fn = _load_step(module_basename, func_name)
+    fn = _load_step(module, func_name)
     cfg = get_step_config(step_name, config, field)
     pending = _detector_sorted(pending)
     log(f"{step_name}: dispatching {len(pending)} exposures for {filtname}")
