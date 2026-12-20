@@ -9,7 +9,7 @@ Releases are versioned with the year and month (YY.MM). Releases include only pu
 
 ## Data releases and the live archive
 
-The **live archive** is the working database. New reductions are added to it often, and redshift quality, flags, and comments change as objects are inspected.
+The **live archive** is the working database. New reductions are added to it often, and redshift quality, flags, and comments change as objects are inspected. The live archive is best for exploring the most recent reductions and redshifts.
 
 A **data release** is a copy of the public data frozen on a given date. Its data are stable, and it has a DOI. A release is preferrable for use in published work, so that the data you cite can be retrieved again exactly.
 
