@@ -9,8 +9,8 @@ from astropy.io import fits
 from astropy.table import Table
 
 from campfire_pipeline.config import get_step_config, load_config
-from campfire_pipeline.nircam.align import tiemap
-from campfire_pipeline.nircam.align.tie import _deproject, _project
+from campfire_pipeline.imaging.align import tiemap
+from campfire_pipeline.imaging.align.tie import _deproject, _project
 from campfire_pipeline.roman import align, sources
 
 from test_roman_tie import _field, _placeholder_level2_files  # noqa: F401

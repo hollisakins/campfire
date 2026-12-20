@@ -22,8 +22,8 @@ The start method is platform-aware:
   here, so ``spawn`` is both safe and sufficient.
 
 Preloading the heavy scientific imports into the forkserver lets Linux workers
-inherit them via copy-on-write rather than re-importing per pool. ``jhat`` and
-``tweakreg`` are intentionally absent — importing them touches CRDS singleton
+inherit them via copy-on-write rather than re-importing per pool. ``tweakreg`` is
+intentionally absent — importing them touches CRDS singleton
 state in a way that locks the context (see feedback_lazy_jwst_imports), so
 those stay as lazy imports inside the worker functions that need them. ``stcal``
 and ``snowblind`` are likewise absent: pre-importing cv2 into the forkserver

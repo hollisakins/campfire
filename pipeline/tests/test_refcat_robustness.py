@@ -20,8 +20,8 @@ import numpy as np
 import pytest
 from astropy.table import MaskedColumn, Table
 
-from campfire_pipeline.nircam.refcat.merge import merge_refcats
-from campfire_pipeline.nircam.refcat.motion import propagate_to_epoch
+from campfire_pipeline.imaging.refcat.merge import merge_refcats
+from campfire_pipeline.imaging.refcat.motion import propagate_to_epoch
 
 
 def _pm_table(ref_epoch=2016.0):

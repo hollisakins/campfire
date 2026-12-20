@@ -279,7 +279,7 @@ def mosaic_exp(config, field, filters, processes, overwrite, tiles):
     manifest inputs' detector footprints. Reads only — never modifies a mosaic.
     """
     _, field_obj = _setup(config, field)
-    from campfire_pipeline.nircam.mosaic_exp import run_exp_backfill
+    from campfire_pipeline.imaging.mosaic_exp import run_exp_backfill
     run_exp_backfill(
         field_obj,
         _filters(filters, field_obj),

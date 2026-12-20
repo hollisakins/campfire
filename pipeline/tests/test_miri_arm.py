@@ -11,7 +11,7 @@ from campfire_pipeline.config import get_step_config, load_config
 from campfire_pipeline.miri import constants, masks
 from campfire_pipeline.miri.field import MiriField
 from campfire_pipeline.nircam.field import Field
-from campfire_pipeline.nircam.status import StepStatus
+from campfire_pipeline.imaging.status import StepStatus
 
 FIELDS_TOML = """
 config_version = 2
@@ -281,7 +281,7 @@ def test_resample_config_scaled_per_filter():
 
 def test_align_config_scaled_per_filter():
     from campfire_pipeline.miri.orchestrate import scaled_align_config
-    from campfire_pipeline.nircam.align import tie
+    from campfire_pipeline.imaging.align import tie
     config = load_config(None)
     cfg = dict(config['nircam']['align'])
     cfg.update({k: v for k, v in config['miri']['align'].items()
@@ -337,7 +337,7 @@ def test_borrow_plan_is_checked(fields_file):
 
 
 def test_borrowed_visit_map_recovers_a_shift_and_rotation():
-    from campfire_pipeline.nircam.align import borrow, tiemap
+    from campfire_pipeline.imaging.align import borrow, tiemap
     rng = np.random.default_rng(3)
     truth = dict(ra0=53.1, dec0=-27.8, rac=53.1, decc=-27.8, dx=-30.0,
                  dy=45.0, xx=0.0, xy=-8.0, yx=8.0, yy=0.0)

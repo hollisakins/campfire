@@ -25,7 +25,7 @@ from campfire_pipeline.config import (
 )
 from campfire_pipeline.imaging import manifest as M
 from campfire_pipeline.nircam import orchestrate
-from campfire_pipeline.nircam.status import StepStatus
+from campfire_pipeline.imaging.status import StepStatus
 from campfire_pipeline.roman import exposure as rx
 from campfire_pipeline.roman import orchestrate as roman_orchestrate
 from campfire_pipeline.roman.field import RomanField
@@ -200,7 +200,7 @@ def test_process_activates_romans_hashes(config, field, monkeypatch):
 
 def test_process_plans_what_each_exposure_still_needs(config, field,
                                                      monkeypatch):
-    from campfire_pipeline.nircam.steps.preview import preview_paths
+    from campfire_pipeline.imaging.steps.preview import preview_paths
     from campfire_pipeline.roman.steps import detect
     tasks = []
     monkeypatch.setattr(roman_orchestrate, 'dispatch',

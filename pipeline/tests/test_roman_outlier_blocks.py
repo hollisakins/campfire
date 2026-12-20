@@ -10,7 +10,7 @@ import pytest
 
 from campfire_pipeline.imaging import flags, outlier, skycells
 from campfire_pipeline.imaging.exposure import open_detectors
-from campfire_pipeline.nircam.steps import outlier as step
+from campfire_pipeline.imaging.steps import outlier as step
 
 from test_roman import tan_gwcs, write_exposure
 

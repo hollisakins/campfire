@@ -103,7 +103,7 @@ def build_bad_pixel_masks(filtname, exposure_files, field, step_config,
         DO_NOT_USE bit to be promoted to permanent bad).
     overwrite : bool
     """
-    from campfire_pipeline.nircam import flags
+    from campfire_pipeline.imaging import flags
 
     threshold = step_config.get('threshold', 0.8)
     detectors = _detectors_for_filter(filtname)
@@ -192,8 +192,8 @@ def build_bad_pixel_masks(filtname, exposure_files, field, step_config,
 def bad_pixel_step(exposure_file, field, step_config, overwrite=False,
                    status=None):
     """Record the per-detector bad-pixel mask in the exposure's combine flag
-    file (``nircam/flags.py``). The canonical exposure is not written."""
-    from campfire_pipeline.nircam import flags
+    file (``imaging/flags.py``). The canonical exposure is not written."""
+    from campfire_pipeline.imaging import flags
 
     rootname = os.path.basename(exposure_file).removesuffix('.fits')
     filtname = exposure_file.split('/')[-2]

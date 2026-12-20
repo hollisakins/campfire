@@ -15,7 +15,7 @@ import pytest
 def test_drizzle_tile_accepts_write_context_kwarg():
     """The knob must actually reach drizzle_tile, not just the estimator."""
     import inspect
-    from campfire_pipeline.nircam.drizzle import drizzle_tile
+    from campfire_pipeline.imaging.drizzle import drizzle_tile
     sig = inspect.signature(drizzle_tile)
     assert 'write_context' in sig.parameters
     assert sig.parameters['write_context'].default is True
@@ -24,7 +24,7 @@ def test_drizzle_tile_accepts_write_context_kwarg():
 def test_write_i2d_fits_tolerates_ctx_none():
     """ctx=None is the disabled path; it must not raise on .ndim/.astype."""
     import inspect
-    from campfire_pipeline.nircam import drizzle as drz
+    from campfire_pipeline.imaging import drizzle as drz
     src = inspect.getsource(drz._write_i2d_fits)
     # the guard must come before any attribute access on ctx
     assert 'if ctx is None' in src
@@ -48,7 +48,7 @@ def test_placeholder_context_is_stamped_and_only_then():
     """
     import ast
     import inspect
-    from campfire_pipeline.nircam import drizzle as drz
+    from campfire_pipeline.imaging import drizzle as drz
 
     # module-level function, so getsource is already unindented
     tree = ast.parse(inspect.getsource(drz._write_i2d_fits))

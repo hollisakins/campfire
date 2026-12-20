@@ -22,7 +22,7 @@ pytest.importorskip("regions")
 
 from regions import Regions
 
-from campfire_pipeline.nircam.steps.apply_masks import _exposure_fits_wcs, _rasterize_regions
+from campfire_pipeline.imaging.steps.apply_masks import _exposure_fits_wcs, _rasterize_regions
 
 
 def _parse(text):
@@ -144,7 +144,7 @@ class TestExposureWcs:
 # Issue #478 item 1: the skip follows the .reg input, not the stamp's presence
 # ---------------------------------------------------------------------------
 
-from campfire_pipeline.nircam.steps import apply_masks as am  # noqa: E402
+from campfire_pipeline.imaging.steps import apply_masks as am  # noqa: E402
 
 _SQUARE = "image\npolygon(2,2,8,2,8,8,2,8)\n"
 _BIGGER = "image\npolygon(1,1,15,1,15,15,1,15)\n"
@@ -308,7 +308,7 @@ class TestDispatchFilter:
         from unittest import mock
         from astropy.io import fits
         from campfire_pipeline.imaging import orchestrate
-        from campfire_pipeline.nircam.status import StepStatus
+        from campfire_pipeline.imaging.status import StepStatus
 
         path, field, reg = exposure
         reg.write_text(_SQUARE)

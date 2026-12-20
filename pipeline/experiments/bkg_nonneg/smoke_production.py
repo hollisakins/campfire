@@ -6,7 +6,7 @@ import numpy as np
 from astropy import stats as astrostats
 import metrics
 from run_120 import CUTOUTS_120, load
-from campfire_pipeline.nircam.bkgsub import SubtractBackground
+from campfire_pipeline.imaging.bkgsub import SubtractBackground
 
 for name in ["core", "offcluster"]:
     sb = SubtractBackground(

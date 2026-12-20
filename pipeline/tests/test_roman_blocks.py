@@ -225,7 +225,7 @@ def test_a_smaller_pixfrac_agrees_to_rounding(tmp_path):
 def test_a_block_cell_is_the_tile_drizzle_inside_its_edge(tmp_path):
     """The tile drizzle loses weight on its outer pixels (an input pixel
     across the array edge is dropped); inside them the two are one."""
-    from campfire_pipeline.nircam.drizzle import drizzle_tile
+    from campfire_pipeline.imaging.drizzle import drizzle_tile
     chips = _chips(tmp_path)
     grid = skycells.region_grid(REGION)
     cell, = blocks.drizzle_block(chips, grid, [A])
@@ -270,7 +270,7 @@ CELLS = {f'{REGION}x50y50': A, f'{REGION}x51y50': B}
 
 def _resample(tmp_path, monkeypatch, fields_file, out, block_cells, chips,
               **extra):
-    from campfire_pipeline.nircam.steps import resample
+    from campfire_pipeline.imaging.steps import resample
     from campfire_pipeline.roman.field import RomanField
     f = RomanField.load('deep', fields_file)
     out.mkdir(exist_ok=True)
@@ -426,7 +426,7 @@ def test_a_cell_with_too_little_sky_is_left_without_files(
 def test_a_cell_that_cannot_be_finished_leaves_the_others_finished(
         tmp_path, monkeypatch, fields_file, capsys):
     import shutil
-    from campfire_pipeline.nircam import bkgsub
+    from campfire_pipeline.imaging import bkgsub
     chips = _chips(tmp_path)
     bad = sorted(CELLS)[0]
 

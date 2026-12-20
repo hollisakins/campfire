@@ -62,7 +62,12 @@ mosaic-like depth, with LW pixel-scaling. The GP
 Writes the ``SRCMASK`` extension (consumed by ``diag_striping``), stamps
 ``CFP_BKG``, sets ``meta.background.*``, and rescales ``VAR_RNOISE``.
 
-See ``docs/design-nircam-unified-background.md``.
+The per-amp pedestal, a masked median per amp, owns each exposure's DC level.
+Nothing downstream matches sky between exposures (JWST ``SkyMatchStep`` is off
+in resample and outlier), so this step must subtract the DC: a frame left with
+an offset enters the drizzle at its own sky level and adds noise in overlaps.
+After ``bkg`` the masked background median of each exposure is ~0. The GP keeps
+no DC term of its own, because the pedestal has already zeroed each amp.
 """
 
 import os
@@ -74,7 +79,7 @@ from astropy.io import fits
 from campfire_pipeline.common.io import log, atomic_save
 from campfire_pipeline.common import cfp
 from campfire_pipeline.imaging.bkg_chain import run_chain, scale_mask_config
-from campfire_pipeline.nircam.bkgsub import SubtractBackground
+from campfire_pipeline.imaging.bkgsub import SubtractBackground
 from campfire_pipeline.nircam import oneoverf
 
 

@@ -56,7 +56,7 @@ def _find_mosaic(filter_dir, field_name, filtname, pixel_scale_str, tile):
     reduction that predates the retirement) is intentionally NOT matched — that
     slot is re-reduced fresh (D6).
     """
-    from campfire_pipeline.nircam.manifest import build_mosaic_name
+    from campfire_pipeline.imaging.manifest import build_mosaic_name
     name = build_mosaic_name(filtname, field_name, pixel_scale_str, tile)
     path = os.path.join(filter_dir, f'{name}_i2d.fits')
     return path if os.path.exists(path) else None

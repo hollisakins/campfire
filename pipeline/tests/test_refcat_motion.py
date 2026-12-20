@@ -8,12 +8,12 @@ galaxy and a motion-less catalog do not).
 import numpy as np
 from astropy.table import Table
 
-from campfire_pipeline.nircam.refcat.io import (
+from campfire_pipeline.imaging.refcat.io import (
     has_proper_motion,
     read_refcat,
     write_refcat,
 )
-from campfire_pipeline.nircam.refcat.motion import propagate_to_epoch
+from campfire_pipeline.imaging.refcat.motion import propagate_to_epoch
 
 
 def _pm_table():
@@ -135,7 +135,7 @@ def _mosaic_catalog_and_gaia(epoch=2025.8, with_size=True):
 
 def test_stars_come_from_gaia_and_other_point_sources_are_dropped():
     from astropy.time import Time
-    from campfire_pipeline.nircam.refcat.motion import use_gaia_for_stars
+    from campfire_pipeline.imaging.refcat.motion import use_gaia_for_stars
 
     cat, gaia, truth = _mosaic_catalog_and_gaia()
     out, info = use_gaia_for_stars(cat, gaia)
@@ -163,7 +163,7 @@ def test_stars_come_from_gaia_and_other_point_sources_are_dropped():
 
 
 def test_nothing_is_dropped_on_size_without_a_size_or_enough_stars():
-    from campfire_pipeline.nircam.refcat.motion import use_gaia_for_stars
+    from campfire_pipeline.imaging.refcat.motion import use_gaia_for_stars
 
     cat, gaia, _ = _mosaic_catalog_and_gaia(with_size=False)
     out, info = use_gaia_for_stars(cat, gaia)
@@ -176,7 +176,7 @@ def test_nothing_is_dropped_on_size_without_a_size_or_enough_stars():
 
 
 def test_epoch_hint_pairs_a_fast_star_and_reports_the_frame_offset():
-    from campfire_pipeline.nircam.refcat.motion import use_gaia_for_stars
+    from campfire_pipeline.imaging.refcat.motion import use_gaia_for_stars
 
     cat, gaia, _ = _mosaic_catalog_and_gaia()
     gaia['pmra'][0] = 150.0                     # 1.5 arcsec in 9.8 years

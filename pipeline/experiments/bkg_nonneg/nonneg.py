@@ -33,7 +33,7 @@ from photutils.background import (
     BkgZoomInterpolator,
 )
 
-from campfire_pipeline.nircam.bkgsub import SubtractBackground
+from campfire_pipeline.imaging.bkgsub import SubtractBackground
 
 import metrics as _metrics
 

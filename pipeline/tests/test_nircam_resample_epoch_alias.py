@@ -12,8 +12,8 @@ import types
 
 import pytest
 
-import campfire_pipeline.nircam.manifest as manifest_mod
-import campfire_pipeline.nircam.steps.resample as resample_mod
+import campfire_pipeline.imaging.manifest as manifest_mod
+import campfire_pipeline.imaging.steps.resample as resample_mod
 
 FULL = 'mosaic_nircam_f444w_rxcj2211_30mas_main'
 ALIAS = f'{FULL}_ep01'

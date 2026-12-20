@@ -10,8 +10,8 @@ version for behavior changes at identical settings (the guard rollout).
 
 import dataclasses
 
-from campfire_pipeline.nircam.bkgsub import SubtractBackground
-from campfire_pipeline.nircam.manifest import (
+from campfire_pipeline.imaging.bkgsub import SubtractBackground
+from campfire_pipeline.imaging.manifest import (
     BKGSUB_PIXEL_DEFAULTS, _resample_config_hash,
 )
 
@@ -95,7 +95,7 @@ def test_every_resample_key_is_hashed_or_listed_as_not_changing_pixels():
 
     from campfire_pipeline.config import _load_package_defaults
     from campfire_pipeline.imaging import manifest as M
-    from campfire_pipeline.nircam.steps import resample
+    from campfire_pipeline.imaging.steps import resample
 
     hashed = ({'pixfrac', 'kernel', 'pixel_scale', 'background_subtract', 'wht_aware'}
               | set(M.BKGSUB_PIXEL_DEFAULTS) | set(M.RESAMPLE_DRIZZLE_DEFAULTS))

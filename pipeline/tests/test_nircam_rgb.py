@@ -117,7 +117,7 @@ class TestPixelScaleResolution:
         assert _resolve_pixel_scale_str(60) == '60mas'
 
     def test_label_is_rounded_not_truncated(self):
-        from campfire_pipeline.nircam.steps.resample import _resolve_pixel_scale
+        from campfire_pipeline.imaging.steps.resample import _resolve_pixel_scale
         assert _resolve_pixel_scale_str(0.0599894) == '60mas'
         assert _resolve_pixel_scale_str(59.9894) == '60mas'
         assert _resolve_pixel_scale(0.0599894) == (0.0599894, '60mas')

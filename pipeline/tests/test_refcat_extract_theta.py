@@ -20,7 +20,7 @@ import numpy as np
 import pytest
 import sep
 
-from campfire_pipeline.nircam.refcat.extract import (
+from campfire_pipeline.imaging.refcat.extract import (
     _SEP_THETA_MAX, sep_extract_sources,
 )
 

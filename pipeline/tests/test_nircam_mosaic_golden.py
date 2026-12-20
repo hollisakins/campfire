@@ -137,7 +137,7 @@ def _run(workdir):
     """Build the scene, run outlier + drizzle, return ``{name: array}``."""
     from jwst.datamodels.dqflags import pixel as pixel_flags
 
-    from campfire_pipeline.nircam.drizzle import drizzle_tile
+    from campfire_pipeline.imaging.drizzle import drizzle_tile
     from campfire_pipeline.imaging import flags, outlier
     from campfire_pipeline.imaging.exposure import open_detectors
     from campfire_pipeline.imaging.grid import TileGrid

@@ -1,4 +1,4 @@
-"""Tests for the field-level visit tie (``nircam/align/tie.py``).
+"""Tests for the field-level visit tie (``imaging/align/tie.py``).
 
 A synthetic field: static sources and moving stars on a patch of sky, seen by
 overlapping "visits" at different epochs, each visit displaced by a known
@@ -13,7 +13,7 @@ import pytest
 from astropy.table import Table
 from astropy.time import Time
 
-from campfire_pipeline.nircam.align import tie
+from campfire_pipeline.imaging.align import tie
 
 RA0, DEC0 = 3.55, -30.37
 ARCMIN = 6.0e4          # mas
@@ -219,7 +219,7 @@ def test_a_map_can_be_taken_out_again_and_compared():
     """The align phase ties from the pre-tie positions: it takes the map an
     exposure carries out of its detections, solves, and rewrites the exposure
     only if the new map differs from the one it carries."""
-    from campfire_pipeline.nircam.align import tiemap
+    from campfire_pipeline.imaging.align import tiemap
 
     exposures, refcat, truth, _ = _field(seed=11)
     first = tie.tie_field(exposures, refcat)
@@ -316,7 +316,7 @@ def _detector_errors(result, exposures, sky):
     and is left to the prior and the catalog; real visits overlap at varying
     offsets and rolls."""
     from scipy.spatial import cKDTree
-    from campfire_pipeline.nircam.align import tiemap
+    from campfire_pipeline.imaging.align import tiemap
     maps = tiemap.unit_maps(result.units, result.detectors)
     tree = cKDTree(np.c_[sky[0], sky[1]])
     per = {}
@@ -460,7 +460,7 @@ def test_eliminating_the_diagonal_block_gives_the_full_solution():
     """The Schur-complement path of the solve (sources and stars eliminated
     first) and the whole factorization agree, solutions and formal errors."""
     from scipy.sparse import random as sprandom
-    from campfire_pipeline.nircam.align.tie import _solve_normal
+    from campfire_pipeline.imaging.align.tie import _solve_normal
     rng = np.random.default_rng(3)
     nk, ne = 12, 300                       # kept (units, detectors), eliminated
     # rows like ties: one eliminated unknown and a few kept ones each

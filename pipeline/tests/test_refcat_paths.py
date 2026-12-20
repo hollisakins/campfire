@@ -8,7 +8,7 @@ from astropy.table import Table
 from click.testing import CliRunner
 
 from campfire_pipeline.nircam.refcat import cli as rcli
-from campfire_pipeline.nircam.refcat.io import read_refcat, write_refcat
+from campfire_pipeline.imaging.refcat.io import read_refcat, write_refcat
 
 
 def _catalog(path, ra0):

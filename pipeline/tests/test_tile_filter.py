@@ -20,8 +20,8 @@ import pytest
 from astropy.io import fits
 from shapely.geometry import Point, Polygon
 
-from campfire_pipeline.nircam import geometry as g
-from campfire_pipeline.nircam.association import build_exposure_groups, exposure_key
+from campfire_pipeline.imaging import geometry as g
+from campfire_pipeline.imaging.association import build_exposure_groups, exposure_key
 from campfire_pipeline.nircam.field import Field
 
 # Tile A4 (test): a small square 150.0..150.2 / 2.0..2.2 (deg), explicit corners.

@@ -299,7 +299,7 @@ def current_cells(field, config, filter_name):
 
 def empty_cells(field, config, filter_name):
     """The current cells of the field left without files for too little
-    usable sky (``min_sky_boxes``, ``nircam/steps/resample.py``)."""
+    usable sky (``min_sky_boxes``, ``imaging/steps/resample.py``)."""
     from campfire_pipeline.imaging.manifest import load_manifest
     empty = set()
     for cell in current_cells(field, config, filter_name):

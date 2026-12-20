@@ -2,7 +2,7 @@
 resample: drizzle-combine canonical exposures into mosaic tiles.
 
 Per-tile ensemble step. Selects exposures whose footprints intersect each
-tile polygon and drizzles them (``nircam/drizzle.py``) into ``_i2d.fits``
+tile polygon and drizzles them (``imaging/drizzle.py``) into ``_i2d.fits``
 mosaic tiles in ``field.filter_dir(filter)`` — the same flat directory that
 holds the canonical exposures, split-extension files, and manifests for that
 (field, filter) pair.
@@ -11,7 +11,7 @@ Input source is
 ``field.get_exposure_files(filter, with_step='CFP_OUT', work=True)`` — only
 exposures that have completed outlier detection are eligible to be drizzled.
 The exposures are read as the combine sees them: with the masks and the
-bad-pixel and outlier flags of their flag files (``nircam/flags.py``). A
+bad-pixel and outlier flags of their flag files (``imaging/flags.py``). A
 mosaic's manifest records each input's flag-file token, so it is rebuilt when
 the flags change.
 
@@ -178,7 +178,7 @@ def _drizzle_tile_via_campfire(
     reduction_version,
     flags_dir=None,
 ):
-    """Drizzle ``selected_files`` to ``output_path`` (``nircam/drizzle.py``).
+    """Drizzle ``selected_files`` to ``output_path`` (``imaging/drizzle.py``).
 
     Produces an i2d at ``output_path`` with SCI/ERR/WHT/CON extensions and
     ``CMPFRTIM`` / ``CMPFRVER`` stamped on the primary header.
@@ -219,7 +219,7 @@ def resample_step(filtname, exposure_files, field, step_config,
         caller (see :meth:`Field.get_exposure_files`).
     field : Field
     step_config : dict
-        ``[nircam.resample]`` (legacy ``[nircam.stage3.resample]``).
+        ``[nircam.resample]``.
     reduction_version : str
         Campfire reduction version stamped onto each mosaic primary header
         as ``CMPFRVER``.

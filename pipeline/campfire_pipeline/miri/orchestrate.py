@@ -111,7 +111,7 @@ def run_align(field, config, filters=None, n_processes=1, overwrite=False,
     """The align phase. Filters that align on their own sources go through
     NIRCam's align, one at a time with settings scaled to their PSF; then each
     filter named in ``[<field>.miri.align.borrow]`` takes its donor's
-    per-visit corrections (``nircam/align/borrow.py``). The donor only has to
+    per-visit corrections (``imaging/align/borrow.py``). The donor only has to
     be aligned already: it need not be among *filters*."""
     filters = list(filters) if filters else list(field.filters)
     plan = borrow_plan(field, config)

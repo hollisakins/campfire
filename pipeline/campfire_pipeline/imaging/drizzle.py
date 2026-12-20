@@ -631,7 +631,7 @@ def drizzle_tile(
     outwht = np.zeros(out_shape, dtype=np.float32)
     outvar = np.zeros(out_shape, dtype=np.float32)
     outvarw = np.zeros(out_shape, dtype=np.float32)
-    # Exposure maps (nircam/mosaic_exp.py): EXPTIME / NEXP over the inputs that
+    # Exposure maps (imaging/mosaic_exp.py): EXPTIME / NEXP over the inputs that
     # put non-zero weight on each pixel, read off the weight change each
     # add_image makes inside the input's bbox. No context cube needed, so they
     # survive write_context = false.

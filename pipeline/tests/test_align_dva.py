@@ -11,9 +11,9 @@ import pytest
 pytest.importorskip('jwst')
 pytest.importorskip('gwcs')
 
-from campfire_pipeline.nircam.align.dva import (  # noqa: E402
+from campfire_pipeline.imaging.align.dva import (  # noqa: E402
     DVA_PIVOTS, repivot_pool_dva, va_scale_from_wcs)
-from campfire_pipeline.nircam.align.solve import DetectorInput  # noqa: E402
+from campfire_pipeline.imaging.align.solve import DetectorInput  # noqa: E402
 
 VA = 1.0000732          # a real COSMOS value
 A = (85.93, -493.50)    # NRCALONG v2_ref, v3_ref (arcsec)

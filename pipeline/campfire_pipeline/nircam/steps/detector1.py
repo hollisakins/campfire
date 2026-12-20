@@ -29,7 +29,7 @@ def detector1_step(uncal_file, field, step_config, overwrite=False,
     field : Field
         NIRCam field with workspace set up.
     step_config : dict
-        ``[nircam.detector1]`` (or legacy ``[nircam.stage1.detector1]``) block.
+        ``[nircam.detector1]`` block.
     overwrite : bool
         If True, re-run even when ``CFP_DET1`` is already stamped on the
         canonical file.

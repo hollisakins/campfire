@@ -14,7 +14,7 @@ import pytest
 from click.testing import CliRunner
 
 from campfire_pipeline.nircam import cli as nircam_cli
-import campfire_pipeline.nircam.steps.resample as resample_mod
+import campfire_pipeline.imaging.steps.resample as resample_mod
 
 
 # ---------------------------------------------------------------------------

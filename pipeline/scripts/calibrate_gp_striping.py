@@ -80,7 +80,7 @@ def _exposure_sequences(exposure_file, sigma_clip_sigma=2.0, maxiters=3,
     """
     from scipy.ndimage import median_filter
     from jwst.datamodels import ImageModel, dqflags
-    from campfire_pipeline.nircam.bkgsub import SubtractBackground
+    from campfire_pipeline.imaging.bkgsub import SubtractBackground
 
     model = ImageModel(exposure_file, memmap=False)
     channel = (getattr(model.meta.instrument, 'channel', None) or '').upper()

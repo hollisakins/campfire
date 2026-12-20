@@ -18,7 +18,7 @@ import numpy as np
 import pytest
 from astropy.io import fits
 
-from campfire_pipeline.nircam import expmap as em
+from campfire_pipeline.imaging import expmap as em
 
 
 def _square(ra0, dec0, size=0.01):

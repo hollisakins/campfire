@@ -278,7 +278,7 @@ def expmap(config, field, filters, stage, pixel_scale, padding,
     """Build per-filter exposure maps (FITS + light PDF + depth image for the web), the field
     layout plot + coverage JSON, and footprint regions.
 
-    NIRCam's command and code (``nircam/expmap.py``), with MIRI's footprint:
+    NIRCam's command and code (``imaging/expmap.py``), with MIRI's footprint:
     the science pixels of each calibrated exposure (``miri/footprint.py``).
     """
     _, field_obj = _setup(config, field)

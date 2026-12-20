@@ -289,7 +289,7 @@ def split_pools(groups, *, pool_modules=False) -> List[ExposureGroup]:
     ``pool_modules`` (or a single-module group) the whole group is one pool —
     the default; otherwise each NIRCam module (A, B) becomes its own pool, so
     module A's detectors and module B's are tied to the reference independently
-    (for SW; LW-per-module is a single detector, the jhat-equivalent).
+    (for SW; LW-per-module is a single detector).
 
     Pooling was previously off out of concern that a spurious per-module SIAF
     offset would cross-contaminate the shared fit. The offset that motivated

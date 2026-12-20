@@ -9,7 +9,7 @@ and keeps the result with itself:
 
 * the exposures start from their Level 2 WCS (romancal's tweakreg tied it to
   Gaia, to a few mas), and nothing is fitted to the catalog per exposure;
-* the tie (``nircam/align/tie.py``) solves, for one filter at a time, a linear
+* the tie (``imaging/align/tie.py``) solves, for one filter at a time, a linear
   map per visit plus a shift per detector (``[romanwfi.align.tie]``) from the
   sources the exposures share and the catalog's stars at each visit's epoch,
   from the detections stored on each exposure (``steps/detect.py``);

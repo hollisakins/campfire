@@ -8,9 +8,6 @@ field's filters; within a filter, the per-exposure steps run via
 per-filter ensemble steps (persistence, build_bad_pixel_masks) run
 serially, and the per-visit ensemble step (outlier) dispatches one
 visit per worker via the same ``dispatch`` helper.
-
-The legacy ``stage1.py`` / ``stage2.py`` / ``stage3.py`` orchestrators
-remain in place for now but are not invoked from the new CLI.
 """
 
 import functools
@@ -338,7 +335,7 @@ def _run_diag_striping(field, config, filtname, n_processes, overwrite, status,
 
 def _run_wcs_shift(field, config, filtname, n_processes, overwrite, status,
                    tiles=None):
-    """Opt-in pre-JHAT astrometric shift. No-op unless ``[[<field>.nircam.wcs_shift]]``
+    """Opt-in pre-align astrometric shift. No-op unless ``[[<field>.nircam.wcs_shift]]``
     rules are defined in fields.toml."""
     rules = field.wcs_shift_rules
     if not rules:
@@ -556,7 +553,7 @@ def run_process(field, config, filters=None, n_processes=1, overwrite=False,
         # Every step below re-derives the same tile-overlap set via
         # ``get_exposure_files(tiles=)``; the per-path footprint memo makes that
         # scan happen once for the whole phase instead of once per step.
-        from campfire_pipeline.nircam.geometry import reset_sregion_cache
+        from campfire_pipeline.imaging.geometry import reset_sregion_cache
         reset_sregion_cache()
     status = _scan_status(field, filters, overwrite=overwrite)
     log(f"=== Process phase: field={field.name}, filters={filters} ===")
@@ -651,7 +648,7 @@ def build_reference_catalog(field, config, n_processes=1, overwrite=False,
 
     from campfire_pipeline.imaging.align import tie as _tie
     from campfire_pipeline.imaging.align import tiemap
-    from campfire_pipeline.nircam.refcat import reference as _ref
+    from campfire_pipeline.imaging.refcat import reference as _ref
     from campfire_pipeline.imaging.refcat.extract import extract_from_mosaic
     from campfire_pipeline.imaging.refcat.io import (
         make_meta, read_refcat, write_refcat,

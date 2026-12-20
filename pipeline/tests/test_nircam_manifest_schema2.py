@@ -10,7 +10,7 @@ import os
 import numpy as np
 from astropy.io import fits
 
-from campfire_pipeline.nircam import manifest as M
+from campfire_pipeline.imaging import manifest as M
 from campfire_pipeline.nircam.field import Field
 
 _ROOT = 'jw01727028001_04101_00003_nrcalong'

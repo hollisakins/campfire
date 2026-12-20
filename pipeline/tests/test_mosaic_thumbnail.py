@@ -13,7 +13,7 @@ matplotlib.use('Agg')
 import matplotlib.pyplot as plt
 import numpy as np
 
-from campfire_pipeline.nircam.steps._plots import plot_mosaic_thumbnail
+from campfire_pipeline.imaging.plots import plot_mosaic_thumbnail
 
 
 def _dims(path):

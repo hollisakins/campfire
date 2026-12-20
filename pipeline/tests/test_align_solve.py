@@ -1,4 +1,4 @@
-"""Tests for the NIRCam align solve core (nircam/align/solve.py).
+"""Tests for the NIRCam align solve core (imaging/align/solve.py).
 
 Uses a CRDS-free mock JWST gwcs (see _align_gwcs). For each detector we build a
 "truth" gwcs mapping a pixel grid to a sky patch (-> the reference catalog) and
@@ -14,12 +14,12 @@ from astropy.coordinates import SkyCoord
 from astropy.table import Table
 
 from _align_gwcs import HAVE_MOCK_WCS, make_mock_wcs
-from campfire_pipeline.nircam.align.solve import (
+from campfire_pipeline.imaging.align.solve import (
     DetectorInput,
     DetectorSolution,
     solve_exposure_group,
 )
-from campfire_pipeline.nircam.align.solve import _match
+from campfire_pipeline.imaging.align.solve import _match
 
 pytestmark = pytest.mark.skipif(
     not HAVE_MOCK_WCS, reason="tweakwcs mock-gwcs test helper unavailable")
@@ -265,7 +265,7 @@ def test_matcher_exception_degrades_to_not_aligned(monkeypatch):
     # (WCS preserved), never propagate out of the solve and abort the align
     # worker.
     from tweakwcs.matchutils import MatchCatalogs
-    import campfire_pipeline.nircam.align.solve as _s
+    import campfire_pipeline.imaging.align.solve as _s
 
     class _BoomMatch(MatchCatalogs):
         def __init__(self, *a, **k):

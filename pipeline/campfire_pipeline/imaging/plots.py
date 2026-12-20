@@ -1,10 +1,5 @@
 """
 Shared diagnostic plot helpers for per-step modules.
-
-Independent of the legacy ``stage1.py`` / ``stage2.py`` so the new step
-modules don't pull legacy stage code at import time. The legacy plot helpers
-in those files keep their own copies for now and disappear with the cleanup
-commit at the end of the restructure.
 """
 
 import numpy as np

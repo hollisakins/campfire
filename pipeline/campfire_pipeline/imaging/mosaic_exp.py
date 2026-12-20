@@ -3,7 +3,7 @@ mosaic_exp: per-tile exposure maps on the mosaic pixel grid.
 
 ``<mosaic>_exp.fits`` sits next to the split ``_sci/_err/_wht`` extensions. It is
 the full-resolution, per-tile member of the ``exp`` family whose low-resolution,
-field-wide member is ``expmap_<field>_<filter>.fits`` (``nircam/expmap.py``):
+field-wide member is ``expmap_<field>_<filter>.fits`` (``imaging/expmap.py``):
 
 ``EXPTIME`` (first image, float32, ``BUNIT = 's'``)
     Summed ``XPOSURE`` of the inputs contributing to each pixel. Same quantity

@@ -1,4 +1,4 @@
-"""Tests for the NIRCam align source detector (nircam/align/detect.py).
+"""Tests for the NIRCam align source detector (imaging/align/detect.py).
 
 Detection is SEP segmentation of the SNR map (sci/err), mirroring the refcat
 build (the shared ``refcat/extract.py::sep_extract_sources`` core), with
@@ -12,7 +12,7 @@ import numpy as np
 import pytest
 from astropy.io import fits
 
-from campfire_pipeline.nircam.align import (
+from campfire_pipeline.imaging.align.detect import (
     detect_in_exposure,
     detect_sources,
 )
@@ -177,7 +177,7 @@ def test_calibrated_mag_recovers_known_flux():
 
 
 def test_ab_zeropoint_from_sci_header():
-    from campfire_pipeline.nircam.align.detect import (
+    from campfire_pipeline.imaging.align.detect import (
         ab_zeropoint_from_sci_header,
     )
     # LW pixel (0.063"): PIXAR_SR ~ 9.31e-14 sr -> ZP ~ 26.5 AB, and exactly
@@ -245,7 +245,7 @@ def test_detect_in_exposure_masks_dq_and_err(tmp_path):
 def test_detect_in_exposure_resolves_zeropoint_from_header(tmp_path):
     # BUNIT=MJy/sr + PIXAR_SR on the SCI header -> calibrated AB mags, exactly
     # ZP - 2.5 log10(flux) with ZP from ab_zeropoint_from_sci_header.
-    from campfire_pipeline.nircam.align.detect import (
+    from campfire_pipeline.imaging.align.detect import (
         ab_zeropoint_from_sci_header,
     )
     rng = np.random.default_rng(9)

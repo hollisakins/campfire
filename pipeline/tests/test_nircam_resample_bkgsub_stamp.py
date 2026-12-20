@@ -21,9 +21,9 @@ import types
 import numpy as np
 from astropy.io import fits
 
-import campfire_pipeline.nircam.manifest as manifest_mod
-import campfire_pipeline.nircam.steps.resample as resample_mod
-from campfire_pipeline.nircam.manifest import (
+import campfire_pipeline.imaging.manifest as manifest_mod
+import campfire_pipeline.imaging.steps.resample as resample_mod
+from campfire_pipeline.imaging.manifest import (
     MOSAIC_BKGSUB_KEY, bkgsub_stamp_value, build_mosaic_name,
 )
 

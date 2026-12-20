@@ -1,4 +1,4 @@
-"""Tests for the campfire-native NIRCam drizzle (`campfire_pipeline.nircam.drizzle`).
+"""Tests for the campfire-native NIRCam drizzle (`campfire_pipeline.imaging.drizzle`).
 
 Regression coverage for the variance-pass sanitization. Before the fix, the
 variance components were summed before drizzling, so one ``inf``/``nan``/
@@ -26,8 +26,8 @@ import numpy as np
 import pytest
 from astropy.io import fits
 
-import campfire_pipeline.nircam.drizzle as drizzle_mod
-from campfire_pipeline.nircam.drizzle import (
+import campfire_pipeline.imaging.drizzle as drizzle_mod
+from campfire_pipeline.imaging.drizzle import (
     _apply_output_metadata, _sanitize_variance, _output_bbox_in_tile,
     compress_context_extension,
 )

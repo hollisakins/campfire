@@ -10,7 +10,7 @@ import numpy as np
 import pytest
 from astropy.io import fits
 
-from campfire_pipeline.nircam.manifest import (
+from campfire_pipeline.imaging.manifest import (
     compute_file_hash, compute_wcs_hash, file_unchanged, input_entry,
 )
 

@@ -496,12 +496,12 @@ campfire_pipeline/
 │   └── plots.py            #   Stage-specific QA plots
 ├── nircam/                 # NIRCam imaging
 │   ├── cli.py              #   Click CLI
-│   ├── engine.py           #   ReductionEngine orchestrator
-│   ├── field.py            #   Field dataclass (field + filters + tiles)
+│   ├── orchestrate.py      #   Process phase; align/combine per filter
+│   ├── field.py            #   NircamField ([<field>.nircam] of fields.toml)
 │   ├── constants.py        #   Filter lists, detector geometry
-│   ├── stage1.py           #   Detector1Pipeline + snowball/wisp/striping
-│   ├── stage2.py           #   Image2Pipeline + edge/sky/variance/masks
-│   └── stage3.py           #   JHAT alignment + skymatch + resample
+│   ├── oneoverf.py         #   1/f striping fit
+│   ├── refcat/             #   `cfpipe nircam refcat` commands
+│   └── steps/              #   detector1, persistence, wisp, image2, edge, bkg, ...
 ├── miri/                   # MIRI imaging
 │   ├── cli.py              #   Click CLI
 │   ├── orchestrate.py      #   Process phase; align/combine per filter
@@ -511,7 +511,21 @@ campfire_pipeline/
 │   ├── readout.py          #   Row and column medians
 │   ├── masks.py            #   Source-mask scaling
 │   └── steps/              #   detector1, image2, edge, superbg, bkg
+├── roman/                  # Roman WFI imaging from Level 2 exposures
+│   ├── cli.py              #   Click CLI
+│   ├── orchestrate.py      #   Process, align and combine phases
+│   ├── align.py            #   Per-detector fit to the catalog's stars
+│   ├── plan.py             #   Combine blocks of sky cells
+│   └── steps/              #   ingest, detect, bkg
+├── hst/                    # HST imaging (ACS/WFC, WFC3/IR)
+│   ├── cli.py              #   Click CLIs for acswfc and wfc3ir
+│   ├── instrument.py       #   Instrument descriptions
+│   ├── orchestrate.py      #   Process, align and combine phases
+│   └── steps/              #   calibrate, persist, crreject, trails, bkg, align
 ├── imaging/                # Shared by every imaging instrument
+│   ├── orchestrate.py      #   What every orchestrator shares
+│   ├── grid.py             #   Tile WCS as plain FITS
+│   ├── outlier.py          #   Outlier flags
 │   ├── geometry.py         #   Footprint and tile overlap
 │   ├── drizzle.py          #   Tile drizzle
 │   ├── flags.py            #   Combine flag files

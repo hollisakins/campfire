@@ -1,4 +1,4 @@
-"""Per-tile exposure maps (EXPTIME + NEXP) — `campfire_pipeline.nircam.mosaic_exp`
+"""Per-tile exposure maps (EXPTIME + NEXP) — `campfire_pipeline.imaging.mosaic_exp`
 and the drizzle_tile weight-change accumulator.
 
 The accumulator in ``drizzle_tile`` must reproduce what the context cube gives,
@@ -15,7 +15,7 @@ import pytest
 from astropy.io import fits
 from astropy.wcs import WCS
 
-from campfire_pipeline.nircam import mosaic_exp as mx
+from campfire_pipeline.imaging import mosaic_exp as mx
 
 Drizzle = pytest.importorskip("drizzle.resample").Drizzle
 

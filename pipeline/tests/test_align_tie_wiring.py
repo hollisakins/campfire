@@ -9,7 +9,7 @@ from types import SimpleNamespace
 import numpy as np
 
 from campfire_pipeline.nircam import orchestrate
-from campfire_pipeline.nircam.align.detect import detect_sources
+from campfire_pipeline.imaging.align.detect import detect_sources
 
 
 def _pool(key, rootname):

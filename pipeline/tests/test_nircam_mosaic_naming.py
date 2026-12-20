@@ -6,7 +6,7 @@ alias. These tests pin that so a regression can't silently reintroduce it.
 """
 import pytest
 
-from campfire_pipeline.nircam.manifest import (
+from campfire_pipeline.imaging.manifest import (
     DEFAULT_MOSAIC_NAME, build_mosaic_name, create_manifest,
 )
 

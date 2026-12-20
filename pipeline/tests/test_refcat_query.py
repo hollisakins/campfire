@@ -4,8 +4,8 @@ import numpy as np
 import pytest
 from astropy.table import MaskedColumn, Table
 
-from campfire_pipeline.nircam.refcat.motion import has_proper_motion
-from campfire_pipeline.nircam.refcat.query import _ls_dr10_table, query_ls_dr10
+from campfire_pipeline.imaging.refcat.motion import has_proper_motion
+from campfire_pipeline.imaging.refcat.query import _ls_dr10_table, query_ls_dr10
 
 
 def _result():
@@ -111,7 +111,7 @@ def bricks(tmp_path, monkeypatch):
     from urllib.error import HTTPError
 
     import astropy.utils.data as data_mod
-    from campfire_pipeline.nircam.refcat import query as query_mod
+    from campfire_pipeline.imaging.refcat import query as query_mod
 
     Table({'BRICKNAME': ['1500p020', '1502p020', '2000p300'],
            'RA': [150.0, 150.2, 200.0], 'DEC': [2.0, 2.0, 30.0]}).write(

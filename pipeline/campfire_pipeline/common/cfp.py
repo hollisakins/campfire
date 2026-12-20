@@ -78,10 +78,10 @@ NIRCAM = Keyset(
         'CFP_EDGE',  # edge flagging
         'CFP_BKG',   # unified background: per-amp pedestal + 1/f + variance
         'CFP_DIAG',  # diagonal scattered-light striping (opt-in)
-        'CFP_SHFT',  # pre-jhat astrometric WCS shift (opt-in, rule-driven)
+        'CFP_SHFT',  # pre-align astrometric WCS shift (opt-in, rule-driven)
         'CFP_PREV',  # per-exposure preview PNG for web admin triage
-        'CFP_JHAT',  # WCS alignment
-        'CFP_ALGN',  # adaptive astrometric align (replaces jhat/wcs_shift)
+        'CFP_JHAT',  # WCS alignment by the retired jhat step (older products)
+        'CFP_ALGN',  # adaptive astrometric align
         'CFP_MASK',  # user region masks
         'CFP_SPKE',  # diffraction-spike mask (opt-in ensemble step)
         'CFP_BPIX',  # bad pixel mask
@@ -96,7 +96,7 @@ NIRCAM = Keyset(
         'CFP_EDGE': 'campfire: edges flagged',
         'CFP_BKG':  'campfire: background (pedestal, 1/f, variance)',
         'CFP_DIAG': 'campfire: diagonal stripe theta and search range',
-        'CFP_SHFT': 'campfire: pre-jhat WCS shift (dra,ddec,droll,scale)',
+        'CFP_SHFT': 'campfire: pre-align WCS shift (dra,ddec,droll,scale)',
         'CFP_PREV': 'campfire: preview PNG rendered',
         'CFP_JHAT': 'campfire: jhat refcat used',
         'CFP_ALGN': 'campfire: align solve',
@@ -218,7 +218,7 @@ HST = Keyset(
 
 
 # Backward-compatible module-level aliases: legacy NIRCam call sites and
-# nircam/status.py reference ``cfp.CFP_KEYS`` / ``cfp.CFP_COMMENTS`` directly.
+# imaging/status.py reference ``cfp.CFP_KEYS`` / ``cfp.CFP_COMMENTS`` directly.
 CFP_KEYS = NIRCAM.keys
 CFP_COMMENTS = NIRCAM.comments
 
