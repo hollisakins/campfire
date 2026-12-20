@@ -43,6 +43,8 @@ Each iteration then fits four components in order:
 
 After the subtraction, the read-noise variance (`VAR_RNOISE`) extension is rescaled to match the detector background.
 
+![A PRISM count-rate image before the correction, the picture-frame and 1/f model, and the image after the model is subtracted.](/docs/nirspec-1f.png)
+
 ## Calibration
 
 ### Source-by-source calibration
@@ -63,6 +65,8 @@ The long-pass NIRSpec filters transmit light redward of the nominal limits for e
 CAMPFIRE enables extended wavelength coverage for G140M/F070LP, G140M/F100LP, and G235M/F170LP. The red grating (G395M/F290LP) and PRISM are not included, as they are not straightforward to calibrate beyond the limits of the NIRSpec detector itself. 
 
 The extension is performed by extending the CRDS flat-field, wavelength-range, and photometric calibration reference files. Flats are extended to 5.3 µm with a constant value (for G140M/F070LP, with the extended F100LP flat), and the flux calibration is applied using tabulated measurements from a reduction of SPURS (GO#9214), a deep G140M+G235M+G395M program, using these constant flats. The extended calibration is based on line flux measurements (which are robust to second-order contamination) and applied to the `photom` file. The pipeline refuses to run the extension if the CRDS context resolves the flats or the photometric calibration to versions other than those the extended calibration was derived against. The extension is on by default for G140M and G235M. The H gratings are not extended, as their traces usually span the entire detector. 
+
+![The three medium-resolution gratings for one object. The hatched bars mark the wavelengths beyond each grating's nominal range.](/docs/nirspec-extended.png)
 
 ### Stuck-closed shutters
 
@@ -125,6 +129,8 @@ The redshift grid is evenly spaced in velocity. A coarse pass covers the full ra
 | G140H, G235H, G395H | 0–15 | 30 km/s | 5 km/s |
 
 At each redshift, the template coefficients are found by non-negative least squares (Lawson–Hanson). The best-fit redshift is the minimum of χ² over the merged coarse and fine grids; it is the spectrum's `redshift_auto`, and the minimum is `chi2_min`. The "confidence" is computed from the χ² curve as the summed probability within |z − z_best| ≤ 0.03 and divided by the total.
+
+![A PRISM spectrum with its best-fit template, and χ² against redshift.](/docs/nirspec-zfit.png)
 
 ## Emission-line fitting
 
