@@ -1,22 +1,19 @@
 import { describe, it, expect } from 'vitest';
-import { apertureRegion, displayLimits, slitOutline, spectrumCsv } from './display';
+import { apertureRegion, paintLinear, slitOutline, spectrumCsv } from './display';
 import { pixToSky, spaxelScale, type CubeWcs } from './wcs';
 
 const S = 0.1 / 3600;
 const northUp: CubeWcs = { crval: [53, -27], crpix: [1, 1], cd: [[-S, 0], [0, S]] };
 
-describe('displayLimits', () => {
-  const data = Float32Array.from({ length: 1001 }, (_, i) => (i === 7 ? NaN : i));
-  it('takes percentiles, extremes or zscale of the finite values', () => {
-    expect(displayLimits(data, 'minmax')).toEqual([0, 1000]);
-    const [lo, hi] = displayLimits(data, 'p99')!;
-    expect(lo).toBeCloseTo(5, 0);
-    expect(hi).toBeCloseTo(995, 0);
-    expect(displayLimits(data, 'zscale')).not.toBeNull();
-  });
-  it('widens a flat image and gives up on an empty one', () => {
-    expect(displayLimits(new Float32Array([2, 2]), 'minmax')).toEqual([1, 3]);
-    expect(displayLimits(new Float32Array([NaN]), 'p99')).toBeNull();
+describe('paintLinear', () => {
+  const lut = new Uint8ClampedArray([0, 0, 0, 100, 100, 100, 200, 200, 200]);
+  it('maps linearly and clips, row 0 at the bottom, blanks transparent', () => {
+    // 2×2: bottom row [−1, NaN], top row [5, 10]; limits 0..10
+    const px = paintLinear(new Float32Array([-1, NaN, 5, 10]), 2, 2, 0, 10, lut);
+    expect(Array.from(px)).toEqual([
+      100, 100, 100, 255, 200, 200, 200, 255,
+      0, 0, 0, 255, 0, 0, 0, 0,
+    ]);
   });
 });
 

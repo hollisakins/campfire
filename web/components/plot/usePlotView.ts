@@ -38,6 +38,8 @@ export interface PlotView extends PlotViewState {
   capture: (event: Record<string, unknown>, liveLayout: Record<string, unknown> | undefined) => void;
   /** Back to the home view on every axis. */
   reset: () => void;
+  /** Box zoom or pan, from the app's own toolbar (the modebar's buttons arrive through `capture`). */
+  setDragmode: (mode: 'zoom' | 'pan') => void;
 }
 
 const AXIS_RANGE_KEY = /^([xy]axis\d*)\.(?:range(?:\[[01]\])?|autorange)$/;
@@ -127,5 +129,9 @@ export function usePlotView(resetKeys: Record<string, string> = {}): PlotView {
     setState(s => (Object.keys(s.view.axes).length === 0 ? s : { ...s, view: { ...s.view, axes: {} } }));
   }, []);
 
-  return useMemo(() => ({ ...view, capture, reset }), [view, capture, reset]);
+  const setDragmode = useCallback((dragmode: 'zoom' | 'pan') => {
+    setState(s => (s.view.dragmode === dragmode ? s : { ...s, view: { ...s.view, dragmode } }));
+  }, []);
+
+  return useMemo(() => ({ ...view, capture, reset, setDragmode }), [view, capture, reset, setDragmode]);
 }

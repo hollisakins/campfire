@@ -27,8 +27,8 @@ export interface IfuPayload {
   /** [ny, nx] */
   shape: [number, number];
   wcs: { crval: [number, number]; crpix: [number, number]; cd: [[number, number], [number, number]] };
-  /** median over wavelength, MJy/sr, [ny][nx] */
-  white: (number | null)[][];
+  /** white light: S/N of each spaxel's integral over the cube, [ny][nx] */
+  white_snr: (number | null)[][];
   /** 255 off the footprint */
   srcmask: number[][];
   /** the extraction's spaxel weights */

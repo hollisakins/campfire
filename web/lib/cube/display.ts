@@ -1,41 +1,27 @@
-/** Display helpers for the cube viewer's image: limits and exports. */
+/** Display helpers for the cube viewer's image: painting, outlines and exports. */
 
-import { zscaleLimits } from '@/lib/fits/zscale';
 import { pixelDirection, pixToSky, spaxelScale, type CubeWcs } from './wcs';
 import type { Spectrum1d } from './cube';
 
-export type RangeMode = 'zscale' | 'p99' | 'minmax';
-export const RANGE_MODES: Array<{ id: RangeMode; label: string }> = [
-  { id: 'p99', label: '99.5%' },
-  { id: 'zscale', label: 'zscale' },
-  { id: 'minmax', label: 'min–max' },
-];
-
-function quantile(sorted: Float32Array, q: number): number {
-  const i = (sorted.length - 1) * q;
-  const lo = Math.floor(i);
-  const hi = Math.ceil(i);
-  return sorted[lo]! + (sorted[hi]! - sorted[lo]!) * (i - lo);
-}
-
-/** [vmin, vmax] of the finite values for a range mode; null when there are none. */
-export function displayLimits(data: Float32Array, mode: RangeMode): [number, number] | null {
-  let n = 0;
-  for (let i = 0; i < data.length; i++) if (Number.isFinite(data[i]!)) n++;
-  if (n === 0) return null;
-  let lims: [number, number] | null;
-  if (mode === 'zscale') {
-    lims = zscaleLimits(data);
-  } else {
-    const finite = new Float32Array(n);
-    let k = 0;
-    for (let i = 0; i < data.length; i++) if (Number.isFinite(data[i]!)) finite[k++] = data[i]!;
-    finite.sort();
-    lims = mode === 'minmax' ? [finite[0]!, finite[n - 1]!] : [quantile(finite, 0.005), quantile(finite, 0.995)];
+/** An image's RGBA pixels (for ImageData), linear from `vmin` to `vmax`
+ *  through a colormap LUT (colorscaleLut), FITS row 0 at the bottom;
+ *  non-finite pixels transparent. */
+export function paintLinear(
+  data: Float32Array, nx: number, ny: number, vmin: number, vmax: number, lut: Uint8ClampedArray,
+): Uint8ClampedArray<ArrayBuffer> {
+  const size = lut.length / 3;
+  const span = vmax > vmin ? vmax - vmin : 1;
+  const out = new Uint8ClampedArray(nx * ny * 4);
+  for (let y = 0; y < ny; y++) {
+    for (let x = 0; x < nx; x++) {
+      const v = data[y * nx + x]!;
+      const o = ((ny - 1 - y) * nx + x) * 4;
+      if (!Number.isFinite(v)) continue;
+      const k = Math.min(size - 1, Math.max(0, Math.round(((v - vmin) / span) * (size - 1)))) * 3;
+      out[o] = lut[k]!; out[o + 1] = lut[k + 1]!; out[o + 2] = lut[k + 2]!; out[o + 3] = 255;
+    }
   }
-  if (!lims) return null;
-  // a flat image still needs an interval
-  return lims[1] > lims[0] ? lims : [lims[0] - 1, lims[0] + 1];
+  return out;
 }
 
 /** The four corners (pixel coordinates) of a slit through (cx, cy) at `pa`,

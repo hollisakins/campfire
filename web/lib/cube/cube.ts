@@ -123,6 +123,51 @@ export function bandMinusContinuum(c: Cube, band: Band, gap: number, width: numb
   return out;
 }
 
+/** A band's width-weighted mean per spaxel and that mean's variance, over channels with SCI and ERR. */
+function bandMeanVar(c: Cube, band: Band): { mean: Float64Array; varr: Float64Array } {
+  const [i0, i1] = clip(c, band);
+  const np = c.nx * c.ny;
+  const s = new Float64Array(np);
+  const v = new Float64Array(np);
+  const wsum = new Float64Array(np);
+  for (let w = i0; w <= i1; w++) {
+    const base = w * np;
+    const dw = c.dw[w]!;
+    for (let p = 0; p < np; p++) {
+      const a = c.sci[base + p]!;
+      const e = c.err[base + p]!;
+      if (Number.isFinite(a) && Number.isFinite(e)) { s[p] += a * dw; v[p] += e * e * dw * dw; wsum[p] += dw; }
+    }
+  }
+  for (let p = 0; p < np; p++) {
+    const W = wsum[p]!;
+    s[p] = W > 0 ? s[p]! / W : NaN;
+    v[p] = W > 0 ? v[p]! / (W * W) : NaN;
+  }
+  return { mean: s, varr: v };
+}
+
+/** S/N of a band's mean minus the continuum (bandMinusContinuum), the
+ * continuum's error included: (line − cont) / √(σ²_line + Σ σ²_side / k²). */
+export function bandMinusContinuumSnr(c: Cube, band: Band, gap: number, width: number): Float32Array {
+  const line = bandMeanVar(c, band);
+  const [lo, hi] = sideBands(c, band, gap, width);
+  const [i0, i1] = clip(c, band);
+  const sides = [lo, hi].filter(([a, b]) => b >= a && (b < i0 || a > i1)).map((b) => bandMeanVar(c, b));
+  const out = new Float32Array(line.mean.length);
+  for (let p = 0; p < out.length; p++) {
+    let cont = 0;
+    let varc = 0;
+    let k = 0;
+    for (const sd of sides) {
+      if (Number.isFinite(sd.mean[p]!)) { cont += sd.mean[p]!; varc += sd.varr[p]!; k++; }
+    }
+    const varr = line.varr[p]! + (k ? varc / (k * k) : 0);
+    out[p] = k && varr > 0 ? (line.mean[p]! - cont / k) / Math.sqrt(varr) : NaN;
+  }
+  return out;
+}
+
 export interface Spectrum1d {
   /** µJy, NaN where there is no value */
   fnu: Float64Array;

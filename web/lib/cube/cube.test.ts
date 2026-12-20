@@ -1,6 +1,6 @@
 import { describe, it, expect } from 'vitest';
 import {
-  bandMean, bandMinusContinuum, bandSnr, channelOf, channelWidths, circleWeights, makeCube, pseudo2d, sideBands,
+  bandMean, bandMinusContinuum, bandMinusContinuumSnr, bandSnr, channelOf, channelWidths, circleWeights, makeCube, pseudo2d, sideBands,
   slitBins, spaxelSpectrum, weightedSpectrum, type Cube,
 } from './cube';
 import { pixToSky, skyToPix, positionAngle, pixelDirection, spaxelScale, type CubeWcs } from './wcs';
@@ -67,6 +67,9 @@ describe('cube images', () => {
     expect(bandMinusContinuum(c, [4, 5], 1, 2)[3]).toBeCloseTo(9);
     // at the edge only one side band is left
     expect(bandMinusContinuum(c, [0, 1], 0, 2)[0]).toBeCloseTo(0);
+
+    // its S/N carries the continuum's error: σ² = 0.5²/2 (line) + (0.5²/2 + 0.5²/2) / 2² (two side bands)
+    expect(bandMinusContinuumSnr(c, [4, 5], 1, 2)[3]).toBeCloseTo(9 / (0.5 * Math.sqrt(0.75)));
   });
 
   it('skips missing values', () => {

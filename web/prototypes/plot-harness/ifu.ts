@@ -68,7 +68,13 @@ function makeSpectrum(): SpectrumData {
     return f * UJY;
   });
   const rows = <T,>(f: (x: number, y: number) => T) => Array.from({ length: NY }, (_, y) => Array.from({ length: NX }, (_, x) => f(x, y)));
-  const white = rows((x, y) => (offFootprint(x, y) ? null : value(NW >> 1, y, x)));
+  // white light as S/N: the grid is even, so Σ sci / (err √n)
+  const white_snr = rows((x, y) => {
+    if (offFootprint(x, y)) return null;
+    let f = 0;
+    for (let w = 0; w < NW; w++) f += sci[w * np + y * NX + x]!;
+    return f / (0.002 * Math.sqrt(NW));
+  });
   const npos = 21;
   const profile_pix = Array.from({ length: npos }, (_, j) => j - 10);
   return {
@@ -79,7 +85,7 @@ function makeSpectrum(): SpectrumData {
     profile_pix,
     snr_2d: profile_pix.map((p) => wave.map((w) => 30 * Math.exp(-0.5 * (p / 2) ** 2) * (1 + 10 * Math.exp(-0.5 * ((w - LINE) / 0.015) ** 2)))),
     ifu: {
-      shape: [NY, NX], wcs: WCS, white,
+      shape: [NY, NX], wcs: WCS, white_snr,
       srcmask: rows((x, y) => (offFootprint(x, y) ? 255 : (x - 12) ** 2 + (y - 11) ** 2 < 16 ? 1 : 0)),
       aperture: rows((x, y) => aperture[y * NX + x]!),
       slit: { pa: PA, half_width: 0.25, bin: 0.1 },

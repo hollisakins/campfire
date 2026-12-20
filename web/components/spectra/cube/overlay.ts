@@ -31,3 +31,33 @@ export interface CubeOverlay {
 }
 
 export const EMPTY_OVERLAY: CubeOverlay = { spectra: [], cursor: null, band: null, sides: [], slit: null };
+
+/**
+ * Where the cube viewer sits on the spectrum plot. The plot keeps a right
+ * margin of `COLUMN` px for the cube: its image beside the 2-D panel, the
+ * readout under it, then the plot's legend. The 2-D panel is the image's
+ * height less the navigator, which runs under the 2-D panel across the
+ * wavelength axis. Fixed pixels, so a legend that grows never moves the plot.
+ */
+export const CUBE_LAYOUT = {
+  column: 232,
+  /** the S/N scale bar at the column's left edge, against the 2-D panel */
+  scaleBar: 14,
+  image: 176,
+  nav: 22,
+  navGap: 6,
+  /** the rest-frame axis's labels, between the navigator and the 1-D panel */
+  restAxis: 34,
+  readout: 48,
+  margin: { l: 80, r: 232, t: 12, b: 50 },
+} as const;
+
+/** The plot's size and the wavelengths its 1-D panel shows, for laying the cube's pieces over it. */
+export interface CubeFrame {
+  width: number;
+  height: number;
+  /** µm */
+  xRange: [number, number];
+  /** the plot's left margin, px: it follows the tick labels */
+  left: number;
+}

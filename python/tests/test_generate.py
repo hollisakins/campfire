@@ -409,7 +409,8 @@ def test_ifu_spectrum_json_is_its_pseudo_slit_and_its_images(tmp_path):
     assert data["profile_fit"] == [0.0, 0.333, 1.0, 0.333, 0.0]
     ifu = data["ifu"]
     assert ifu["shape"] == [7, 7] and ifu["slit"] == {"pa": 70.0, "half_width": 0.25, "bin": 0.1}
-    assert ifu["white"][0][0] is None and ifu["white"][3][3] == 1.0
+    # white light as S/N: 4 channels of 1 ± 0.1 → 4 / (0.1·2) = 20
+    assert ifu["white_snr"][0][0] is None and ifu["white_snr"][3][3] == 20.0
     assert ifu["srcmask"][0][0] == 255 and ifu["wcs"]["crpix"] == [4.0, 4.0]
     assert ifu["wcs"]["cd"][0][0] == pytest.approx(-0.1 / 3600)
     assert ifu["target"] == {"ra": 53.0, "dec": -27.0, "a": 0.3, "b": 0.2, "pa": 40.0}

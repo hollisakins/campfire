@@ -75,9 +75,10 @@ Accounts with inspection access also have the inspection panel, which stays on s
 
 ### IFU spectra
 
-An IFU spectrum's plot has its cube beside it: the white-light image, the target's aperture and the pseudo-slit of the 2D spectrum. **Load cube** reads the full cube, after which:
+An IFU spectrum's plot has its cube beside the 2D panel: the white-light image, the target's aperture and the pseudo-slit of the 2D spectrum. The image is S/N on the 2D scale and colormap. **Load cube** reads the full cube, after which:
 
-- **Click the spectrum** to show that wavelength; with the image selected, **←** / **→** step one channel (**Shift**: ten) and **Space** plays
+- **The bar under the 2D panel** picks what the image shows: click for one channel, drag for a band, drag a band's edges to widen it; **Σ** (or **Esc**) returns to white light, **−c** subtracts the continuum on either side
+- **Click the spectrum** to move there; **←** / **→** step one channel (**Shift**: ten) and **Space** plays
 - **Hover a spaxel** to plot its spectrum; click to pin up to five
 - **Aperture** sums a drawn circle into a spectrum, downloadable as CSV with its DS9 region
 - **Slit** lays a pseudo-slit at any angle, shown in the 2D panel in place of the published one

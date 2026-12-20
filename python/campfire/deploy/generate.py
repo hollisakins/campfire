@@ -8,7 +8,6 @@ because the ECSV doesn't contain spectrum arrays.
 
 import json
 import tempfile
-import warnings
 from pathlib import Path
 
 import numpy as np
@@ -201,16 +200,23 @@ def _spectrum_data_from_hdul(hdul) -> dict:
 
 def _ifu_payload(hdul) -> dict:
     """What the portal draws of an IFU cube before the cube itself is read:
-    the white-light image (median over wavelength, MJy/sr), the source mask,
+    the white-light image as the S/N of each spaxel's integral over the whole
+    cube (Σ SCI Δλ / √Σ (ERR Δλ)², the portal's band S/N over every channel,
+    so the image keeps its scale once the cube is read), the source mask,
     the aperture's weights, their celestial WCS (FITS conventions: crpix
     1-based, cd in deg per spaxel), the pseudo-slit, and the target's
     aperture (centre, semi-axes in arcsec, position angle of ``a``)."""
     from astropy.wcs import WCS
 
     sci = hdul['SCI'].data
-    with warnings.catch_warnings():
-        warnings.simplefilter('ignore', RuntimeWarning)
-        white = np.nanmedian(sci, axis=0)
+    err = hdul['ERR'].data
+    wave = np.asarray(hdul['SPEC1D'].data['wave'], float)
+    dw = _channel_widths(wave)[:, None, None]
+    ok = np.isfinite(sci) & np.isfinite(err)
+    signal = np.where(ok, sci * dw, 0).sum(axis=0)
+    var = np.where(ok, (err * dw) ** 2, 0).sum(axis=0)
+    with np.errstate(divide='ignore', invalid='ignore'):
+        white_snr = np.where(var > 0, signal / np.sqrt(var), np.nan)
     cel = WCS(hdul['APERTURE'].header)
     cd = cel.pixel_scale_matrix
     p2d = hdul['P2D_SCI'].header
@@ -224,7 +230,7 @@ def _ifu_payload(hdul) -> dict:
         'wcs': {'crval': [float(v) for v in cel.wcs.crval],
                 'crpix': [float(v) for v in cel.wcs.crpix],
                 'cd': [[float(v) for v in row] for row in cd]},
-        'white': grid(white, 5),
+        'white_snr': grid(white_snr, 2),
         'srcmask': [[int(v) for v in row] for row in hdul['SRCMASK'].data],
         'aperture': grid(hdul['APERTURE'].data, 3),
         'slit': {'pa': float(p2d['CFP2DPA']), 'half_width': float(p2d['CFP2DHW']),
@@ -232,6 +238,17 @@ def _ifu_payload(hdul) -> dict:
         'target': {'ra': float(h0['SRCRA']), 'dec': float(h0['SRCDEC']),
                    'a': float(h0['CFAPA']), 'b': float(h0['CFAPB']), 'pa': float(h0['CFAPPA'])},
     }
+
+
+def _channel_widths(wave):
+    """Each channel's width: half the distance to each neighbor; an end
+    channel takes its one neighbor's spacing on both sides (as the portal's
+    ``channelWidths``, web/lib/cube/cube.ts)."""
+    if wave.size < 2:
+        return np.ones_like(wave)
+    edges = np.concatenate([[1.5 * wave[0] - 0.5 * wave[1]], (wave[1:] + wave[:-1]) / 2,
+                            [1.5 * wave[-1] - 0.5 * wave[-2]]])
+    return np.diff(edges)
 
 
 def _spectrum_payload(spec1d, sci, err, ypos, opt_weight) -> dict:

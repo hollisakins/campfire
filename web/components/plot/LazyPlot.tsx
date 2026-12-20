@@ -43,6 +43,14 @@ if (typeof window !== 'undefined') {
   void preloadPlotly();
 }
 
+/** Save a drawn plot (its `.js-plotly-plot` element) as a PNG: the modebar's
+ *  "download plot" for plots whose toolbar is the app's own. */
+export async function downloadPlotPng(gd: Element, filename: string): Promise<void> {
+  const { default: Plotly } = await import('@/components/plot/plotly-custom');
+  // eslint-disable-next-line @typescript-eslint/no-explicit-any
+  await (Plotly as any).downloadImage(gd, { format: 'png', filename, width: 1920, height: 1080, scale: 2 });
+}
+
 export const LazyPlot = dynamic(() => preloadPlotly(), {
   ssr: false,
   loading: () => (
