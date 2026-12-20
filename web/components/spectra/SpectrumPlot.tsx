@@ -11,6 +11,7 @@ import { useTheme } from '@/lib/contexts/ThemeContext';
 import type { Colorscale2D, FluxUnit } from '@/lib/types';
 import { COLORSCALE_STOPS } from '@/lib/utils/colorscale2d';
 import {
+  bandOutline,
   getPlotColors,
   axisTicks,
   logAxis,
@@ -266,13 +267,18 @@ export const SpectrumPlot: React.FC<SpectrumPlotProps> = ({
   const processedData = useMemo(() => {
     if (!data) return null;
 
-    const validIndices = data.fnu
-      .map((v, i) => (v !== null ? i : -1))
-      .filter(i => i !== -1);
+    // Each run of missing samples (a detector gap, masked pixels) becomes one
+    // NaN, which Plotly draws as a break; dropping the run would draw a step
+    // straight across it.
+    const kept: number[] = [];
+    data.fnu.forEach((v, i) => {
+      if (v !== null || (kept.length > 0 && data.fnu[kept[kept.length - 1]] !== null)) kept.push(i);
+    });
+    while (kept.length > 0 && data.fnu[kept[kept.length - 1]] === null) kept.pop();
 
-    const wave = validIndices.map(i => data.wave[i]);
-    const fnuValues = validIndices.map(i => data.fnu[i] as number);
-    const fnuErr = validIndices.map(i => data.fnu_err[i]);
+    const wave = kept.map(i => data.wave[i]);
+    const fnuValues = kept.map(i => data.fnu[i] ?? NaN);
+    const fnuErr = kept.map(i => (data.fnu[i] === null ? null : data.fnu_err[i]));
 
     // Calculate f_lambda values
     const flambda = fnuValues.map((f, i) => convertToFlambda(f, wave[i]));
@@ -424,8 +430,7 @@ export const SpectrumPlot: React.FC<SpectrumPlotProps> = ({
       }] : []),
       // Error band (bottom subplot)
       {
-        x: [...wave, ...wave.slice().reverse()],
-        y: [...upperBound, ...lowerBound.slice().reverse()],
+        ...bandOutline(wave, upperBound, lowerBound),
         fill: 'toself',
         fillcolor: accentColorHex + '26', // Add 15% opacity (hex 26 ≈ 15%)
         line: { color: 'transparent', shape: 'hvh' },

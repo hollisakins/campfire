@@ -574,3 +574,33 @@ export function buildEmissionLineOverlayAxis(overlaying = 'y'): any {
   };
 }
 
+
+/**
+ * The outline of a filled band (`fill: 'toself'`) between `upper` and `lower`:
+ * one closed loop per run of finite samples, the loops separated by NaN,
+ * which Plotly fills one by one. A single loop over the whole spectrum would
+ * fill a wedge across every gap.
+ */
+export function bandOutline(
+  x: number[],
+  upper: number[],
+  lower: number[],
+): { x: number[]; y: number[] } {
+  const ox: number[] = [];
+  const oy: number[] = [];
+  let start = -1;
+  const close = (end: number) => {
+    if (start < 0) return;
+    if (ox.length) { ox.push(NaN); oy.push(NaN); }
+    for (let i = start; i < end; i++) { ox.push(x[i]); oy.push(upper[i]); }
+    for (let i = end - 1; i >= start; i--) { ox.push(x[i]); oy.push(lower[i]); }
+    start = -1;
+  };
+  for (let i = 0; i < x.length; i++) {
+    const ok = Number.isFinite(upper[i]) && Number.isFinite(lower[i]);
+    if (ok && start < 0) start = i;
+    if (!ok) close(i);
+  }
+  close(x.length);
+  return { x: ox, y: oy };
+}
