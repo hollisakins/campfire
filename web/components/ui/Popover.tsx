@@ -10,6 +10,8 @@ interface PopoverProps {
   children: React.ReactNode;
   /** Escape closes the popover (and reaches nothing behind it, such as a modal). */
   onClose?: () => void;
+  /** Line up with the anchor's left edge (default) or its right edge. */
+  align?: 'start' | 'end';
 }
 
 /**
@@ -18,7 +20,7 @@ interface PopoverProps {
  * the Advanced modal never cuts it off. Click-outside handlers must treat
  * `[data-popover]` descendants as inside (see `isInsidePopover`).
  */
-export function Popover({ anchorRef, open, className = '', children, onClose }: PopoverProps) {
+export function Popover({ anchorRef, open, className = '', children, onClose, align = 'start' }: PopoverProps) {
   const [style, setStyle] = useState<React.CSSProperties | null>(null);
 
   useLayoutEffect(() => {
@@ -48,7 +50,9 @@ export function Popover({ anchorRef, open, className = '', children, onClose }: 
       setStyle({
         position: 'fixed',
         zIndex: 10001,
-        left: Math.max(8, Math.min(r.left, vw - 8 - 360)),
+        ...(align === 'end'
+          ? { right: Math.max(8, vw - r.right) }
+          : { left: Math.max(8, Math.min(r.left, vw - 8 - 360)) }),
         ...(placeAbove ? { bottom: vh - r.top + 4 } : { top: r.bottom + 4 }),
         maxHeight: Math.max(160, (placeAbove ? above : below) - 4),
         overflowY: 'auto',
@@ -61,7 +65,7 @@ export function Popover({ anchorRef, open, className = '', children, onClose }: 
       window.removeEventListener('resize', place);
       window.removeEventListener('scroll', place, true);
     };
-  }, [open, anchorRef]);
+  }, [open, anchorRef, align]);
 
   if (!open || !style || typeof document === 'undefined') return null;
   return createPortal(

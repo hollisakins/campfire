@@ -1,7 +1,8 @@
 'use client';
 
-import React, { useState, useCallback, useRef } from 'react';
-import { ChevronDown, ChevronRight, AlertCircle, Loader2, Download } from 'lucide-react';
+import React, { useState, useCallback, useEffect, useRef } from 'react';
+import { ChevronDown, ChevronRight, AlertCircle, Loader2, Download, Info } from 'lucide-react';
+import { Popover, isInsidePopover } from '@/components/ui/Popover';
 import { FilterChip, type FilterOption } from '@/components/ui/FilterChip';
 import { SpectrumPlot } from './SpectrumPlot';
 import { downloadSingleFile } from './DownloadButtons';
@@ -56,6 +57,15 @@ export const SpectrumDetailCard: React.FC<SpectrumDetailCardProps> = ({
   const inflight = useRef<AbortController | null>(null);
 
   const [downloading, setDownloading] = useState(false);
+  const [infoOpen, setInfoOpen] = useState(false);
+  const infoRef = useRef<HTMLDivElement>(null);
+  const closeInfo = useCallback(() => setInfoOpen(false), []);
+  useEffect(() => {
+    if (!infoOpen) return;
+    const onDown = (e: PointerEvent) => { if (!isInsidePopover(e.target, infoRef.current)) setInfoOpen(false); };
+    document.addEventListener('pointerdown', onDown);
+    return () => document.removeEventListener('pointerdown', onDown);
+  }, [infoOpen]);
   const [downloadError, setDownloadError] = useState<string | null>(null);
 
   const handleDqChange = useCallback(async (next: (string | number)[]) => {
@@ -112,112 +122,115 @@ export const SpectrumDetailCard: React.FC<SpectrumDetailCardProps> = ({
       id={cardId}
       className="border border-border rounded-lg overflow-hidden bg-card"
     >
-      {/* Header row — always visible. Compact summary. */}
-      <button
-        onClick={onToggle}
-        className="w-full flex flex-wrap items-center gap-x-4 gap-y-2 px-4 py-3 text-left hover:bg-card-hover transition-colors"
-        aria-expanded={expanded}
-      >
-        <span className="flex items-center gap-2 text-text-primary">
-          {expanded ? (
-            <ChevronDown className="w-4 h-4 text-text-secondary" />
-          ) : (
-            <ChevronRight className="w-4 h-4 text-text-secondary" />
+      {/* Header row, always visible: the summary (a click expands it), then
+          the spectrum's own actions: DQ flags, provenance, the FITS file. */}
+      <div className="flex items-center gap-2 pr-3 transition-colors hover:bg-card-hover">
+        <button
+          onClick={onToggle}
+          className="flex min-w-0 flex-1 flex-wrap items-center gap-x-4 gap-y-2 py-3 pl-4 pr-1 text-left"
+          aria-expanded={expanded}
+        >
+          <span className="flex items-center gap-2 text-text-primary">
+            {expanded ? (
+              <ChevronDown className="w-4 h-4 text-text-secondary" />
+            ) : (
+              <ChevronRight className="w-4 h-4 text-text-secondary" />
+            )}
+            <span
+              className="inline-block w-2.5 h-2.5 rounded-full flex-shrink-0"
+              style={{ backgroundColor: color ?? '#94a3b8' }}
+            />
+            <span className="text-sm font-mono font-semibold tracking-tight">
+              {disperserLabel(spectrum.grating, spectrum.filter)}
+            </span>
+          </span>
+
+          <span className="text-sm font-mono text-text-primary">
+            {targetName}
+          </span>
+
+          <div className="flex items-center gap-3 text-sm text-text-secondary ml-auto">
+            <span>
+              <span className="opacity-70">z=</span>
+              <span className="font-mono text-text-primary">
+                {spectrum.redshift_auto != null ? spectrum.redshift_auto.toFixed(4) : '—'}
+              </span>
+            </span>
+            <span>
+              <span className="opacity-70">S/N=</span>
+              <span className="font-mono text-text-primary">
+                {spectrum.signal_to_noise != null ? spectrum.signal_to_noise.toFixed(1) : '—'}
+              </span>
+            </span>
+            <span>
+              <span className="opacity-70">t=</span>
+              <span className="font-mono text-text-primary">
+                {formatExposureTime(spectrum.exposure_time)}
+              </span>
+            </span>
+          </div>
+        </button>
+
+        <span className="h-5 w-px shrink-0 bg-border-strong" aria-hidden />
+        <div className="flex shrink-0 items-center gap-0.5">
+          <span className="mr-1 flex items-center gap-1">
+            <FilterChip
+              label="DQ"
+              size="sm"
+              options={DQ_OPTIONS}
+              selected={dqSelected}
+              onChange={handleDqChange}
+              disabled={!canEdit || dqSaving}
+            />
+            {dqSaving && <Loader2 className="w-3.5 h-3.5 animate-spin text-text-secondary" />}
+          </span>
+          <div ref={infoRef} className="relative">
+            <button
+              type="button"
+              title="File and pipeline"
+              aria-label="File and pipeline"
+              aria-expanded={infoOpen}
+              onClick={() => setInfoOpen((o) => !o)}
+              className={`inline-flex h-7 w-7 items-center justify-center rounded transition-colors hover:text-text-primary ${infoOpen ? 'bg-card-hover text-text-primary' : 'text-text-secondary'}`}
+            >
+              <Info className="w-4 h-4" />
+            </button>
+            {infoOpen && (
+              <Popover anchorRef={infoRef} open={infoOpen} onClose={closeInfo} align="end" className="rounded-lg border border-border bg-card px-3.5 py-3 text-xs shadow-lg">
+                <dl className="grid grid-cols-[auto_1fr] items-baseline gap-x-4 gap-y-1.5">
+                  <dt className="text-text-secondary">File</dt>
+                  <dd className="select-all font-mono text-text-primary" title={spectrum.fits_path}>{spectrum.fits_path.split('/').pop()}</dd>
+                  <dt className="text-text-secondary">cfpipe</dt>
+                  <dd className="font-mono text-text-primary">{spectrum.cfpipe_version || '—'}</dd>
+                </dl>
+              </Popover>
+            )}
+          </div>
+          {files.download && (
+            <button
+              type="button"
+              onClick={handleDownload}
+              disabled={downloading}
+              title="Download FITS"
+              aria-label="Download FITS"
+              className="inline-flex h-7 w-7 items-center justify-center rounded text-text-secondary transition-colors hover:text-text-primary disabled:opacity-50"
+            >
+              {downloading ? <Loader2 className="w-4 h-4 animate-spin" /> : <Download className="w-4 h-4" />}
+            </button>
           )}
-          <span
-            className="inline-block w-2.5 h-2.5 rounded-full flex-shrink-0"
-            style={{ backgroundColor: color ?? '#94a3b8' }}
-          />
-          <span className="text-sm font-mono font-semibold tracking-tight">
-            {disperserLabel(spectrum.grating, spectrum.filter)}
-          </span>
-        </span>
-
-        <span className="text-sm font-mono text-text-primary">
-          {targetName}
-        </span>
-
-        <div className="flex items-center gap-3 text-sm text-text-secondary ml-auto">
-          <span>
-            <span className="opacity-70">z=</span>
-            <span className="font-mono text-text-primary">
-              {spectrum.redshift_auto != null ? spectrum.redshift_auto.toFixed(4) : '—'}
-            </span>
-          </span>
-          <span>
-            <span className="opacity-70">S/N=</span>
-            <span className="font-mono text-text-primary">
-              {spectrum.signal_to_noise != null ? spectrum.signal_to_noise.toFixed(1) : '—'}
-            </span>
-          </span>
-          <span>
-            <span className="opacity-70">t=</span>
-            <span className="font-mono text-text-primary">
-              {formatExposureTime(spectrum.exposure_time)}
-            </span>
-          </span>
         </div>
-      </button>
+      </div>
+
+      {(dqError || downloadError) && (
+        <div className="px-4 py-1.5 bg-red-50 dark:bg-red-950/40 border-t border-red-200 dark:border-red-900 flex items-center gap-2 text-xs text-red-800 dark:text-red-300">
+          <AlertCircle className="w-3.5 h-3.5 flex-shrink-0" />
+          {dqError || downloadError}
+        </div>
+      )}
 
       {/* Expandable body — single border-t separator, no nested card. */}
       {expanded && (
         <div className="border-t border-border">
-          {/* Metadata + actions row (sits above the controls bar). */}
-          <div className="flex flex-wrap items-center gap-x-4 gap-y-2 px-4 py-2.5 bg-card text-xs text-text-secondary">
-            <div className="flex items-center gap-2">
-              <FilterChip
-                label="DQ"
-                options={DQ_OPTIONS}
-                selected={dqSelected}
-                onChange={handleDqChange}
-                disabled={!canEdit || dqSaving}
-                dropdownPlacement="bottom"
-              />
-              {dqSaving && (
-                <Loader2 className="w-3.5 h-3.5 animate-spin text-text-secondary" />
-              )}
-            </div>
-
-            <span className="flex items-center gap-1.5">
-              <span className="opacity-70 uppercase tracking-wide">cfpipe:</span>
-              <span className="font-mono text-text-primary">
-                {spectrum.cfpipe_version || '—'}
-              </span>
-            </span>
-
-            <span
-              className="flex items-center gap-1.5 min-w-0 max-w-[420px]"
-              title={spectrum.fits_path}
-            >
-              <span className="opacity-70 uppercase tracking-wide">FITS:</span>
-              <span className="font-mono text-text-primary truncate">
-                {spectrum.spectrum_name}
-              </span>
-            </span>
-
-            {files.download && (
-              <button
-                onClick={handleDownload}
-                disabled={downloading}
-                className="ml-auto inline-flex items-center gap-1.5 px-2.5 py-1 text-xs font-medium border border-border dark:border-border-strong rounded hover:bg-card-hover text-text-primary disabled:opacity-50"
-              >
-                {downloading ? (
-                  <Loader2 className="w-3.5 h-3.5 animate-spin" />
-                ) : (
-                  <Download className="w-3.5 h-3.5" />
-                )}
-                Download FITS
-              </button>
-            )}
-          </div>
-
-          {(dqError || downloadError) && (
-            <div className="px-4 py-1.5 bg-red-50 dark:bg-red-950/40 border-t border-red-200 dark:border-red-900 flex items-center gap-2 text-xs text-red-800 dark:text-red-300">
-              <AlertCircle className="w-3.5 h-3.5 flex-shrink-0" />
-              {dqError || downloadError}
-            </div>
-          )}
-
           {files.plot && (
             <SpectrumPlot
               bare
