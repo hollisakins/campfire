@@ -24,7 +24,7 @@
  */
 
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { CircleDashed, Crosshair, Download, Eraser, Layers, Pause, Play, Slash, X } from 'lucide-react';
+import { Download, Eraser, Layers, Pause, Play, X } from 'lucide-react';
 import type { SpectrumData } from '@/app/api/spectrum/route';
 import type { Colorscale2D } from '@/lib/types';
 import { useCatalogSource } from '@/lib/sources/client';
@@ -39,9 +39,8 @@ import { apertureRegion, paintLinear, pinColors, regionEdges, slitOutline, spect
 import { colorscaleLut } from '@/lib/utils/colorscale2d';
 import { shutterOutline } from '@/lib/utils/shutter-overlay';
 import { formatDec, formatRA } from '@/lib/utils/wcs';
-import { CUBE_LAYOUT, type CubeFrame, type CubeOverlay, type OverlaySpectrum } from './overlay';
+import { CUBE_LAYOUT, isCubeTool, type CubeFrame, type CubeOverlay, type OverlaySpectrum, type PlotTool } from './overlay';
 
-type Tool = 'inspect' | 'aperture' | 'slit';
 
 const HOVER_COLOR = '#9ca3af';
 const APERTURE_COLOR = '#f59e0b';
@@ -75,6 +74,13 @@ interface Props {
   /** the last wavelength clicked on the spectrum */
   pickedWave: { um: number; at: number } | null;
   onOverlay: (overlay: CubeOverlay) => void;
+  /** the plot's active tool (toolbar), and a way back to zoom (Escape) */
+  tool: PlotTool;
+  onTool: (tool: PlotTool) => void;
+  /** whether the cube is loaded: the cube's tools need it */
+  onCubeReady: (ready: boolean) => void;
+  /** bumped by the toolbar's Home: the image goes back to its default view */
+  home: number;
 }
 
 type LoadState =
@@ -235,7 +241,7 @@ function Navigator({ wave, dw, xRange, band, onBand, onClear, enabled, onKeyDown
   );
 }
 
-export default function CubePanel({ fitsPath, payload, wave, accent, snrRange, colorscale, frame, pickedWave, onOverlay }: Props) {
+export default function CubePanel({ fitsPath, payload, wave, accent, snrRange, colorscale, frame, pickedWave, onOverlay, tool, onTool, onCubeReady, home }: Props) {
   const PIN_COLORS = useMemo(() => pinColors(accent), [accent]);
   const source = useCatalogSource();
   const ifu = payload?.ifu ?? null;
@@ -252,7 +258,6 @@ export default function CubePanel({ fitsPath, payload, wave, accent, snrRange, c
   /** what the image shows: a band of channels, or null for white light */
   const [band, setBand] = useState<Band | null>(null);
   const [contsub, setContsub] = useState(false);
-  const [tool, setTool] = useState<Tool>('inspect');
   const [hover, setHover] = useState<{ x: number; y: number } | null>(null);
   const [pins, setPins] = useState<Array<{ x: number; y: number; color: string }>>([]);
   const [aperture, setAperture] = useState<{ cx: number; cy: number; r: number } | null>(null);
@@ -261,8 +266,10 @@ export default function CubePanel({ fitsPath, payload, wave, accent, snrRange, c
   const [playing, setPlaying] = useState(false);
   const [exportOpen, setExportOpen] = useState(false);
   const drag = useRef<{ x0: number; y0: number } | null>(null);
-  /** a drag in spaxel mode pans; one that never moved is a click */
+  /** a pan (pan tool) or a press that may stay a click (spaxel tool) */
   const pan = useRef<{ px: number; py: number; view: View; moved: boolean } | null>(null);
+  /** the zoom tool's box, spaxels */
+  const [zoomBox, setZoomBox] = useState<{ x0: number; y0: number; x1: number; y1: number } | null>(null);
   const slitHalfWidth = ifu?.slit.half_width ?? 0.25;
 
   const loadCube = useCallback(async () => {
@@ -289,6 +296,8 @@ export default function CubePanel({ fitsPath, payload, wave, accent, snrRange, c
     }
     setLoad({ state: 'error', message: lastError instanceof Error ? lastError.message : 'Failed to read the cube' });
   }, [wcs, load.state, source, fitsPath, nx, ny, nw, wave]);
+
+  useEffect(() => { onCubeReady(cube !== null); }, [cube, onCubeReady]);
 
   // a band moved to a channel keeps its width
   const centreOn = useCallback((c: number) => {
@@ -354,6 +363,7 @@ export default function CubePanel({ fitsPath, payload, wave, accent, snrRange, c
   const [viewSet, setView] = useState<View | null>(null);
   const maxHalf = Math.max(nx, ny) / 2 + 2;
   const view: View = viewSet ?? { cx: target?.centre[0] ?? nx / 2, cy: target?.centre[1] ?? ny / 2, half: Math.min(DEFAULT_HALF, maxHalf) };
+  useEffect(() => { setView(null); }, [home]);
   const viewRef = useRef(view);
   viewRef.current = view;
   /** zoom by `f` about a point (px from the image's centre) that stays put */
@@ -454,11 +464,15 @@ export default function CubePanel({ fitsPath, payload, wave, accent, snrRange, c
   };
   const onPointerDown = (e: React.PointerEvent<SVGSVGElement>) => {
     e.currentTarget.setPointerCapture(e.pointerId);
-    if (tool === 'inspect' || !cube) {
+    const [x, y] = toPixel(e);
+    if (tool === 'zoom') {
+      setZoomBox({ x0: x, y0: y, x1: x, y1: y });
+      return;
+    }
+    if (tool === 'pan' || tool === 'spaxel' || !cube) {
       pan.current = { px: e.clientX, py: e.clientY, view, moved: false };
       return;
     }
-    const [x, y] = toPixel(e);
     drag.current = { x0: x, y0: y };
     if (tool === 'aperture') setAperture({ cx: x, cy: y, r: 0.5 });
   };
@@ -469,12 +483,17 @@ export default function CubePanel({ fitsPath, payload, wave, accent, snrRange, c
       const dy = e.clientY - p.py;
       if (p.moved || Math.hypot(dx, dy) > 3) {
         p.moved = true;
+        if (tool !== 'pan') return; // a spaxel press that moved: not a click, and no drag
         setHover(null);
         setView({ ...p.view, cx: p.view.cx - dx / scale, cy: p.view.cy + dy / scale });
         return;
       }
     }
     const [x, y] = toPixel(e);
+    if (zoomBox) {
+      setZoomBox({ ...zoomBox, x1: x, y1: y });
+      return;
+    }
     if (drag.current && wcs) {
       const { x0, y0 } = drag.current;
       if (tool === 'aperture') setAperture({ cx: x0, cy: y0, r: Math.max(0.5, Math.hypot(x - x0, y - y0)) });
@@ -490,7 +509,20 @@ export default function CubePanel({ fitsPath, payload, wave, accent, snrRange, c
     drag.current = null;
     const p = pan.current;
     pan.current = null;
-    if (p && !p.moved && cube) togglePin(...toPixel(e));
+    if (p && !p.moved && cube && tool === 'spaxel') togglePin(...toPixel(e));
+    if (zoomBox) {
+      // a box at least a spaxel across zooms to it; a click does nothing
+      const w = Math.abs(zoomBox.x1 - zoomBox.x0);
+      const h = Math.abs(zoomBox.y1 - zoomBox.y0);
+      if (w >= 1 || h >= 1) {
+        setView({
+          cx: (zoomBox.x0 + zoomBox.x1) / 2,
+          cy: (zoomBox.y0 + zoomBox.y1) / 2,
+          half: Math.min(maxHalf, Math.max(MIN_HALF, h / 2, (w / 2) * (IMAGE_H / IMAGE_W))),
+        });
+      }
+      setZoomBox(null);
+    }
   };
 
   // keys on the image or the navigator: ← → move the band (shift: 10),
@@ -512,6 +544,9 @@ export default function CubePanel({ fitsPath, payload, wave, accent, snrRange, c
       e.preventDefault();
       if (!band) shift(0);
       setPlaying((p) => !p);
+    } else if (e.key === 'Escape' && isCubeTool(tool)) {
+      e.stopPropagation();
+      onTool('zoom');
     } else if (e.key === 'Escape' && band) {
       e.stopPropagation();
       setPlaying(false);
@@ -553,16 +588,6 @@ export default function CubePanel({ fitsPath, payload, wave, accent, snrRange, c
       >
         <div className="flex gap-1" style={{ paddingLeft: CUBE_LAYOUT.scaleBar + 2 }}>
           <div className="flex flex-col items-center gap-0.5" style={{ width: TOOL_STRIP }}>
-            <IconButton title="Spaxel: hover; click to pin" active={cube !== null && tool === 'inspect'} disabled={!cube} onClick={() => setTool('inspect')}>
-              <Crosshair size={14} />
-            </IconButton>
-            <IconButton title="Aperture: drag a circle" active={tool === 'aperture'} disabled={!cube} onClick={() => setTool('aperture')}>
-              <CircleDashed size={14} />
-            </IconButton>
-            <IconButton title="Slit: drag along it" active={tool === 'slit'} disabled={!cube} onClick={() => setTool('slit')}>
-              <Slash size={14} />
-            </IconButton>
-            <div className="my-0.5 h-px w-4 bg-border" />
             <IconButton title="Source mask" active={showMask} onClick={() => setShowMask((m) => !m)}>
               <Layers size={14} />
             </IconButton>
@@ -602,14 +627,14 @@ export default function CubePanel({ fitsPath, payload, wave, accent, snrRange, c
             }}>
               <canvas ref={canvasRef} className="absolute inset-0 h-full w-full" style={{ imageRendering: 'pixelated' }} />
               <svg
-                className={`absolute inset-0 h-full w-full touch-none overflow-visible ${cube ? (tool === 'inspect' ? 'cursor-crosshair' : 'cursor-cell') : 'cursor-grab'}`}
+                className={`absolute inset-0 h-full w-full touch-none overflow-visible ${tool === 'zoom' ? 'cursor-zoom-in' : tool === 'pan' ? 'cursor-grab' : tool === 'spaxel' ? 'cursor-crosshair' : 'cursor-cell'}`}
                 viewBox={`0 0 ${nx} ${ny}`}
                 preserveAspectRatio="none"
                 onPointerDown={(e) => { (e.currentTarget.closest('[aria-label="IFU cube"]') as HTMLElement | null)?.focus(); onPointerDown(e); }}
                 onPointerMove={onPointerMove}
                 onPointerUp={onPointerUp}
                 onPointerLeave={() => { if (!drag.current && !pan.current) setHover(null); }}
-                onDoubleClick={() => setView(null)}
+                onDoubleClick={() => { if (!isCubeTool(tool)) setView(null); }}
               >
                 {outlines && (
                   <path d={outlines.footprint} fill="none" stroke="currentColor" className="text-text-secondary" strokeOpacity={0.6} strokeWidth={1} vectorEffect="non-scaling-stroke" />
@@ -638,6 +663,13 @@ export default function CubePanel({ fitsPath, payload, wave, accent, snrRange, c
                   <rect key={`${p.x}-${p.y}`} x={p.x} y={ny - p.y - 1} width={1} height={1}
                     fill="none" stroke={p.color} strokeWidth={2} vectorEffect="non-scaling-stroke" />
                 ))}
+                {zoomBox && (
+                  <rect
+                    x={Math.min(zoomBox.x0, zoomBox.x1) + 0.5} y={ny - Math.max(zoomBox.y0, zoomBox.y1) - 0.5}
+                    width={Math.abs(zoomBox.x1 - zoomBox.x0)} height={Math.abs(zoomBox.y1 - zoomBox.y0)}
+                    fill="#ffffff" fillOpacity={0.1} stroke="#ffffff" strokeWidth={1} strokeDasharray="3 2" vectorEffect="non-scaling-stroke"
+                  />
+                )}
                 {hover && cube && (
                   <rect x={hover.x} y={ny - hover.y - 1} width={1} height={1}
                     fill="none" stroke="#ffffff" strokeWidth={1} vectorEffect="non-scaling-stroke" />

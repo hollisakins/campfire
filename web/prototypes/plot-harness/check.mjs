@@ -122,6 +122,11 @@ const scenarios = {
     await axisMenu(d => d.getByRole('radio', { name: 'Log' }).click());
     const log = await expectSame('log y keeps x', zoomed, X);
     if (log.yaxis[1] > 3) fail(`log y: range [${log.yaxis}] is not in decades`);
+    // Plotly's own minor ticks on a log axis with array ticks ran to ~500k marks (seconds a redraw)
+    await toggle('Model');
+    const minor = await page.evaluate(() => document.querySelector('.js-plotly-plot').querySelectorAll('path.ytick').length);
+    if (minor > 500) fail(`log y draws ${minor} minor ticks`);
+    await toggle('Model');
     await axisMenu(d => d.getByRole('radio', { name: 'Linear' }).click());
     await expectSame('back to linear', zoomed, X);
     const now = await ranges();
@@ -278,10 +283,14 @@ const scenarios = {
     const box = await page.locator('[aria-label="IFU cube"] svg[preserveAspectRatio]').boundingBox();
     await page.mouse.move(box.x + box.width * 0.5, box.y + box.height * 0.5); await settle();
     if (!(await traces()).some(n => n.startsWith('spaxel'))) fail('no spectrum under the pointer');
+    await tool('Spaxel: click to pin');
+    if ((await page.evaluate(() => document.querySelector('.js-plotly-plot')._fullLayout.dragmode)) !== false) fail('a cube tool left the plot a drag');
     await page.mouse.click(box.x + box.width * 0.6, box.y + box.height * 0.4); await settle();
     await page.mouse.move(box.x + box.width * 0.3, box.y + box.height * 0.6); await settle();
     if ((await traces()).filter(n => n.startsWith('spaxel')).length !== 2) fail('a pinned spaxel and the hovered one are not two spectra');
     await expectSame('pin', zoomed, XY);
+    await page.locator('[aria-label="IFU cube"]').focus(); await page.keyboard.press('Escape'); await settle();
+    if ((await page.evaluate(() => document.querySelector('.js-plotly-plot')._fullLayout.dragmode)) !== 'zoom') fail('Escape did not return to zoom');
     if ((await plotWidth()) !== width) fail('the legend moved the plot');
     // a band by dragging, minus its continuum: the band and two side bands, on both panels
     await page.mouse.move(n.x + n.width * 0.4, n.y + n.height / 2); await page.mouse.down();

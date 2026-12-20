@@ -1,8 +1,8 @@
 'use client';
 
-import React, { useState, useEffect, useMemo } from 'react';
+import React, { useCallback, useState, useEffect, useMemo } from 'react';
 import dynamic from 'next/dynamic';
-import { Loader2, AlertCircle, Camera, Home, Move, ZoomIn } from 'lucide-react';
+import { AlertCircle, Camera, CircleDashed, Home, Loader2, Move, Square, ZoomIn } from 'lucide-react';
 import { usePreferences } from '@/lib/contexts/PreferencesContext';
 import { useSpectrumJson, useSpectrum1d, useRedshiftFit, useLineFit, useSpectrumSidecarUrls, fullPayloadIsSeparate } from '@/lib/hooks/useSpectrumJson';
 import { useObjectLinesQuery } from '@/lib/hooks/useObjectLinesQuery';
@@ -13,6 +13,8 @@ import { COLORSCALE_STOPS } from '@/lib/utils/colorscale2d';
 import {
   getPlotColors,
   axisTicks,
+  logAxis,
+  logRange,
   panelFrame,
   convertToFlambda,
   getHoverLabel,
@@ -25,11 +27,11 @@ import {
   buildEmissionLineOverlayAxis,
 } from './plotting-utils';
 import { RedshiftSliderControl } from './PlottingControls';
-import { FitsMenu, FluxAxisMenu, ScaleBar, ToggleChip, ToolButton } from './SpectrumChrome';
+import { AXIS_BUTTON, FitsMenu, FluxAxisMenu, inToolbar, ScaleBar, SlitIcon, TICK_GAP, ToggleChip, ToolButton, useTickWidths } from './SpectrumChrome';
 import { FullscreenPlot, ResizablePlot as Plot } from '@/components/plot/FullscreenPlot';
 import { usePlotView } from '@/components/plot/usePlotView';
 import { downloadPlotPng } from '@/components/plot/LazyPlot';
-import { CUBE_LAYOUT, EMPTY_OVERLAY, type CubeOverlay } from './cube/overlay';
+import { CUBE_LAYOUT, EMPTY_OVERLAY, type CubeOverlay, type PlotTool } from './cube/overlay';
 
 /** Longer than Plotly's double-click window (300 ms). */
 const DOUBLE_CLICK_MS = 350;
@@ -44,23 +46,10 @@ const CubePanel = dynamic(() => import('./cube/CubePanel'), {
 // No modebar: zoom, pan, home and the PNG export are in the plot's own toolbar.
 const SPECTRUM_PLOT_CONFIG = { responsive: true, displayModeBar: false, displaylogo: false };
 
-/** A log flux axis's ticks: 1, 2, 5 per decade, labelled in full (0.5, not Plotly's bare 5). */
-const LOG_TICKS = Array.from({ length: 13 }, (_, k) => 10 ** (k - 6)).flatMap((d) => [d, 2 * d, 5 * d]);
-
-/** A linear auto-y range on a log axis: its top, and its bottom if positive (else a decade and a half down). */
-/** A log axis's auto range (log10 units): the linear range's top, and a floor
- *  under the positive flux (its 1st percentile, edges trimmed as Auto-y does)
- *  rather than the linear range's bottom, which sits at or below zero. */
-const logRange = ([, hi]: [number, number], flux: number[], edgeTrim = 20): [number, number] => {
-  const pos = flux.slice(edgeTrim, flux.length - edgeTrim).filter((v) => Number.isFinite(v) && v > 0).sort((a, b) => a - b);
-  const p1 = pos.length > 0 ? pos[Math.floor(0.01 * (pos.length - 1))]! : hi / 30;
-  return [Math.log10(Math.max(hi / 1e3, Math.min(p1 / 1.5, hi / 2))), Math.log10(hi)];
-};
-
 /** The MSA plot's geometry (an IFU plot's is CUBE_LAYOUT): margins, the 1-D and
  *  2-D panels' vertical domains, and the 2-D panel's width beside the profile. */
 const MSA_LAYOUT = {
-  margin: { l: 80, r: 20, t: 12, b: 50 },
+  margin: { l: 80, r: 20, t: 12, b: 62 },
   y: [0, 0.72] as [number, number],
   y2: [0.8, 1] as [number, number],
   x: [0, 0.9] as [number, number],
@@ -214,6 +203,18 @@ export const SpectrumPlot: React.FC<SpectrumPlotProps> = ({
   // vs fλ erg/s/cm²/Å differ by ~19 orders of magnitude) or Auto-y toggles,
   // and everything is dropped with the spectrum.
   const view = usePlotView({ '*': fitsPath, yaxis: `${fluxUnit}-${autoStretch ? 'auto' : 'full'}-${logY ? 'log' : 'lin'}` });
+
+  // The one active tool (toolbar): zoom and pan act on the plot and the cube's
+  // image; the cube's tools act on the image and leave the plot without a drag.
+  const [tool, setTool] = useState<PlotTool>('zoom');
+  const [cubeReady, setCubeReady] = useState(false);
+  /** Home resets the cube image's view too */
+  const [cubeHome, setCubeHome] = useState(0);
+  const { setDragmode } = view;
+  const chooseTool = useCallback((t: PlotTool) => {
+    setTool(t);
+    setDragmode(t === 'zoom' || t === 'pan' ? t : false);
+  }, [setDragmode]);
   // Observed range in view (μm), for the rest-frame axis ticks; null = home.
   const xView = view.axes.xaxis;
   const obsRange = Array.isArray(xView) ? xView : null;
@@ -623,7 +624,7 @@ export const SpectrumPlot: React.FC<SpectrumPlotProps> = ({
         domain: MSA_LAYOUT.y,
         anchor: 'x' as const,
         // log ticks at 1, 2, 5 per decade, not a label on every digit
-        ...(logY ? { type: 'log' as const, tickvals: LOG_TICKS, tickformat: '~g' } : { type: 'linear' as const }),
+        ...(logY ? logAxis(plotColors) : { type: 'linear' as const }),
         ...(autoStretch && yAxisRange
           ? { range: logY ? logRange(yAxisRange, flux) : yAxisRange, autorange: false as const }
           : { autorange: true as const }),
@@ -753,36 +754,7 @@ export const SpectrumPlot: React.FC<SpectrumPlotProps> = ({
 
   // The left margin fits the tick labels: the 1-D panel's, with the flux
   // axis's label button beside them, and the 2-D panel's, with its title.
-  // Measured after every redraw, since zoom and unit change the labels.
-  const [tickWidth, setTickWidth] = useState<{ y: number; y2: number }>({ y: 24, y2: 18 });
-  useEffect(() => {
-    const frame = frameRef.current;
-    if (!frame) return;
-    // eslint-disable-next-line @typescript-eslint/no-explicit-any
-    let gd: any = null;
-    let timer = 0;
-    const widest = (sel: string) => {
-      let w = 0;
-      frame.querySelectorAll<SVGTextElement>(sel).forEach((t) => { w = Math.max(w, t.getBBox().width); });
-      return Math.ceil(w);
-    };
-    const measure = () => {
-      const y = widest('g.ytick text');
-      const y2 = widest('g.y2tick text');
-      if (y === 0 && y2 === 0) return;
-      setTickWidth((o) => (Math.abs(o.y - y) > 1 || Math.abs(o.y2 - y2) > 1 ? { y, y2 } : o));
-    };
-    const attach = () => {
-      gd = frame.querySelector('.js-plotly-plot');
-      if (!gd?.on) { timer = window.setTimeout(attach, 200); return; }
-      gd.on('plotly_afterplot', measure);
-      measure();
-    };
-    attach();
-    return () => { window.clearTimeout(timer); gd?.removeListener?.('plotly_afterplot', measure); };
-  }, [hasData]);
-  const TICK_GAP = 5 + 3; // tick length + label pad
-  const AXIS_BUTTON = 22;
+  const tickWidth = useTickWidths(frameRef, hasData);
   const marginL = Math.max(48, tickWidth.y + TICK_GAP + AXIS_BUTTON + 4, tickWidth.y2 + TICK_GAP + 20);
   const axisButtonLeft = marginL - tickWidth.y - TICK_GAP - AXIS_BUTTON - 1;
   const ifuLayout = useMemo(() => {
@@ -985,7 +957,7 @@ export const SpectrumPlot: React.FC<SpectrumPlotProps> = ({
       )}
       {/* Toolbar: overlays at left, the view at right. The flux axis's
           settings are on its label and the 2-D scale on its bar, over the plot. */}
-      <div className="relative flex shrink-0 flex-wrap items-center gap-2 pl-4 pr-12 py-1.5 border-b border-border bg-surface-2">
+      <div className="relative flex shrink-0 flex-wrap items-center gap-2 pl-4 pr-2 py-1.5 border-b border-border bg-surface-2">
         <ToggleChip label="Line markers" pressed={showEmissionLines} onChange={setShowEmissionLines} />
         <FitsMenu
           items={[
@@ -1015,15 +987,23 @@ export const SpectrumPlot: React.FC<SpectrumPlotProps> = ({
           />
         )}
         <div className="ml-auto flex items-center gap-0.5">
-          <ToolButton title="Zoom" active={view.dragmode !== 'pan'} onClick={() => view.setDragmode('zoom')}><ZoomIn size={15} /></ToolButton>
-          <ToolButton title="Pan" active={view.dragmode === 'pan'} onClick={() => view.setDragmode('pan')}><Move size={15} /></ToolButton>
-          <ToolButton title="Reset axes" onClick={view.reset}><Home size={15} /></ToolButton>
+          <ToolButton title="Zoom" active={tool === 'zoom'} onClick={() => chooseTool('zoom')}><ZoomIn size={15} /></ToolButton>
+          <ToolButton title="Pan" active={tool === 'pan'} onClick={() => chooseTool('pan')}><Move size={15} /></ToolButton>
+          {isIfu && (
+            <>
+              <ToolButton title="Spaxel: click to pin" active={tool === 'spaxel'} disabled={!cubeReady} onClick={() => chooseTool('spaxel')}><Square size={13} strokeWidth={2.2} /></ToolButton>
+              <ToolButton title="Aperture: drag a circle" active={tool === 'aperture'} disabled={!cubeReady} onClick={() => chooseTool('aperture')}><CircleDashed size={15} /></ToolButton>
+              <ToolButton title="Slit: drag along it" active={tool === 'slit'} disabled={!cubeReady} onClick={() => chooseTool('slit')}><SlitIcon /></ToolButton>
+            </>
+          )}
+          <div className="mx-1 h-4 w-px bg-border-strong" />
+          <ToolButton title="Reset axes" onClick={() => { view.reset(); setCubeHome((n) => n + 1); }}><Home size={15} /></ToolButton>
           <ToolButton title="Download PNG" onClick={() => {
             const gd = frameRef.current?.querySelector('.js-plotly-plot');
             if (gd) void downloadPlotPng(gd, `${grating}_spectrum`);
           }}><Camera size={15} /></ToolButton>
+          {inToolbar(fullscreenButton)}
         </div>
-        {fullscreenButton}
       </div>
 
       {/* Plot, with its controls laid over it; an IFU spectrum's cube viewer in its right margin */}
@@ -1072,6 +1052,10 @@ export const SpectrumPlot: React.FC<SpectrumPlotProps> = ({
             frame={{ ...ifuSize, left: marginL, xRange: obsRange ?? [basePlotData!.waveMin, basePlotData!.waveMax] }}
             pickedWave={pickedWave}
             onOverlay={setCubeOverlay}
+            tool={tool}
+            onTool={chooseTool}
+            onCubeReady={setCubeReady}
+            home={cubeHome}
           />
         )}
       </div>

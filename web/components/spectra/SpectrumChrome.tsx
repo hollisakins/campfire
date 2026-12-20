@@ -15,6 +15,61 @@ import type { Colorscale2D, FluxUnit } from '@/lib/types';
 import { COLORSCALE_2D_OPTIONS } from '@/lib/types';
 import { COLORSCALE_STOPS } from '@/lib/utils/colorscale2d';
 
+/** Tick marks plus their labels' pad, px (axisTicks in plotting-utils). */
+export const TICK_GAP = 5 + 3;
+/** The flux axis's label button, px wide. */
+export const AXIS_BUTTON = 22;
+
+/**
+ * The widest tick label of the plot's y and y2 axes, px, measured after
+ * every redraw (zoom and unit change the labels): what the plot's left
+ * margin and the flux axis's label are placed by.
+ */
+export function useTickWidths(frameRef: React.RefObject<HTMLElement | null>, active: boolean) {
+  const [widths, setWidths] = useState<{ y: number; y2: number }>({ y: 24, y2: 18 });
+  useEffect(() => {
+    const frame = frameRef.current;
+    if (!frame || !active) return;
+    // eslint-disable-next-line @typescript-eslint/no-explicit-any
+    let gd: any = null;
+    let timer = 0;
+    const widest = (sel: string) => {
+      let w = 0;
+      frame.querySelectorAll<SVGTextElement>(sel).forEach((t) => { w = Math.max(w, t.getBBox().width); });
+      return Math.ceil(w);
+    };
+    const measure = () => {
+      const y = widest('g.ytick text');
+      const y2 = widest('g.y2tick text');
+      if (y === 0 && y2 === 0) return;
+      setWidths((o) => (Math.abs(o.y - y) > 1 || Math.abs(o.y2 - y2) > 1 ? { y, y2 } : o));
+    };
+    const attach = () => {
+      gd = frame.querySelector('.js-plotly-plot');
+      if (!gd?.on) { timer = window.setTimeout(attach, 200); return; }
+      gd.on('plotly_afterplot', measure);
+      measure();
+    };
+    attach();
+    return () => { window.clearTimeout(timer); gd?.removeListener?.('plotly_afterplot', measure); };
+  }, [frameRef, active]);
+  return widths;
+}
+
+/** FullscreenPlot's toggle, restyled to sit in a toolbar's button group. */
+export function inToolbar(button: React.ReactNode) {
+  return React.isValidElement<{ className?: string }>(button)
+    ? React.cloneElement(button, { className: 'inline-flex h-7 w-7 items-center justify-center rounded text-text-secondary transition-colors hover:bg-card-hover hover:text-text-primary' })
+    : button;
+}
+
+export /** The slit tool's icon: a bar, as the slit is drawn on the image. */
+const SlitIcon = () => (
+  <svg width={14} height={14} viewBox="0 0 14 14" aria-hidden>
+    <rect x={5.4} y={-0.5} width={3.2} height={15} rx={0.6} transform="rotate(40 7 7)" fill="none" stroke="currentColor" strokeWidth={1.4} />
+  </svg>
+);
+
 /** Close a popover on a press outside `ref` or on Escape. */
 function useDismiss(open: boolean, close: () => void, ref: React.RefObject<HTMLElement | null>) {
   useEffect(() => {
@@ -68,8 +123,9 @@ export function FluxAxisMenu({ label, left, top, height, fluxUnit, onFluxUnit, l
   onFluxUnit: (u: FluxUnit) => void;
   log: boolean;
   onLog: (log: boolean) => void;
-  auto: boolean;
-  onAuto: (auto: boolean) => void;
+  /** the Range row (Auto-y / full), when the plot has one */
+  auto?: boolean;
+  onAuto?: (auto: boolean) => void;
 }) {
   const [open, setOpen] = useState(false);
   const ref = useRef<HTMLDivElement>(null);
@@ -98,7 +154,9 @@ export function FluxAxisMenu({ label, left, top, height, fluxUnit, onFluxUnit, l
         >
           <Segmented label="Unit" value={fluxUnit} onChange={onFluxUnit} options={[['fnu', 'fν'], ['flambda', 'fλ']]} />
           <Segmented label="Scale" value={log ? 'log' : 'linear'} onChange={(v) => onLog(v === 'log')} options={[['linear', 'Linear'], ['log', 'Log']]} />
-          <Segmented label="Range" value={auto ? 'auto' : 'full'} onChange={(v) => onAuto(v === 'auto')} options={[['auto', 'Auto'], ['full', 'Full']]} />
+          {onAuto && (
+            <Segmented label="Range" value={auto ? 'auto' : 'full'} onChange={(v) => onAuto(v === 'auto')} options={[['auto', 'Auto'], ['full', 'Full']]} />
+          )}
         </div>
       )}
     </div>

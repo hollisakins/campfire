@@ -30,6 +30,14 @@ export interface CubeOverlay {
   slit: (Pseudo2d & { label: string }) | null;
 }
 
+/**
+ * The plot's one active tool, from its toolbar: it decides what a drag does,
+ * on the plot and on the cube's image alike. Zoom and pan act on both; the
+ * cube's tools act on the image only, and leave the plot without a drag.
+ */
+export type PlotTool = 'zoom' | 'pan' | 'spaxel' | 'aperture' | 'slit';
+export const isCubeTool = (t: PlotTool) => t === 'spaxel' || t === 'aperture' || t === 'slit';
+
 export const EMPTY_OVERLAY: CubeOverlay = { spectra: [], cursor: null, band: null, sides: [], slit: null };
 
 /**
@@ -49,7 +57,7 @@ export const CUBE_LAYOUT = {
   /** the rest-frame axis's labels, between the navigator and the 1-D panel */
   restAxis: 34,
   readout: 48,
-  margin: { l: 80, r: 232, t: 12, b: 50 },
+  margin: { l: 80, r: 232, t: 12, b: 62 },
 } as const;
 
 /** The plot's size and the wavelengths its 1-D panel shows, for laying the cube's pieces over it. */

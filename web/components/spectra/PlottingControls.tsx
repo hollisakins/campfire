@@ -176,7 +176,7 @@ export const RedshiftSliderControl: React.FC<RedshiftSliderControlProps> = ({
         onChange={(e) => setInputValue(e.target.value)}
         onBlur={handleInputBlur}
         onKeyDown={handleInputKeyDown}
-        className="w-20 px-2 py-1 text-sm border border-border dark:border-border-strong rounded bg-background dark:bg-card-hover text-text-primary focus:outline-none focus:ring-1 focus:ring-primary"
+        className="h-7 w-20 px-2 text-sm border border-border dark:border-border-strong rounded bg-background dark:bg-card-hover text-text-primary focus:outline-none focus:ring-1 focus:ring-primary"
       />
       <div className="flex items-center gap-0.5">
         <button
@@ -203,7 +203,7 @@ export const RedshiftSliderControl: React.FC<RedshiftSliderControlProps> = ({
         min={min}
         max={max}
         step={step}
-        className="flex-1 h-2 bg-surface-2 rounded-lg appearance-none cursor-pointer accent-primary"
+        className="range-slim flex-1"
       />
       <div className="flex items-center gap-0.5">
         <button

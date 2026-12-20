@@ -36,6 +36,33 @@ export function getPlotColors(): PlotColors {
   };
 }
 
+/** A log flux axis's ticks: 1, 2, 5 per decade, labelled in full (0.5, not Plotly's bare 5). */
+export const LOG_TICKS = Array.from({ length: 13 }, (_, k) => 10 ** (k - 6)).flatMap((d) => [d, 2 * d, 5 * d]);
+
+/** A log axis's auto range (log10 units): the linear range's top, and a floor
+ *  under the positive flux (its 1st percentile, edges trimmed as Auto-y does)
+ *  rather than the linear range's bottom, which sits at or below zero. */
+export const logRange = ([, hi]: [number, number], flux: number[], edgeTrim = 20): [number, number] => {
+  const pos = flux.slice(edgeTrim, flux.length - edgeTrim).filter((v) => Number.isFinite(v) && v > 0).sort((a, b) => a - b);
+  const p1 = pos.length > 0 ? pos[Math.floor(0.01 * (pos.length - 1))]! : hi / 30;
+  return [Math.log10(Math.max(hi / 1e3, Math.min(p1 / 1.5, hi / 2))), Math.log10(hi)];
+};
+
+/** A log flux axis's minor ticks: 1–9 per decade. Plotly's own pick, on an
+ *  axis with array major ticks, can run to hundreds of thousands of marks
+ *  and seconds per redraw. */
+const LOG_MINOR = Array.from({ length: 13 }, (_, k) => 10 ** (k - 6)).flatMap((d) => [1, 2, 3, 4, 5, 6, 7, 8, 9].map((m) => m * d));
+
+/** A log flux axis: ticks at 1, 2, 5 per decade, minor ticks at 1–9 (spread after axisTicks). */
+export function logAxis(colors: PlotColors) {
+  return {
+    type: 'log' as const,
+    tickvals: LOG_TICKS,
+    tickformat: '~g',
+    minor: { tickmode: 'array' as const, tickvals: LOG_MINOR, ticks: 'outside' as const, ticklen: 3, tickcolor: colors.frame, showgrid: false },
+  };
+}
+
 /** Outside tick marks, with minor ticks between them, for a framed panel's axis. */
 export function axisTicks(colors: PlotColors) {
   return {
