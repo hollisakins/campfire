@@ -27,8 +27,6 @@ The spectrum falls in a detector chip gap:
 - Check other gratings for coverage
 - Note which features are affected
 
-%TODO image: example of a chip gap
-
 ### Contamination
 
 Another source contaminates the spectrum:

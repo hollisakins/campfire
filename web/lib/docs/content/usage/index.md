@@ -16,8 +16,8 @@ If you make use of proprietary data made available to you in CAMPFIRE, consult t
 
 ## Visual inspection
 
-Spectroscopic redshifts in CAMPFIRE are graded by visual inspection, and the catalog becomes more useful as more objects are inspected. If you would like permissions to submit inspections, please [make a request](TODO). For more information on how redshift quality flags are assigned, see the [Visual Inspection](/docs/inspection) page.
+Spectroscopic redshifts in CAMPFIRE are graded by visual inspection, and the catalog becomes more useful as more objects are inspected. If you would like permissions to submit inspections, please [make a request](/profile). For more information on how redshift quality flags are assigned, see the [Visual Inspection](/docs/inspection) page.
 
 ## Questions
 
-Questions about the data, and problems with a release, can be reported as [GitHub issues](https://github.com/hollisakins/campfire/issues). Users are also welcome to join the [CAMPFIRE Slack](TODO) for quick questions and more frequent updates.
+Questions about the data, and problems with a release, can be reported as [GitHub issues](https://github.com/hollisakins/campfire/issues). Users are also welcome to join the [CAMPFIRE Slack](/slack) for quick questions and more frequent updates.
