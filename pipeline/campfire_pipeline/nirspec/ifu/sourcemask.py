@@ -271,13 +271,6 @@ def build_source_mask(samples, images, targets, settings, prior=(0.0, 0.0)):
         det = np.kron(snr, np.ones((factor, factor))).astype(np.float32)
         source = 'ifu'
 
-    # Targets are prior positions in the imaging frame, like the detections.
-    yy, xx = np.mgrid[:shape[0], :shape[1]]
-    for t in targets:
-        tx, ty = wcs.all_world2pix(t['ra'], t['dec'], 0)
-        radius = t.get('mask_radius', settings['target_radius'])
-        mask |= np.hypot(xx - tx, yy - ty) <= radius / fine
-    mask = grow(mask, settings['grow'] / fine)
     if offset:
         # Set against the frames as calibrated: frames that already carry
         # *prior* put a source that much further off.
@@ -290,6 +283,20 @@ def build_source_mask(samples, images, targets, settings, prior=(0.0, 0.0)):
         # corrected by the opposite.
         east, north = -dx * fine, dy * fine
 
+    if source == 'ifu' and (east or north):
+        # Detections on the quick image are where the IFU WCS puts them:
+        # move them by the correction, into the frame the targets are in.
+        move = (-north / fine, east / fine)
+        mask = ndimage.shift(mask.astype(np.uint8), move, order=0, cval=0) > 0
+        det = ndimage.shift(det, move, order=0, cval=np.nan).astype(np.float32)
+
+    # Targets are prior positions in the imaging frame, like the detections.
+    yy, xx = np.mgrid[:shape[0], :shape[1]]
+    for t in targets:
+        tx, ty = wcs.all_world2pix(t['ra'], t['dec'], 0)
+        radius = t.get('mask_radius', settings['target_radius'])
+        mask |= np.hypot(xx - tx, yy - ty) <= radius / fine
+    mask = grow(mask, settings['grow'] / fine)
     header = wcs.to_header()
     header['CFMSKSRC'] = (source, 'where the detections come from')
     header['CFMSKFLT'] = (','.join(f for f, _, _ in images), 'images stacked for detection')
