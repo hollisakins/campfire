@@ -31,6 +31,13 @@ measured offset (``CFSHFTX``/``Y``) is what remained in the frames the
 quick image was made from; ``CFWCSDX``/``Y`` is the total correction the
 frames should carry, the earlier one plus that.
 
+When the correlation cannot be trusted (a faint continuum, a crowded
+field), the offset can be set by hand instead (``offset``, east and north):
+the offset of the IFU WCS from the imaging as the frames come out of the
+calibration, e.g. from a line's peak in the cube against the source's
+imaging position. It is the total, not an increment: re-running gives the
+same correction.
+
 The quick white-light image needs no cube: within a slice a detector row is
 one position along the slice, so the median along the row of the
 sky-subtracted frame is one sample of the sky at that position, robust to
@@ -235,6 +242,7 @@ def build_source_mask(samples, images, targets, settings, prior=(0.0, 0.0)):
     foot = np.kron(foot_c, np.ones((factor, factor), bool))
     white = np.where(foot_c, white, np.nan)
 
+    offset = settings.get('offset') or ()
     dy = dx = 0
     corr0 = corr = np.nan
     source = 'targets'
@@ -247,7 +255,7 @@ def build_source_mask(samples, images, targets, settings, prior=(0.0, 0.0)):
         det = detection_image(sci, err, settings['smooth'] / fine)
         mask = segment(det, settings['threshold'], settings['npixels'])
         source = 'imaging'
-        if settings['register']:
+        if settings['register'] and not offset:
             reference = ndimage.gaussian_filter(np.nan_to_num(sci[-1]),
                                                 settings['psf_sigma'] / fine)
             dy, dx, corr0, corr = register(reference, white, factor,
@@ -270,10 +278,17 @@ def build_source_mask(samples, images, targets, settings, prior=(0.0, 0.0)):
         radius = t.get('mask_radius', settings['target_radius'])
         mask |= np.hypot(xx - tx, yy - ty) <= radius / fine
     mask = grow(mask, settings['grow'] / fine)
-    # (dy, dx) moves the imaging onto the IFU data: the IFU WCS puts a
-    # source that far from its imaging position, so the frames are
-    # corrected by the opposite.
-    east, north = -dx * fine, dy * fine
+    if offset:
+        # Set against the frames as calibrated: frames that already carry
+        # *prior* put a source that much further off.
+        east, north = float(offset[0]) + float(prior[0]), float(offset[1]) + float(prior[1])
+        log(f"source mask: IFU WCS offset set by hand, {float(offset[0]):+.3f}\" east "
+            f"{float(offset[1]):+.3f}\" north")
+    else:
+        # (dy, dx) moves the imaging onto the IFU data: the IFU WCS puts a
+        # source that far from its imaging position, so the frames are
+        # corrected by the opposite.
+        east, north = -dx * fine, dy * fine
 
     header = wcs.to_header()
     header['CFMSKSRC'] = (source, 'where the detections come from')
@@ -282,6 +297,7 @@ def build_source_mask(samples, images, targets, settings, prior=(0.0, 0.0)):
     header['CFSHFTY'] = (north, '[arcsec] IFU WCS offset from imaging, north')
     header['CFWCSDX'] = (float(prior[0]) - east, '[arcsec] correction to the IFU WCS, east')
     header['CFWCSDY'] = (float(prior[1]) - north, '[arcsec] correction to the IFU WCS, north')
+    header['CFSHFTMN'] = (bool(offset), 'offset set by hand, not measured')
     header['CFSHFTC0'] = (float(np.nan_to_num(corr0)), 'correlation with the IFU image, no shift')
     header['CFSHFTC1'] = (float(np.nan_to_num(corr)), 'correlation at the adopted shift')
     header['CFMSKFRC'] = (float(mask[foot].mean()) if foot.any() else 0.0,

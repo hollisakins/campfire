@@ -207,11 +207,22 @@ def make_source_mask(obs, cal_files, settings, root, n_processes=1):
     path = os.path.join(obs.workspace_dir, f'{obs.name}_srcmask.fits')
     hdul.writeto(path, overwrite=True)
     h = hdul[0].header
+    how = ('set by hand' if h.get('CFSHFTMN')
+           else f"correlation {h['CFSHFTC0']:.2f} -> {h['CFSHFTC1']:.2f}")
     log(f"source mask: {h['CFMSKSRC']}, {h['CFMSKFRC']:.1%} of the footprint masked, "
         f"IFU WCS off by {h['CFSHFTX']:+.3f}\" east {h['CFSHFTY']:+.3f}\" north "
-        f"(correlation {h['CFSHFTC0']:.2f} -> {h['CFSHFTC1']:.2f}); WCS corrected by "
+        f"({how}); WCS corrected by "
         f"{h['CFWCSDX']:+.3f}\" east {h['CFWCSDY']:+.3f}\" north")
     return path
+
+
+def _carries_offset(header, offset):
+    """Whether a mask's correction is the one an offset set by hand asks for
+    (always, when none is set)."""
+    if not offset:
+        return True
+    return (abs(header['CFWCSDX'] + float(offset[0])) < 1e-6
+            and abs(header['CFWCSDY'] + float(offset[1])) < 1e-6)
 
 
 def register_frames(obs, cal_files, settings, root, n_processes=1, rebuild=False,
@@ -219,9 +230,10 @@ def register_frames(obs, cal_files, settings, root, n_processes=1, rebuild=False
     """Make sure the observation has a source mask and every frame carries
     its WCS correction. Returns ``(mask_file, rebuilt, moved)``.
 
-    The mask is built when ``rebuild`` is set, when it is missing, or when it
+    The mask is built when ``rebuild`` is set, when it is missing, when it
     predates the WCS correction (no ``CFWCSDX``: it is in the IFU's own
-    frame). Whichever stage first needs the mask builds it, and whichever
+    frame), or when its correction is not the one an ``offset`` set by hand
+    asks for. Whichever stage first needs the mask builds it, and whichever
     stage runs applies its correction, so the cube is in the imaging frame
     whether or not stage 2 subtracted the per-slice background.
     """
@@ -229,7 +241,8 @@ def register_frames(obs, cal_files, settings, root, n_processes=1, rebuild=False
 
     mask_file = os.path.join(obs.workspace_dir, f'{obs.name}_srcmask.fits')
     rebuilt = (rebuild or not os.path.exists(mask_file)
-               or 'CFWCSDX' not in fits.getheader(mask_file))
+               or 'CFWCSDX' not in fits.getheader(mask_file)
+               or not _carries_offset(fits.getheader(mask_file), (settings or {}).get('offset')))
     if rebuilt:
         # The mask is one per observation, built from every exposure.
         all_cal = sorted(f.replace('_rate.fits', '_cal.fits') for f in obs.glob('_rate.fits')
