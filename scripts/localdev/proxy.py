@@ -168,9 +168,11 @@ class Handler(http.server.BaseHTTPRequestHandler):
         if not is_object:
             return self._relay(*self._forward(b''))
         if self._signed(query):
-            status, headers, payload = self._forward(b'')
-            if status != 404 or bucket not in self.up.fallthrough:
-                return self._reply(status, headers, payload, head=head)
+            resp, conn = self._open(b'')
+            if resp.status != 404 or bucket not in self.up.fallthrough:
+                return self._stream(resp, conn, head=head)
+            resp.read()
+            conn.close()
         elif self._serve_boto(self.up.local, bucket, key, query, head, source='local'):
             return
         if bucket in self.up.fallthrough and self._serve_boto(self.up.prod, self.up.fallthrough[bucket], key, query,
@@ -232,9 +234,12 @@ class Handler(http.server.BaseHTTPRequestHandler):
             obj['Body'].close()
             self._error(412, 'PreconditionFailed', src_key)
             return True
-        data = obj['Body'].read()
-        out = self.up.local.put_object(Bucket=bucket, Key=key, Body=data,
-                                       ContentType=obj.get('ContentType') or 'application/octet-stream')
+        try:                                              # streamed (multipart above 8 MB), never held whole
+            self.up.local.upload_fileobj(obj['Body'], bucket, key, ExtraArgs={
+                'ContentType': obj.get('ContentType') or 'application/octet-stream'})
+        finally:
+            obj['Body'].close()
+        out = self.up.local.head_object(Bucket=bucket, Key=key)
         modified = obj['LastModified'].astimezone(timezone.utc).isoformat() if obj.get('LastModified') else ''
         body = (f'<?xml version="1.0" encoding="UTF-8"?><CopyObjectResult><ETag>{escape(out["ETag"])}</ETag>'
                 f'<LastModified>{escape(modified)}</LastModified></CopyObjectResult>').encode()
@@ -242,17 +247,47 @@ class Handler(http.server.BaseHTTPRequestHandler):
         return True
 
     # -- plumbing -----------------------------------------------------------
-    def _forward(self, body: bytes):
-        """Send the request to the local store as it came (Host included); returns (status, headers, body)."""
+    def _open(self, body: bytes):
+        """Send the request to the local store as it came (Host included); returns the unread response."""
         conn = http.client.HTTPConnection(self.up.local_host, self.up.local_port, timeout=300)
         headers = {k: v for k, v in self.headers.items() if k.lower() not in HOP_BY_HOP}
         if body or self.command in ('PUT', 'POST'):
             headers['Content-Length'] = str(len(body))
         conn.request(self.command, self.path, body=body or None, headers=headers)
-        resp = conn.getresponse()
+        return conn.getresponse(), conn
+
+    def _forward(self, body: bytes):
+        """`_open`, read whole: for the small replies (lists, uploads, copies, errors)."""
+        resp, conn = self._open(body)
         payload = resp.read()
         conn.close()
         return resp.status, resp.getheaders(), payload
+
+    def _stream(self, resp, conn, head: bool):
+        """Relay a local object in chunks: a mosaic can be several GB."""
+        headers = resp.getheaders()
+        length = resp.getheader('Content-Length')
+        if length is None:                                # no length to announce: read it whole
+            payload = resp.read()
+            conn.close()
+            return self._reply(resp.status, headers, payload, head=head)
+        try:
+            self.send_response(resp.status)
+            names = set()
+            for k, v in headers:
+                if k.lower() in HOP_BY_HOP or k.lower() == 'content-length':
+                    continue
+                names.add(k.lower())
+                self.send_header(k, v)
+            if 'access-control-allow-origin' not in names:
+                self._cors()
+            self.send_header('Content-Length', length)
+            self.end_headers()
+            if not head:
+                while chunk := resp.read(CHUNK):
+                    self.wfile.write(chunk)
+        finally:
+            conn.close()
 
     def _relay(self, status, headers, payload):
         self._reply(status, headers, payload, head=self.command == 'HEAD')
