@@ -29,6 +29,11 @@ def test_discover_spectrum_exposures_excludes_finals(tmp_path):
     # be picked up here or they'd be double-discovered + mis-registered as exposures.
     _touch(tmp_path, "jw07076020001_04101_00001_nrs1_rate.fits")
     _touch(tmp_path, "jw07076020001_04101_00001_nrs2_rate.fits")
+    # IFU calibrated frames and other stage working files sit in the same
+    # directory and must NOT be published as spectrum-exposures either
+    _touch(tmp_path, "jw01216059001_02101_00001_nrs1_cal.fits")
+    _touch(tmp_path, "jw01216059001_02101_00001_nrs2_uncal.fits")
+    _touch(tmp_path, "jw01216059001_02101_00001_nrs2_rateints.fits")
 
     found = discover_spectrum_exposures(tmp_path)
     names = sorted(p.name for p in found)

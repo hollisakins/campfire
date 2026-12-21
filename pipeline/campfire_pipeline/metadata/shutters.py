@@ -26,8 +26,16 @@ from campfire_pipeline.nirspec.slits import (
 def _is_fixed_slit(spec_file):
     """True if the spec file's EXPOSURES HDU marks it as a fixed-slit source."""
     try:
-        exp = Table.read(spec_file, hdu=7)
+        exp = Table.read(spec_file, hdu='EXPOSURES')
         return 'fixed_slit' in exp.colnames and bool(exp['fixed_slit'][0])
+    except Exception:
+        return False
+
+
+def _is_ifu(spec_file):
+    """True for an IFU spectrum file: it has no shutters or slit."""
+    try:
+        return fits.getval(spec_file, 'EXP_TYPE') == 'NRS_IFU'
     except Exception:
         return False
 
@@ -57,7 +65,7 @@ def generate_shutters_table(obs_name, obs_dir, field):
     obs_dir = Path(obs_dir)
 
     # Discover all spec files
-    spec_files = sorted(obs_dir.glob('*_spec.fits'))
+    spec_files = sorted(f for f in obs_dir.glob('*_spec.fits') if not _is_ifu(f))
     if not spec_files:
         log(f"No spec files found in {obs_dir}")
         return Table()

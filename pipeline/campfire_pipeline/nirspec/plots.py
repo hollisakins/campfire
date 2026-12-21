@@ -1146,3 +1146,251 @@ def plot_linefit_results(lines_file, spec_file=None, output_file=None):
     fig.savefig(output_file)
     plt.close(fig)
     return output_file
+
+
+# ---------------------------------------------------------------------------
+# IFU
+# ---------------------------------------------------------------------------
+
+def _ifu_title(fig, title, subtitle=None):
+    fig.suptitle(title + (f"\n{subtitle}" if subtitle else ''),
+                 fontsize=_STYLE['suptitle_fontsize'], fontname=_STYLE['fontname'])
+
+
+def _asinh_image(ax, img, scale=None, cmap='gray_r', **kw):
+    """Show *img* with an asinh stretch about its clipped rms."""
+    finite = np.isfinite(img)
+    if scale is None:
+        v = img[finite]
+        scale = 1.4826 * np.median(np.abs(v - np.median(v))) if v.size else 1.0
+        scale = scale or 1.0
+    shown = np.arcsinh(np.where(finite, img, np.nan) / (3 * scale))
+    lo, hi = (np.nanpercentile(shown, [1, 99.8]) if finite.any() else (0, 1))
+    return ax.imshow(shown, origin='lower', cmap=cmap, vmin=lo, vmax=hi,
+                     interpolation='nearest', **kw)
+
+
+def _aperture_outline(ax, wcs, target, default_radius, **kw):
+    """Draw a target's aperture (an ellipse on the sky) on an image axis."""
+    from campfire_pipeline.nirspec.ifu.extract import aperture
+    a, b, pa = aperture(target, default_radius)
+    t = np.linspace(0, 2 * np.pi, 120)
+    th = np.radians(pa)
+    along, across = a * np.cos(t), b * np.sin(t)
+    east = along * np.sin(th) + across * np.cos(th)
+    north = along * np.cos(th) - across * np.sin(th)
+    ra = target['ra'] + east / 3600 / np.cos(np.radians(target['dec']))
+    dec = target['dec'] + north / 3600
+    x, y = wcs.all_world2pix(ra, dec, 0)
+    ax.plot(x, y, **kw)
+    cx, cy = wcs.all_world2pix(target['ra'], target['dec'], 0)
+    ax.text(float(cx), float(cy) + 1.2 * b / (abs(wcs.proj_plane_pixel_scales()[1].value) * 3600),
+            str(target['id']), color=kw.get('color', 'C1'), fontsize=6, ha='center')
+
+
+def plot_ifu_source_mask(mask_file, out_path, targets=(), title=None):
+    """Source mask QA: detection image, mask and footprint; the quick IFU
+    image the registration used, with the mask; the WCS correction."""
+    from astropy.wcs import WCS
+
+    with fits.open(mask_file) as h:
+        mask, det, foot = h['MASK'].data, h['DETECT'].data, h['FOOTPRINT'].data
+        white, hdr = h['WHITE'].data, h[0].header
+        wcs, wwcs = WCS(h['MASK'].header), WCS(h['WHITE'].header)
+    fig, axes = plt.subplots(1, 3, figsize=(10, 3.6))
+    if np.isfinite(det).any():
+        _asinh_image(axes[0], det, scale=1.0)
+        axes[0].set_title('detection image (sigma)', fontsize=7)
+    else:
+        axes[0].set_title('no imaging', fontsize=7)
+    for ax in axes[:1]:
+        ax.contour(mask, [0.5], colors='C3', linewidths=0.6)
+        ax.contour(foot, [0.5], colors='C0', linewidths=0.6)
+    for t in targets:
+        _aperture_outline(axes[0], wcs, t, 0.25, color='C1', lw=0.6)
+    # the quick IFU image is in the frames' WCS before this correction:
+    # put the mask on it there
+    ny, nx = white.shape
+    yy, xx = np.mgrid[:ny, :nx]
+    ra, dec = wwcs.all_pix2world(xx, yy, 0)
+    east, north = hdr.get('CFSHFTX', 0.0), hdr.get('CFSHFTY', 0.0)
+    mx, my = wcs.all_world2pix(ra - east / 3600 / np.cos(np.radians(dec)), dec - north / 3600, 0)
+    on = np.zeros(white.shape, bool)
+    ok = (mx >= 0) & (mx < mask.shape[1] - 0.5) & (my >= 0) & (my < mask.shape[0] - 0.5)
+    on[ok] = mask[np.rint(my[ok]).astype(int), np.rint(mx[ok]).astype(int)] > 0
+    _asinh_image(axes[1], white)
+    axes[1].contour(on, [0.5], colors='C3', linewidths=0.6)
+    axes[1].set_title('quick IFU image, mask (frames before correction)', fontsize=7)
+    axes[2].axis('off')
+    lines = [f"mask from: {hdr.get('CFMSKSRC', '?')} {hdr.get('CFMSKFLT', '')}",
+             f"masked: {hdr.get('CFMSKFRC', np.nan):.1%} of the footprint",
+             f"IFU WCS offset from imaging: {east:+.3f}\" E {north:+.3f}\" N",
+             f"correlation: {hdr.get('CFSHFTC0', np.nan):.2f} -> {hdr.get('CFSHFTC1', np.nan):.2f}",
+             f"WCS correction now carried: {hdr.get('CFWCSDX', 0.0):+.3f}\" E "
+             f"{hdr.get('CFWCSDY', 0.0):+.3f}\" N",
+             '', 'red: mask   blue: footprint   orange: target apertures']
+    axes[2].text(0, 0.95, '\n'.join(lines), va='top', fontsize=6.5, fontname=_STYLE['fontname'],
+                 transform=axes[2].transAxes)
+    for ax in axes[:2]:
+        ax.set_xticks([]); ax.set_yticks([])
+    _ifu_title(fig, title or os.path.basename(mask_file))
+    fig.tight_layout()
+    fig.savefig(out_path, dpi=150)
+    plt.close(fig)
+
+
+def plot_ifu_slice_pattern(patterns, rms, out_path, fine=8, title=None):
+    """The fixed per-slice background pattern of each disperser and
+    detector (slice x column bin, SCI units) and each exposure's block
+    offset rms.
+
+    *patterns* is ``{label: {slice: values}}``, *rms* ``{label: [rms per
+    exposure]}``.
+    """
+    labels = list(patterns)
+    if not labels:
+        return
+    fig, axes = plt.subplots(len(labels), 2, figsize=(10, 2.4 * len(labels) + 0.6),
+                             gridspec_kw=dict(width_ratios=[4, 1]), squeeze=False)
+    for (ax, axr), label in zip(axes, labels):
+        pat = patterns[label]
+        n = max((len(v) for v in pat.values()), default=0)
+        img = np.full((30, n), np.nan)
+        for k, v in pat.items():
+            if 0 <= k < 30:
+                img[k, :len(v)] = v
+        v = np.nanpercentile(np.abs(img), 98) if np.isfinite(img).any() else 1
+        im = ax.imshow(img, origin='lower', aspect='auto', cmap='RdBu_r', vmin=-v, vmax=v,
+                       interpolation='nearest', extent=[0, n * fine, -0.5, 29.5])
+        ax.set_ylabel('slice', fontsize=7)
+        ax.set_title(f"{label}: fixed pattern", fontsize=7)
+        fig.colorbar(im, ax=ax, fraction=0.03, pad=0.01)
+        r = rms.get(label, [])
+        axr.plot(np.arange(len(r)), r, 'o', ms=3)
+        axr.set_title('per-exposure offset rms', fontsize=7)
+        axr.set_xlabel('exposure', fontsize=7)
+        _style_axes(axr)
+    axes[-1][0].set_xlabel('column from the slice start (bluest first)', fontsize=7)
+    _ifu_title(fig, title or 'per-slice background')
+    fig.tight_layout()
+    fig.savefig(out_path, dpi=150)
+    plt.close(fig)
+
+
+def plot_ifu_cube_qa(cube_file, out_path, targets=(), default_radius=0.25, title=None):
+    """Cube QA: white-light image with the targets' apertures and the
+    source mask; the background subtracted; the median of the sky spaxels
+    (stripes or a gradient show here); sky scatter over ERR per channel."""
+    from campfire_pipeline.nirspec.ifu.geometry import cube_celestial, cube_wave
+
+    with fits.open(cube_file) as h:
+        sci = h['SCI'].data
+        bkg = h['BKG'].data if 'BKG' in h else None
+        srcmask = h['SRCMASK'].data if 'SRCMASK' in h else None
+        ratio = h['ERRRATIO'].data if 'ERRRATIO' in h else None
+        ph = h[0].header
+        wcs, wave = cube_celestial(h), cube_wave(h)
+    with warnings.catch_warnings():
+        warnings.simplefilter('ignore', RuntimeWarning)
+        white = np.nanmedian(sci, axis=0)
+        bimg = np.nanmedian(bkg, axis=0) if bkg is not None else None
+    sky = (srcmask == 0) if srcmask is not None else np.isfinite(white)
+    fig = plt.figure(figsize=(11, 6.5))
+    gs = gridspec.GridSpec(2, 3, figure=fig, height_ratios=[1.3, 1])
+    ax0 = fig.add_subplot(gs[0, 0])
+    _asinh_image(ax0, white)
+    if srcmask is not None:
+        ax0.contour((srcmask == 1).astype(float), [0.5], colors='C3', linewidths=0.5)
+    for t in targets:
+        _aperture_outline(ax0, wcs, t, default_radius, color='C1', lw=0.7)
+    ax0.set_title('white light (median); red: source mask', fontsize=7)
+    ax1 = fig.add_subplot(gs[0, 1])
+    if bimg is not None and np.isfinite(bimg).any():
+        level = float(np.nanmedian(bimg))
+        d = bimg - level
+        v = np.nanpercentile(np.abs(d), 99) or 1
+        ax1.imshow(d, origin='lower', cmap='RdBu_r', vmin=-v, vmax=v, interpolation='nearest')
+        ax1.set_title(f'background (median) minus its level {level:.3g}; +-{v:.2g}', fontsize=7)
+    else:
+        ax1.set_title('no background subtracted', fontsize=7)
+    ax2 = fig.add_subplot(gs[0, 2])
+    s = np.where(sky, white, np.nan)
+    good = s[np.isfinite(s)]
+    v = 3 * 1.4826 * np.median(np.abs(good - np.median(good))) if good.size else 1
+    ax2.imshow(s, origin='lower', cmap='RdBu_r', vmin=-v, vmax=v, interpolation='nearest')
+    ax2.set_title('sky spaxels after subtraction (median, +-3 rms)', fontsize=7)
+    for ax in (ax0, ax1, ax2):
+        ax.set_xticks([]); ax.set_yticks([])
+    ax3 = fig.add_subplot(gs[1, :])
+    if ratio is not None:
+        ax3.plot(wave, ratio, lw=0.6, color='k')
+        ax3.axhline(1, color='C0', lw=0.6)
+        ax3.set_ylim(0, max(2.5, float(np.nanpercentile(ratio, 99)) if np.isfinite(ratio).any() else 2.5))
+    ax3.set_xlabel('wavelength [um]', fontsize=7)
+    ax3.set_ylabel('sky scatter / ERR', fontsize=7)
+    _style_axes(ax3)
+    lines = (f"{ph.get('CFNDITH', '?')} dithers; outliers {ph.get('CFOUTFRC', np.nan):.2%} "
+             f"(model comparison {'on' if ph.get('CFOUTCMP') else 'off'}); "
+             f"{ph.get('CFBKGNSK', '?')} sky spaxels, background order {ph.get('CFBKGORD', '?')}; "
+             f"ERR x {ph.get('CFERRSCL', 1.0):.2f}; WCS corrected by "
+             f"{ph.get('CFWCSDX', 0.0):+.3f}\" E {ph.get('CFWCSDY', 0.0):+.3f}\" N")
+    _ifu_title(fig, title or os.path.basename(cube_file), lines)
+    fig.tight_layout()
+    fig.savefig(out_path, dpi=150)
+    plt.close(fig)
+
+
+def plot_ifu_spectrum_qa(spec_file, out_path, title=None):
+    """Per-target QA: f_nu and f_lambda with errors, the aperture on the
+    white-light image, and the coverage of each channel."""
+    from campfire_pipeline.nirspec.ifu.geometry import cube_celestial
+
+    with fits.open(spec_file) as h:
+        s = h['SPEC1D'].data
+        sci = h['SCI'].data
+        weights = h['APERTURE'].data
+        ph = h[0].header
+        wcs = cube_celestial(h)
+    target = dict(id=ph.get('CFTARGID', '?'), ra=ph['SRCRA'], dec=ph['SRCDEC'],
+                  a=ph.get('CFAPA', 0.25), b=ph.get('CFAPB', 0.25), pa=ph.get('CFAPPA', 0.0))
+    with warnings.catch_warnings():
+        warnings.simplefilter('ignore', RuntimeWarning)
+        white = np.nanmedian(sci, axis=0)
+    wave = s['wave']
+    fig = plt.figure(figsize=(11, 6.5))
+    gs = gridspec.GridSpec(3, 4, figure=fig, height_ratios=[1, 1, 0.45])
+    ax_img = fig.add_subplot(gs[0:2, 0])
+    _asinh_image(ax_img, white)
+    _aperture_outline(ax_img, wcs, target, 0.25, color='C1', lw=0.8)
+    ax_img.contour(weights, [0.5], colors='C1', linewidths=0.4, linestyles=':')
+    ax_img.set_xticks([]); ax_img.set_yticks([])
+    ax_img.set_title('white light, aperture', fontsize=7)
+    ax_fnu = fig.add_subplot(gs[0, 1:])
+    ax_flam = fig.add_subplot(gs[1, 1:], sharex=ax_fnu)
+    ax_cov = fig.add_subplot(gs[2, 1:], sharex=ax_fnu)
+    # f_nu is scaled to the continuum (lines may be clipped), f_lambda to
+    # everything
+    for ax, y, e, lab, top in ((ax_fnu, s['fnu'], s['fnu_err'], 'f_nu [uJy] (continuum)', 90),
+                               (ax_flam, s['flam'], s['flam_err'], 'f_lambda [erg/s/cm2/A]', 99.9)):
+        ax.fill_between(wave, y - e, y + e, step='mid', color='C0', alpha=0.3, lw=0)
+        ax.step(wave, y, where='mid', color='k', lw=0.5)
+        ax.set_ylabel(lab, fontsize=7)
+        good = np.isfinite(y)
+        if good.any():
+            lo, hi = np.nanpercentile(y[good], [0.5, top])
+            hi = hi * (2.0 if top < 99 else 1.05)
+            pad = 0.1 * (hi - lo)
+            ax.set_ylim(min(lo, 0) - pad, hi + pad)
+        _style_axes(ax)
+    ax_cov.plot(wave, s['coverage'], color='k', lw=0.6)
+    ax_cov.set_ylim(0, 1.05)
+    ax_cov.set_ylabel('coverage', fontsize=7)
+    ax_cov.set_xlabel('wavelength [um]', fontsize=7)
+    _style_axes(ax_cov)
+    sub = (f"target {target['id']} at {target['ra']:.6f} {target['dec']:+.6f}; aperture "
+           f"a={target['a']:.2f}\" b={target['b']:.2f}\" pa={target['pa']:.0f}; "
+           f"{ph.get('EFFEXPTM', np.nan):.0f} s; no aperture correction")
+    _ifu_title(fig, title or os.path.basename(spec_file), sub)
+    fig.tight_layout()
+    fig.savefig(out_path, dpi=150)
+    plt.close(fig)

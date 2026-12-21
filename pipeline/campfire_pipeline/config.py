@@ -320,7 +320,13 @@ def get_stage_config(stage_name, config, obs):
     extended-order flux as background before stage2 can recover it.
     """
     merged = dict(config.get('nirspec', {}).get(stage_name, {}))
-    merged.update(obs.stage_overrides.get(stage_name, {}))
+    if getattr(obs, 'mode', 'msa') == 'ifu':
+        # An IFU observation: [nirspec.ifu.<stage>] holds the stages the MSA
+        # does not share (stage2, stage3) and, for stage1, the settings that
+        # differ from the MSA's.
+        ifu = config.get('nirspec', {}).get('ifu', {}).get(stage_name, {})
+        merged = _merge_nested(merged if stage_name == 'stage1' else {}, ifu)
+    merged = _merge_nested(merged, obs.stage_overrides.get(stage_name, {}))
 
     if stage_name == 'stage1':
         stage2 = dict(config.get('nirspec', {}).get('stage2', {}))
@@ -329,6 +335,17 @@ def get_stage_config(stage_name, config, obs):
             merged = _widen_stage1_ranges_for_extension(merged)
 
     return merged
+
+
+def _merge_nested(base, override):
+    """*base* updated with *override*, tables merged key by key."""
+    out = dict(base)
+    for key, value in override.items():
+        if isinstance(value, dict) and isinstance(out.get(key), dict):
+            out[key] = _merge_nested(out[key], value)
+        else:
+            out[key] = value
+    return out
 
 
 def _widen_stage1_ranges_for_extension(stage1_config):

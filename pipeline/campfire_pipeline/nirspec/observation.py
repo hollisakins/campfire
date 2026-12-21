@@ -45,6 +45,11 @@ DEFAULT_SUBPIXEL_DITHER_POINTS = 1
 # in glob(check_exp_type=True).
 SUPPORTED_EXP_TYPES = ('NRS_MSASPEC', 'NRS_FIXEDSLIT')
 
+# An observation is reduced in one mode, set by ``mode`` in observations.toml:
+# 'msa' (the default; also standalone fixed slits) or 'ifu'. The mode decides
+# which raw exposures belong to it and which stages apply.
+MODE_EXP_TYPES = {'msa': SUPPORTED_EXP_TYPES, 'ifu': ('NRS_IFU',)}
+
 
 def read_nod_type(hdr, filename):
     """Read NOD_TYPE from a primary header, defaulting if missing.
@@ -188,6 +193,41 @@ def _validate_program_slug(obs_name, program_slug):
     )
 
 
+def _check_aperture(obs_name, target):
+    """A target's aperture is a circle (``radius``) or an ellipse (``a``,
+    ``b``, optional ``pa``), in arcsec and degrees east of north; neither
+    means the default circle."""
+    where = f"Observation '{obs_name}', target {target['id']}"
+    ellipse = [k for k in ('a', 'b', 'pa') if k in target]
+    if 'radius' in target and ellipse:
+        raise ValueError(f"{where}: give radius or a/b/pa, not both")
+    if ellipse and not ('a' in target and 'b' in target):
+        raise ValueError(f"{where}: an elliptical aperture needs both a and b")
+    for k in ('radius', 'a', 'b'):
+        if k in target and not float(target[k]) > 0:
+            raise ValueError(f"{where}: {k} must be positive (arcsec)")
+
+
+def _parse_targets(obs_name, entries):
+    """Validate an observation's ``[[<obs>.targets]]`` tables."""
+    targets, seen = [], set()
+    for entry in entries:
+        missing = [k for k in ('id', 'ra', 'dec') if k not in entry]
+        if missing:
+            raise ValueError(f"Observation '{obs_name}': a target is missing {missing}")
+        target = dict(entry)
+        if isinstance(target['id'], bool) or not isinstance(target['id'], int):
+            raise ValueError(
+                f"Observation '{obs_name}': target id {target['id']!r} is not an integer")
+        if target['id'] in seen:
+            raise ValueError(f"Observation '{obs_name}': target id {target['id']} is repeated")
+        seen.add(target['id'])
+        target['ra'], target['dec'] = float(target['ra']), float(target['dec'])
+        _check_aperture(obs_name, target)
+        targets.append(target)
+    return targets
+
+
 @dataclass
 class Observation:
     name: str
@@ -200,6 +240,12 @@ class Observation:
     stage_overrides: dict = field(default_factory=dict)
     config_groups: dict = field(default_factory=dict)
     manual_masks: dict = field(default_factory=dict)
+    mode: str = 'msa'
+    # IFU targets: prior positions written by hand, each a dict with an
+    # integer ``id`` unique in the observation, ``ra``, ``dec`` (deg) and
+    # optional keys (``name``, ``catalog_id``, ``mask_radius``, and the
+    # extraction aperture: ``radius`` or ``a``, ``b``, ``pa``).
+    targets: List[dict] = field(default_factory=list)
 
     directories_setup: bool = False
 
@@ -227,6 +273,11 @@ class Observation:
         _validate_program_slug(name, program_slug)
         data_subdir = obs['data_subdir']
         gratings = obs.get('gratings', [])
+        mode = str(obs.get('mode', 'msa')).lower()
+        if mode not in MODE_EXP_TYPES:
+            raise ValueError(
+                f"Observation '{name}': mode '{mode}' is not one of {sorted(MODE_EXP_TYPES)}")
+        targets = _parse_targets(name, obs.get('targets', []))
 
         files = obs['files']
         if isinstance(files, str):
@@ -275,6 +326,8 @@ class Observation:
             gratings=gratings,
             stage_overrides=stage_overrides,
             config_groups=config_groups,
+            mode=mode,
+            targets=targets,
         )
 
     def setup_workspace_directory(self, data_dir, product_dir, overwrite=False):
@@ -603,6 +656,17 @@ class Observation:
             modes.add((parsed['grating'].lower(), parsed['filter'].lower()))
         return sorted(modes)
 
+    def _is_science_exposure(self, path):
+        """True if the raw file at *path* is an exposure this mode reduces.
+
+        IFU leakage exposures (``IS_IMPRT``) are left out: they are not
+        subtracted yet.
+        """
+        header = fits.getheader(path)
+        if header.get('EXP_TYPE') not in MODE_EXP_TYPES[self.mode]:
+            return False
+        return not (self.mode == 'ifu' and header.get('IS_IMPRT', False))
+
     def glob(self, ext, check_exp_type=False, directory=None):
         """
         Search for files in the Observation's workspace directory, matching the Observation file specification and a given extension.
@@ -621,7 +685,7 @@ class Observation:
             resulti = glob.glob(pattern_path)
 
             if check_exp_type:
-                result += [r for r in resulti if fits.getheader(r)['EXP_TYPE'] in SUPPORTED_EXP_TYPES]
+                result += [r for r in resulti if self._is_science_exposure(r)]
             else:
                 result += resulti
 
