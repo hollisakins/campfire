@@ -2,7 +2,7 @@
 
 import React, { useState, useEffect, useMemo, useCallback } from 'react';
 import { useQueries, type UseQueryResult, useQueryClient } from '@tanstack/react-query';
-import { Camera, Home, Loader2, Move, ZoomIn } from 'lucide-react';
+import { Home, Loader2, Move, ZoomIn } from 'lucide-react';
 import type { SpectrumData1D } from '@/app/api/spectrum/route';
 import { spectrum1dQueryOptions, useSidecarAddress, useSpectrumCacheTrim } from '@/lib/hooks/useSpectrumJson';
 import { usePreferences } from '@/lib/contexts/PreferencesContext';
@@ -25,11 +25,10 @@ import {
 import type { FluxUnit } from './plotting-utils';
 import { RedshiftSliderControl } from './PlottingControls';
 import { AXIS_BUTTON, FluxAxisMenu, inToolbar, TICK_GAP, ToggleChip, ToolButton, useTickWidths } from './SpectrumChrome';
-import { downloadPlotPng } from '@/components/plot/LazyPlot';
 import { FullscreenPlot, ResizablePlot as Plot } from '@/components/plot/FullscreenPlot';
 import { usePlotView } from '@/components/plot/usePlotView';
 
-// No modebar: zoom, pan, home and the PNG export are in the plot's toolbar.
+// No modebar: zoom, pan and home are in the plot's toolbar.
 const PLOT_CONFIG = { responsive: true, displayModeBar: false, displaylogo: false };
 const MARGIN = { r: 20, t: 40, b: 62 };
 
@@ -359,10 +358,6 @@ export const MultiSpectrumViewer: React.FC<MultiSpectrumViewerProps> = ({
           <ToolButton title="Zoom" active={view.dragmode !== 'pan'} onClick={() => view.setDragmode('zoom')}><ZoomIn size={15} /></ToolButton>
           <ToolButton title="Pan" active={view.dragmode === 'pan'} onClick={() => view.setDragmode('pan')}><Move size={15} /></ToolButton>
           <ToolButton title="Reset axes" onClick={view.reset}><Home size={15} /></ToolButton>
-          <ToolButton title="Download PNG" onClick={() => {
-            const gd = frameRef.current?.querySelector('.js-plotly-plot');
-            if (gd) void downloadPlotPng(gd, 'spectrum_comparison');
-          }}><Camera size={15} /></ToolButton>
           {inToolbar(fullscreenButton)}
         </div>
       </div>

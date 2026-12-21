@@ -74,7 +74,7 @@ A spectrum's header holds its data-quality flags, file details (ⓘ) and downloa
 - **Line markers** draws emission lines at the redshift of the **z** box and slider
 - **Fits** overlays the redshift fit and the line fit; a dot marks a line fit made before the redshift changed or the spectrum was re-reduced
 - **Zoom** (the default) and **Pan** set what a drag does; **Home**, or a double-click, resets the view
-- The camera saves the plot as a PNG, and the last button opens it full screen
+- The last button opens the plot full screen
 
 Click the flux axis label to switch between fν and fλ, linear and log, and an automatic or full range. The color bar beside the 2D panel sets its S/N scale: drag its ends or middle, double-click to reset, click for exact values and the colormap.
 

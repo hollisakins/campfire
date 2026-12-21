@@ -2,7 +2,7 @@
 
 import React, { useCallback, useState, useEffect, useMemo } from 'react';
 import dynamic from 'next/dynamic';
-import { AlertCircle, Camera, CircleDashed, Home, Loader2, Move, Square, ZoomIn } from 'lucide-react';
+import { AlertCircle, CircleDashed, Home, Loader2, Move, Square, ZoomIn } from 'lucide-react';
 import { usePreferences } from '@/lib/contexts/PreferencesContext';
 import { useSpectrumJson, useSpectrum1d, useRedshiftFit, useLineFit, useSpectrumSidecarUrls, fullPayloadIsSeparate } from '@/lib/hooks/useSpectrumJson';
 import { useObjectLinesQuery } from '@/lib/hooks/useObjectLinesQuery';
@@ -31,7 +31,6 @@ import { RedshiftSliderControl } from './PlottingControls';
 import { AXIS_BUTTON, FitsMenu, FluxAxisMenu, inToolbar, ScaleBar, SlitIcon, TICK_GAP, ToggleChip, ToolButton, useTickWidths } from './SpectrumChrome';
 import { FullscreenPlot, ResizablePlot as Plot } from '@/components/plot/FullscreenPlot';
 import { usePlotView } from '@/components/plot/usePlotView';
-import { downloadPlotPng } from '@/components/plot/LazyPlot';
 import { CUBE_LAYOUT, EMPTY_OVERLAY, type CubeOverlay, type PlotTool } from './cube/overlay';
 
 /** Longer than Plotly's double-click window (300 ms). */
@@ -44,7 +43,7 @@ const CubePanel = dynamic(() => import('./cube/CubePanel'), {
 });
 
 // Module constants: a new config identity makes react-plotly re-run Plotly.react.
-// No modebar: zoom, pan, home and the PNG export are in the plot's own toolbar.
+// No modebar: zoom, pan and home are in the plot's own toolbar.
 const SPECTRUM_PLOT_CONFIG = { responsive: true, displayModeBar: false, displaylogo: false };
 
 /** The MSA plot's geometry (an IFU plot's is CUBE_LAYOUT): margins, the 1-D and
@@ -1003,10 +1002,6 @@ export const SpectrumPlot: React.FC<SpectrumPlotProps> = ({
           )}
           <div className="mx-1 h-4 w-px bg-border-strong" />
           <ToolButton title="Reset axes" onClick={() => { view.reset(); setCubeHome((n) => n + 1); }}><Home size={15} /></ToolButton>
-          <ToolButton title="Download PNG" onClick={() => {
-            const gd = frameRef.current?.querySelector('.js-plotly-plot');
-            if (gd) void downloadPlotPng(gd, `${grating}_spectrum`);
-          }}><Camera size={15} /></ToolButton>
           {inToolbar(fullscreenButton)}
         </div>
       </div>
