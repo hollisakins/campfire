@@ -2,7 +2,7 @@
 -- B2 (#218) intermediate-product lifecycle harness.
 -- =============================================================================
 -- Builds on the B1 leak gate. Drives the seed's published control object (#3,
--- public program castellano3073) through a full revoke -> recover cycle using
+-- public program go3073) through a full revoke -> recover cycle using
 -- the B2 lifecycle RPCs, and proves end to end that:
 --   A. get_lifecycle_status().enabled is true (the capability marker the deploy
 --      CLI gates `--in-prep` on — confirms B1 is applied to this DB).
@@ -19,7 +19,7 @@
 --
 -- One transaction, ROLLBACK'd. A RAISE (any failed assertion) makes psql exit
 -- non-zero; success prints the PASS marker. Seed-anchored: admin@=1111…,
--- user@=2222…, control object id=3 in castellano3073.
+-- user@=2222…, control object id=3 in go3073.
 -- =============================================================================
 \set ON_ERROR_STOP on
 \set ADMIN '11111111-1111-1111-1111-111111111111'

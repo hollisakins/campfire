@@ -18,7 +18,7 @@
 --          -v ON_ERROR_STOP=1 -f python/tests/sql/b1_deploy_status_leak.sql
 -- A RAISE (leak) makes psql exit non-zero; success prints the PASS marker.
 -- Seed-anchored: user@=2222…, admin@=1111…, victims = objects 1 & 2 in the
--- public program castellano3073, control = object 3 (published).
+-- public program go3073, control = object 3 (published).
 -- =============================================================================
 \set ON_ERROR_STOP on
 BEGIN;
@@ -108,14 +108,14 @@ DO $$
 DECLARE leaked int; shown int;
 BEGIN
   SELECT count(*) INTO leaked
-    FROM public.get_filtered_object_ids(ARRAY['castellano3073']::text[], p_include_unpublished := false) g
+    FROM public.get_filtered_object_ids(ARRAY['go3073']::text[], p_include_unpublished := false) g
     WHERE g.object_name IN (SELECT object_name FROM _vobjname);
   IF leaked <> 0 THEN
     RAISE EXCEPTION 'RPC LEAK: get_filtered_object_ids(p_include_unpublished=false) returns % unpublished objects (expected 0)', leaked;
   END IF;
 
   SELECT count(*) INTO shown
-    FROM public.get_filtered_object_ids(ARRAY['castellano3073']::text[], p_include_unpublished := true) g
+    FROM public.get_filtered_object_ids(ARRAY['go3073']::text[], p_include_unpublished := true) g
     WHERE g.object_name IN (SELECT object_name FROM _vobjname);
   IF shown <> 2 THEN
     RAISE EXCEPTION 'RPC SWITCH BROKEN: get_filtered_object_ids(p_include_unpublished=true) returns %/2 unpublished objects', shown;

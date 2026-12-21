@@ -68,6 +68,8 @@ SELECT storage_key, content_hash, backend, bucket, product_type, program_slug, s
 FROM (
   SELECT DISTINCT ON (content_hash) storage_key, content_hash, backend, bucket, product_type, program_slug, size_bytes
   FROM dr_manifest WHERE tag = 'DR-seed' AND product_type IN ('spectrum_json', 'zfit', 'spectrum_1d_json', 'nirspec_lines_json')
+    -- proprietary members: their copies live under archive/ (a public one's under public/)
+    AND program_slug IN (SELECT program_slug FROM programs WHERE NOT is_public)
   ORDER BY content_hash, storage_key
 ) d
 LIMIT 3;

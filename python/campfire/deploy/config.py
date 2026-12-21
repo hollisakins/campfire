@@ -14,7 +14,9 @@ The two decisions that used to be tangled are now independent:
         in the environment no longer wins by precedence — it is ignored unless the
         mode is explicitly requested.
       - ``local``: ``--local`` (or ``CAMPFIRE_DEPLOY_MODE=local``) — the local
-        Supabase instance with the standard CLI service-role key.
+        Supabase instance with the standard CLI service-role key, and the local
+        object store (``CAMPFIRE_LOCAL_S3_*``, ``scripts/localdev``) in place of
+        every configured bucket. Nothing in this mode leaves the machine.
 
   * **Object-store credentials** — the ``data`` / ``tiles`` / ``osn`` storage
     sections are resolved from env vars / TOML *independently of the Supabase
@@ -242,6 +244,44 @@ _LOCAL_SUPABASE_SERVICE_ROLE_KEY = (
 )
 
 
+_LOOPBACK_HOSTS = ('127.0.0.1', 'localhost', '::1')
+
+
+def _require_loopback(url: str, name: str) -> None:
+    from urllib.parse import urlparse
+    host = urlparse(url).hostname
+    if host not in _LOOPBACK_HOSTS:
+        raise ValueError(f"{name} points at {host!r}; local deploy mode only talks to this machine.")
+
+
+def _local_storage_sections() -> dict:
+    """Storage sections of local deploy mode, from CAMPFIRE_LOCAL_S3_* only.
+
+    ``scripts/localdev/localdev.py env`` sets them to the local store (its
+    proxy). Data and tiles go to the local ``data`` / ``tiles`` buckets; a
+    tile's public URL is the store's own path. Without them there is no
+    storage section, so an upload fails instead of reaching a configured
+    remote bucket.
+    """
+    endpoint = (os.environ.get('CAMPFIRE_LOCAL_S3_ENDPOINT') or '').rstrip('/')
+    if not endpoint:
+        return {}
+    _require_loopback(endpoint, 'CAMPFIRE_LOCAL_S3_ENDPOINT')
+    common = {
+        'endpoint': endpoint,
+        'access_key_id': os.environ.get('CAMPFIRE_LOCAL_S3_ACCESS_KEY_ID', ''),
+        'secret_access_key': os.environ.get('CAMPFIRE_LOCAL_S3_SECRET_ACCESS_KEY', ''),
+        'region': os.environ.get('CAMPFIRE_LOCAL_S3_REGION') or 'local',
+        'force_path_style': True,
+        'backend': 'osn',
+    }
+    return {
+        'r2': {**common, 'bucket_name': 'data'},
+        'r2_osn': {**common, 'bucket_name': 'data'},
+        'r2_tiles': {**common, 'bucket_name': 'tiles', 'public_url_base': f'{endpoint}/tiles'},
+    }
+
+
 def load_config(
     config_path: str | None = None,
     *,
@@ -252,7 +292,8 @@ def load_config(
     Load deployment credentials (Supabase + object storage).
 
     Object-storage sections (``r2`` / ``r2_tiles`` / ``r2_osn``) are resolved from
-    env vars + TOML in **every** mode, independently of the Supabase auth decision.
+    env vars + TOML in the login and service-role modes, independently of the
+    Supabase auth decision; local mode uses the local store only.
     The Supabase auth mode — tagged on ``config['supabase']['_auth_mode']`` — is
     chosen *explicitly*, never by which credentials happen to be lying around
     (issue #250):
@@ -266,7 +307,9 @@ def load_config(
         service-role key present in the env is used ONLY when this mode is
         explicitly requested; it never silently wins.
       - ``local`` (``--local`` / ``CAMPFIRE_DEPLOY_MODE=local``): the local instance
-        (127.0.0.1:54321) with the standard Supabase CLI service-role key.
+        (127.0.0.1:54321) with the standard Supabase CLI service-role key, and
+        storage from ``CAMPFIRE_LOCAL_S3_*`` only (no section without it). Any
+        URL off this machine is refused.
 
     ``local`` and ``service_role`` args are the flag overrides; absent them the
     mode comes from ``CAMPFIRE_DEPLOY_MODE`` (default ``login``).
@@ -274,15 +317,17 @@ def load_config(
     mode = _resolve_deploy_mode(local=local, service_role=service_role)
     toml_config = _find_toml(config_path)
 
-    # Storage first — same in every mode, decoupled from auth.
-    base = _resolve_storage_sections(toml_config)
-
     if mode == 'local':
+        # Storage too comes from the local stack only, never from the deploy
+        # config: on a deploy machine that config names production's buckets,
+        # and a local deploy must not write there.
+        base = _local_storage_sections()
         # A native stack (`supabase start --runtime native`) listens on a random
         # port: CAMPFIRE_LOCAL_SUPABASE_URL (and, if the stack uses another
         # key, CAMPFIRE_LOCAL_SUPABASE_SERVICE_ROLE_KEY) override the CLI's
         # fixed 127.0.0.1:54321 / demo key.
         local_url = os.environ.get('CAMPFIRE_LOCAL_SUPABASE_URL') or _LOCAL_SUPABASE_URL
+        _require_loopback(local_url, 'CAMPFIRE_LOCAL_SUPABASE_URL')
         base['supabase'] = {
             'url': local_url.rstrip('/'),
             'service_role_key': os.environ.get('CAMPFIRE_LOCAL_SUPABASE_SERVICE_ROLE_KEY') or _LOCAL_SUPABASE_SERVICE_ROLE_KEY,
@@ -290,6 +335,9 @@ def load_config(
         }
         print(f"  Using local Supabase at {local_url}")
         return base
+
+    # Storage first — same in the remote modes, decoupled from auth.
+    base = _resolve_storage_sections(toml_config)
 
     if mode == 'service_role':
         # url + service_role_key from env (canonical) then TOML [supabase] gaps.

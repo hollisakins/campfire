@@ -84,3 +84,6 @@ reports/
 scripts/scale_db/*.dump
 scripts/scale_db/*.sha256
 scripts/scale_db/LATEST
+
+# Local stack state (scripts/localdev)
+.localdev/

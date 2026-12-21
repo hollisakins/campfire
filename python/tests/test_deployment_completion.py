@@ -71,7 +71,7 @@ class _FakeFlusher:
 def _install_push(monkeypatch, log, *, to_upload, unchanged):
     plan = PushPlan(to_upload=list(to_upload), new=list(to_upload),
                     unchanged=list(unchanged))
-    monkeypatch.setattr(push_mod, 'open_reducer_store', lambda: object())
+    monkeypatch.setattr(push_mod, 'open_reducer_store', lambda config: object())
     monkeypatch.setattr(push_mod, 'plan_remote_push', lambda *a, **k: (plan, {}))
     monkeypatch.setattr(push_mod, 'registration_flusher',
                         lambda *a, **k: _FakeFlusher())

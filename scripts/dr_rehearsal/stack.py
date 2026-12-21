@@ -95,8 +95,13 @@ def discover() -> Stack:
             continue
         done = subprocess.run(command, cwd=REPO, capture_output=True, text=True)
         variables = parse_status(done.stdout)
-        if variables:
+        # Another CLI version may not read the stack's state and print an error
+        # object instead: try the next command (the pinned one).
+        if variables.get('API_URL'):
             return stack_from(variables)
+        if variables.get('error'):
+            last = str(variables['error'])[:200]
+            continue
         last = (done.stderr or done.stdout).strip().splitlines()[-1:] and (done.stderr or done.stdout).strip().splitlines()[-1]
     raise StackError(f"could not read the local stack's status ({last or 'no supabase CLI on PATH'}); "
                      "start it with `supabase start --runtime native`.")

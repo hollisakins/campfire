@@ -35,6 +35,13 @@ pip install campfire-jwst==X.Y.Z
   stream left them out, so a mirrored catalog held NULL for both. The next
   `campfire sync` fills them only for spectra that changed since the last
   sync; `campfire sync --full` fills them all.
+- **Deploy: local mode stays on this machine.** With `--local` /
+  `CAMPFIRE_DEPLOY_MODE=local`, files went to whatever bucket the deploy
+  config named (on a deploy machine, production's) while rows went to the
+  local database. Storage now comes only from `CAMPFIRE_LOCAL_S3_*` (set by
+  `scripts/localdev/localdev.py env`), any URL off this machine is refused,
+  and the deploy no longer writes local rows into the mirror under
+  `$CAMPFIRE_ROOT`.
 - **Deploy: a redeploy prunes stale targets that were only inspected.** The
   prune step counted the target-level `redshift_quality` / `redshift_inspected`
   rows in the flag history (left from before inspection moved to objects) as

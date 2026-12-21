@@ -122,8 +122,9 @@ enabled = true
 [storage]
 enabled = true
 # The maximum file size allowed (e.g. "5MB", "500KB"). Local only (production
-# storage is OSN and R2): a NIRSpec rate file is ~100 MB, an IFU spectrum ~200 MB.
-file_size_limit = "1GiB"
+# storage is OSN and R2): a NIRSpec rate file is ~100 MB, an IFU spectrum ~200 MB,
+# a field mosaic several GB.
+file_size_limit = "5GiB"
 
 # Image transformation API is available to Supabase Pro plan.
 # [storage.image_transformation]
