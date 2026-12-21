@@ -82,9 +82,10 @@ its sidecars, `line_fits` + `lines`, `catalog_matches` + `photometry`
 (+ bands by trigger), one published deployment per observation plus a draft and a
 revoked one each with one spectrum attached, a few published `mosaics` of one
 real field plus a draft one, the `fields` rows, and two share links (one live, one
-revoked; password `seed-link-password`). The objects of `castellano3073` are numbered
-first so the seed-anchored harnesses keep objects 1-3. Keep the file under 2 MB
-(`--objects-per-program` controls the sample size).
+revoked; password `seed-link-password`). The objects of `go3073` are numbered
+first so the seed-anchored harnesses keep objects 1-3. Keep `DR-seed` under 2000
+members: the release guards read it in one 2000-row page (`--objects-per-program`,
+default 3, controls the sample size).
 
 ### Release demo data (optional)
 

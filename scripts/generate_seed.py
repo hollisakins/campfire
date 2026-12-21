@@ -31,7 +31,7 @@ Two scrubs are enforced here and re-checked by `scripts/check_seed_privacy.py`:
 Targets are cross-matched into `objects` table entries in-process (per-field
 friends-of-friends via `campfire.deploy.objects`), so no `campfire deploy objects`
 follow-up is needed after `supabase db reset`. The objects of the anchor program
-(`castellano3073`) are numbered first so that the seed-anchored harnesses in
+(`go3073`) are numbered first so that the seed-anchored harnesses in
 `python/tests/sql/` (objects 1 & 2 as lifecycle victims, object 3 as the
 published control) keep their ids.
 
@@ -45,7 +45,7 @@ of one real field plus a draft one, the `fields` rows, and two share links
 
 Usage:
     python scripts/generate_seed.py
-    python scripts/generate_seed.py --objects-per-program 10
+    python scripts/generate_seed.py --objects-per-program 2
     python scripts/check_seed_privacy.py       # re-check the output
 """
 
@@ -184,7 +184,7 @@ SYNTHETIC_UUIDS = (ADMIN_UUID, USER_UUID, VIEWER_UUID, LINK_OBS_UUID, LINK_REVOK
 # The program whose objects are numbered first: python/tests/sql/b1_*.sql and
 # b2_*.sql use objects 1 & 2 as lifecycle victims and object 3 as the published
 # control, all in this program.
-ANCHOR_PROGRAM = 'castellano3073'
+ANCHOR_PROGRAM = 'go3073'
 
 # Programs the seed marks proprietary (after inserting them as the public
 # programs they are in production), so the local site and the data-release
@@ -402,6 +402,11 @@ def select_targets(supabase, targets_per_program: int, program_slugs: list[str])
     - 1 with quality 2-3 (tentative/probable)
     - 1 with quality 0 (uninspected)
     - 1 with quality 1 (impossible) if available
+
+    `targets_per_program` caps that list, except for PROPRIETARY_FIXTURES: the
+    fixtures need objects only those programs observed (the needs-review
+    object of seed_admin_fixtures.sql), and their quality 0-1 targets are the
+    ones that do not cross-match into a public program's object.
     """
     slugs = sorted(program_slugs)
 
@@ -445,8 +450,8 @@ def select_targets(supabase, targets_per_program: int, program_slugs: list[str])
         # Quality 1 (impossible)
         take(by_quality(slug, 1, 1))
 
-        # Cap at targets_per_program
-        program_targets = program_targets[:targets_per_program]
+        if slug not in PROPRIETARY_FIXTURES:
+            program_targets = program_targets[:targets_per_program]
 
         print(f"  Program {slug}: selected {len(program_targets)} targets "
               f"(object qualities: {[t.pop('_quality') for t in program_targets]})")
@@ -844,12 +849,7 @@ def build_seed_objects(
     target FKs and list members linked.
 
     Returns (objects, target_id -> object_db_id map). Each object dict
-    is augmented with a `_db_id` integer used when emitting SQL, and carries
-    its name as `object_name`.
-
-    campfire.deploy.objects reads a target's integer key as `id` and its name
-    as `target_id`, and names an object `object_id`; the targets are handed to
-    it in that shape and the objects renamed on the way out.
+    is augmented with a `_db_id` integer used when emitting SQL.
     """
     spectra_map: dict[str, list[dict]] = defaultdict(list)
     for s in spectra:
@@ -861,7 +861,7 @@ def build_seed_objects(
 
     by_field: dict[str, list[dict]] = defaultdict(list)
     for t in targets:
-        by_field[t['field']].append({**t, 'id': t['target_id'], 'target_id': t['target_name']})
+        by_field[t['field']].append(t)
 
     all_objects: list[dict] = []
     target_to_object_db_id: dict[int, int] = {}
@@ -872,10 +872,9 @@ def build_seed_objects(
         groups = cluster_targets(field_targets, radius_arcsec)
         field_objects = build_objects(field_targets, groups, spectra_map)
         for obj in field_objects:
-            obj['object_name'] = obj.pop('object_id')
             obj['_db_id'] = next_id
             next_id += 1
-            for target_db_id in obj['_member_db_ids']:
+            for target_db_id in obj['_member_target_ids']:
                 target_to_object_db_id[target_db_id] = obj['_db_id']
         all_objects.extend(field_objects)
 
@@ -935,7 +934,7 @@ def copy_inspection_state_to_objects(
 
     for obj in objects:
         member_targets = [
-            targets_by_id[tid] for tid in obj['_member_db_ids']
+            targets_by_id[tid] for tid in obj['_member_target_ids']
             if tid in targets_by_id
         ]
 
@@ -1924,8 +1923,9 @@ def main():
         description='Generate Supabase seed data from production database'
     )
     parser.add_argument(
-        '--objects-per-program', type=int, default=5,
-        help='Maximum objects to select per program (default: 5)'
+        '--objects-per-program', type=int, default=3,
+        help='Maximum objects to select per program (default: 3; DR-seed must stay '
+             'under 2000 members)'
     )
     parser.add_argument(
         '--line-fit-targets', type=int, default=6,
