@@ -2630,7 +2630,7 @@ BEGIN
            s.grating, s.filter, s.mode, s.fits_path, s.file_hash, s.science_hash, s.file_size,
            s.signal_to_noise, s.exposure_time,
            s.cfpipe_version, s.crds_context, s.cal_version, s.date_obs, s.reduced_at,
-           s.redshift_auto, s.dq_flags,
+           s.redshift_auto, s.chi2_min, s.confidence, s.dq_flags,
            -- program_slug / observation are the trigger-owned row-local copies
            -- of the parent target's (perf T2-A, #504), so they read off the
            -- spectra row; targets is joined only for field and the object link.
@@ -2753,6 +2753,8 @@ BEGIN
         'date_obs', m.date_obs,
         'reduced_at', m.reduced_at,
         'redshift_auto', m.redshift_auto,
+        'chi2_min', m.chi2_min,
+        'confidence', m.confidence,
         'dq_flags', m.dq_flags,
         'program_slug', m.program_slug,
         'observation', m.observation,
