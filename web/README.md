@@ -40,14 +40,17 @@ a `TILES_` infix (`S3_TILES_*` / `R2_TILES_*`), e.g. `S3_TILES_BUCKET_NAME`,
 `S3_TILES_ACCOUNT_ID`. Tiles stay on R2 (for the CDN edge cache) even when the
 data bucket points elsewhere.
 
-### Local Supabase (optional)
+### Local stack
 
-For local development with a full database:
+To run the portal against a local database and bucket instead of production
+(the seed, plus anything you deploy with `campfire deploy` in local mode):
 
 ```bash
-supabase start
-cd ../supabase && supabase db reset  # Apply migrations + seed data
+python scripts/localdev/localdev.py up      # from the repo root; writes web/.env.development.local
+npm run dev
 ```
+
+See `scripts/localdev/README.md`.
 
 ## Features
 

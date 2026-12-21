@@ -40,6 +40,7 @@ Programs carry access control: proprietary programs are visible only to their me
 - **Git worktrees:** the editable installs point at the main checkout; if running code from a worktree, make sure to set  `PYTHONPATH=<worktree>/layout:<worktree>/pipeline:<worktree>/python` (only the packages you changed are needed).
 - [FitsGL](https://github.com/hollisakins/fitsgl) (the client's `[fitsgl]` extra, `fitsgl` on PyPI) is installed as a sibling checkout before `./python` when co-developing it; details in `python/README.md`.
 - The web app needs `web/.env.local` (see `web/README.md`). A local database runs without Docker: `supabase start --runtime native` (see `supabase/AGENTS.md`).
+- **To see a change in the portal, or what a deploy would look like, use the local stack:** `python scripts/localdev/localdev.py up` (local database with the seed, local bucket whose misses read through to production, `web/.env.development.local`), then `npm run dev`; `eval "$(python scripts/localdev/localdev.py env)"` makes `campfire deploy` write to it. Never point a test deploy at production or staging. See `scripts/localdev/README.md`.
 
 ## Build and test
 

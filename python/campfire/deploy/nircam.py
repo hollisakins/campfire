@@ -898,7 +898,7 @@ def deploy_nircam(field, config, filters=None, dry_run=False, draft=False,
 
     from campfire.deploy.push import open_reducer_store
     client = get_supabase_client(config)
-    store = open_reducer_store()
+    store = open_reducer_store(config)
     _check_nircam_plan_remote(client, plan, store)
 
     print()

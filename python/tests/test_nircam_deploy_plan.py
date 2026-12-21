@@ -227,7 +227,7 @@ def remote_stubs(monkeypatch):
             p.stats[t.r2_key] = (0.0, 999)
         return p, {}
     monkeypatch.setattr(push, 'plan_remote_push', fake_plan_remote_push)
-    monkeypatch.setattr(push, 'open_reducer_store', lambda: None)
+    monkeypatch.setattr(push, 'open_reducer_store', lambda config: None)
     monkeypatch.setattr(nc, '_existing_exposure_keys', lambda client, recs: {('x',)})
     return seen
 
@@ -418,7 +418,7 @@ def test_manifests_follow_their_mosaics(fake_field, monkeypatch, capsys, fails):
             return {}
 
     monkeypatch.setattr(push, 'plan_remote_push', fake_plan_remote_push)
-    monkeypatch.setattr(push, 'open_reducer_store', lambda: None)
+    monkeypatch.setattr(push, 'open_reducer_store', lambda config: None)
     monkeypatch.setattr(push, 'registration_flusher',
                         lambda *a, **k: SimpleNamespace(add=lambda t: None, flush=lambda: None))
     monkeypatch.setattr(nc, '_existing_exposure_keys', lambda client, recs: set())
@@ -557,7 +557,7 @@ def test_one_changelog_over_several_instruments_goes_where_something_changed(fak
         return check
 
     import campfire.deploy.push as push
-    monkeypatch.setattr(push, 'open_reducer_store', lambda: None)
+    monkeypatch.setattr(push, 'open_reducer_store', lambda config: None)
     for nothing_changes, several, expect in [(True, True, None), (False, True, 'new F444W'),
                                              (True, False, 'new F444W')]:
         monkeypatch.setattr(nc, '_check_nircam_plan_remote', remote(nothing_changes))

@@ -337,7 +337,7 @@ def _deploy_intermediates_only(
     from campfire.deploy.push import (
         open_reducer_store, plan_remote_push, registration_flusher,
     )
-    store = open_reducer_store()
+    store = open_reducer_store(config)
     plan, _server_rows = plan_remote_push(sb, store, upload_tasks, backend='osn')
     print(f"Plan: {plan.summary()}")
 
@@ -743,7 +743,7 @@ def deploy_observation(
         store = None
         if not supabase_only:
             from campfire.deploy.push import open_reducer_store
-            store = open_reducer_store()
+            store = open_reducer_store(config)
         _check_plan_remote(sb, plan, store, prune=not source_ids)
 
         print()

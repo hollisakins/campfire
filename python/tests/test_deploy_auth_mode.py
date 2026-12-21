@@ -29,6 +29,10 @@ def _clear_env(monkeypatch):
     monkeypatch.delenv("CAMPFIRE_DEPLOY_MODE", raising=False)
     for var in _SUPABASE_ENV:
         monkeypatch.delenv(var, raising=False)
+    for var in ("CAMPFIRE_LOCAL_SUPABASE_URL", "CAMPFIRE_LOCAL_SUPABASE_SERVICE_ROLE_KEY",
+                "CAMPFIRE_LOCAL_S3_ENDPOINT", "CAMPFIRE_LOCAL_S3_ACCESS_KEY_ID",
+                "CAMPFIRE_LOCAL_S3_SECRET_ACCESS_KEY", "CAMPFIRE_LOCAL_S3_REGION"):
+        monkeypatch.delenv(var, raising=False)
 
 
 # --------------------------------------------------------------------------
@@ -172,6 +176,39 @@ def test_local_mode(monkeypatch):
     assert sb["service_role_key"]
     assert "supabase_token" not in sb
     assert "_token_manager" not in sb
+
+
+def test_local_mode_never_uses_configured_storage(monkeypatch):
+    # The deploy config of a deploy machine names production's buckets; local
+    # mode must not pick them up.
+    _clear_env(monkeypatch)
+    for var in ("CAMPFIRE_S3_OSN_ENDPOINT", "CAMPFIRE_S3_OSN_ACCESS_KEY_ID",
+                "CAMPFIRE_S3_OSN_SECRET_ACCESS_KEY", "CAMPFIRE_S3_OSN_BUCKET_NAME"):
+        monkeypatch.setenv(var, "https://prod.example" if var.endswith("ENDPOINT") else "prod")
+    monkeypatch.delenv("CAMPFIRE_LOCAL_S3_ENDPOINT", raising=False)
+    config = load_config(local=True)
+    assert not {"r2", "r2_osn", "r2_tiles"} & set(config)
+
+    monkeypatch.setenv("CAMPFIRE_LOCAL_S3_ENDPOINT", "http://127.0.0.1:54380/storage/v1/s3/")
+    monkeypatch.setenv("CAMPFIRE_LOCAL_S3_ACCESS_KEY_ID", "local-id")
+    monkeypatch.setenv("CAMPFIRE_LOCAL_S3_SECRET_ACCESS_KEY", "local-secret")
+    config = load_config(local=True)
+    for section, bucket in (("r2", "data"), ("r2_osn", "data"), ("r2_tiles", "tiles")):
+        assert config[section]["endpoint"] == "http://127.0.0.1:54380/storage/v1/s3"
+        assert config[section]["bucket_name"] == bucket
+        assert config[section]["access_key_id"] == "local-id"
+    assert config["r2_tiles"]["public_url_base"] == "http://127.0.0.1:54380/storage/v1/s3/tiles"
+
+
+@pytest.mark.parametrize("var, url", [
+    ("CAMPFIRE_LOCAL_S3_ENDPOINT", "https://osn.example/storage"),
+    ("CAMPFIRE_LOCAL_SUPABASE_URL", "https://api.example"),
+])
+def test_local_mode_refuses_remote_urls(monkeypatch, var, url):
+    _clear_env(monkeypatch)
+    monkeypatch.setenv(var, url)
+    with pytest.raises(ValueError, match="only talks to this machine"):
+        load_config(local=True)
 
 
 def test_login_overwrites_foreign_toml_url(tmp_path, monkeypatch):

@@ -136,7 +136,7 @@ def default_upload_workers(backend: Optional[str] = None) -> int:
     return 16
 
 
-def open_reducer_store():
+def open_reducer_store(config: dict):
     """Open the local storage mirror for push bookkeeping, or None.
 
     Best-effort by design: the mirror only supplies the stat fast-path and the
@@ -144,7 +144,12 @@ def open_reducer_store():
     a comparable server identity is hashed instead of stat-skipped). A schema
     mismatch (older client db) degrades gracefully rather than blocking a
     deploy.
+
+    None in local deploy mode: the mirror under ``$CAMPFIRE_ROOT`` mirrors the
+    archive, and the local stack's registry rows must not be cached into it.
     """
+    if (config or {}).get('supabase', {}).get('_auth_mode') == 'local':
+        return None
     try:
         from campfire.db.store import LocalStore
         ensure_data_dir()
@@ -436,7 +441,7 @@ def push_observation(
         return {'planned': 0, 'pushed': 0, 'failed': 0, 'skipped': 0}
 
     client = get_supabase_client(config)
-    store = open_reducer_store()
+    store = open_reducer_store(config)
     plan, _server_rows = plan_remote_push(client, store, tasks, backend='osn',
                                           apply_backfill=not dry_run)
     print(f"  Plan: {plan.summary()}")
@@ -654,7 +659,7 @@ def _push_field_instrument(
         return {'planned': 0, 'pushed': 0, 'failed': 0, 'skipped': 0}
 
     client = get_supabase_client(config)
-    store = open_reducer_store()
+    store = open_reducer_store(config)
     plan, _server_rows = plan_remote_push(client, store, tasks, backend='osn',
                                           apply_backfill=not dry_run)
     print(f"  Plan: {plan.summary()}")
