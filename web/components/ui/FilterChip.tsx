@@ -118,6 +118,8 @@ interface FilterChipProps {
   onModeChange?: (mode: 'any' | 'all') => void;
   /** Mount with the dropdown open (a chip the user just asked for). */
   defaultOpen?: boolean;
+  /** 'sm': as tall as a 28 px icon button, for a row of them. */
+  size?: 'md' | 'sm';
 }
 
 export const FilterChip: React.FC<FilterChipProps> = ({
@@ -128,6 +130,7 @@ export const FilterChip: React.FC<FilterChipProps> = ({
   multiSelect = true,
   className = '',
   disabled = false,
+  size = 'md',
   shortcut,
   searchable = false,
   footerLink,
@@ -233,7 +236,7 @@ export const FilterChip: React.FC<FilterChipProps> = ({
       <button
         onClick={() => !disabled && setIsOpen(!isOpen)}
         className={`
-          inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full text-sm font-medium
+          inline-flex items-center gap-1.5 rounded-full font-medium ${size === 'sm' ? 'h-7 px-2.5 text-xs' : 'px-3 py-1.5 text-sm'}
           border transition-all duration-150
           ${disabled ? 'opacity-60 cursor-not-allowed' : ''}
           ${isActive

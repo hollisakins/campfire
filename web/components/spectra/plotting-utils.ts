@@ -14,6 +14,8 @@ export interface PlotColors {
   grid: string;
   text: string;
   textSecondary: string;
+  /** panel borders and tick marks */
+  frame: string;
 }
 
 /**
@@ -21,7 +23,7 @@ export interface PlotColors {
  */
 export function getPlotColors(): PlotColors {
   if (typeof window === 'undefined') {
-    return { bg: '#ffffff', paper: '#f8fafc', grid: '#e2e8f0', text: '#0f172a', textSecondary: '#64748b' };
+    return { bg: '#ffffff', paper: '#f8fafc', grid: '#e2e8f0', text: '#0f172a', textSecondary: '#64748b', frame: '#d7cbb9' };
   }
   const style = getComputedStyle(document.documentElement);
   return {
@@ -30,6 +32,59 @@ export function getPlotColors(): PlotColors {
     grid: style.getPropertyValue('--plot-grid').trim() || '#e2e8f0',
     text: style.getPropertyValue('--plot-text').trim() || '#0f172a',
     textSecondary: style.getPropertyValue('--plot-text-secondary').trim() || '#64748b',
+    frame: style.getPropertyValue('--border-strong').trim() || '#d7cbb9',
+  };
+}
+
+/** A log flux axis's ticks: 1, 2, 5 per decade, labelled in full (0.5, not Plotly's bare 5). */
+export const LOG_TICKS = Array.from({ length: 13 }, (_, k) => 10 ** (k - 6)).flatMap((d) => [d, 2 * d, 5 * d]);
+
+/** A log axis's auto range (log10 units): the linear range's top, and a floor
+ *  under the positive flux (its 1st percentile, edges trimmed as Auto-y does)
+ *  rather than the linear range's bottom, which sits at or below zero. */
+export const logRange = ([, hi]: [number, number], flux: number[], edgeTrim = 20): [number, number] => {
+  const pos = flux.slice(edgeTrim, flux.length - edgeTrim).filter((v) => Number.isFinite(v) && v > 0).sort((a, b) => a - b);
+  const p1 = pos.length > 0 ? pos[Math.floor(0.01 * (pos.length - 1))]! : hi / 30;
+  return [Math.log10(Math.max(hi / 1e3, Math.min(p1 / 1.5, hi / 2))), Math.log10(hi)];
+};
+
+/** A log flux axis's minor ticks: 1–9 per decade. Plotly's own pick, on an
+ *  axis with array major ticks, can run to hundreds of thousands of marks
+ *  and seconds per redraw. */
+const LOG_MINOR = Array.from({ length: 13 }, (_, k) => 10 ** (k - 6)).flatMap((d) => [1, 2, 3, 4, 5, 6, 7, 8, 9].map((m) => m * d));
+
+/** A log flux axis: ticks at 1, 2, 5 per decade, minor ticks at 1–9 (spread after axisTicks). */
+export function logAxis(colors: PlotColors) {
+  return {
+    type: 'log' as const,
+    tickvals: LOG_TICKS,
+    tickformat: '~g',
+    minor: { tickmode: 'array' as const, tickvals: LOG_MINOR, ticks: 'outside' as const, ticklen: 3, tickcolor: colors.frame, showgrid: false },
+  };
+}
+
+/** Outside tick marks, with minor ticks between them, for a framed panel's axis. */
+export function axisTicks(colors: PlotColors) {
+  return {
+    ticks: 'outside' as const,
+    ticklen: 5,
+    tickcolor: colors.frame,
+    minor: { ticks: 'outside' as const, ticklen: 3, tickcolor: colors.frame, showgrid: false },
+  };
+}
+
+/** A thin border around the panel of axes `x` and `y` (e.g. 'x', 'y2'), as a
+ *  shape in their domains: it holds still under zoom, and frames a panel
+ *  whose axes run along only two of its sides. */
+export function panelFrame(x: string, y: string, colors: PlotColors) {
+  return {
+    type: 'rect' as const,
+    xref: `${x} domain`,
+    yref: `${y} domain`,
+    x0: 0, x1: 1, y0: 0, y1: 1,
+    line: { color: colors.frame, width: 1 },
+    fillcolor: 'rgba(0,0,0,0)',
+    layer: 'above' as const,
   };
 }
 
@@ -117,6 +172,32 @@ export function convertToFlambda(fnuValue: number, wavelength: number): number {
  */
 export function getFluxLabel(unit: FluxUnit): string {
   return unit === 'fnu' ? 'fν (μJy)' : 'fλ (erg/s/cm²/Å)';
+}
+
+const SUPERSCRIPT: Record<string, string> = {
+  '-': '⁻', '0': '⁰', '1': '¹', '2': '²', '3': '³', '4': '⁴', '5': '⁵', '6': '⁶', '7': '⁷', '8': '⁸', '9': '⁹',
+};
+
+/**
+ * The power of ten an fλ axis is labelled in, so its ticks read 1–10 rather
+ * than 3e-19: from the 99th percentile of |fλ|, which a few noise spikes don't move.
+ */
+export function flambdaExponent(values: ArrayLike<number | null>): number {
+  const abs: number[] = [];
+  for (let i = 0; i < values.length; i++) {
+    const v = values[i];
+    if (v !== null && Number.isFinite(v) && v !== 0) abs.push(Math.abs(v));
+  }
+  if (abs.length === 0) return -20;
+  abs.sort((a, b) => a - b);
+  return Math.floor(Math.log10(abs[Math.min(abs.length - 1, Math.floor(0.99 * abs.length))]));
+}
+
+/** The 1-D flux axis's label; fλ carries its power of ten (flambdaExponent). */
+export function fluxAxisLabel(unit: FluxUnit, exponent: number): string {
+  if (unit === 'fnu') return 'fν [μJy]';
+  const power = String(exponent).split('').map((c) => SUPERSCRIPT[c] ?? c).join('');
+  return `fλ [10${power} erg s⁻¹ cm⁻² Å⁻¹]`;
 }
 
 /**
@@ -391,6 +472,14 @@ export function buildRestFrameAxis(options: {
   const { redshift, obsMin, obsMax, colors, domain, anchor } = options;
   const factor = 10000 / (1 + redshift);
   const ticks = computeNiceRestTicks(obsMin, obsMax, factor);
+  // minor ticks: fifths of the major step, quarters of a 2×10ⁿ one
+  const minor: number[] = [];
+  if (ticks.length >= 2) {
+    const step = ticks[1]! - ticks[0]!;
+    const lead = Math.round(step / Math.pow(10, Math.floor(Math.log10(step))));
+    const m = step / (lead === 2 ? 4 : 5);
+    for (let t = Math.ceil((obsMin * factor) / m) * m; t <= obsMax * factor; t += m) minor.push(t / factor);
+  }
   return {
     overlaying: 'x' as const,
     side: 'top' as const,
@@ -399,7 +488,9 @@ export function buildRestFrameAxis(options: {
     tickvals: ticks.map(å => å / factor),
     ticktext: ticks.map(å => `${parseFloat(å.toFixed(1))} Å`),
     ticks: 'outside' as const,
-    tickcolor: colors.textSecondary,
+    ticklen: 5,
+    tickcolor: colors.frame,
+    minor: { tickmode: 'array' as const, tickvals: minor, ticks: 'outside' as const, ticklen: 3, tickcolor: colors.frame, showgrid: false },
     tickfont: { size: 11, color: colors.textSecondary },
     showgrid: false,
     zeroline: false,
@@ -483,3 +574,33 @@ export function buildEmissionLineOverlayAxis(overlaying = 'y'): any {
   };
 }
 
+
+/**
+ * The outline of a filled band (`fill: 'toself'`) between `upper` and `lower`:
+ * one closed loop per run of finite samples, the loops separated by NaN,
+ * which Plotly fills one by one. A single loop over the whole spectrum would
+ * fill a wedge across every gap.
+ */
+export function bandOutline(
+  x: number[],
+  upper: number[],
+  lower: number[],
+): { x: number[]; y: number[] } {
+  const ox: number[] = [];
+  const oy: number[] = [];
+  let start = -1;
+  const close = (end: number) => {
+    if (start < 0) return;
+    if (ox.length) { ox.push(NaN); oy.push(NaN); }
+    for (let i = start; i < end; i++) { ox.push(x[i]); oy.push(upper[i]); }
+    for (let i = end - 1; i >= start; i--) { ox.push(x[i]); oy.push(lower[i]); }
+    start = -1;
+  };
+  for (let i = 0; i < x.length; i++) {
+    const ok = Number.isFinite(upper[i]) && Number.isFinite(lower[i]);
+    if (ok && start < 0) start = i;
+    if (!ok) close(i);
+  }
+  close(x.length);
+  return { x: ox, y: oy };
+}

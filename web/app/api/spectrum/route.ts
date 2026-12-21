@@ -16,12 +16,34 @@ export interface SpectrumData1D {
   profile: number[];       // Collapsed spatial profile (normalized)
   profile_fit: number[];   // Optimal extraction weight (normalized)
   profile_pix: number[];   // Pixel positions (centered on source)
+  /** 'ifu' for a spectrum extracted from an IFU cube (its 2-D spectrum is a
+   *  pseudo-slit, positions in spaxels); absent otherwise. */
+  mode?: 'ifu';
+}
+
+/** What the full JSON of an IFU spectrum carries of its cube
+ *  (`campfire.deploy.generate._ifu_payload`). */
+export interface IfuPayload {
+  /** [ny, nx] */
+  shape: [number, number];
+  wcs: { crval: [number, number]; crpix: [number, number]; cd: [[number, number], [number, number]] };
+  /** white light: S/N of each spaxel's integral over the cube, [ny][nx] */
+  white_snr: (number | null)[][];
+  /** 255 off the footprint */
+  srcmask: number[][];
+  /** the extraction's spaxel weights */
+  aperture: (number | null)[][];
+  /** the deployed pseudo-slit: deg E of N, arcsec, arcsec */
+  slit: { pa: number; half_width: number; bin: number };
+  /** the target's aperture: centre, semi-axes (arcsec), PA of `a` */
+  target: { ra: number; dec: number; a: number; b: number; pa: number };
 }
 
 /** The full spectrum JSON (`<stem>_spec.json`): the 1-D payload plus the
  * 2-D S/N heatmap. */
 export interface SpectrumData extends SpectrumData1D {
   snr_2d: number[][];
+  ifu?: IfuPayload;
 }
 
 // Program-scoped, cookie-authenticated: browser-cacheable for a day, never

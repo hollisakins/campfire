@@ -1,99 +1,61 @@
 'use client';
 
-import React, { useState, useEffect, useMemo } from 'react';
-import { Loader2, AlertCircle } from 'lucide-react';
+import React, { useCallback, useState, useEffect, useMemo } from 'react';
+import dynamic from 'next/dynamic';
+import { AlertCircle, CircleDashed, Home, Loader2, Move, Square, ZoomIn } from 'lucide-react';
 import { usePreferences } from '@/lib/contexts/PreferencesContext';
 import { useSpectrumJson, useSpectrum1d, useRedshiftFit, useLineFit, useSpectrumSidecarUrls, fullPayloadIsSeparate } from '@/lib/hooks/useSpectrumJson';
 import { useObjectLinesQuery } from '@/lib/hooks/useObjectLinesQuery';
 import type { SpectrumData } from '@/app/api/spectrum/route';
 import { useTheme } from '@/lib/contexts/ThemeContext';
 import type { Colorscale2D, FluxUnit } from '@/lib/types';
-import { COLORSCALE_2D_OPTIONS } from '@/lib/types';
+import { COLORSCALE_STOPS } from '@/lib/utils/colorscale2d';
 import {
+  bandOutline,
   getPlotColors,
+  axisTicks,
+  logAxis,
+  logRange,
+  panelFrame,
   convertToFlambda,
-  getFluxLabel,
   getHoverLabel,
+  flambdaExponent,
+  fluxAxisLabel,
   computeYRange,
   buildRestFrameAxis,
   buildRestFrameAxisActivationTrace,
   buildEmissionLineTraces,
   buildEmissionLineOverlayAxis,
 } from './plotting-utils';
-import {
-  FluxUnitToggle,
-  EmissionLinesControl,
-  PlotCheckbox,
-  RedshiftSliderControl,
-  ControlDivider,
-} from './PlottingControls';
+import { RedshiftSliderControl } from './PlottingControls';
+import { AXIS_BUTTON, FitsMenu, FluxAxisMenu, inToolbar, ScaleBar, SlitIcon, TICK_GAP, ToggleChip, ToolButton, useTickWidths } from './SpectrumChrome';
 import { FullscreenPlot, ResizablePlot as Plot } from '@/components/plot/FullscreenPlot';
 import { usePlotView } from '@/components/plot/usePlotView';
+import { CUBE_LAYOUT, EMPTY_OVERLAY, type CubeOverlay, type PlotTool } from './cube/overlay';
+
+/** Longer than Plotly's double-click window (300 ms). */
+const DOUBLE_CLICK_MS = 350;
+
+// The cube viewer of an IFU spectrum: its own chunk, loaded only for one.
+const CubePanel = dynamic(() => import('./cube/CubePanel'), {
+  ssr: false,
+  loading: () => null,
+});
 
 // Module constants: a new config identity makes react-plotly re-run Plotly.react.
-const SPECTRUM_PLOT_CONFIG = {
-  responsive: true,
-  displayModeBar: true,
-  modeBarButtonsToRemove: ['lasso2d' as const, 'select2d' as const],
-  displaylogo: false,
-  toImageButtonOptions: { format: 'png' as const, width: 1920, height: 1080, scale: 2 },
+// No modebar: zoom, pan and home are in the plot's own toolbar.
+const SPECTRUM_PLOT_CONFIG = { responsive: true, displayModeBar: false, displaylogo: false };
+
+/** The MSA plot's geometry (an IFU plot's is CUBE_LAYOUT): margins, the 1-D and
+ *  2-D panels' vertical domains, and the 2-D panel's width beside the profile. */
+const MSA_LAYOUT = {
+  margin: { l: 80, r: 20, t: 12, b: 62 },
+  y: [0, 0.72] as [number, number],
+  y2: [0.8, 1] as [number, number],
+  x: [0, 0.9] as [number, number],
+  x2: [0.92, 1] as [number, number],
 };
 const CHI2_PLOT_CONFIG = { responsive: true, displayModeBar: false, displaylogo: false };
-
-// Custom colorscale definitions for scales not built into Plotly.js
-// Plasma, Inferno, and Magma are matplotlib colormaps not available in Plotly.js
-// Values sampled from https://bids.github.io/colormap/
-type PlotlyColorscale = string | Array<[number, string]>;
-
-const CUSTOM_COLORSCALES: Record<string, PlotlyColorscale> = {
-  Viridis: 'Viridis',
-  Cividis: 'Cividis',
-  Greys: 'Greys',
-  Plasma: [
-    [0, '#0d0887'],
-    [0.1, '#41049d'],
-    [0.2, '#6a00a8'],
-    [0.3, '#8f0da4'],
-    [0.4, '#b12a90'],
-    [0.5, '#cc4778'],
-    [0.6, '#e16462'],
-    [0.7, '#f2844b'],
-    [0.8, '#fca636'],
-    [0.9, '#fcce25'],
-    [1, '#f0f921'],
-  ],
-  Inferno: [
-    [0, '#000004'],
-    [0.1, '#1b0c41'],
-    [0.2, '#4a0c6b'],
-    [0.3, '#781c6d'],
-    [0.4, '#a52c60'],
-    [0.5, '#cf4446'],
-    [0.6, '#ed6925'],
-    [0.7, '#fb9b06'],
-    [0.8, '#f7d13d'],
-    [0.9, '#fcffa4'],
-    [1, '#fcffa4'],
-  ],
-  Magma: [
-    [0, '#000004'],
-    [0.1, '#180f3d'],
-    [0.2, '#440f76'],
-    [0.3, '#721f81'],
-    [0.4, '#9e2f7f'],
-    [0.5, '#cd4071'],
-    [0.6, '#f1605d'],
-    [0.7, '#fd9668'],
-    [0.8, '#feca8d'],
-    [0.9, '#fcfdbf'],
-    [1, '#fcfdbf'],
-  ],
-};
-
-// Get the Plotly-compatible colorscale value
-const getPlotlyColorscale = (name: Colorscale2D): PlotlyColorscale => {
-  return CUSTOM_COLORSCALES[name] || 'Viridis';
-};
 
 interface SpectrumPlotProps {
   fitsPath: string;
@@ -204,18 +166,55 @@ export const SpectrumPlot: React.FC<SpectrumPlotProps> = ({
   const [redshift, setRedshift] = useState(initialRedshift ?? 0);
   const [colorMin, setColorMin] = useState(spectrumPreferences.snrMin);
   const [colorMax, setColorMax] = useState(spectrumPreferences.snrMax);
+  const snrRange = useMemo((): [number, number] => [colorMin, colorMax], [colorMin, colorMax]);
   // Auto-scale the 1D y-axis to real spectral features (computeYRange). On by
   // default; toggling it off falls back to Plotly's full autorange so noise
   // spikes and the full flux range are visible. The 'y' key toggles it in
   // inspection mode (issue #245).
   const [autoStretch, setAutoStretch] = useState(true);
+  const [logY, setLogY] = useState(false);
+  // An IFU spectrum: what its cube panel draws over the plot, and the last
+  // wavelength clicked on the spectrum (the panel moves its channel there).
+  const isIfu = data?.mode === 'ifu';
+  const [cubeOverlay, setCubeOverlay] = useState<CubeOverlay>(EMPTY_OVERLAY);
+  const [pickedWave, setPickedWave] = useState<{ um: number; at: number } | null>(null);
+  useEffect(() => { setCubeOverlay(EMPTY_OVERLAY); setPickedWave(null); }, [fitsPath]);
+  // A click picks a wavelength once it is clearly not half of a double-click
+  // (which resets the view). Plotly reports a double-click's second click
+  // after the double-click itself.
+  const pickTimer = React.useRef<number | undefined>(undefined);
+  const doubleClickAt = React.useRef(0);
+  useEffect(() => () => window.clearTimeout(pickTimer.current), []);
+  const onSpectrumClick = React.useCallback((e: Readonly<Plotly.PlotMouseEvent>) => {
+    const x = e.points?.[0]?.x;
+    window.clearTimeout(pickTimer.current);
+    if (typeof x === 'number' && performance.now() - doubleClickAt.current > 100) {
+      pickTimer.current = window.setTimeout(() => setPickedWave({ um: x, at: Date.now() }), DOUBLE_CLICK_MS);
+    }
+  }, []);
+  const cancelPick = React.useCallback(() => {
+    window.clearTimeout(pickTimer.current);
+    doubleClickAt.current = performance.now();
+  }, []);
 
   // The user's zoom (components/plot/usePlotView). The layout below always
   // describes the home view; a zoom survives every re-render until the axis
   // changes meaning: a y-range is dropped when the flux unit switches (fν μJy
   // vs fλ erg/s/cm²/Å differ by ~19 orders of magnitude) or Auto-y toggles,
   // and everything is dropped with the spectrum.
-  const view = usePlotView({ '*': fitsPath, yaxis: `${fluxUnit}-${autoStretch ? 'auto' : 'full'}` });
+  const view = usePlotView({ '*': fitsPath, yaxis: `${fluxUnit}-${autoStretch ? 'auto' : 'full'}-${logY ? 'log' : 'lin'}` });
+
+  // The one active tool (toolbar): zoom and pan act on the plot and the cube's
+  // image; the cube's tools act on the image and leave the plot without a drag.
+  const [tool, setTool] = useState<PlotTool>('zoom');
+  const [cubeReady, setCubeReady] = useState(false);
+  /** Home resets the cube image's view too */
+  const [cubeHome, setCubeHome] = useState(0);
+  const { setDragmode } = view;
+  const chooseTool = useCallback((t: PlotTool) => {
+    setTool(t);
+    setDragmode(t === 'zoom' || t === 'pan' ? t : false);
+  }, [setDragmode]);
   // Observed range in view (μm), for the rest-frame axis ticks; null = home.
   const xView = view.axes.xaxis;
   const obsRange = Array.isArray(xView) ? xView : null;
@@ -267,13 +266,18 @@ export const SpectrumPlot: React.FC<SpectrumPlotProps> = ({
   const processedData = useMemo(() => {
     if (!data) return null;
 
-    const validIndices = data.fnu
-      .map((v, i) => (v !== null ? i : -1))
-      .filter(i => i !== -1);
+    // Each run of missing samples (a detector gap, masked pixels) becomes one
+    // NaN, which Plotly draws as a break; dropping the run would draw a step
+    // straight across it.
+    const kept: number[] = [];
+    data.fnu.forEach((v, i) => {
+      if (v !== null || (kept.length > 0 && data.fnu[kept[kept.length - 1]] !== null)) kept.push(i);
+    });
+    while (kept.length > 0 && data.fnu[kept[kept.length - 1]] === null) kept.pop();
 
-    const wave = validIndices.map(i => data.wave[i]);
-    const fnuValues = validIndices.map(i => data.fnu[i] as number);
-    const fnuErr = validIndices.map(i => data.fnu_err[i]);
+    const wave = kept.map(i => data.wave[i]);
+    const fnuValues = kept.map(i => data.fnu[i] ?? NaN);
+    const fnuErr = kept.map(i => (data.fnu[i] === null ? null : data.fnu_err[i]));
 
     // Calculate f_lambda values
     const flambda = fnuValues.map((f, i) => convertToFlambda(f, wave[i]));
@@ -323,6 +327,12 @@ export const SpectrumPlot: React.FC<SpectrumPlotProps> = ({
     };
   }, [data, fitData, lineFitData]);
 
+  // fλ is drawn in units of a power of ten, named in the axis label, so its
+  // ticks read 2, 4, 6 rather than 2e-19, 4e-19, 6e-19; fν (μJy) as is.
+  const fluxExponent = useMemo(() => (processedData ? flambdaExponent(processedData.flambda) : -20), [processedData]);
+  const fluxScale = fluxUnit === 'flambda' ? 10 ** -fluxExponent : 1;
+  const yFormat = fluxUnit === 'flambda' ? '.3f' : '.3e';
+
   // Memoize the redshift-INDEPENDENT figure — every trace but the emission
   // lines, and every axis but the rest-frame overlay. Dragging the redshift
   // slider must not rebuild the heatmap / spectrum / profile / model traces:
@@ -336,13 +346,18 @@ export const SpectrumPlot: React.FC<SpectrumPlotProps> = ({
       linesWave, linesModelFnu, linesModelFlambda, linesContFnu, linesContFlambda,
     } = processedData;
 
-    // Select flux values based on current unit
-    const flux = fluxUnit === 'fnu' ? fnu : flambda;
-    const fluxErr = fluxUnit === 'fnu' ? fnuErr : flambdaErr;
-    const modelFlux = fluxUnit === 'fnu' ? modelFnu : modelFlambda;
-    const linesModelFlux = fluxUnit === 'fnu' ? linesModelFnu : linesModelFlambda;
-    const linesContFlux = fluxUnit === 'fnu' ? linesContFnu : linesContFlambda;
-    const fluxLabel = getFluxLabel(fluxUnit);
+    // Select flux values based on current unit, in the axis's power of ten
+    const scale = <T extends number | null>(a: T[]): T[] =>
+      (fluxScale === 1 ? a : a.map((v) => (v === null ? v : v * fluxScale)) as T[]);
+    const flux = scale(fluxUnit === 'fnu' ? fnu : flambda);
+    const fluxErr = scale(fluxUnit === 'fnu' ? fnuErr : flambdaErr);
+    const pick = (a: (number | null)[] | null, b: (number | null)[] | null) => {
+      const v = fluxUnit === 'fnu' ? a : b;
+      return v ? scale(v) : null;
+    };
+    const modelFlux = pick(modelFnu, modelFlambda);
+    const linesModelFlux = pick(linesModelFnu, linesModelFlambda);
+    const linesContFlux = pick(linesContFnu, linesContFlambda);
     const hoverLabel = getHoverLabel(fluxUnit);
 
     // Calculate upper and lower bounds for error band
@@ -350,9 +365,13 @@ export const SpectrumPlot: React.FC<SpectrumPlotProps> = ({
       const err = fluxErr[i];
       return err !== null ? f + err : f;
     });
+    // A log axis drops values at or below zero, which would tear the band's outline.
+    let peak = 0;
+    for (const f of flux) if (Number.isFinite(f) && Math.abs(f) > peak) peak = Math.abs(f);
+    const floor = logY ? peak * 1e-4 : -Infinity;
     const lowerBound = flux.map((f, i) => {
       const err = fluxErr[i];
-      return err !== null ? f - err : f;
+      return Math.max(floor, err !== null ? f - err : f);
     });
 
     // Get wavelength range from non-NaN values
@@ -380,31 +399,37 @@ export const SpectrumPlot: React.FC<SpectrumPlotProps> = ({
       return { stepX, stepY };
     };
 
+    // The 2-D panel: the deployed 2-D spectrum, or a pseudo-slit drawn on the
+    // cube (IFU), with its profile and extraction weights.
+    const slit = cubeOverlay.slit;
+    const twoD = slit
+      ? { snr_2d: slit.snr_2d, profile: slit.profile, profile_fit: slit.profile_fit, profile_pix: slit.profile_pix }
+      : heat ? { snr_2d: heat.snr_2d, profile: data.profile, profile_fit: data.profile_fit, profile_pix: data.profile_pix } : null;
+    const spatialUnit = isIfu ? 'spaxel' : 'pix';
     // Check if profile data exists (for backwards compatibility)
-    const hasProfile = data.profile && data.profile_fit && data.profile_pix;
+    const hasProfile = slit !== null || Boolean(data.profile && data.profile_fit && data.profile_pix);
 
     // Combined traces for stacked subplots
     // eslint-disable-next-line @typescript-eslint/no-explicit-any
     const traces: any[] = [
       // 2D S/N heatmap (top-left subplot, shares xaxis with 1D spectrum) —
       // only once the full payload is in; the panel stays empty until then.
-      ...(heat ? [{
-        z: heat.snr_2d,
-        x: heat.wave,
-        y: hasProfile ? data.profile_pix : undefined,
+      ...(twoD ? [{
+        z: twoD.snr_2d,
+        x: data.wave,
+        y: hasProfile ? twoD.profile_pix : undefined,
         type: 'heatmap' as const,
-        colorscale: getPlotlyColorscale(colorscale),
+        colorscale: COLORSCALE_STOPS[colorscale],
         zmin: colorMin,
         zmax: colorMax,
         showscale: false, // Remove colorbar - using profile panel instead
-        hovertemplate: 'λ: %{x:.3f} μm<br>y: %{y:.1f} pix<br>S/N: %{z:.1f}<extra></extra>',
+        hovertemplate: `λ: %{x:.3f} μm<br>y: %{y:.1f} ${spatialUnit}<br>S/N: %{z:.1f}<extra></extra>`,
         xaxis: 'x',
         yaxis: 'y2',
       }] : []),
       // Error band (bottom subplot)
       {
-        x: [...wave, ...wave.slice().reverse()],
-        y: [...upperBound, ...lowerBound.slice().reverse()],
+        ...bandOutline(wave, upperBound, lowerBound),
         fill: 'toself',
         fillcolor: accentColorHex + '26', // Add 15% opacity (hex 26 ≈ 15%)
         line: { color: 'transparent', shape: 'hvh' },
@@ -428,7 +453,7 @@ export const SpectrumPlot: React.FC<SpectrumPlotProps> = ({
           width: 1.5,
           shape: 'hvh',
         },
-        hovertemplate: `λ: %{x:.3f} μm<br>${hoverLabel}: %{y:.3e}<extra></extra>`,
+        hovertemplate: `λ: %{x:.3f} μm<br>${hoverLabel}: %{y:${yFormat}}<extra></extra>`,
         xaxis: 'x',
         yaxis: 'y',
       },
@@ -437,9 +462,9 @@ export const SpectrumPlot: React.FC<SpectrumPlotProps> = ({
     ];
 
     // Add cross-dispersion profile traces if data exists
-    if (hasProfile) {
-      const { stepX: profStepX, stepY: profStepY } = buildStepCoords(data.profile, data.profile_pix);
-      const { stepX: fitStepX, stepY: fitStepY } = buildStepCoords(data.profile_fit, data.profile_pix);
+    if (hasProfile && twoD && !isIfu) {
+      const { stepX: profStepX, stepY: profStepY } = buildStepCoords(twoD.profile, twoD.profile_pix);
+      const { stepX: fitStepX, stepY: fitStepY } = buildStepCoords(twoD.profile_fit, twoD.profile_pix);
 
       // Optimal extraction weight fill (red, behind the profile line)
       traces.push({
@@ -466,7 +491,7 @@ export const SpectrumPlot: React.FC<SpectrumPlotProps> = ({
           color: plotColors.text,
           width: 1.5,
         },
-        hovertemplate: 'Profile: %{x:.2f}<br>y: %{y:.1f} pix<extra></extra>',
+        hovertemplate: `Profile: %{x:.2f}<br>y: %{y:.1f} ${spatialUnit}<extra></extra>`,
         showlegend: false,
         xaxis: 'x2',
         yaxis: 'y3',
@@ -499,7 +524,7 @@ export const SpectrumPlot: React.FC<SpectrumPlotProps> = ({
           color: '#f97316',
           width: 2,
         },
-        hovertemplate: `λ: %{x:.3f} μm<br>${hoverLabel}: %{y:.3e}<extra></extra>`,
+        hovertemplate: `λ: %{x:.3f} μm<br>${hoverLabel}: %{y:${yFormat}}<extra></extra>`,
         xaxis: 'x',
         yaxis: 'y',
       });
@@ -532,7 +557,7 @@ export const SpectrumPlot: React.FC<SpectrumPlotProps> = ({
         name: lineFitStale ? 'Continuum (stale)' : 'Continuum',
         uid: 'line-continuum',
         line: { color, width: 1, dash: 'dot' },
-        hovertemplate: `λ: %{x:.3f} μm<br>continuum ${hoverLabel}: %{y:.3e}<extra></extra>`,
+        hovertemplate: `λ: %{x:.3f} μm<br>continuum ${hoverLabel}: %{y:${yFormat}}<extra></extra>`,
         xaxis: 'x',
         yaxis: 'y',
       });
@@ -544,7 +569,7 @@ export const SpectrumPlot: React.FC<SpectrumPlotProps> = ({
         name: `Line model${caption ? ` (${caption})` : ''}`,
         uid: 'line-model',
         line: { color, width: 2, dash: lineFitStale ? 'dash' : 'solid' },
-        hovertemplate: `λ: %{x:.3f} μm<br>line model${lineFitStale ? ' (stale)' : ''} ${hoverLabel}: %{y:.3e}<extra></extra>`,
+        hovertemplate: `λ: %{x:.3f} μm<br>line model${lineFitStale ? ' (stale)' : ''} ${hoverLabel}: %{y:${yFormat}}<extra></extra>`,
         xaxis: 'x',
         yaxis: 'y',
       });
@@ -574,52 +599,53 @@ export const SpectrumPlot: React.FC<SpectrumPlotProps> = ({
       // Home view only, and no axis uirevision: the user's zoom is overlaid
       // by ResizablePlot from `view`.
       font: { family: 'Inter, system-ui, sans-serif', color: plotColors.text },
-      title: {
-        text: `${grating} Spectrum`,
-        font: { size: 16 },
-      },
       // X-axis: Shared wavelength axis for both 2D and 1D spectra (linked zoom/pan)
       xaxis: {
         title: { text: 'Wavelength (μm)' },
         gridcolor: plotColors.grid,
         zerolinecolor: plotColors.grid,
-        domain: [0, 0.90],
+        ...axisTicks(plotColors),
+        domain: MSA_LAYOUT.x,
         range: [waveMin, waveMax],
       },
       // X-axis for profile panel (top-right, narrow)
       xaxis2: {
         gridcolor: plotColors.grid,
         zerolinecolor: plotColors.grid,
-        domain: [0.92, 1.0],
+        domain: MSA_LAYOUT.x2,
         anchor: 'y3' as const,
         showticklabels: false,
         range: [-0.3, 1.2],
         fixedrange: true,
       },
       // Y-axis for 1D spectrum (bottom)
+      // Its title is drawn by FluxAxisMenu, a button over the plot.
       yaxis: {
-        title: { text: fluxLabel },
         gridcolor: plotColors.grid,
         zerolinecolor: plotColors.grid,
         exponentformat: 'e' as const,
-        domain: [0, 0.7],
+        ...axisTicks(plotColors),
+        domain: MSA_LAYOUT.y,
         anchor: 'x' as const,
+        // log ticks at 1, 2, 5 per decade, not a label on every digit
+        ...(logY ? logAxis(plotColors) : { type: 'linear' as const }),
         ...(autoStretch && yAxisRange
-          ? { range: yAxisRange, autorange: false as const }
+          ? { range: logY ? logRange(yAxisRange, flux) : yAxisRange, autorange: false as const }
           : { autorange: true as const }),
       },
       // Y-axis for 2D heatmap (top-left)
       yaxis2: {
-        title: { text: 'y [pix]' },
+        title: { text: slit ? slit.label : isIfu ? 'y [spaxel]' : 'y [pix]' },
         gridcolor: plotColors.grid,
-        domain: [0.78, 1],
+        ...axisTicks(plotColors),
+        domain: MSA_LAYOUT.y2,
         anchor: 'x' as const,
         range: [-10, 10],
       },
       // Y-axis for profile panel (top-right, matches yaxis2)
       yaxis3: {
         gridcolor: plotColors.grid,
-        domain: [0.78, 1],
+        domain: MSA_LAYOUT.y2,
         anchor: 'x2' as const,
         matches: 'y2' as const, // Link range to yaxis2
         showticklabels: false,
@@ -627,7 +653,7 @@ export const SpectrumPlot: React.FC<SpectrumPlotProps> = ({
       // Y-axis for emission lines — hidden overlay on yaxis, fixed [0,1] range
       // so emission line traces never affect auto-scaling or double-click reset
       yaxis4: buildEmissionLineOverlayAxis('y'),
-      margin: { l: 80, r: 20, t: 50, b: 50 },
+      margin: MSA_LAYOUT.margin,
       paper_bgcolor: plotColors.paper,
       plot_bgcolor: plotColors.bg,
       hovermode: 'x unified' as const,
@@ -635,7 +661,7 @@ export const SpectrumPlot: React.FC<SpectrumPlotProps> = ({
       legend: {
         x: 0.96,
         xanchor: 'center' as const,
-        y: 0.75,
+        y: MSA_LAYOUT.y[1],
         yanchor: 'top' as const,
         bgcolor: plotColors.paper,
         bordercolor: plotColors.grid,
@@ -647,7 +673,7 @@ export const SpectrumPlot: React.FC<SpectrumPlotProps> = ({
     };
 
     return { traces, layout, waveMin, waveMax };
-  }, [data, heat, processedData, fluxUnit, colorscale, colorMin, colorMax, accentColorHex, plotColors, grating, showModel, showLines, lineFitData, lineFitStale, autoStretch]);
+  }, [data, heat, processedData, fluxUnit, fluxScale, yFormat, logY, colorscale, colorMin, colorMax, accentColorHex, plotColors, showModel, showLines, lineFitData, lineFitStale, autoStretch, cubeOverlay.slit, isIfu]);
 
   // Emission line markers (drawn on the hidden overlay yaxis4 so they never
   // affect autoscaling or double-click reset) — the only traces that move
@@ -671,18 +697,127 @@ export const SpectrumPlot: React.FC<SpectrumPlotProps> = ({
       obsMin: obsRange ? obsRange[0] : basePlotData.waveMin,
       obsMax: obsRange ? obsRange[1] : basePlotData.waveMax,
       colors: plotColors,
-      domain: [0, 0.90],
+      domain: isIfu ? [0, 1] : MSA_LAYOUT.x,
       anchor: 'y',
     });
-  }, [basePlotData, redshift, obsRange, plotColors]);
+  }, [basePlotData, redshift, obsRange, plotColors, isIfu]);
+
+  // The cube panel's spectra (spaxels, a drawn aperture) in the plot's flux
+  // unit, and its channel / band as shapes on the 1-D and 2-D panels.
+  const cubeTraces = useMemo(() => {
+    const hover = getHoverLabel(fluxUnit);
+    return cubeOverlay.spectra.map((s) => ({
+      x: s.wave,
+      y: fluxUnit === 'fnu' ? s.fnu : s.fnu.map((f, i) => (f === null ? null : convertToFlambda(f, s.wave[i]!) * fluxScale)),
+      type: 'scatter' as const,
+      mode: 'lines' as const,
+      name: s.name,
+      uid: `cube-${s.id}`,
+      line: { color: s.color, width: 1, shape: 'hvh' as const, dash: s.dash ?? 'solid' },
+      hovertemplate: `λ: %{x:.4f} μm<br>${s.name} ${hover}: %{y:${yFormat}}<extra></extra>`,
+      xaxis: 'x',
+      yaxis: 'y',
+    }));
+  }, [cubeOverlay.spectra, fluxUnit, fluxScale, yFormat]);
+  const cubeShapes = useMemo(() => {
+    const shapes: object[] = [];
+    const panels = ['y domain', 'y2 domain'];
+    const span = (x0: number, x1: number, color: string, opacity: number) => panels.map((yref) => ({
+      type: 'rect', xref: 'x', yref, x0, x1, y0: 0, y1: 1, fillcolor: color, opacity, line: { width: 0 }, layer: 'below',
+    }));
+    for (const [a, b] of cubeOverlay.sides) shapes.push(...span(a, b, '#94a3b8', 0.18));
+    if (cubeOverlay.band) shapes.push(...span(cubeOverlay.band[0], cubeOverlay.band[1], '#f59e0b', 0.22));
+    const cursor = cubeOverlay.cursor;
+    if (cursor !== null) {
+      shapes.push(...panels.map((yref) => ({
+        type: 'line', xref: 'x', yref, x0: cursor, x1: cursor, y0: 0, y1: 1,
+        line: { color: '#f59e0b', width: 1.5 },
+      })));
+    }
+    return shapes;
+  }, [cubeOverlay.band, cubeOverlay.sides, cubeOverlay.cursor]);
+
+  // The plot's measured size, for the controls laid over it (the flux axis's
+  // label, the S/N scale bar, an IFU spectrum's cube viewer). An IFU plot
+  // leaves its right margin to the cube (CUBE_LAYOUT): the 2-D panel is as
+  // tall as the cube's image less the navigator, and the legend sits in the
+  // margin under the image. In pixels, so neither the image nor a growing
+  // legend moves the plot.
+  const frameRef = React.useRef<HTMLDivElement>(null);
+  const [frameSize, setFrameSize] = useState<{ width: number; height: number }>({ width: 1000, height: 700 });
+  const hasData = data !== null;
+  useEffect(() => {
+    const el = frameRef.current;
+    if (!el) return;
+    const ro = new ResizeObserver(() => setFrameSize((s) => (
+      s.width === el.clientWidth && s.height === el.clientHeight ? s : { width: el.clientWidth, height: el.clientHeight })));
+    ro.observe(el);
+    return () => ro.disconnect();
+  }, [hasData]);
+  const ifuSize = frameSize;
+
+  // The left margin fits the tick labels: the 1-D panel's, with the flux
+  // axis's label button beside them, and the 2-D panel's, with its title.
+  const tickWidth = useTickWidths(frameRef, hasData);
+  const marginL = Math.max(48, tickWidth.y + TICK_GAP + AXIS_BUTTON + 4, tickWidth.y2 + TICK_GAP + 20);
+  const axisButtonLeft = marginL - tickWidth.y - TICK_GAP - AXIS_BUTTON - 1;
+  const ifuLayout = useMemo(() => {
+    if (!isIfu) return null;
+    const { margin, image, nav, navGap, restAxis, readout } = CUBE_LAYOUT;
+    const ph = Math.max(1, ifuSize.height - margin.t - margin.b);
+    const pw = Math.max(1, ifuSize.width - marginL - margin.r);
+    const twoD = image - nav - navGap;
+    return {
+      margin: { ...margin, autoexpand: false },
+      domains: { y2: [Math.max(0, 1 - twoD / ph), 1], y: [0, Math.max(0.1, 1 - (image + restAxis) / ph)] },
+      legend: { x: 1 + (CUBE_LAYOUT.scaleBar + 6) / pw, xanchor: 'left' as const, y: 1 - (image + readout + 8) / ph, yanchor: 'top' as const },
+    };
+  }, [isIfu, ifuSize, marginL]);
+
+  // Where the 1-D and 2-D panels are, px from the plot's top-left.
+  const geometry = useMemo(() => {
+    const margin = { ...(isIfu ? CUBE_LAYOUT.margin : MSA_LAYOUT.margin), l: marginL };
+    const ph = Math.max(1, frameSize.height - margin.t - margin.b);
+    const pw = Math.max(1, frameSize.width - margin.l - margin.r);
+    const y = ifuLayout ? ifuLayout.domains.y : MSA_LAYOUT.y;
+    const y2 = ifuLayout ? ifuLayout.domains.y2 : MSA_LAYOUT.y2;
+    const px = ([d0, d1]: number[]) => ({ top: margin.t + ph * (1 - d1), height: ph * (d1 - d0) });
+    // the scale bar: in the gap before the profile panel, or at the cube column's left edge
+    const barLeft = isIfu
+      ? margin.l + pw + 3
+      : margin.l + pw * MSA_LAYOUT.x[1] + (pw * (MSA_LAYOUT.x2[0] - MSA_LAYOUT.x[1]) - 8) / 2;
+    return { oneD: px(y), twoD: px(y2), barLeft };
+  }, [isIfu, ifuLayout, frameSize, marginL]);
 
   const plotData = useMemo(() => {
     if (!basePlotData) return null;
+    const extra = [...cubeTraces, ...emissionTraces];
+    // an IFU plot has no profile panel (xaxis2, yaxis3)
+    // eslint-disable-next-line @typescript-eslint/no-unused-vars
+    const { xaxis2, yaxis3, ...rest } = basePlotData.layout;
+    const base = ifuLayout ? rest : basePlotData.layout;
     return {
-      traces: emissionTraces.length > 0 ? [...basePlotData.traces, ...emissionTraces] : basePlotData.traces,
-      layout: { ...basePlotData.layout, xaxis3: restFrameAxis },
+      traces: extra.length > 0 ? [...basePlotData.traces, ...extra] : basePlotData.traces,
+      layout: {
+        ...base,
+        xaxis3: restFrameAxis,
+        shapes: [
+          panelFrame('x', 'y', plotColors),
+          panelFrame('x', 'y2', plotColors),
+          ...(ifuLayout ? [] : [panelFrame('x2', 'y3', plotColors)]),
+          ...cubeShapes,
+        ],
+        margin: { ...base.margin, l: marginL },
+        ...(ifuLayout ? {
+          margin: { ...ifuLayout.margin, l: marginL },
+          xaxis: { ...base.xaxis, domain: [0, 1] },
+          yaxis: { ...base.yaxis, domain: ifuLayout.domains.y },
+          yaxis2: { ...base.yaxis2, domain: ifuLayout.domains.y2 },
+          legend: { ...base.legend, ...ifuLayout.legend, bgcolor: 'rgba(0,0,0,0)', borderwidth: 0 },
+        } : {}),
+      },
     };
-  }, [basePlotData, emissionTraces, restFrameAxis]);
+  }, [basePlotData, cubeTraces, emissionTraces, restFrameAxis, cubeShapes, ifuLayout, plotColors, marginL]);
 
   // χ²(z) panel data — only built when the user toggles the Model overlay on.
   const chi2PlotData = useMemo(() => {
@@ -735,6 +870,8 @@ export const SpectrumPlot: React.FC<SpectrumPlotProps> = ({
           tickfont: { color: plotColors.textSecondary },
           gridcolor: plotColors.grid,
           zerolinecolor: plotColors.grid,
+          ...axisTicks(plotColors),
+          showline: true, mirror: true, linecolor: plotColors.frame,
         },
         yaxis: {
           title: { text: 'χ²', font: { color: plotColors.text } },
@@ -742,6 +879,8 @@ export const SpectrumPlot: React.FC<SpectrumPlotProps> = ({
           type: 'log' as const,
           gridcolor: plotColors.grid,
           zerolinecolor: plotColors.grid,
+          ...axisTicks(plotColors),
+          showline: true, mirror: true, linecolor: plotColors.frame,
           // Explicit log range only when it's well-defined (χ² should always
           // be positive, but a degenerate grid must not produce -Infinity).
           ...(chi2Min > 0 && chi2Max > 0
@@ -820,113 +959,28 @@ export const SpectrumPlot: React.FC<SpectrumPlotProps> = ({
           </button>
         </div>
       )}
-      {/* Controls */}
-      <div className="relative flex shrink-0 flex-wrap items-center gap-4 pl-4 pr-14 py-2 border-b border-border bg-surface-2">
-        <FluxUnitToggle fluxUnit={fluxUnit} onChange={setFluxUnit} />
-
-        <ControlDivider />
-
-        {/* 2D color scale controls */}
-        <div className="flex items-center gap-2">
-          <span className="text-sm text-text-secondary">2D scale:</span>
-          <input
-            type="number"
-            value={colorMin}
-            onChange={(e) => setColorMin(parseFloat(e.target.value) || 0)}
-            step={1}
-            className="w-16 px-2 py-1 text-sm border border-border-strong rounded bg-card text-text-primary focus:outline-none focus:ring-1 focus:ring-primary"
-            title="Color minimum (S/N)"
-          />
-          <span className="text-sm text-text-secondary">to</span>
-          <input
-            type="number"
-            value={colorMax}
-            onChange={(e) => setColorMax(parseFloat(e.target.value) || 0)}
-            step={1}
-            className="w-16 px-2 py-1 text-sm border border-border-strong rounded bg-card text-text-primary focus:outline-none focus:ring-1 focus:ring-primary"
-            title="Color maximum (S/N)"
-          />
-          <button
-            onClick={() => { setColorMin(spectrumPreferences.snrMin); setColorMax(spectrumPreferences.snrMax); }}
-            className="px-2 py-1 text-xs text-text-secondary hover:text-text-primary border border-border dark:border-border-strong rounded hover:bg-card-hover"
-            title="Reset to default"
-          >
-            Reset
-          </button>
-          <select
-            value={colorscale}
-            onChange={(e) => setColorscale(e.target.value as Colorscale2D)}
-            className="px-2 py-1 text-sm border border-border-strong rounded bg-card text-text-primary focus:outline-none focus:ring-1 focus:ring-primary"
-            title="Colormap"
-          >
-            {COLORSCALE_2D_OPTIONS.map((scale) => (
-              <option key={scale} value={scale}>
-                {scale}
-              </option>
-            ))}
-          </select>
-        </div>
-
-        <ControlDivider />
-
-        <EmissionLinesControl showEmissionLines={showEmissionLines} onChange={setShowEmissionLines} />
-
-        {/* Model + chi²(z) toggle — greyed out once the spectrum is known to
-            have no redshift fit. */}
-        <PlotCheckbox
-          label="Model"
-          checked={showModel && !noFit}
-          disabled={noFit}
-          onChange={setShowModel}
-          title={
-            noFit
-              ? 'No redshift fit available for this spectrum'
-              : fitError
-                ? `The redshift fit failed to load: ${fitError}`
-                : showModel && fitQuery.isPending
-                  ? 'Loading the redshift fit…'
-                  : 'Show best-fit model + χ²(z)'
-          }
+      {/* Toolbar: overlays at left, the view at right. The flux axis's
+          settings are on its label and the 2-D scale on its bar, over the plot. */}
+      <div className="relative flex shrink-0 flex-wrap items-center gap-2 pl-4 pr-2 py-1.5 border-b border-border bg-surface-2">
+        <ToggleChip label="Line markers" pressed={showEmissionLines} onChange={setShowEmissionLines} />
+        <FitsMenu
+          items={[
+            {
+              label: 'Redshift fit',
+              on: showModel,
+              onChange: setShowModel,
+              unavailable: noFit ? 'No redshift fit for this spectrum' : undefined,
+              note: fitError ? 'failed' : showModel && fitQuery.isPending ? 'loading' : undefined,
+            },
+            {
+              label: 'Line fit',
+              on: showLines,
+              onChange: setShowLines,
+              unavailable: noLineFit ? 'No emission-line fit for this spectrum' : undefined,
+              note: showLines && lineFitQuery.isPending ? 'loading' : lineFitStale ? 'stale' : undefined,
+            },
+          ]}
         />
-
-        {/* Emission-line fit overlay (model + continuum from cfpipe nirspec
-            linefit at the inspected redshift) — greyed out once the spectrum
-            is known to have no line fit. */}
-        <PlotCheckbox
-          label="Lines"
-          checked={showLines && !noLineFit}
-          disabled={noLineFit}
-          onChange={setShowLines}
-          title={
-            noLineFit
-              ? 'No emission-line fit for this spectrum (fits need an inspected redshift)'
-              : showLines && lineFitQuery.isPending
-                ? 'Loading the emission-line fit…'
-                : 'Show the fitted emission-line model + continuum (fit at the inspected redshift)'
-          }
-        />
-        {showLines && lineFitStale && (
-          <span
-            className="text-xs text-amber-600 dark:text-amber-400"
-            title={
-              lineFitStale === 'redshift'
-                ? 'The inspected redshift has changed since these lines were fit; re-run linefit and deploy lines to refresh.'
-                : 'The spectrum has been re-reduced since these lines were fit; re-run linefit and deploy lines to refresh.'
-            }
-          >
-            stale fit
-          </span>
-        )}
-
-        {/* y-axis auto-stretch toggle (inspection shortcut: y) */}
-        <PlotCheckbox
-          label="Auto-y"
-          checked={autoStretch}
-          onChange={setAutoStretch}
-          title="Auto-scale the y-axis to real spectral features; off shows the full flux range (press y in inspection mode)"
-        />
-
-        {/* Redshift slider (only shown when emission lines are enabled) */}
         {showEmissionLines && (
           <RedshiftSliderControl
             redshift={redshift}
@@ -936,17 +990,75 @@ export const SpectrumPlot: React.FC<SpectrumPlotProps> = ({
             }}
           />
         )}
-        {fullscreenButton}
+        <div className="ml-auto flex items-center gap-0.5">
+          <ToolButton title="Zoom" active={tool === 'zoom'} onClick={() => chooseTool('zoom')}><ZoomIn size={15} /></ToolButton>
+          <ToolButton title="Pan" active={tool === 'pan'} onClick={() => chooseTool('pan')}><Move size={15} /></ToolButton>
+          {isIfu && (
+            <>
+              <ToolButton title="Spaxel: click to pin" active={tool === 'spaxel'} disabled={!cubeReady} onClick={() => chooseTool('spaxel')}><Square size={13} strokeWidth={2.2} /></ToolButton>
+              <ToolButton title="Aperture: drag a circle" active={tool === 'aperture'} disabled={!cubeReady} onClick={() => chooseTool('aperture')}><CircleDashed size={15} /></ToolButton>
+              <ToolButton title="Slit: drag along it" active={tool === 'slit'} disabled={!cubeReady} onClick={() => chooseTool('slit')}><SlitIcon /></ToolButton>
+            </>
+          )}
+          <div className="mx-1 h-4 w-px bg-border-strong" />
+          <ToolButton title="Reset axes" onClick={() => { view.reset(); setCubeHome((n) => n + 1); }}><Home size={15} /></ToolButton>
+          {inToolbar(fullscreenButton)}
+        </div>
       </div>
 
-      {/* Plot */}
-      <Plot
-        data={plotData.traces}
-        layout={plotData.layout}
-        config={SPECTRUM_PLOT_CONFIG}
-        className={fullscreen ? 'min-h-[300px] flex-1' : 'h-[700px]'}
-        view={view}
-      />
+      {/* Plot, with its controls laid over it; an IFU spectrum's cube viewer in its right margin */}
+      <div ref={frameRef} className={`relative ${fullscreen ? 'min-h-[300px] flex-1' : 'h-[700px]'}`}>
+        <Plot
+          data={plotData.traces}
+          layout={plotData.layout}
+          config={SPECTRUM_PLOT_CONFIG}
+          className="h-full w-full"
+          view={view}
+          {...(isIfu ? { onClick: onSpectrumClick, onDoubleClick: cancelPick } : {})}
+        />
+        <FluxAxisMenu
+          label={fluxAxisLabel(fluxUnit, fluxExponent)}
+          left={axisButtonLeft}
+          top={geometry.oneD.top}
+          height={geometry.oneD.height}
+          fluxUnit={fluxUnit}
+          onFluxUnit={setFluxUnit}
+          log={logY}
+          onLog={setLogY}
+          auto={autoStretch}
+          onAuto={setAutoStretch}
+        />
+        {(heat || cubeOverlay.slit) && (
+          <ScaleBar
+            left={geometry.barLeft}
+            top={geometry.twoD.top}
+            height={geometry.twoD.height}
+            min={colorMin}
+            max={colorMax}
+            colorscale={colorscale}
+            onRange={(lo, hi) => { setColorMin(lo); setColorMax(hi); }}
+            onColorscale={setColorscale}
+            onReset={() => { setColorMin(spectrumPreferences.snrMin); setColorMax(spectrumPreferences.snrMax); }}
+          />
+        )}
+        {isIfu && (
+          <CubePanel
+            fitsPath={fitsPath}
+            payload={heat}
+            wave={data.wave}
+            accent={accentColorHex}
+            snrRange={snrRange}
+            colorscale={colorscale}
+            frame={{ ...ifuSize, left: marginL, xRange: obsRange ?? [basePlotData!.waveMin, basePlotData!.waveMax] }}
+            pickedWave={pickedWave}
+            onOverlay={setCubeOverlay}
+            tool={tool}
+            onTool={chooseTool}
+            onCubeReady={setCubeReady}
+            home={cubeHome}
+          />
+        )}
+      </div>
 
       {/* χ²(z) panel — appears below the spectrum when Model is on. */}
       {chi2PlotData && (

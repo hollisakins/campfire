@@ -49,7 +49,7 @@ The object page is a single column of sections, with the redshift, its quality a
 
 Accounts with inspection access also have the inspection panel, which stays on screen beside these sections.
 
-![Spectrum detail page overview](/docs/inspection-overview.png)
+![An object page, with three spectra in the comparison plot](/docs/inspection-overview.png)
 
 ### The Inspect panel
 
@@ -69,6 +69,23 @@ Accounts with inspection access also have the inspection panel, which stays on s
 
 ### Working with the plots
 
-- **Click and drag** to zoom; drag horizontally or vertically to zoom one axis only
-- **Drag an axis** to pan along it, or select the pan tool in the plot toolbar
-- **Double-click** to reset the view
+A spectrum's header holds its data-quality flags, file details (ⓘ) and download (⤓); click the rest of it to open or close the spectrum. The toolbar above the plot:
+
+- **Line markers** draws emission lines at the redshift of the **z** box and slider
+- **Fits** overlays the redshift fit and the line fit; a dot marks a line fit made before the redshift changed or the spectrum was re-reduced
+- **Zoom** (the default) and **Pan** set what a drag does; **Home**, or a double-click, resets the view
+- The last button opens the plot full screen
+
+Click the flux axis label to switch between fν and fλ, linear and log, and an automatic or full range. The color bar beside the 2D panel sets its S/N scale: drag its ends or middle, double-click to reset, click for exact values and the colormap.
+
+### IFU spectra
+
+An IFU spectrum's plot has its cube beside the 2D panel: the white-light image, the target's aperture and the 2D spectrum's pseudo-slit, in S/N on the 2D panel's scale and colormap. **Load cube** reads the full cube, after which:
+
+- **The bar under the 2D panel** sets what the image shows: click for one channel, drag for a band, drag a band's edges to change it; its **×** (or **Esc**) returns to white light, and **− cont** under the image subtracts the continuum measured in the grey side bands
+- **Click the spectrum** to move there; **←** / **→** step one channel (**Shift**: ten), and **Space** or **▶** plays
+- **Hover a spaxel** to plot its spectrum
+- **Zoom**, **Pan** and the mouse wheel work on the image too; **Home**, or a double-click, resets it
+- Three toolbar tools work on the image: **Spaxel** pins up to five spaxels' spectra, **Aperture** sums a drawn circle into a spectrum (downloadable as CSV with its DS9 region), and **Slit** lays a pseudo-slit at any angle, shown in the 2D panel in place of the published one; **Esc** returns to Zoom
+
+Spectra summed in the viewer are for display: the published spectrum is the extraction.

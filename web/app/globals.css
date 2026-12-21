@@ -321,10 +321,12 @@ pre code.hljs {
   --glass-bg: rgba(28, 24, 36, 0.88);
 }
 
-/* Map sliders (FitsGL's trilogy controls and campfire's color rows alike): a
+/* Map sliders (FitsGL's trilogy controls and campfire's color rows alike) and
+   the spectrum's redshift slider (.range-slim): a
    thin track with a small rectangular thumb, instead of the browser's default
    round thumb that FitsGL ≥0.5 falls back to. */
-.fitsgl-chrome input[type='range'] {
+.fitsgl-chrome input[type='range'],
+input[type='range'].range-slim {
   appearance: none;
   -webkit-appearance: none;
   height: 3px;
@@ -332,7 +334,8 @@ pre code.hljs {
   background: var(--border-strong);
   cursor: ew-resize;
 }
-.fitsgl-chrome input[type='range']::-webkit-slider-thumb {
+.fitsgl-chrome input[type='range']::-webkit-slider-thumb,
+input[type='range'].range-slim::-webkit-slider-thumb {
   -webkit-appearance: none;
   appearance: none;
   width: 10px;
@@ -342,7 +345,8 @@ pre code.hljs {
   border: 1px solid var(--on-primary);
   cursor: ew-resize;
 }
-.fitsgl-chrome input[type='range']::-moz-range-thumb {
+.fitsgl-chrome input[type='range']::-moz-range-thumb,
+input[type='range'].range-slim::-moz-range-thumb {
   width: 10px;
   height: 14px;
   border-radius: 2px;

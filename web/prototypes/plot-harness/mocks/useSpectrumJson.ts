@@ -2,7 +2,10 @@
 // `?heatDelay=<ms>` delays the 2-D payload like the real 1-D-before-2-D load;
 // `?fitDelay=<ms>` delays the zfit / line-fit sidecars.
 import { useEffect, useState } from 'react';
-import { spectrum, redshiftFit, lineFit } from '../synthetic';
+import { spectrum as synthetic, redshiftFit, lineFit } from '../synthetic';
+import { IFU_PATH, ifuSpectrum } from '../ifu';
+
+const spectrum = (fitsPath: string) => (fitsPath === IFU_PATH ? ifuSpectrum() : synthetic(fitsPath));
 
 const params = new URLSearchParams(location.search);
 const heatDelay = Number(params.get('heatDelay') ?? 0);
@@ -23,7 +26,7 @@ const cache1d = new Map<string, object>();
 function oneD(fitsPath: string) {
   let hit = cache1d.get(fitsPath);
   if (!hit) {
-    const { snr_2d: _omit, ...rest } = spectrum(fitsPath);
+    const { snr_2d: _omit, ifu: _ifu, ...rest } = spectrum(fitsPath);
     cache1d.set(fitsPath, (hit = rest));
   }
   return hit;

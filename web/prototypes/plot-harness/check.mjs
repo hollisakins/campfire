@@ -66,10 +66,44 @@ async function dblclick(subplot = 'xy') {
   await page.mouse.down(); await page.mouse.up();
   await settle();
 }
-const toggle = async label => { await page.locator('label', { hasText: label }).first().click(); await settle(); };
-const unit = async u => { await page.locator('button', { hasText: new RegExp(`^${u}$`) }).click(); await settle(); };
-const modebar = async title => { await page.locator(`.modebar-btn[data-title="${title}"]`).first().click(); await settle(); };
+// The single-spectrum plot's controls: overlays in its toolbar (a chip and the
+// Fits menu), the flux axis's settings on its label, the 2-D scale on its bar.
+// The comparison plot keeps checkboxes and a unit toggle.
+const axisMenu = async pick => {
+  await page.getByRole('button', { name: 'Flux axis' }).first().click();
+  await pick(page.getByRole('dialog', { name: 'Flux axis settings' }));
+  await page.keyboard.press('Escape'); await settle();
+};
+const FITS = { Model: 'Redshift fit', Lines: 'Line fit' };
+const toggle = async label => {
+  const checkbox = page.locator('label', { hasText: label });
+  if (await checkbox.count()) { await checkbox.first().click(); await settle(); return; }
+  if (label === 'Emission lines') {
+    await page.getByRole('button', { name: 'Line markers' }).first().click();
+  } else if (FITS[label]) {
+    await page.getByRole('button', { name: /^Fits/ }).first().click();
+    await page.getByRole('menuitemcheckbox', { name: FITS[label] }).click();
+    await page.keyboard.press('Escape');
+  } else if (label === 'Auto-y') {
+    await axisMenu(async d => {
+      const auto = d.getByRole('radio', { name: 'Auto' });
+      await ((await auto.getAttribute('aria-checked')) === 'true' ? d.getByRole('radio', { name: 'Full' }) : auto).click();
+    });
+  } else throw new Error(`no control ${label}`);
+  await settle();
+};
+const unit = async u => {
+  const button = page.locator('button', { hasText: new RegExp(`^${u}$`) });
+  if (await button.count()) { await button.first().click(); await settle(); return; }
+  await axisMenu(d => d.getByRole('radio', { name: u }).click());
+};
+const tool = async title => { await page.getByRole('button', { name: title, exact: true }).first().click(); await settle(); };
 const fill = async (selector, v) => { await page.locator(selector).first().fill(String(v)); await settle(); };
+const snrMin = async v => {
+  await page.getByRole('slider', { name: '2-D scale (S/N)' }).first().click();
+  await page.getByRole('spinbutton', { name: 'S/N minimum' }).fill(String(v));
+  await page.keyboard.press('Escape'); await settle();
+};
 
 const X = ['xaxis', 'xaxis3'];
 const XY = ['xaxis', 'xaxis3', 'yaxis'];
@@ -82,8 +116,19 @@ const scenarios = {
     await fill('input[type="range"]', 2.5); await expectSame('redshift slider', zoomed, XY);
     await toggle('Model'); await expectSame('model on', zoomed, XY);
     await toggle('Lines'); await expectSame('line fit on', zoomed, XY);
-    await fill('input[title="Color minimum (S/N)"]', -3); await expectSame('2D scale', zoomed, XY);
+    await snrMin(-3); await expectSame('2D scale', zoomed, XY);
     await toggle('Model'); await expectSame('model off', zoomed, XY);
+    // log y drops a y zoom (its range means something else), keeps x
+    await axisMenu(d => d.getByRole('radio', { name: 'Log' }).click());
+    const log = await expectSame('log y keeps x', zoomed, X);
+    if (log.yaxis[1] > 3) fail(`log y: range [${log.yaxis}] is not in decades`);
+    // Plotly's own minor ticks on a log axis with array ticks ran to ~500k marks (seconds a redraw)
+    await toggle('Model');
+    const minor = await page.evaluate(() => document.querySelector('.js-plotly-plot').querySelectorAll('path.ytick').length);
+    if (minor > 500) fail(`log y draws ${minor} minor ticks`);
+    await toggle('Model');
+    await axisMenu(d => d.getByRole('radio', { name: 'Linear' }).click());
+    await expectSame('back to linear', zoomed, X);
     const now = await ranges();
     if (now['xaxis3.ticksInView'] < 3) fail(`rest-frame axis has ${now['xaxis3.ticksInView']} ticks in view`);
   }],
@@ -100,14 +145,14 @@ const scenarios = {
       await boxZoom(); await dblclick(); await expectSame(`double-click ${i + 1}`, home, XY);
     }
     await dblclick(); await expectSame('double-click at home', home, XY);
-    await modebar('Zoom in'); await modebar('Reset axes'); await expectSame('Reset axes', home, XY);
+    await boxZoom(); await tool('Reset axes'); await expectSame('Reset axes', home, XY);
   }],
   'home follows the flux unit': ['', async () => {
     await boxZoom();
     const zoomed = await ranges();
     await unit('fλ');
     const flam = await expectSame('fλ keeps x', zoomed, X);
-    if (!(Math.abs(flam.yaxis[1]) < 1e-10)) fail(`fλ: y kept the fν range [${flam.yaxis}]`);
+    if (same(flam.yaxis, zoomed.yaxis)) fail(`fλ: y kept the fν range [${flam.yaxis}]`);
     await boxZoom(); await dblclick();
     const reset = await expectSame('double-click in fλ', home, X);
     if (!same(reset.yaxis, flam.yaxis)) fail(`double-click in fλ: y is [${reset.yaxis}], expected [${flam.yaxis}]`);
@@ -132,7 +177,7 @@ const scenarios = {
     await toggle('Auto-y'); await expectSame('auto-y on', home, XY);
   }],
   'pan mode sticks': ['', async () => {
-    await boxZoom(); await modebar('Pan');
+    await boxZoom(); await tool('Pan');
     const zoomed = await ranges();
     await drag([0.7, 0.5], [0.3, 0.5]);
     const panned = await expectChanged('pan', zoomed, X);
@@ -173,7 +218,7 @@ const scenarios = {
     const flam = await expectSame('f keeps x', zoomed, X);
     await dblclick();
     const reset = await expectSame('double-click', home, X);
-    if (!(Math.abs(reset.yaxis[1]) < 1e-10)) fail(`double-click in fλ reset y to [${reset.yaxis}]`);
+    if (same(reset.yaxis, zoomed.yaxis)) fail(`double-click in fλ reset y to the fν range [${reset.yaxis}]`);
     if (same(reset.yaxis, flam.yaxis) && same(flam.yaxis, zoomed.yaxis)) fail('y never changed');
   }],
   'a new spectrum starts at its own home': ['', async () => {
@@ -211,6 +256,73 @@ const scenarios = {
     await page.locator('button', { hasText: /^Reset view$/ }).click(); await settle();
     await expectSame('Reset view', landed, ['xaxis', 'yaxis']);
   }],
+  'cube viewer: loading and slicing keep the view': ['?view=ifu&cubeDelay=30', async () => {
+    const traces = () => page.evaluate(() => document.querySelector('.js-plotly-plot')._fullData.map(t => t.name));
+    const shapes = () => page.evaluate(() => (document.querySelector('.js-plotly-plot')._fullLayout.shapes ?? []).filter((sh) => !String(sh.xref).endsWith('domain')).length); // not the panel frames
+    const plotWidth = () => page.evaluate(() => document.querySelector('.js-plotly-plot')._fullLayout.xaxis._length);
+    const nav = page.locator('[aria-label="Channel"]');
+    const channel = () => nav.getAttribute('aria-valuenow');
+    await page.waitForSelector('canvas');
+    await boxZoom();
+    const zoomed = await ranges();
+    const width = await plotWidth();
+    await page.locator('button', { hasText: /^Load cube/ }).click();
+    await page.waitForSelector('text=MB', { timeout: 3000 });            // the progress bar
+    await page.waitForSelector('[aria-label="Channel"][tabindex="0"]', { timeout: 15000 });
+    await settle();
+    await expectSame('cube loaded', zoomed, XY);
+    // the navigator spans the zoomed 1-D panel: a click in its middle picks a channel in view
+    const n = await nav.boundingBox();
+    await page.mouse.click(n.x + n.width / 2, n.y + n.height / 2); await settle();
+    if ((await shapes()) < 1) fail('no channel cursor on the plot');
+    const wave = await page.evaluate((c) => document.querySelector('.js-plotly-plot')._fullData.find(t => t.name === 'Flux').x[c], Number(await channel()));
+    if (!(wave > zoomed.xaxis[0] && wave < zoomed.xaxis[1])) fail(`the navigator picked ${wave} µm, outside the view [${zoomed.xaxis}]`);
+    await nav.focus();
+    await page.keyboard.press('ArrowRight'); await page.keyboard.press('Shift+ArrowRight'); await settle();
+    await expectSame('stepping channels', zoomed, XY);
+    const box = await page.locator('[aria-label="IFU cube"] svg[preserveAspectRatio]').boundingBox();
+    await page.mouse.move(box.x + box.width * 0.5, box.y + box.height * 0.5); await settle();
+    if (!(await traces()).some(n => n.startsWith('spaxel'))) fail('no spectrum under the pointer');
+    await tool('Spaxel: click to pin');
+    if ((await page.evaluate(() => document.querySelector('.js-plotly-plot')._fullLayout.dragmode)) !== false) fail('a cube tool left the plot a drag');
+    await page.mouse.click(box.x + box.width * 0.6, box.y + box.height * 0.4); await settle();
+    await page.mouse.move(box.x + box.width * 0.3, box.y + box.height * 0.6); await settle();
+    if ((await traces()).filter(n => n.startsWith('spaxel')).length !== 2) fail('a pinned spaxel and the hovered one are not two spectra');
+    await expectSame('pin', zoomed, XY);
+    await page.locator('[aria-label="IFU cube"]').focus(); await page.keyboard.press('Escape'); await settle();
+    if ((await page.evaluate(() => document.querySelector('.js-plotly-plot')._fullLayout.dragmode)) !== 'zoom') fail('Escape did not return to zoom');
+    if ((await plotWidth()) !== width) fail('the legend moved the plot');
+    // a band by dragging, minus its continuum: the band and two side bands, on both panels
+    await page.mouse.move(n.x + n.width * 0.4, n.y + n.height / 2); await page.mouse.down();
+    await page.mouse.move(n.x + n.width * 0.45, n.y + n.height / 2, { steps: 4 }); await page.mouse.up(); await settle();
+    await page.locator('button[title^="Subtract the continuum"]').click(); await settle();
+    if ((await shapes()) < 6) fail('band minus continuum did not shade the band and its side bands');
+    const before = await channel();
+    await dblclick(); await expectSame('double-click', home, XY);
+    await page.waitForTimeout(400);
+    if ((await channel()) !== before) fail('the double-click moved the channel');
+    const b = await page.locator('.nsewdrag.drag[data-subplot="xy"]').first().boundingBox();
+    await page.mouse.click(b.x + b.width * 0.2, b.y + b.height * 0.5); await page.waitForTimeout(500);
+    if ((await channel()) === before) fail('a click on the spectrum did not move the channel');
+    await page.locator('button[title="White light (Esc)"]').click(); await settle();
+    if ((await shapes()) !== 0) fail('white light left a band on the plot');
+  }],
+  'cube viewer: a drawn slit replaces the 2-D panel': ['?view=ifu', async () => {
+    const y2 = () => page.evaluate(() => document.querySelector('.js-plotly-plot')._fullLayout.yaxis2.title.text);
+    await page.locator('button', { hasText: /^Load cube/ }).click();
+    await page.waitForSelector('[aria-label="Channel"][tabindex="0"]', { timeout: 15000 });
+    await drag([0.25, 0.2], [0.5, 0.8], 'xy2');
+    const zoomed = await ranges();
+    await page.locator('button[title="Slit: drag along it"]').click();
+    const box = await page.locator('[aria-label="IFU cube"] svg[preserveAspectRatio]').boundingBox();
+    await page.mouse.move(box.x + box.width * 0.5, box.y + box.height * 0.5); await page.mouse.down();
+    await page.mouse.move(box.x + box.width * 0.9, box.y + box.height * 0.5, { steps: 5 }); await page.mouse.up();
+    await settle();
+    if (!/PA/.test(await y2())) fail(`2-D panel is still the deployed one (${await y2()})`);
+    await expectSame('slit drawn', zoomed, ['xaxis', 'xaxis3', 'yaxis']);
+    await page.locator('button[title="Clear"]').click(); await settle();
+    if (/PA/.test(await y2())) fail('Clear left the drawn slit in the 2-D panel');
+  }],
   'comparison plot': ['?view=multi', async () => {
     const MX = ['xaxis', 'xaxis2'];
     await boxZoom();
@@ -241,7 +353,7 @@ for (const [name, [query, run]] of Object.entries(scenarios)) {
     home = await ranges();
     await run();
   } catch (e) {
-    fail(String(e).split('\n')[0]);
+    fail(String(e).split('\n').slice(0, process.env.PW_DEBUG ? 12 : 1).join('\n'));
   }
   for (const e of errors) fail(`page error: ${e}`);
   if (process.env.SHOTS) await page.screenshot({ path: `${process.env.SHOTS}/${name.replace(/\W+/g, '-')}.png` });
