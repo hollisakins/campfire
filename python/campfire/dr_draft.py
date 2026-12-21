@@ -176,7 +176,7 @@ def _flat_footprint(footprint) -> list | None:
 
 
 _SHUTTER_COLUMNS = ('shutter_id,target_name,observation,field,source_id,ra,dec,position_angle,shutter_idx,dither_id,'
-                    'shutter_state,aperture_name,aperture_width_arcsec,aperture_height_arcsec')
+                    'shutter_state,aperture_name,aperture_width_arcsec,aperture_height_arcsec,shape')
 
 
 def shutter_rows(client, tag: str) -> list[dict]:

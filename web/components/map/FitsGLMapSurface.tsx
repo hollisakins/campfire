@@ -54,7 +54,7 @@ import { WHOLE_FIELD_BBOX } from '@/lib/hooks/useFieldSlits';
 import { MARKER_QUALITY_COLORS, QUALITY_LABELS } from '@/lib/types';
 import { makeFitsglWorker } from '@/lib/fits/fitsglWorker';
 import { getObservationColor } from './observation-colors';
-import { SHUTTER_HEIGHT_ARCSEC, SHUTTER_WIDTH_ARCSEC, shutterCorners } from '@/lib/utils/shutter-overlay';
+import { SHUTTER_HEIGHT_ARCSEC, SHUTTER_WIDTH_ARCSEC, shutterOutline } from '@/lib/utils/shutter-overlay';
 import { BandRail, RGB_OPTION } from './fitsgl/BandRail';
 import { DisplayPanel } from './fitsgl/DisplayPanel';
 import { LayersPanel } from './fitsgl/LayersPanel';
@@ -139,7 +139,8 @@ function updateMapUrl(params: Record<string, string | undefined>) {
 /**
  * Map NIRSpec shutters to FitsGL sky-polygon regions (epic #337, Phase 4b). Each
  * shutter is a `ra`/`dec` + `position_angle` (deg East of North) +
- * angular extents; we project its four corners to ICRS `vertices` and let FitsGL
+ * angular extents; we project its outline (four corners, or a polygon on an IFU
+ * aperture's ellipse) to ICRS `vertices` and let FitsGL
  * place them through the mosaic WCS (a footprint that scales with zoom / rotates with
  * the display). Colour matches the Leaflet `CanvasSlitLayer`: per-observation stroke
  * with a faint fill, stuck-closed = red dashed. Non-matching shutters are dropped.
@@ -162,15 +163,17 @@ function shuttersToRegions(
     return {
       id: `shutter-${i}`,
       shape: 'polygon',
-      vertices: shutterCorners(
+      vertices: shutterOutline(
         s.ra,
         s.dec,
         s.position_angle,
         s.aperture_width_arcsec ?? SHUTTER_WIDTH_ARCSEC,
         s.aperture_height_arcsec ?? SHUTTER_HEIGHT_ARCSEC,
+        s.shape,
       ),
       stroke: color,
-      fill: `${color}22`, // ~13% — the faint footprint tint (CanvasSlitLayer uses 0.08 alpha)
+      // ~13%, the faint footprint tint (CanvasSlitLayer uses 0.08 alpha); an IFU field is an outline
+      fill: s.shutter_state === 'field' ? undefined : `${color}22`,
       strokeWidth: stuck ? 1.5 : 1,
       dash: stuck ? ([3, 2] as const) : undefined,
       data: {

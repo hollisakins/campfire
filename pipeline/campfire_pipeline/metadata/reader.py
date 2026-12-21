@@ -186,6 +186,18 @@ def _compute_file_hash(path: Path) -> str:
     return f"sha256:{hasher.hexdigest()}"
 
 
+def spectrum_mode(hdul) -> str:
+    """How a spectrum was taken: ``'ifu'`` (``EXP_TYPE = 'NRS_IFU'``),
+    ``'fixed_slit'`` (its EXPOSURES rows say so) or ``'msa'``."""
+    if hdul[0].header.get('EXP_TYPE') == 'NRS_IFU':
+        return 'ifu'
+    if 'EXPOSURES' in hdul:
+        ed = hdul['EXPOSURES'].data
+        if 'fixed_slit' in ed.columns.names and len(ed) and bool(ed['fixed_slit'][0]):
+            return 'fixed_slit'
+    return 'msa'
+
+
 def read_fits_metadata(fits_path: Path, obs_name: str) -> dict:
     """
     Read metadata from a *_spec.fits file.
@@ -261,6 +273,7 @@ def read_fits_metadata(fits_path: Path, obs_name: str) -> dict:
             'source_id': parsed['source_id'],
             'grating': parsed['grating'],
             'filter': parsed['filter'],
+            'mode': spectrum_mode(hdul),
 
             'program_id': int(primary.get('PROGRAM', 0)),
             'pi_name': primary.get('PI_NAME', ''),

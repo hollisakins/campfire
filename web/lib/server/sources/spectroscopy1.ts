@@ -14,6 +14,7 @@ import {
 } from './adapter';
 import { QueryRejection, type Row, type SchemaReader } from './reader';
 import { cdnFrontBase } from '@/lib/server/cdn-front';
+import { apertureShape, shutterState } from '@/lib/utils/shutter-overlay';
 import { publicFrontUrls } from '@/lib/server/dr-files';
 import { publicPoolKey } from './bulk';
 import { UnsupportedFilter, releaseTree } from './spectroscopy1-tree';
@@ -450,11 +451,12 @@ export function spectroscopy1(reader: SchemaReader): CatalogAdapter {
         position_angle: Number(s.position_angle),
         shutter_idx: Number(s.shutter_idx),
         dither_id: Number(s.dither_id),
-        shutter_state: (str(s.shutter_state) ?? 'open') as 'source' | 'open' | 'stuck_closed',
+        shutter_state: shutterState(s.shutter_state),
         observation: str(s.observation) ?? '',
         aperture_name: str(s.aperture_name) ?? undefined,
         aperture_width_arcsec: num(s.aperture_width_arcsec) ?? undefined,
         aperture_height_arcsec: num(s.aperture_height_arcsec) ?? undefined,
+        shape: apertureShape(s.shape),
       }));
     },
     async near(ra, dec, radiusArcsec, limit, exclude) {

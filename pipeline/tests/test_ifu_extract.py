@@ -84,7 +84,7 @@ def test_missing_spaxels_are_made_up_from_the_profile_or_left_nan():
 TABLE_WAVE = 0.6 + 0.004 * np.arange(30) ** 1.5
 
 
-def _cube_file(path, n=21, nw=30, table=False):
+def _cube_file(path, n=21, nw=30, slice_pa=None, footprint=None, table=False):
     from astropy.io import fits
     w = WCS(naxis=3)
     w.wcs.ctype = ['RA---TAN', 'DEC--TAN', 'WAVE']
@@ -109,6 +109,11 @@ def _cube_file(path, n=21, nw=30, table=False):
     sci = np.repeat(img[None], nw, axis=0).astype(np.float32)
     primary = fits.Header({'PROGRAM': '01216', 'GRATING': 'PRISM', 'FILTER': 'CLEAR',
                            'EFFEXPTM': 1000.0, 'FILENAME': 'x_s3d.fits'})
+    if slice_pa is not None:
+        primary['CFSLCPA'] = slice_pa
+    srcmask = np.zeros((n, n), np.uint8)
+    if footprint is not None:
+        srcmask[~footprint] = 255
     hdrtab = fits.BinTableHDU.from_columns([
         fits.Column('FILENAME', 'A40', array=['jw1_nrs1_cal.fits', 'jw2_nrs1_cal.fits']),
         fits.Column('DETECTOR', 'A4', array=['NRS1', 'NRS1']),
@@ -122,7 +127,7 @@ def _cube_file(path, n=21, nw=30, table=False):
                   fits.ImageHDU(np.ones_like(sci), header=h, name='WMAP'),
                   hdrtab,
                   fits.ImageHDU(np.zeros_like(sci), header=h, name='BKG'),
-                  fits.ImageHDU(np.zeros((n, n), np.uint8), name='SRCMASK'),
+                  fits.ImageHDU(srcmask, header=w.celestial.to_header(), name='SRCMASK'),
                   fits.ImageHDU(np.ones(nw, np.float32), name='ERRRATIO')] + extra).writeto(path)
 
 
@@ -136,15 +141,22 @@ def test_spectrum_file_is_the_spectrum_and_its_cube(tmp_path, table):
     from campfire_pipeline.nirspec.redshift_fitting import _load_and_prepare_spectrum
 
     cube = str(tmp_path / 'obs_prism_clear_s3d.fits')
-    _cube_file(cube, table=table)
+    _cube_file(cube, slice_pa=0.0, table=table)
     target = dict(id=3, ra=53.0, dec=-27.0)
     path, spec = spectrum.write_target_spectrum(
         cube, target, dict(radius=0.25, oversample=4, min_coverage=0.8))
     assert path.endswith('obs_prism_clear_3_spec.fits')
     with fits.open(path) as h:
         assert [x.name for x in h] == ['PRIMARY', 'SPEC1D', 'SCI', 'ERR', 'DQ', 'WMAP', 'BKG',
-                                       'SRCMASK', 'APERTURE', 'ERRRATIO', 'EXPOSURES'] + (
-                                           ['WCS-TABLE'] if table else [])
+                                       'SRCMASK', 'APERTURE', 'P2D_SCI', 'P2D_ERR', 'P2D_PROF',
+                                       'ERRRATIO', 'EXPOSURES'] + (['WCS-TABLE'] if table else [])
+        # the pseudo-slit runs along the source (north-south here): its
+        # brightest bin is the middle one, at the target
+        p2d, prof = h['P2D_SCI'].data, h['P2D_PROF'].data
+        assert p2d.shape == (len(prof), 30)
+        assert prof['pos'][np.argmax(p2d[:, 15])] == 0.0
+        assert prof['aperture'].sum() * SCALE ** 2 == pytest.approx(np.pi * 0.25 ** 2, rel=0.03)
+        assert h['P2D_SCI'].header['CFP2DHW'] == pytest.approx(0.25)
         assert h['SCI'].data.shape == (30, 21, 21)
         wave = TABLE_WAVE if table else 1.0 + 0.1 * np.arange(30)
         assert np.allclose(h['SPEC1D'].data['wave'], wave)
@@ -200,3 +212,96 @@ def test_qa_plots_are_written(tmp_path, table):
     plots.plot_ifu_source_mask(str(tmp_path / 'm.fits'), str(tmp_path / 'm.pdf'), targets=[target])
     for name in ('cube.pdf', 'spec.pdf', 'slicebg.pdf', 'm.pdf'):
         assert (tmp_path / name).stat().st_size > 1000
+
+
+def test_slice_position_angle_follows_the_slices():
+    from campfire_pipeline.nirspec.ifu.geometry import slice_position_angle
+
+    # 30 slices 0.1" apart across, each 3" long, at PA 70 deg (E of N)
+    pa = np.deg2rad(70.0)
+    along = np.linspace(-1.5, 1.5, 60)
+    k, east, north = [], [], []
+    for s in range(30):
+        across = (s - 14.5) * 0.1
+        k.append(np.full(along.size, s))
+        east.append(along * np.sin(pa) + across * np.cos(pa))
+        north.append(along * np.cos(pa) - across * np.sin(pa))
+    k, east, north = (np.concatenate(a) for a in (k, east, north))
+    dec = -27.0 + north / 3600
+    ra = 53.0 + east / 3600 / np.cos(np.deg2rad(-27.0))
+    assert slice_position_angle(k, ra, dec) == pytest.approx(70.0, abs=0.05)
+
+
+def test_sky_apertures_are_the_aperture_and_the_field(tmp_path):
+    from campfire_pipeline.nirspec.ifu import spectrum
+
+    n = 21
+    footprint = np.zeros((n, n), bool)
+    footprint[3:18, 5:16] = True          # 15 rows (north) x 11 columns (east)
+    cube = str(tmp_path / 'obs_prism_clear_s3d.fits')
+    _cube_file(cube, n=n, slice_pa=0.0, footprint=footprint)
+    target = dict(id=1, ra=53.0, dec=-27.0, a=0.4, b=0.2, pa=30.0)
+    path, _ = spectrum.write_target_spectrum(cube, target,
+                                             dict(radius=0.25, oversample=4, min_coverage=0.8))
+    src, fov = spectrum.sky_apertures(path)
+    assert (src['shape'], src['aperture_name'], src['shutter_state']) == ('ellipse', 'IFU', 'source')
+    assert (src['aperture_height_arcsec'], src['aperture_width_arcsec']) == pytest.approx((0.8, 0.4))
+    assert src['position_angle'] == 30.0
+    assert (fov['shape'], fov['aperture_name'], fov['shutter_state']) == ('rect', 'IFU_FOV', 'field')
+    # along the slices (north here) 15 spaxels, across 11
+    assert fov['aperture_height_arcsec'] == pytest.approx(15 * SCALE, rel=1e-3)
+    assert fov['aperture_width_arcsec'] == pytest.approx(11 * SCALE, rel=1e-3)
+    # the footprint's centre: row 10 (the cube's centre), column 10 (centre too)
+    assert fov['center_dec'] == pytest.approx(-27.0, abs=1e-3 * SCALE / 3600)
+
+
+def test_pseudo_slit_of_a_flat_cube():
+    from astropy.wcs import WCS as W
+    from campfire_pipeline.nirspec.ifu import extract
+
+    n, nw = 21, 4
+    w = W(naxis=2)
+    w.wcs.ctype = ['RA---TAN', 'DEC--TAN']
+    w.wcs.crval = [53.0, -27.0]
+    w.wcs.crpix = [(n + 1) / 2, (n + 1) / 2]
+    w.wcs.cdelt = [-SCALE / 3600, SCALE / 3600]
+    sci = np.ones((nw, n, n))
+    err = np.full((nw, n, n), 0.1)
+    sci[2, 8:13, 10] = np.nan                   # a hole across the slit at the target
+    pos, weights = extract.pseudo_slit_weights(w, (n, n), 53.0, -27.0, 90.0, 0.25, oversample=4)
+    # each spaxel's area is shared out exactly once over the bins it touches
+    assert weights.sum(axis=0).max() == pytest.approx(1.0)
+    assert pos[1] - pos[0] == pytest.approx(SCALE)
+    sr = (SCALE / 206264.806) ** 2
+    fnu, err2 = extract.pseudo_slit_spectrum(sci, err, weights, sr, min_coverage=0.8)
+    middle = np.argmin(np.abs(pos))
+    # a bin one spaxel long and 0.5" wide holds 0.05 arcsec2 of 1 MJy/sr
+    expect = 0.5 * SCALE / 206264.806 ** 2 * 1e12
+    assert fnu[middle, 0] == pytest.approx(expect, rel=1e-6)
+    # the hole covers most of the middle bin in channel 2: NaN, not low
+    assert np.isnan(fnu[middle, 2])
+    assert np.isfinite(fnu[middle, 1])
+    assert np.all(err2[np.isfinite(err2)] > 0)
+
+
+def test_summary_records_the_mode_and_the_ifu_apertures(tmp_path):
+    from astropy.io import fits
+    from campfire_pipeline.metadata.reader import read_fits_metadata, spectrum_mode
+    from campfire_pipeline.metadata.shutters import generate_shutters_table
+    from campfire_pipeline.nirspec.ifu import spectrum
+
+    cube = str(tmp_path / 'obs_prism_clear_s3d.fits')
+    _cube_file(cube, slice_pa=0.0)
+    with fits.open(cube, mode='update') as h:
+        h[0].header['EXP_TYPE'] = 'NRS_IFU'
+    spectrum.write_target_spectrum(cube, dict(id=1, ra=53.0, dec=-27.0),
+                                   dict(radius=0.25, oversample=4, min_coverage=0.8))
+    path = tmp_path / 'obs_prism_clear_1_spec.fits'
+    assert read_fits_metadata(path, 'obs')['mode'] == 'ifu'
+    with fits.open(path) as h:
+        h[0].header['EXP_TYPE'] = 'NRS_MSASPEC'
+        assert spectrum_mode(h) == 'msa'
+    table = generate_shutters_table('obs', tmp_path, 'f')
+    assert list(table['aperture_name']) == ['IFU', 'IFU_FOV']
+    assert list(table['shape']) == ['ellipse', 'rect']
+    assert list(table['object_id']) == ['obs_1', 'obs_1']

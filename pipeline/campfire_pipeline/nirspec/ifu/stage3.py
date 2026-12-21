@@ -183,6 +183,23 @@ def _dithers_per_detector(cal_files):
     return min(counts.values())
 
 
+def stamp_slice_angle(cube_file, cal_file):
+    """Record in the cube's primary header (``CFSLCPA``) the position angle
+    of the slices' long axis, measured from the slice WCS of ``cal_file``.
+    The portal's default pseudo-slit runs along it. A cube that has it is
+    left alone."""
+    if 'CFSLCPA' in fits.getheader(cube_file):
+        return
+    from stdatamodels.jwst import datamodels
+    from campfire_pipeline.nirspec.ifu.geometry import detector_sky, slice_position_angle
+
+    with datamodels.open(cal_file) as model:
+        slicemap, ra, dec, _ = detector_sky(model)
+    pa = slice_position_angle(slicemap, ra, dec)
+    fits.setval(cube_file, 'CFSLCPA', value=round(pa, 3),
+                comment='[deg] PA of the slices (long axis), E of N')
+
+
 def run_stage3(obs, stage_config, n_processes=1, overwrite=False, stage2_config=None, root=None):
     """Orchestrate IFU stage 3 for one observation. Returns the cube paths."""
     import glob
@@ -215,6 +232,7 @@ def run_stage3(obs, stage_config, n_processes=1, overwrite=False, stage2_config=
         geometry['linear_wave'] = grating != 'prism'
         if os.path.exists(out) and not overwrite:
             log(f"{os.path.basename(out)} exists, skipped")
+            stamp_slice_angle(out, files[0])
             cubes.append(out)
             continue
         n_dithers = _dithers_per_detector(files)
@@ -259,6 +277,7 @@ def run_stage3(obs, stage_config, n_processes=1, overwrite=False, stage2_config=
             'CFMSKSRC': (fits.getval(mask_file, 'CFMSKSRC'), 'where the source mask comes from'),
         }
         result = finish_cube(out, mask_file, stage_config, provenance)
+        stamp_slice_angle(out, files[0])
         log(f"  {os.path.basename(out)}: {result['sky_spaxels']} of "
             f"{result['footprint_spaxels']} spaxels are sky; scatter / ERR = "
             f"{result['error_ratio']:.2f}, ERR scaled by {result['error_scale']:.2f}")

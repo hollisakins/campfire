@@ -7,6 +7,7 @@ import type { Shutter } from '@/lib/actions/map';
 import type { WCSParams } from '@/lib/utils/wcs';
 import { skyToPixel } from '@/lib/utils/wcs';
 import { getObservationColor } from './observation-colors';
+import { apertureShape, type ApertureShape } from '@/lib/utils/shutter-overlay';
 
 // ============================================
 // Types
@@ -20,6 +21,11 @@ interface PreparedSlit {
   isStuck?: boolean;
   shutterIdx: number;
   groupKey: string;  // slitlet group: target_name|observation|dither
+  /** An MSA shutter: placed on its slitlet's pitch from the source shutter. A fixed
+   *  slit or an IFU aperture / field is placed at its own centre. */
+  onPitch: boolean;
+  shape: ApertureShape;
+  isField: boolean;
 }
 
 export interface CanvasSlitLayerProps {
@@ -72,6 +78,9 @@ export function CanvasSlitLayer(props: CanvasSlitLayerProps) {
         isStuck,
         shutterIdx: s.shutter_idx,
         groupKey: `${s.target_name}|${s.observation}|${ditherId}`,
+        onPitch: (s.aperture_name ?? 'MSA') === 'MSA',
+        shape: apertureShape(s.shape),
+        isField: s.shutter_state === 'field',
       };
     });
   }, [slits, wcs, observations, slitFilter]);
@@ -194,6 +203,8 @@ export function CanvasSlitLayer(props: CanvasSlitLayerProps) {
         isStuck: boolean;
         widthPx: number;
         heightPx: number;
+        shape: ApertureShape;
+        isField: boolean;
       }
       const drawItems: DrawItem[] = [];
       // Cull margin generous enough for the tallest fixed slit (~3.8") so an
@@ -221,10 +232,9 @@ export function CanvasSlitLayer(props: CanvasSlitLayerProps) {
 
         for (const item of slitlet) {
           const di = item.shutterIdx - ref.shutterIdx;
-          const pt = L.point(
-            refPt.x + di * pitchPx * ux,
-            refPt.y + di * pitchPx * uy,
-          );
+          const pt = item.onPitch && ref.onPitch
+            ? L.point(refPt.x + di * pitchPx * ux, refPt.y + di * pitchPx * uy)
+            : map.latLngToLayerPoint(item.latLng);
 
           // Viewport culling
           if (pt.x < boundsMin.x - margin || pt.x > boundsMax.x + margin ||
@@ -240,6 +250,8 @@ export function CanvasSlitLayer(props: CanvasSlitLayerProps) {
             isStuck: item.isStuck || false,
             widthPx: (sh.aperture_width_arcsec ?? SHUTTER_WIDTH_ARCSEC) * pxPerArcsec,
             heightPx: (sh.aperture_height_arcsec ?? SHUTTER_HEIGHT_ARCSEC) * pxPerArcsec,
+            shape: item.shape,
+            isField: item.isField,
           });
         }
       }
@@ -255,6 +267,16 @@ export function CanvasSlitLayer(props: CanvasSlitLayerProps) {
         group.push(item);
       }
 
+      // The item's outline as the current path, in its own rotated frame
+      function outline(item: DrawItem) {
+        ctx!.beginPath();
+        if (item.shape === 'ellipse') {
+          ctx!.ellipse(0, 0, item.widthPx / 2, item.heightPx / 2, 0, 0, 2 * Math.PI);
+        } else {
+          ctx!.rect(-item.widthPx / 2, -item.heightPx / 2, item.widthPx, item.heightPx);
+        }
+      }
+
       // Draw each color group
       ctx!.lineWidth = 1;
       for (const [color, points] of groups) {
@@ -262,10 +284,12 @@ export function CanvasSlitLayer(props: CanvasSlitLayerProps) {
         ctx!.fillStyle = color;
         ctx!.globalAlpha = 0.08;
         for (const item of points) {
+          if (item.isField) continue;  // an IFU field is an outline
           ctx!.save();
           ctx!.translate(item.pt.x, item.pt.y);
           ctx!.rotate(-item.paRad);
-          ctx!.fillRect(-item.widthPx / 2, -item.heightPx / 2, item.widthPx, item.heightPx);
+          outline(item);
+          ctx!.fill();
           ctx!.restore();
         }
 
@@ -279,7 +303,8 @@ export function CanvasSlitLayer(props: CanvasSlitLayerProps) {
           ctx!.lineWidth = item.isStuck ? 1.5 : 1;
           if (item.isStuck) ctx!.setLineDash([3, 2]);
           else ctx!.setLineDash([]);
-          ctx!.strokeRect(-item.widthPx / 2, -item.heightPx / 2, item.widthPx, item.heightPx);
+          outline(item);
+          ctx!.stroke();
           ctx!.restore();
         }
       }

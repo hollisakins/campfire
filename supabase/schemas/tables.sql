@@ -387,7 +387,11 @@ CREATE TABLE IF NOT EXISTS "public"."spectra" (
     -- Deploy writes it from the summary; set_spectrum_filter fills it from
     -- fits_path when a write leaves it NULL, and a path it cannot parse fails
     -- the write here rather than landing a row outside the key.
-    "filter" "text" NOT NULL
+    "filter" "text" NOT NULL,
+    -- How the spectrum was taken: an MSA slitlet, a fixed slit, or an aperture
+    -- on an IFU cube (its file then carries the cube). Deploy writes it from
+    -- the summary (the pipeline reads EXP_TYPE and the EXPOSURES table).
+    "mode" "text" NOT NULL DEFAULT 'msa' CONSTRAINT "spectra_mode_check" CHECK (("mode" = ANY (ARRAY['msa'::"text", 'fixed_slit'::"text", 'ifu'::"text"])))
 );
 COMMENT ON COLUMN "public"."spectra"."filter" IS 'NIRSpec filter paired with grating (CLEAR, F070LP, F100LP, F170LP, F290LP; #683); (target_name, grating, filter) is the spectrum''s unique key. Written by deploy; filled from fits_path by set_spectrum_filter when NULL (spectrum_filter_from_path).';
 COMMENT ON COLUMN "public"."spectra"."is_public" IS 'Planner-visible access scope (Catalog Read Model phase 1, #533): the program''s is_public, trigger-maintained (sync_row_is_public on program_slug changes; propagate_program_is_public when a program flips). select_spectra_by_access tests (NOT link AND is_public) OR program_slug = ANY(scope); same row set, real statistics.';
@@ -1960,6 +1964,7 @@ CREATE TABLE IF NOT EXISTS "public"."dr_spectra" (
     "search_text" "text",
     "is_public" boolean NOT NULL DEFAULT false,
     "filter" "text" NOT NULL,
+    "mode" "text" NOT NULL DEFAULT 'msa',
     CONSTRAINT "dr_spectra_pkey" PRIMARY KEY ("tag", "spectrum_id"),
     CONSTRAINT "dr_spectra_tag_spectrum_id_key" UNIQUE ("tag", "spectrum_name")
 );
@@ -2309,6 +2314,7 @@ CREATE TABLE IF NOT EXISTS "public"."dr_shutters" (
     "aperture_height_arcsec" double precision NOT NULL,
     "created_at" timestamp with time zone,
     "has_published_spectrum" boolean NOT NULL,
+    "shape" "text" NOT NULL DEFAULT 'rect',
     CONSTRAINT "dr_shutters_pkey" PRIMARY KEY ("tag", "shutter_id")
 );
 
@@ -2664,7 +2670,12 @@ CREATE TABLE IF NOT EXISTS "public"."shutters" (
     -- targets.has_published_spectrum by propagate_target_publication_to_shutters;
     -- a shutter with no targets row stays visible (default true), matching the
     -- orphan behaviour of the old NOT EXISTS form.
-    "has_published_spectrum" boolean NOT NULL DEFAULT true
+    "has_published_spectrum" boolean NOT NULL DEFAULT true,
+    -- How the aperture is drawn: rect (a shutter, a fixed slit, an IFU cube's
+    -- field) or ellipse (an IFU extraction aperture). For an ellipse,
+    -- aperture_height_arcsec is the diameter along position_angle and
+    -- aperture_width_arcsec the one across it.
+    "shape" "text" NOT NULL DEFAULT 'rect' CONSTRAINT "shutters_shape_check" CHECK (("shape" = ANY (ARRAY['rect'::"text", 'ellipse'::"text"])))
 );
 
 
