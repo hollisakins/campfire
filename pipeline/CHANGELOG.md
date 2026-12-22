@@ -111,6 +111,14 @@ published to PyPI when that PR merges.
 
 ### Algorithm
 
+- **IFU: the WCS offset from the imaging can be set by hand.**
+  `offset = [east, north]` (arcsec) in `[<obs>.stage2.source_mask]` replaces
+  the registration, for an observation whose quick image correlates too
+  poorly with the imaging to be trusted (the Cliff, DD 9433: 0.28, rejected,
+  where its Halpha peak is 0.17" south of its imaging position). It is the
+  offset of the frames as calibrated, so re-running gives the same
+  correction, and a mask made with another correction is rebuilt.
+
 - **MIRI `superbg` rebuilds only the visits whose pools changed.** `bkg` now
   keeps what it subtracted (`BKGCORR`), the pixels it flagged (`BKGDQ`) and
   its variance factor (`BKGVARF`), so `superbg` reads every exposure back to

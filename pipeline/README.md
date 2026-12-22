@@ -84,7 +84,7 @@ dec = -30.4015722
 radius = 0.3                # aperture radius, arcsec (default 0.25); or a, b (arcsec), pa (deg E of N)
 ```
 
-Stage 3 extracts again from an existing cube, so an aperture can be changed without rebuilding it. Settings are `[nirspec.ifu.stage1]` (differences from `[nirspec.stage1]`), `[nirspec.ifu.stage2]` and `[nirspec.ifu.stage3]`; per observation, `[<obs>.stage2]` etc.
+Stage 3 extracts again from an existing cube, so an aperture can be changed without rebuilding it. When the IFU data correlate too poorly with the imaging for the registration to be trusted (the log says it was rejected), set the IFU WCS's offset from the imaging by hand, e.g. from a line's peak in the cube against the source's imaging position: `[<obs>.stage2.source_mask] offset = [east, north]` (arcsec), then rerun `stage2` and `stage3 --overwrite`. Settings are `[nirspec.ifu.stage1]` (differences from `[nirspec.stage1]`), `[nirspec.ifu.stage2]` and `[nirspec.ifu.stage3]`; per observation, `[<obs>.stage2]` etc.
 
 
 Every reduction command (`run`, `stage1`–`stage3`, `zfit`, `linefit`, `detect-stuck`)

@@ -1224,11 +1224,14 @@ def plot_ifu_source_mask(mask_file, out_path, targets=(), title=None):
     axes[2].axis('off')
     lines = [f"mask from: {hdr.get('CFMSKSRC', '?')} {hdr.get('CFMSKFLT', '')}",
              f"masked: {hdr.get('CFMSKFRC', np.nan):.1%} of the footprint",
-             f"IFU WCS offset from imaging: {east:+.3f}\" E {north:+.3f}\" N",
-             f"correlation: {hdr.get('CFSHFTC0', np.nan):.2f} -> {hdr.get('CFSHFTC1', np.nan):.2f}",
-             f"WCS correction now carried: {hdr.get('CFWCSDX', 0.0):+.3f}\" E "
-             f"{hdr.get('CFWCSDY', 0.0):+.3f}\" N",
-             '', 'red: mask   blue: footprint   orange: target apertures']
+             f"IFU WCS offset from imaging: {east:+.3f}\" E {north:+.3f}\" N"
+             + (' (set by hand)' if hdr.get('CFSHFTMN') else '')]
+    if not hdr.get('CFSHFTMN'):
+        lines.append(f"correlation: {hdr.get('CFSHFTC0', np.nan):.2f} -> "
+                     f"{hdr.get('CFSHFTC1', np.nan):.2f}")
+    lines += [f"WCS correction now carried: {hdr.get('CFWCSDX', 0.0):+.3f}\" E "
+              f"{hdr.get('CFWCSDY', 0.0):+.3f}\" N",
+              '', 'red: mask   blue: footprint   orange: target apertures']
     axes[2].text(0, 0.95, '\n'.join(lines), va='top', fontsize=6.5, fontname=_STYLE['fontname'],
                  transform=axes[2].transAxes)
     for ax in axes[:2]:
