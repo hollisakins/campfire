@@ -142,9 +142,11 @@ def report(rows):
     for obs, mine in sorted(by_obs.items()):
         yield f'\n{obs}: {len(mine)}'
         for r in mine:
+            z = r['redshift_inspected']
+            inspected = f'z={z:.3f}' if np.isfinite(z) else 'without a redshift'
             notes = [n for n, on in (
                 ('partly', r['partly']), ('object goes', r['object_goes']),
-                (f"INSPECTED z={r['redshift_inspected']:.3f}", r['object_goes'] and r['quality'] > 0)) if on]
+                (f'INSPECTED {inspected}', r['object_goes'] and r['quality'] > 0)) if on]
             along = f", {r['along']:.2f}\" along" if np.isfinite(r['along']) else ''
             yield (f"  {r['dropped']} (kept {r['kept']}): {r['separation']:.2f}\" apart{along}; "
                    f"{r['gratings'] or 'no spectra'}; "

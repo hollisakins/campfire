@@ -235,5 +235,12 @@ def test_the_listing(script, tmp_path):
     assert 'would go with them: 1, of which inspected: 1.' in text
 
 
+def test_an_inspection_without_a_redshift_is_named_as_one(script):
+    row = dict(observation='obs', dropped=8, kept=7, separation=0.2, along=0.1, partly=False,
+               gratings='PRISM', redshift_auto='-', object='J1', object_goes=True,
+               redshift_inspected=np.nan, quality=1)
+    assert 'INSPECTED without a redshift' in '\n'.join(script.report([row]))
+
+
 def test_an_observation_without_metafiles_is_not_checked(script, tmp_path):
     assert script.find_duplicates(tmp_path) is None
