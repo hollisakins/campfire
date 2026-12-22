@@ -915,7 +915,12 @@ def photoz_input_files(photoz_config: dict) -> list[str]:
 # ---------------------------------------------------------------------------
 
 def _fetch_field_objects(client: Client, field: str) -> list[dict]:
-    """Fetch object_id (key), object_name, ra, dec for all objects in a field."""
+    """Fetch object_id (key), object_name, ra, dec for a field's active objects.
+
+    Inactive objects (orphans kept only for their inspection state) are left
+    out: their programs may no longer exist, and a row the upsert cannot read
+    back through the SELECT policy fails its whole batch (42501).
+    """
     all_objects = []
     page_size = 1000
     offset = 0
@@ -925,6 +930,7 @@ def _fetch_field_objects(client: Client, field: str) -> list[dict]:
             client.table('objects')
             .select('object_id, object_name, ra, dec')
             .eq('field', field)
+            .eq('is_active', True)
             .order('object_id')
             .range(offset, offset + page_size - 1)
             .execute()
