@@ -115,10 +115,11 @@ published to PyPI when that PR merges.
   counted detections, and a saturated star is detected in many pieces: against
   a sparse star catalog two of them could outvote every real match, and the
   visit was fitted to those two (#734). It now counts reference sources. The two
-  NEP F200W visits that failed align on 16 and 15 of 16 detectors, where the
-  limit below alone left as few as 8 and 7. Against a dense catalog made from
-  the same detections, solutions move by under 2 mas and are as accurate as
-  before.
+  NEP F200W visits that failed align on 16 and 15 of 16 detectors. For 40 other
+  NEP visits fitted to LS DR9, the median distance from the solution on a dense
+  catalog drops from 100 to 71 mas and the largest from 241 to 125 mas, with 653
+  detectors aligned where 624 were. On the dense catalog itself no solution
+  moves by more than 0.1 mas.
 
 - **Align rejects a fit that stretches the field, and one exposure no longer
   stops a run.** A visit's fit (`visit_fitgeom = "general"`) whose matches do

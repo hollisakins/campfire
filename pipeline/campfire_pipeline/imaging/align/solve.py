@@ -83,8 +83,8 @@ _REFINE_CONVERGE_ARCSEC = 0.01
 # on a line, or the same two stars in every dither, do not constrain one: it
 # comes out stretched by 0.2% to 100%, reproduces its own few pairs, and
 # `tweakwcs` reports SUCCESS. Shift and rotation alone never stretch.
-# Don't raise it to keep more visits: of 40 NEP visits on a sparse star catalog,
-# the three fitted with more than 0.15% ended up twice as far off as the rest.
+# Don't raise it to keep more visits: on a sparse star catalog the largest of 40
+# NEP visits was 0.13%, and fits above 0.15% were typically twice as far off.
 _MAX_STRETCH = 2e-3
 
 # Per-detector fine-fit geometry ladder, richest first. ``fine_fitgeom`` sets the
