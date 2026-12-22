@@ -72,7 +72,7 @@ invocation. To regenerate a combined .reg after up-to-date FITS already exist,
 pass ``--overwrite``.
 
 Stages: ``'uncal'`` (raw, fast quick-look) or ``'canonical'`` (processed
-canonical exposures post-jhat). These are the only two stages campfire
+canonical exposures). These are the only two stages campfire
 writes; ``crf``/``cal`` files don't exist in the canonical-exposure layout.
 """
 
@@ -909,7 +909,7 @@ def run_expmap(
         Filters to process. Defaults to ``field.filters``.
     stage
         ``'uncal'`` (raw, fast quick-look) or ``'canonical'`` (processed
-        canonical exposures post-jhat).
+        canonical exposures).
     pixel_scale
         Output pixel scale in arcsec/pix. Coarse by design.
     padding

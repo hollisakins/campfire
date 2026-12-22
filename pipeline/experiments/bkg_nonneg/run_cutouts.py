@@ -30,7 +30,7 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import metrics  # noqa: E402
 import nonneg  # noqa: E402
 
-from campfire_pipeline.nircam.bkgsub import SubtractBackground  # noqa: E402
+from campfire_pipeline.imaging.bkgsub import SubtractBackground  # noqa: E402
 
 CUTOUTS = {
     "offcluster": "/Users/hollis/Downloads/a2744_f444w_offcluster_galaxy_before_40as.fits",

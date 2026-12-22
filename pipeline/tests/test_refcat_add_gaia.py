@@ -12,7 +12,7 @@ from astropy.table import Table
 from click.testing import CliRunner
 
 from campfire_pipeline.nircam.refcat.cli import refcat
-from campfire_pipeline.nircam.refcat.io import read_refcat
+from campfire_pipeline.imaging.refcat.io import read_refcat
 
 FIELDS = """
 config_version = 2

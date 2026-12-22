@@ -13,7 +13,7 @@ import pytest
 from astropy.io import fits
 
 from campfire_pipeline.nircam import oneoverf
-from campfire_pipeline.nircam.bkgsub import SubtractBackground
+from campfire_pipeline.imaging.bkgsub import SubtractBackground
 from campfire_pipeline.nircam.constants import NIR_AMPS
 
 # amp geometry is 2048-column-specific; rows are free

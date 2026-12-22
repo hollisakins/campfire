@@ -51,7 +51,7 @@ def run_ab(cat_jhat, cat_align, cat_ref, *, match_radius=0.5 * u.arcsec):
     ``jhat_vs_align``, ``jhat_vs_ref``, ``align_vs_ref`` — pure and in-memory,
     so it is unit-testable without any mosaics.
     """
-    from campfire_pipeline.nircam.refcat.compare import compare_catalogs
+    from campfire_pipeline.imaging.refcat.compare import compare_catalogs
     return {
         'jhat_vs_align': compare_catalogs(cat_jhat, cat_align,
                                           match_radius=match_radius),
@@ -104,7 +104,7 @@ def print_case(filt, result):
 
 
 def _extract(mosaic_path, **kw):
-    from campfire_pipeline.nircam.refcat.extract import extract_from_mosaic
+    from campfire_pipeline.imaging.refcat.extract import extract_from_mosaic
     table, _info = extract_from_mosaic(mosaic_path, **kw)
     return table
 
@@ -133,8 +133,8 @@ def main(argv=None):
                     help="Optional faint AB-mag cut for extracted sources.")
     args = ap.parse_args(argv)
 
-    from campfire_pipeline.nircam.refcat.compare import plot_comparison
-    from campfire_pipeline.nircam.refcat.io import read_refcat
+    from campfire_pipeline.imaging.refcat.compare import plot_comparison
+    from campfire_pipeline.imaging.refcat.io import read_refcat
 
     os.makedirs(args.out, exist_ok=True)
     cat_ref = read_refcat(args.ref)

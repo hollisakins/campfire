@@ -3,7 +3,7 @@ cfpipe — Unified CLI for the CAMPFIRE data reduction pipeline.
 
 Usage:
     cfpipe nirspec stage1  --obs ember_uds_p4 -p 4
-    cfpipe nircam  stage1  --field cosmos --filters f444w -p 4
+    cfpipe nircam  run     --field cosmos --filters f444w --all -p 4
     cfpipe info
     cfpipe config > my_config.toml
     cfpipe download --program 6585 --instrument nirspec

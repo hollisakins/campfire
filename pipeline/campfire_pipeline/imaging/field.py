@@ -307,7 +307,7 @@ def _parse_epochs(field_name, raw, pid_re=None, pid_hint="'jwNNNNN' (5-digit PID
 KNOWN_STEPS = frozenset({
     'detector1', 'jackknife', 'persistence', 'wisp', 'image2',
     'edge', 'bkg', 'diag_striping',
-    'wcs_shift', 'jhat', 'align',
+    'wcs_shift', 'align',
     'apply_mask', 'spike_mask', 'bad_pixel', 'outlier', 'resample',
 })
 
@@ -357,7 +357,7 @@ class Field:
     step_overrides: dict = field(default_factory=dict)
     skip: List[str] = field(default_factory=list)  # field-wide exclude globs
     rgb: Optional[dict] = None  # optional [field.nircam.rgb] block, consumed by `cfpipe nircam rgb`
-    # Parsed [[<field>.nircam.wcs_shift]] array-of-tables (pre-JHAT shift rules).
+    # Parsed [[<field>.nircam.wcs_shift]] array-of-tables (pre-align shift rules).
     # Each entry: {files: [globs], filters: [filtnames] | None,
     #              delta_ra, delta_dec, delta_roll, scale}.
     wcs_shift_rules: List[dict] = field(default_factory=list)
@@ -587,7 +587,7 @@ class Field:
         never-deployed tree where the combine phase (bad_pixel / outlier)
         keeps one small flag file per exposure, so the canonical per-exposure
         FITS stay frozen as the process-phase output. See
-        :meth:`prepare_flags` and ``nircam/flags.py``.
+        :meth:`prepare_flags` and ``imaging/flags.py``.
         """
         if self.products_dir is None:
             raise RuntimeError("setup_workspace() must be called first")
@@ -960,7 +960,7 @@ class Field:
         frozen process-phase output that gets deployed). It reads them and
         keeps what it adds (the bad-pixel and outlier flags and their stamps)
         in one small flag file per exposure under ``products/nircam_work/…``
-        (``nircam/flags.py``). This method is the one gate into the combine:
+        (``imaging/flags.py``). This method is the one gate into the combine:
 
         * every admitted exposure gets a flag file; one that is missing, or
           whose canonical exposure has been rewritten since (re-processed,

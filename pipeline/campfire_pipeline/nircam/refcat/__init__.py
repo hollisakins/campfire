@@ -13,12 +13,11 @@ Three workflows are supported via ``cfpipe nircam refcat <subcmd>``:
   compare  Sky-residual diagnostic between two catalogs.
 
 All catalogs share the same on-disk schema (ECSV with columns RA, DEC,
-mag, mag_err) so they can be fed straight into JHAT via ``[<field>.nircam.jhat]``
-in ``fields.toml`` -- either ``refcat`` (one catalog for all filters) or the
-``refcat_dict`` mapping of filter name to filename.
+mag, mag_err) so any of them can be the ``refcat`` of ``[<field>.<instrument>.align]``
+in ``fields.toml``.
 """
 
-from .io import (
+from campfire_pipeline.imaging.refcat.io import (
     REFCAT_COLUMNS,
     read_refcat,
     write_refcat,

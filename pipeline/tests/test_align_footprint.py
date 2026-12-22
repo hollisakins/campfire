@@ -1,4 +1,4 @@
-"""Tests for the refcat footprint clip (nircam/align/footprint.py).
+"""Tests for the refcat footprint clip (imaging/align/footprint.py).
 
 The tangent-plane helpers are pure numpy; the clip itself uses shapely + a
 CRDS-free mock gwcs (``_align_gwcs``) to build a detector footprint and check
@@ -10,8 +10,8 @@ import pytest
 from astropy.table import Table, vstack
 
 from _align_gwcs import HAVE_MOCK_WCS, make_mock_wcs
-from campfire_pipeline.nircam.align import footprint as fp
-from campfire_pipeline.nircam.align.footprint import clip_refcat_to_exposure
+from campfire_pipeline.imaging.align import footprint as fp
+from campfire_pipeline.imaging.align.footprint import clip_refcat_to_exposure
 
 
 # --- tangent-plane helpers (numpy only) -------------------------------------

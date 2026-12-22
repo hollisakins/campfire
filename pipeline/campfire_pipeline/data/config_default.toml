@@ -343,7 +343,7 @@
     # Opt-in pre-align astrometric shift. Some exposures land far enough off
     # the reference catalog that alignment can't converge; this step applies a
     # bulk shift (delta_ra, delta_dec, delta_roll, scale) to the GWCS to
-    # bring them close enough for JHAT to finish the alignment.
+    # bring them close enough for align to finish.
     #
     # Rules live entirely under [<field>.nircam.wcs_shift] in fields.toml as an
     # array of tables — there are no defaults.
@@ -359,24 +359,8 @@
     max_dim = 1024
     cmap = "Greys"
 
-[nircam.jhat]
-    # deprecated, superseded by `align`
-    verbose = true
-    debug = true
-    rough_cut_px_min = 2.5
-    rough_cut_px_max = 2.5
-    d_rotated_Nsigma = 3.0
-    iterate_with_xyshifts = true
-    d2d_max = 1.5
-    sip_err = 1.0
-    objmag_lim = [19, 28]
-    delta_mag_lim = [-3, 4]
-    histocut_order = "dxdy"
-    saveplots = false
-    savephottable = true
-
 [nircam.align]
-    # Astrometric alignment (replaces the deprecated jhat step).
+    # Astrometric alignment.
     # Requires catalogs assigned per-field in fields.toml:
     # [<field>.<instrument>.align]
     #    
@@ -586,7 +570,7 @@
     bg_reject_percentile = 60.0
     bg_reject_dilate = 40.0
 
-    # Negativity guard (see SubtractBackground.bg_guard in nircam/bkgsub.py):
+    # Negativity guard (see SubtractBackground.bg_guard in imaging/bkgsub.py):
     bg_guard = true
     guard_ceiling_boxes = [32, 64, 128]
     guard_ceiling_k = 2.0

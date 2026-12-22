@@ -26,7 +26,7 @@ NIRCam (``clean_nircam_filter_dir``), per ``<field>/<filter>`` directory:
   ``mosaic_*_manifest.json``. No ``HISTORY`` card: it can push a mosaic header
   into a new 2880-byte block, which makes astropy rewrite the whole file. No
   resync is needed: manifest input hashes cover only SCI/DQ pixels and the WCS
-  (``nircam/manifest.py``), so a header-only edit does not read as "modified".
+  (``imaging/manifest.py``), so a header-only edit does not read as "modified".
 
 Only versions that parse as PEP 440 and are not already clean releases are
 touched, and only when the target is at or after the release they were built

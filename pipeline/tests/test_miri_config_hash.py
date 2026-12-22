@@ -23,8 +23,8 @@ from campfire_pipeline.imaging import manifest as M
 from campfire_pipeline.miri.field import MiriField
 from campfire_pipeline.miri import orchestrate as miri_orchestrate
 from campfire_pipeline.nircam import orchestrate
-from campfire_pipeline.nircam.align import borrow
-from campfire_pipeline.nircam.status import StepStatus
+from campfire_pipeline.imaging.align import borrow
+from campfire_pipeline.imaging.status import StepStatus
 
 FIELDS_TOML = """
 config_version = 2
@@ -164,7 +164,7 @@ def test_process_activates_miris_hashes(config, field, monkeypatch):
     for name in miri_orchestrate._RUNNERS:
         monkeypatch.setitem(miri_orchestrate._RUNNERS, name,
                             lambda *a, _n=name, **k: ran.append(_n))
-    monkeypatch.setattr('campfire_pipeline.nircam.prefetch.prefetch_process_references',
+    monkeypatch.setattr('campfire_pipeline.imaging.prefetch.prefetch_process_references',
                         lambda *a, **k: None)
     miri_orchestrate.run_process(field, config, filters=['f770w'])
     assert ran == [name for name, _ in miri_orchestrate.PROCESS_STEPS]

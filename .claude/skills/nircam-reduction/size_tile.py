@@ -23,7 +23,7 @@ import numpy as np
 from astropy.wcs import WCS
 
 from campfire_pipeline.nircam.field import Field
-from campfire_pipeline.nircam.geometry import read_sregion_polygon
+from campfire_pipeline.imaging.geometry import read_sregion_polygon
 
 GPIX_WARN = 0.5  # tiles above ~0.5 Gpix need a very large node to resample
 

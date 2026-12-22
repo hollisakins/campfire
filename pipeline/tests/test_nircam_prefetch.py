@@ -3,7 +3,7 @@
 import os
 from types import SimpleNamespace
 
-from campfire_pipeline.nircam import prefetch
+from campfire_pipeline.imaging import prefetch
 
 
 # A dark selected by DATE-OBS (USEAFTER), as jwst_nircam_dark_0054.rmap does,

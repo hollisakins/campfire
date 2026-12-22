@@ -1,5 +1,5 @@
 """The combine keeps what it adds to an exposure in a small flag file beside it
-(``nircam/flags.py``, ``Field.prepare_flags``); the canonical exposure is only
+(``imaging/flags.py``, ``Field.prepare_flags``); the canonical exposure is only
 read.
 
 * ``flags.fused_dq`` — masks and step flags as the combine sees them.
@@ -13,10 +13,10 @@ import os
 import numpy as np
 from astropy.io import fits
 
-from campfire_pipeline.nircam import flags
+from campfire_pipeline.imaging import flags
 from campfire_pipeline.nircam.field import Field
-from campfire_pipeline.nircam.manifest import file_unchanged, input_entry
-from campfire_pipeline.nircam.status import StepStatus
+from campfire_pipeline.imaging.manifest import file_unchanged, input_entry
+from campfire_pipeline.imaging.status import StepStatus
 
 _DO_NOT_USE = 1
 _ROOT = 'jw01727028001_04101_00003_nrcalong'

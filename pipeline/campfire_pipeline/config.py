@@ -429,7 +429,7 @@ get_nircam_step_config = get_step_config
 # and the key chain of the field it is given and names no instrument.
 #
 # Not in a table on purpose: the steps that only move the astrometry
-# (wcs_shift, jhat, align) are covered by the WCS hash and the align card's
+# (wcs_shift, align) are covered by the WCS hash and the align card's
 # catalog hash; preview and apply_mask have no pixel-affecting config;
 # resample has its own ``config_hash`` in the mosaic manifest.
 @dataclasses.dataclass(frozen=True)

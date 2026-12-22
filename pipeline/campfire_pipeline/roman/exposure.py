@@ -30,7 +30,7 @@ the combine flag files, ``ALGNCAT``):
 The gwcs is the Level 2 one (detector -> V2V3 -> velocity aberration -> the
 tangent-plane correction of ``romancal``'s tweakreg -> sky), so ``tweakwcs``
 corrects it the way it corrects a JWST WCS. It is stored as ASDF in an image
-extension, the technique ``nircam/align/apply.py`` uses for ``ALGN_BAK``, and
+extension, the technique ``imaging/align/apply.py`` uses for ``ALGN_BAK``, and
 reading it needs ``gwcs`` and ``asdf`` only, not ``roman_datamodels``.
 
 JWST's datamodel cannot hold this file: ``ImageModel`` validates ``INSTRUME``,
@@ -41,7 +41,7 @@ shared code asks ``imaging/exposure.py`` for:
 * :class:`Model`, with the part of the ``ImageModel`` interface the align,
   mask and preview code uses: the arrays, ``meta.wcs`` (read and write),
   ``meta.wcsinfo.instance``, ``save``, ``close``, ``extra_fits``. With
-  :func:`update_fits_wcsinfo` it lets ``nircam/align`` solve and write a
+  :func:`update_fits_wcsinfo` it lets ``imaging/align`` solve and write a
   Roman exposure exactly as it does a NIRCam one.
 * :class:`RomanDetector` (``open_detector``), the read-only
   :class:`~campfire_pipeline.imaging.exposure.Detector` the drizzle and the
@@ -95,7 +95,7 @@ def canonical_name(l2_name):
 
     The exposure token (everything before the detector) is the same for the
     eighteen detectors of an exposure, and its first ``_``-separated part is
-    the visit: the two things ``nircam/association.py`` reads from a name.
+    the visit: the two things ``imaging/association.py`` reads from a name.
     """
     parts = parse_l2_name(l2_name)
     if parts is None:

@@ -14,7 +14,7 @@ from astropy.io import fits
 
 from campfire_pipeline.miri import masks
 from campfire_pipeline.miri import orchestrate as mo
-from campfire_pipeline.nircam.status import StepStatus
+from campfire_pipeline.imaging.status import StepStatus
 from campfire_pipeline.common import cfp
 
 DNU = 1

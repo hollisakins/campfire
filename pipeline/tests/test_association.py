@@ -1,4 +1,4 @@
-"""Tests for the NIRCam exposure-association layer (nircam/association.py).
+"""Tests for the NIRCam exposure-association layer (imaging/association.py).
 
 Covers the per-exposure grouping that the field-level ``align`` phase consumes:
 one ``ExposureGroup`` == one physical exposure (one dither), pooling every
@@ -12,7 +12,7 @@ import os
 import pytest
 
 from campfire_pipeline.nircam.field import Field
-from campfire_pipeline.nircam.association import (
+from campfire_pipeline.imaging.association import (
     ExposureGroup,
     build_exposure_groups,
     channel_of,

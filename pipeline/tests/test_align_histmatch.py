@@ -1,4 +1,4 @@
-"""Tests for the JHAT-ported offset-histogram matcher (nircam/align/histmatch).
+"""Tests for the JHAT-ported offset-histogram matcher (imaging/align/histmatch).
 
 Catalogs are synthetic tangent-plane tables (TPx/TPy, arcsec) — the frame the
 matcher actually sees after ``tweakwcs`` pools a group's detectors. The key
@@ -12,8 +12,8 @@ import numpy as np
 import pytest
 from astropy.table import Table
 
-from campfire_pipeline.nircam.align import histmatch
-from campfire_pipeline.nircam.align.histmatch import (
+from campfire_pipeline.imaging.align import histmatch
+from campfire_pipeline.imaging.align.histmatch import (
     OffsetHistogramMatch,
     _sigma_clip_median,
     _smoothed_hist_peak,

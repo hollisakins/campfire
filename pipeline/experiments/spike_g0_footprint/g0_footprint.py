@@ -436,7 +436,7 @@ def frame_meta(hdr_pri, hdr_sci):
 
 
 def gaia_stars(wcs, shape, mag_max, margin_deg):
-    from campfire_pipeline.nircam.refcat.query import query_gaia
+    from campfire_pipeline.imaging.refcat.query import query_gaia
     ny, nx = shape
     ra, dec = [float(v) for v in wcs.all_pix2world([[nx / 2, ny / 2]], 0)[0]]
     rad = margin_deg + math.hypot(nx, ny) / 2 * abs(

@@ -192,7 +192,7 @@ def sci_dq_hash(path) -> Optional[str]:
     """Return ``'sha256:<hex>'`` over the SCI+DQ+CFMASK+CFSPIKE arrays, or None.
 
     The science-only change-detection digest for the push dedup (epic #261,
-    D1). Reproduces ``campfire_pipeline.nircam.manifest.compute_file_hash``
+    D1). Reproduces ``campfire_pipeline.imaging.manifest.compute_file_hash``
     client-side (the client must not import the pipeline):
     ``do_not_scale_image_data=True`` hashes the raw stored bytes regardless of
     BZERO/BSCALE, ``memmap=False`` forces a real sequential read.

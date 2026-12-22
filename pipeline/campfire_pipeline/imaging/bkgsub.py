@@ -55,7 +55,7 @@ def sky_boxes(sci, wht=None, box=100, min_fraction=0.1):
     at the defaults, the ring-median fit's boxes (100 pixels, ``exclude_
     percentile`` 90) are used only with 10% of their pixels, and the fit
     fails outright when no box is. A cell the resample leaves out for too
-    few such boxes (``min_sky_boxes``, ``nircam/steps/resample.py``) is one
+    few such boxes (``min_sky_boxes``, ``imaging/steps/resample.py``) is one
     the background could not be fitted on.
     """
     ny, nx = sci.shape

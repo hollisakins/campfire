@@ -21,9 +21,10 @@ from campfire_pipeline.config import (
     _load_package_defaults, nircam_config_hashes, resolve_nircam_config,
 )
 from campfire_pipeline.imaging import orchestrate as shared
-from campfire_pipeline.nircam import flags, orchestrate
+from campfire_pipeline.nircam import orchestrate
+from campfire_pipeline.imaging import flags
 from campfire_pipeline.nircam.field import Field
-from campfire_pipeline.nircam.status import StepStatus
+from campfire_pipeline.imaging.status import StepStatus
 
 _ROOT = 'jw01727028001_04101_00003_nrcalong'
 _ROOT2 = 'jw01727028001_04101_00004_nrcalong'
@@ -107,7 +108,7 @@ def test_hashed_steps_cover_every_known_step_or_are_deliberately_left_out(config
     # A new [nircam.<step>] section must be classified: hashed, or listed here
     # with the reason it is not.
     not_hashed = {
-        'wcs_shift', 'jhat', 'align',   # astrometry: WCS hash / align catalog hash
+        'wcs_shift', 'align',           # astrometry: WCS hash / align catalog hash
         'preview', 'apply_mask',        # no pixel-affecting config
         'resample',                     # own config_hash in the mosaic manifest
     }

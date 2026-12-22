@@ -356,6 +356,15 @@ published to PyPI when that PR merges.
   found.
 
 ### Infrastructure
+- **Imaging cleanup after the restructure (breaking for imports).** The 33
+  `campfire_pipeline.nircam.*` modules that only aliased their
+  `campfire_pipeline.imaging.*` homes are gone (`nircam.flags`,
+  `nircam.manifest`, `nircam.align.*`, `nircam.refcat.<module>`,
+  `nircam.steps.resample`, ...); import from `imaging` instead. The retired
+  `jhat` step is removed with its `[nircam.jhat]` defaults and the `jhat` and
+  `pandas<3` dependencies. A `[<field>.nircam.jhat]` table is ignored, as it
+  already was. Older products' `CFP_JHAT` stamps are still read and cleared.
+  No change to outputs.
 - **MSA shutter outlines no longer require an N-shutter nod pattern.**
   `slits.get_exposure_table` refused exposures whose `nod_type` was not
   `N-SHUTTER-SLITLET`, so observations that nod across separate MSA

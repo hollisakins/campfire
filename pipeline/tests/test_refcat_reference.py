@@ -9,7 +9,7 @@ import pytest
 from astropy.io import fits
 from astropy.table import Table
 
-from campfire_pipeline.nircam.refcat import reference
+from campfire_pipeline.imaging.refcat import reference
 
 
 def _mosaic(tmp_path, name, sci, err):

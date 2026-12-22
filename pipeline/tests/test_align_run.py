@@ -18,12 +18,12 @@ from astropy.table import Table
 from _align_gwcs import (
     HAVE_PERSISTABLE_WCS, build_canonical, inject_sources, make_persistable_wcs,
 )
-from campfire_pipeline.nircam.association import (
+from campfire_pipeline.imaging.association import (
     ExposureGroup, ExposureMember, split_pools,
 )
 from campfire_pipeline.nircam.field import Field
 from campfire_pipeline.nircam.orchestrate import run_step
-from campfire_pipeline.nircam.refcat.io import write_refcat
+from campfire_pipeline.imaging.refcat.io import write_refcat
 
 _TOKEN = 'jw01727028001_04101_00003'
 _SHAPE = (2048, 1024)

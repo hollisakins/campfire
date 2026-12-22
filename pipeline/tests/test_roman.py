@@ -16,7 +16,7 @@ from astropy.time import Time
 from campfire_pipeline.common import cfp
 from campfire_pipeline.config import get_step_config, load_config
 from campfire_pipeline.imaging import exposure as seam
-from campfire_pipeline.nircam import association
+from campfire_pipeline.imaging import association
 from campfire_pipeline.nircam.field import Field
 from campfire_pipeline.roman import constants, readout
 from campfire_pipeline.roman import exposure as rx
@@ -101,7 +101,7 @@ def test_level2_name_and_canonical_name():
 
 
 def test_shared_code_reads_exposure_visit_and_program_from_the_name():
-    from campfire_pipeline.nircam.steps.outlier import _program_id
+    from campfire_pipeline.imaging.steps.outlier import _program_id
 
     path = f'/x/{VISIT}_0002_wfi11.fits'
     assert association.exposure_key(path) == f'{VISIT}_0002'
@@ -451,7 +451,7 @@ def _dithered_chips(directory, n=3, sigma=0.02, seed=3):
 
 
 def test_chips_drizzle_onto_a_tile(tmp_path):
-    from campfire_pipeline.nircam.drizzle import drizzle_tile
+    from campfire_pipeline.imaging.drizzle import drizzle_tile
 
     paths = _dithered_chips(tmp_path)
     out = str(tmp_path / 'mosaic_i2d.fits')
@@ -1210,7 +1210,7 @@ def test_a_sky_cell_is_a_tile_of_any_field_and_always_55mas(fields_file):
 
 def test_resample_drizzles_a_sky_cell_at_55mas(fields_file, monkeypatch,
                                                tmp_path):
-    from campfire_pipeline.nircam.steps import resample
+    from campfire_pipeline.imaging.steps import resample
     f = RomanField.load('deep', fields_file)
     monkeypatch.setattr(f, 'filter_dir', lambda *a, **k: str(tmp_path))
     seen = {}
@@ -1222,7 +1222,7 @@ def test_resample_drizzles_a_sky_cell_at_55mas(fields_file, monkeypatch,
         seen[tile] = scale
         raise Stop
 
-    monkeypatch.setattr('campfire_pipeline.nircam.manifest.build_mosaic_name',
+    monkeypatch.setattr('campfire_pipeline.imaging.manifest.build_mosaic_name',
                         stop)
     for tile in (_CELL, 't1'):
         with pytest.raises(Stop):

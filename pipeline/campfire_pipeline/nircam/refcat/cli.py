@@ -12,11 +12,11 @@ import click
 
 from campfire_pipeline.common.io import log
 
-from .compare import compare_catalogs, plot_comparison
-from .extract import extract_from_mosaic, resolve_mosaic_path
-from .io import make_meta, read_refcat, write_refcat
-from .merge import label_from_path, merge_refcats
-from .query import LS_DR10_SOURCES, SUPPORTED_BACKENDS, query as query_external
+from campfire_pipeline.imaging.refcat.compare import compare_catalogs, plot_comparison
+from campfire_pipeline.imaging.refcat.extract import extract_from_mosaic, resolve_mosaic_path
+from campfire_pipeline.imaging.refcat.io import make_meta, read_refcat, write_refcat
+from campfire_pipeline.imaging.refcat.merge import label_from_path, merge_refcats
+from campfire_pipeline.imaging.refcat.query import LS_DR10_SOURCES, SUPPORTED_BACKENDS, query as query_external
 
 
 # ---------------------------------------------------------------------------
@@ -419,7 +419,7 @@ def _read_any_catalog(path):
     reads (ECSV, FITS, ...), with the usual column aliases applied."""
     from astropy.table import Table
 
-    from .io import REFCAT_COLUMNS, _canonicalize_columns
+    from campfire_pipeline.imaging.refcat.io import REFCAT_COLUMNS, _canonicalize_columns
 
     if str(path).endswith(".ecsv"):
         table = read_refcat(path)

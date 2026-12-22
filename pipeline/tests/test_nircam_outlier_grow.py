@@ -6,7 +6,7 @@ import pytest
 jwst = pytest.importorskip('jwst')
 from jwst.datamodels.dqflags import pixel as pf  # noqa: E402
 
-from campfire_pipeline.nircam.steps.outlier import grow_outlier_regions  # noqa: E402
+from campfire_pipeline.imaging.steps.outlier import grow_outlier_regions  # noqa: E402
 
 SIG = 0.05
 
@@ -250,7 +250,7 @@ def test_plot_outlier_grown_overlay(tmp_path):
     """plot_outlier renders detected + grown overlays without error."""
     import matplotlib
     matplotlib.use('Agg')
-    from campfire_pipeline.nircam.steps._plots import plot_outlier
+    from campfire_pipeline.imaging.plots import plot_outlier
 
     rng = np.random.default_rng(5)
     sci = rng.normal(0, SIG, (64, 64))

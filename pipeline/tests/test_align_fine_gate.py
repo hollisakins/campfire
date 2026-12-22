@@ -8,7 +8,7 @@ not the tuning constant.
 import numpy as np
 import pytest
 
-from campfire_pipeline.nircam.align.solve import (  # noqa: E402
+from campfire_pipeline.imaging.align.solve import (  # noqa: E402
     _FINE_MAX_DEGRADE, _RAYLEIGH_MEDIAN, _averaged_scatter,
     _fine_significance)  # noqa: F401
 
@@ -64,7 +64,7 @@ def test_default_threshold_accepts_real_offsets_rejects_noise():
     repeated after it was applied moved things by 0.7 mas."""
     import inspect
 
-    from campfire_pipeline.nircam.align.solve import solve_exposure_group
+    from campfire_pipeline.imaging.align.solve import solve_exposure_group
     k = inspect.signature(solve_exposure_group).parameters[
         'fine_min_significance'].default
     assert k == 3.0
@@ -152,7 +152,7 @@ def test_fine_shift_wraps_ra_at_the_meridian():
     milliarcsecond move."""
     from astropy.table import Table
 
-    from campfire_pipeline.nircam.align.solve import _fine_shift_arcsec
+    from campfire_pipeline.imaging.align.solve import _fine_shift_arcsec
 
     class _Stub:
         def __init__(self, dra_deg):

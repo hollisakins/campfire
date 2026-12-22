@@ -348,8 +348,7 @@ def wisp_step(exposure_file, field, step_config, overwrite=False, status=None):
         Canonical ``<rootname>.fits`` path.
     field : Field
     step_config : dict
-        ``[nircam.wisp]`` block (legacy ``[nircam.stage1.remove_wisp]`` is
-        equivalent in shape). ``method`` selects ``nmf`` (default) or
+        ``[nircam.wisp]`` block. ``method`` selects ``nmf`` (default) or
         ``template``; ``nmf`` transparently falls back to ``template`` for a
         ``(detector, filter)`` nmfwisp has no template for.
     overwrite : bool

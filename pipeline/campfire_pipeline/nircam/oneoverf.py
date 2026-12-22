@@ -7,7 +7,7 @@ Factored out of the retired ``steps/striping.py`` / ``steps/sky.py`` /
 share one implementation with no datamodel / file-I/O coupling:
 
 - ``peramp_pedestal``      — per-amp DC pedestal (owns the per-exposure DC; see
-                             ``docs/design-nircam-unified-background.md`` §4.5).
+                             the ``steps/bkg.py`` docstring).
 - ``column_pattern``       — per-column (vertical) 1/f term.
 - ``fit_residual_striping``/``_median_amprow_offsets`` — the median amp-row +
                              vertical striping estimator (moved verbatim; the

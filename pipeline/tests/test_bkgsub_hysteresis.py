@@ -8,7 +8,7 @@ stripe attached to a source.
 
 import numpy as np
 
-from campfire_pipeline.nircam.bkgsub import SubtractBackground
+from campfire_pipeline.imaging.bkgsub import SubtractBackground
 
 
 def _image():

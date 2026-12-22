@@ -22,7 +22,7 @@ unusable pixel (``steps/detect.py``, the ``sat`` column: those centroid to
 matched to the catalog at the exposure's epoch. The match first finds the
 offset most pairs within ``search_radius`` share, so a Level 2 WCS that is
 wrong by less than that is found and corrected. The map is linear in the
-tangent plane about the detector (``nircam/align/tiemap.py``): a shift and a
+tangent plane about the detector (``imaging/align/tiemap.py``): a shift and a
 2 x 2 matrix with ``min_general`` stars or more, a shift alone down to
 ``min_shift``.
 

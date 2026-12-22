@@ -24,7 +24,7 @@ from campfire_pipeline.common.io import log
 
 
 # Mosaic naming convention: produced by `cfpipe nircam resample`. See
-# pipeline/campfire_pipeline/nircam/steps/resample.py. The version axis is
+# pipeline/campfire_pipeline/imaging/steps/resample.py. The version axis is
 # retired (epic #261, N2 / D3) — one canonical name per (field, filter, tile,
 # scale):
 #
@@ -279,7 +279,7 @@ def _ab_conversion_factor(header, wcs):
     if bunit and bunit.lower() not in ("mjy/sr", "mjy / sr"):
         log(f"refcat extract: warning — BUNIT={bunit!r}, expected MJy/sr; "
             "AB-mag conversion may be wrong. Mags are only used as a "
-            "selection filter for jhat, so a constant offset is harmless.")
+            "selection filter for align, so a constant offset is harmless.")
     elif not bunit:
         log("refcat extract: warning — BUNIT missing from header, "
             "assuming MJy/sr (cfpipe convention).")
@@ -346,10 +346,10 @@ def extract_from_mosaic(
         Matched-filter Gaussian FWHM (pixels).
     snr_min : float
         Lower SNR cut on the integrated source flux. Drops faint detections
-        that hurt the JHAT match.
+        that hurt the align match.
     mag_range : (min, max), optional
         AB-mag bracket applied after photometry. Pairs naturally with the
-        ``[<field>.<instrument>.jhat.objmag_lim]`` knob.
+        ``[<field>.<instrument>.align].objmag_lim`` knob.
 
     Returns
     -------

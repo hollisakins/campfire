@@ -1,12 +1,12 @@
 """
-wcs_shift: pre-JHAT bulk astrometric shift (opt-in, rule-driven).
+wcs_shift: pre-align bulk astrometric shift (opt-in, rule-driven).
 
 Some NIRCam exposures land far enough off the reference catalog that
-``jhat`` can't converge — the WCS is off by tens of arcseconds, beyond
-the rough-cut radius that JHAT's source-matching uses. This step
+``align`` can't converge — the WCS is off by tens of arcseconds, beyond
+the radius its source matching searches. This step
 applies a per-rule bulk shift (``delta_ra``, ``delta_dec``,
 ``delta_roll``, ``scale``) to the GWCS via
-``jwst.tweakreg.utils.adjust_wcs`` so JHAT has something close enough
+``jwst.tweakreg.utils.adjust_wcs`` so align has something close enough
 to refine.
 
 Rules are declared per-field in ``fields.toml`` as an array of tables::
@@ -28,9 +28,9 @@ step makes the on-disk state match.
 
 Downstream invalidation: rewriting the WCS invalidates any alignment
 that was solved from the old one. Every apply therefore clears the
-``CFP_JHAT``/``CFP_ALGN`` stamps and drops align's ``ALGN_BAK`` baseline
-in the same atomic write, so a retuned shift forces jhat/align to
-re-solve on the next run instead of a stale (but trusted-looking) stamp
+``CFP_ALGN`` stamp (and an older product's ``CFP_JHAT``) and drops align's
+``ALGN_BAK`` baseline in the same atomic write, so a retuned shift forces
+align to re-solve on the next run instead of a stale (but trusted-looking) stamp
 letting an unaligned WCS drizzle into the mosaic.
 """
 
@@ -50,7 +50,7 @@ WCS_BAK_EXTNAME = 'WCS_BAK'
 
 # Alignment state this step invalidates whenever it rewrites the WCS: the
 # jhat/align provenance stamps, and align's own pre-align WCS baseline
-# (``ALGN_BAK``, written by nircam/align/apply.py — the name is duplicated here
+# (``ALGN_BAK``, written by imaging/align/apply.py — the name is duplicated here
 # to avoid importing the align stack). Both alignment solutions — and the
 # ALGN_BAK baseline — are functions of the WCS this step is about to replace;
 # left in place they would read as current (the align skip check would trust
@@ -153,12 +153,12 @@ def _format_cfp_value(rule):
 
 def wcs_shift_step(exposure_file, field, step_config, overwrite=False,
                    status=None):
-    """Apply a pre-JHAT astrometric shift to a canonical exposure.
+    """Apply a pre-align astrometric shift to a canonical exposure.
 
     Parameters
     ----------
     exposure_file : str
-        Canonical ``<rootname>.fits`` (post-variance, pre-jhat).
+        Canonical ``<rootname>.fits`` (post-background, pre-align).
     field : Field
     step_config : dict
         Resolved ``[nircam.wcs_shift]`` config; the orchestrator injects

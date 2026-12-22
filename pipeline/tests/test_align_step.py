@@ -14,10 +14,11 @@ from astropy.io import fits
 from astropy.table import Table
 
 from campfire_pipeline.imaging.align import run as align_run
-from campfire_pipeline.nircam import flags, orchestrate
-from campfire_pipeline.nircam.align import tie as tie_mod
+from campfire_pipeline.nircam import orchestrate
+from campfire_pipeline.imaging import flags
+from campfire_pipeline.imaging.align import tie as tie_mod
 from campfire_pipeline.nircam.field import Field
-from campfire_pipeline.nircam.refcat import reference
+from campfire_pipeline.imaging.refcat import reference
 
 FILTERS = ['f115w', 'f277w', 'f444w']
 
@@ -90,7 +91,7 @@ def test_process_never_aligns(tmp_path, monkeypatch):
     monkeypatch.setattr(orchestrate, 'run_align',
                         lambda *a, **k: order.append('align'))
     monkeypatch.setattr(orchestrate, '_scan_status', lambda *a, **k: None)
-    import campfire_pipeline.nircam.prefetch as prefetch
+    import campfire_pipeline.imaging.prefetch as prefetch
     monkeypatch.setattr(prefetch, 'prefetch_process_references',
                         lambda *a, **k: None)
     orchestrate.run_process(f, _config())
@@ -209,7 +210,7 @@ def tie_env(tmp_path, monkeypatch):
     monkeypatch.setattr(align_run, '_read_tie_exposures', read)
     monkeypatch.setattr(tie_mod, 'tie_field', fake_tie_field)
     monkeypatch.setattr(align_run, '_apply_tie_worker', apply)
-    import campfire_pipeline.nircam.refcat.io as refio
+    import campfire_pipeline.imaging.refcat.io as refio
     monkeypatch.setattr(refio, 'read_refcat', lambda path: Table())
     return env
 
@@ -219,7 +220,7 @@ def _tie(env, **kw):
 
 
 def test_a_visit_already_carrying_its_map_is_left_alone(tie_env):
-    from campfire_pipeline.nircam.align import tiemap
+    from campfire_pipeline.imaging.align import tiemap
     # both exposures of the 4 mas visit already carry that map; one exposure of
     # the other visit carries a map 1 mas away from the new one
     for path, e in tie_env.paths.items():
@@ -440,7 +441,7 @@ def test_build_writes_a_catalog_and_nothing_else(tmp_path, monkeypatch):
     monkeypatch.setattr(reference, 'stack_mosaics',
                         lambda pairs, sci, err: (os.makedirs(os.path.dirname(sci), exist_ok=True),
                                                  open(sci, 'w').close()))
-    import campfire_pipeline.nircam.refcat.extract as extract
+    import campfire_pipeline.imaging.refcat.extract as extract
     monkeypatch.setattr(extract, 'extract_from_mosaic', fake_extract)
     logged = []
     monkeypatch.setattr(orchestrate, 'log', logged.append)

@@ -21,7 +21,7 @@ from photutils.background import (
 from photutils.segmentation import detect_sources
 from scipy import ndimage
 
-from campfire_pipeline.nircam import _bkg_kernels as K
+from campfire_pipeline.imaging import _bkg_kernels as K
 
 T = 4
 

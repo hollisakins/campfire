@@ -151,7 +151,7 @@ class StepStatus:
 
     def load_flags(self, paths, flags_dir):
         """Take the combine stamps (``CFP_BPIX`` / ``CFP_OUT``) of ``paths``
-        from their flag files in ``flags_dir`` (``nircam/flags.py``).
+        from their flag files in ``flags_dir`` (``imaging/flags.py``).
 
         Those stamps belong to the combine and live beside the exposure, never
         on it, so whatever the canonical header says about them is ignored.

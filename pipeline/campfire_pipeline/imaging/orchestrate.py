@@ -284,7 +284,7 @@ def flag_config_state(field, filtname, expected, tiles=None, epoch=None):
     with bad_pixel off and now it is on), and ones whose stamp carries no hash
     at all (made before config hashes existed, or by a step driven directly),
     so the config they were made under is unknown. (The flag files record each
-    step's config hash beside its stamp, see ``nircam/flags.py``.)
+    step's config hash beside its stamp, see ``imaging/flags.py``.)
 
     Limited to the run's *tiles* / *epoch* subset, which is all the ensemble
     steps will rerun on. A flag file outside it keeps its stamps and its old

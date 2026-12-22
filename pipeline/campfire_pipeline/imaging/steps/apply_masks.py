@@ -194,7 +194,7 @@ def apply_masks_step(exposure_file, field, step_config, overwrite=False,
     exposure_file : str
     field : Field
     step_config : dict
-        ``[nircam.apply_mask]`` (legacy ``[nircam.stage2.apply_mask]``). No
+        ``[nircam.apply_mask]``. No
         tunable keys — the mask is recorded as a CFMASK extension and honored
         via DO_NOT_USE when the combine reads the exposure (``flags.fused_dq``).
     overwrite : bool

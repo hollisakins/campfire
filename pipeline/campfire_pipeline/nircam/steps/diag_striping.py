@@ -754,7 +754,7 @@ def diag_striping_step(exposure_file, field, step_config, overwrite=False,
         # walks toward whichever edge has more residual sky/source slope
         # rather than toward a real angular optimum.
         if it > 0 and rebuild_srcmask:
-            from campfire_pipeline.nircam.bkgsub import SubtractBackground
+            from campfire_pipeline.imaging.bkgsub import SubtractBackground
             # Exposure-level tiered source mask (replaces the retired
             # striping._build_srcmask; standardized on SubtractBackground).
             _sb = SubtractBackground(

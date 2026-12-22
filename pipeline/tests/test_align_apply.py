@@ -1,4 +1,4 @@
-"""Integration tests for the NIRCam align I/O layer (nircam/align/apply.py).
+"""Integration tests for the NIRCam align I/O layer (imaging/align/apply.py).
 
 Builds real canonical ImageModel FITS (persistable gwcs + injected offset + DAO-
 detectable sources + SRCMASK), runs align_exposure_group, and checks the on-disk
@@ -19,8 +19,8 @@ from _align_gwcs import (
     HAVE_PERSISTABLE_WCS, build_canonical, inject_sources, make_persistable_wcs,
 )
 from campfire_pipeline.common import cfp
-from campfire_pipeline.nircam.align.apply import align_exposure_group
-from campfire_pipeline.nircam.association import ExposureMember
+from campfire_pipeline.imaging.align.apply import align_exposure_group
+from campfire_pipeline.imaging.association import ExposureMember
 
 pytestmark = pytest.mark.skipif(
     not HAVE_PERSISTABLE_WCS, reason="jwst persistable-gwcs builder unavailable")
@@ -114,7 +114,7 @@ def test_ignores_and_preserves_wcs_shift_bak(tmp_path):
     # align must solve from the current (wcs_shift-corrected) meta.wcs — NOT
     # WCS_BAK — and leave WCS_BAK intact. Inject a far-off bogus WCS_BAK: if align
     # wrongly solved from it the footprint clip would starve -> NOT_ALIGNED.
-    from campfire_pipeline.nircam.align.apply import (
+    from campfire_pipeline.imaging.align.apply import (
         _serialize_gwcs_to_hdu, WCS_BAK_EXTNAME)
     members, refcat, _ = _make_exposure(tmp_path, n_det=1)
     bogus = make_persistable_wcs(ra_ref=90.0, dec_ref=-10.0)   # far from the frame
@@ -163,7 +163,7 @@ def test_not_aligned_stamps_the_rejected_attempt_not_the_earlier_solve(tmp_path)
     the rejected attempt's own value instead, UNDEF where it measured nothing."""
     from astropy.io import fits
 
-    from campfire_pipeline.nircam.align.apply import (ALGN_DIAG_COMMENTS,
+    from campfire_pipeline.imaging.align.apply import (ALGN_DIAG_COMMENTS,
                                                       ALGN_UNDEF,
                                                       _ALGN_DIAG_KEYWORDS,
                                                       _hdr_num)
@@ -205,7 +205,7 @@ def test_declined_gross_shift_is_recorded_on_the_rejected_header(tmp_path,
     # losing it. Forced back here (refinement off) to pin that such a rejection
     # says so in the header — the gross stage's tight-pair counts survive the
     # failed coarse pass instead of being blanked to UNDEF.
-    from campfire_pipeline.nircam.align.histmatch import OffsetHistogramMatch
+    from campfire_pipeline.imaging.align.histmatch import OffsetHistogramMatch
     monkeypatch.setattr(OffsetHistogramMatch, '_refine_gross_shift',
                         lambda self, tree, ref_xy, im_xy, gross: gross)
     members, refcat, _ = _make_exposure(tmp_path, n_det=2, offset=(2.0, 0.0))
@@ -247,7 +247,7 @@ def test_worker_survives_solve_crash(tmp_path, monkeypatch):
     # An unexpected solver error on one exposure must degrade it to NOT_ALIGNED
     # (surfaced + quarantined), never abort the whole field's align worker.
     members, refcat, _ = _make_exposure(tmp_path, n_det=2)
-    import campfire_pipeline.nircam.align.apply as _a
+    import campfire_pipeline.imaging.align.apply as _a
     monkeypatch.setattr(_a, 'solve_exposure_group',
                         lambda *a, **k: (_ for _ in ()).throw(
                             RuntimeError("unexpected solver error")))
@@ -302,7 +302,7 @@ def test_algncat_written_and_matches_the_written_wcs(tmp_path):
     # The per-source catalog exists so overlapping exposures can be cross-checked
     # WITHOUT drizzling: its ra/dec must therefore be the positions the file's own
     # (corrected) WCS gives, and its rows must line up with the detections.
-    from campfire_pipeline.nircam.align.apply import ALGNCAT_EXTNAME
+    from campfire_pipeline.imaging.align.apply import ALGNCAT_EXTNAME
     from jwst.datamodels import ImageModel
     members, refcat, _ = _make_exposure(tmp_path, n_det=2, offset=(2.0, 0.0))
     sol = align_exposure_group(members, refcat, config={})
@@ -330,7 +330,7 @@ def test_algncat_written_and_matches_the_written_wcs(tmp_path):
 
 
 def test_algn_diag_keywords_all_present(tmp_path):
-    from campfire_pipeline.nircam.align.apply import ALGN_DIAG_COMMENTS
+    from campfire_pipeline.imaging.align.apply import ALGN_DIAG_COMMENTS
     members, refcat, _ = _make_exposure(tmp_path, n_det=2)
     align_exposure_group(members, refcat, config={})
     with fits.open(members[0].path) as h:
@@ -349,7 +349,7 @@ def test_algnver_records_the_code_that_solved_or_rejected(tmp_path, monkeypatch)
     """#566: CMPFRVER is the process phase's version; align, re-run later, records
     its own in ALGNVER on every outcome — solved, rejected, and a solve that
     raised — and a re-solve replaces it."""
-    from campfire_pipeline.nircam.align import apply
+    from campfire_pipeline.imaging.align import apply
     members, refcat, _ = _make_exposure(tmp_path, n_det=2, seed=3)
 
     assert align_exposure_group(members, refcat, config={
@@ -373,7 +373,7 @@ def test_algnver_records_the_code_that_solved_or_rejected(tmp_path, monkeypatch)
 
 @pytest.mark.slow
 def test_algncat_replaced_not_accumulated_on_overwrite(tmp_path):
-    from campfire_pipeline.nircam.align.apply import ALGNCAT_EXTNAME
+    from campfire_pipeline.imaging.align.apply import ALGNCAT_EXTNAME
     members, refcat, _ = _make_exposure(tmp_path, n_det=2)
     align_exposure_group(members, refcat, config={})
     align_exposure_group(members, refcat, config={}, overwrite=True)
@@ -387,7 +387,7 @@ def test_not_aligned_rerun_marks_algncat_stale(tmp_path):
     # A NOT_ALIGNED re-run keeps the WCS it already had, so a previous solve's
     # ALGNCAT no longer describes it. The extension is left in place (dropping it
     # would dangle the datamodel's extra_fits reference) and flagged instead.
-    from campfire_pipeline.nircam.align.apply import ALGNCAT_EXTNAME
+    from campfire_pipeline.imaging.align.apply import ALGNCAT_EXTNAME
     members, refcat, _ = _make_exposure(tmp_path, n_det=2, seed=3)
     assert align_exposure_group(members, refcat, config={}).status == 'SOLVED'
     with fits.open(members[0].path) as h:
@@ -407,7 +407,7 @@ def test_not_aligned_rerun_marks_algncat_stale(tmp_path):
 # --- stored detections, and applying a visit-tie map -------------------------
 
 def test_a_resolve_reuses_the_stored_detections(tmp_path, monkeypatch):
-    import campfire_pipeline.nircam.align.apply as apply_mod
+    import campfire_pipeline.imaging.align.apply as apply_mod
 
     members, refcat, _ = _make_exposure(tmp_path, n_det=1)
     calls = []
@@ -440,8 +440,8 @@ def test_a_resolve_reuses_the_stored_detections(tmp_path, monkeypatch):
 
 
 def test_apply_tie_map_moves_the_wcs_by_the_map(tmp_path):
-    from campfire_pipeline.nircam.align import tiemap
-    from campfire_pipeline.nircam.align.apply import apply_tie_map
+    from campfire_pipeline.imaging.align import tiemap
+    from campfire_pipeline.imaging.align.apply import apply_tie_map
     from jwst.datamodels import ImageModel
 
     members, refcat, _ = _make_exposure(tmp_path, n_det=1)
@@ -489,7 +489,7 @@ def test_apply_tie_map_moves_the_wcs_by_the_map(tmp_path):
         ra2, dec2 = model.meta.wcs(xg.ravel(), yg.ravel())
     assert np.max(np.hypot((ra2 - want_ra) * _COSD, dec2 - want_dec)) * 3.6e6 < 0.01
     # read back for the next tie at the pre-tie positions
-    from campfire_pipeline.nircam.align import tie
+    from campfire_pipeline.imaging.align import tie
     e = tie.read_exposure(path, snr_min=0.0, untie=True)
     assert e['tie_map'] == m2
     k = np.asarray(before['snr']) > 0.0
@@ -505,7 +505,7 @@ def test_apply_tie_map_moves_the_wcs_by_the_map(tmp_path):
 def test_detection_fingerprint_follows_diagonal_striping():
     """The optional diagonal-striping step changes the pixels, so detections
     stored before it ran are not reused; exposures without it are unaffected."""
-    from campfire_pipeline.nircam.align import apply as apply_mod
+    from campfire_pipeline.imaging.align import apply as apply_mod
     cfg = {'snr_min': 5.0}
     base = {'CFP_DET1': 'a', 'CFP_BKG': 'b'}
     fp = apply_mod._detect_fingerprint(base, cfg)

@@ -1,9 +1,8 @@
 """
 Sky / pedestal / 1-f striping fit helpers used by NIRCam steps.
 
-Pure-numerical helpers extracted from the legacy ``stage1.py`` /
-``stage2.py`` modules so the canonical-exposure step modules
-(``steps/striping.py``, ``steps/sky.py``) don't depend on legacy code.
+Pure-numerical helpers used by the 1/f fit (``oneoverf.py``) and the
+background step (``steps/bkg.py``).
 
 The functions are intentionally simple wrappers around scipy / astropy /
 photutils calls — no JWST datamodels, no I/O — so they're cheap to test

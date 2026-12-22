@@ -13,7 +13,7 @@ from astropy.table import Table
 from campfire_pipeline.common import cfp
 from campfire_pipeline.config import get_step_config, load_config
 from campfire_pipeline.imaging import flags
-from campfire_pipeline.nircam.align import tie as tie_mod
+from campfire_pipeline.imaging.align import tie as tie_mod
 from campfire_pipeline.roman import tie
 from campfire_pipeline.roman.field import RomanField
 from campfire_pipeline.roman.steps import detect
@@ -121,7 +121,7 @@ def env(tmp_path, monkeypatch):
                                stats={'n_units': len(units)})
 
     monkeypatch.setattr(tie_mod, 'tie_field', fake_tie_field)
-    import campfire_pipeline.nircam.refcat.io as refio
+    import campfire_pipeline.imaging.refcat.io as refio
     monkeypatch.setattr(refio, 'read_refcat', lambda path: Table())
     return e
 

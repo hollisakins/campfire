@@ -3,9 +3,9 @@
 **Status:** implemented, and the only alignment method for NIRCam. A field
 names its catalog in `fields.toml` (`[<field>.nircam.align]`, `refcat = "<file>.ecsv"`).
 Lives in
-`campfire_pipeline/nircam/align/` (`detect.py`, `footprint.py`, `solve.py`,
+`campfire_pipeline/imaging/align/` (`detect.py`, `footprint.py`, `solve.py`,
 `apply.py`), driven from `nircam/orchestrate.py` and enumerated by
-`nircam/association.py`.
+`imaging/association.py`.
 
 This document describes the code that exists. It **supersedes** an earlier
 "hierarchical joint solve" proposal (Layer 1/2/3, one cross-filter attitude)
@@ -499,7 +499,7 @@ sources and defeating CR rejection:
   astrometric correction (at most a manual `wcs_shift` offset).
 
 Quarantine is the single gate into the combine: a quarantined exposure gets no
-combine flag file (`nircam/flags.py`), and the combine steps only see exposures
+combine flag file (`imaging/flags.py`), and the combine steps only see exposures
 that have one.
 Omitting data is never silent (it is surfaced with the fix), and never automatic:
 `combine --include-unaligned` is the explicit opt-in to drizzle the raw-WCS

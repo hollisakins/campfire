@@ -186,7 +186,7 @@ def test_exposure_identity_matches_pipeline_recipe(tmp_path):
     # pipeline). The two copies drifting apart would silently churn uploads, so
     # pin them together here.
     pipeline_manifest = pytest.importorskip(
-        "campfire_pipeline.nircam.manifest",
+        "campfire_pipeline.imaging.manifest",
         reason="campfire-pipeline not installed")
     from campfire.storage.hashing import exposure_identity
     sci = np.arange(16, dtype="float32").reshape(4, 4)
@@ -203,7 +203,7 @@ def test_sci_dq_hash_matches_pipeline_exposure_identity(tmp_path):
     # identity with the pipeline's own copy of this recipe; the deploy
     # registers the client's. They must be the same string, masks included.
     pipeline_manifest = pytest.importorskip(
-        "campfire_pipeline.nircam.manifest",
+        "campfire_pipeline.imaging.manifest",
         reason="campfire-pipeline not installed")
     from astropy.io import fits
     from campfire.storage.hashing import sci_dq_hash

@@ -19,7 +19,7 @@ import pytest
 from astropy.io import fits
 from astropy.wcs.utils import proj_plane_pixel_area
 
-from campfire_pipeline.nircam import expmap as em
+from campfire_pipeline.imaging import expmap as em
 from campfire_pipeline.nircam.field import Field
 
 

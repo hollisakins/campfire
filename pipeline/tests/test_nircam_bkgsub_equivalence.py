@@ -18,7 +18,7 @@ from astropy.io import fits
 from photutils.segmentation import detect_sources
 from scipy.ndimage import gaussian_filter
 
-from campfire_pipeline.nircam.bkgsub import SubtractBackground
+from campfire_pipeline.imaging.bkgsub import SubtractBackground
 
 SIG = 0.01
 

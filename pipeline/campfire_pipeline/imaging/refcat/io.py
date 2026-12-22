@@ -1,8 +1,7 @@
 """
 On-disk schema and provenance helpers for astrometric reference catalogs.
 
-A refcat is an ECSV table with at least these columns (column names match
-what ``jhat.align_wcs`` expects via its ``refcat_*col`` knobs):
+A refcat is an ECSV table with at least these columns:
 
     RA       float64   degrees, ICRS
     DEC      float64   degrees, ICRS

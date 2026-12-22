@@ -42,7 +42,7 @@ def image2_step(exposure_file, field, step_config, overwrite=False,
         Canonical ``<rootname>.fits`` (post-striping; rate-stage data).
     field : Field
     step_config : dict
-        ``[nircam.image2]`` (legacy ``[nircam.stage2.image2]``).
+        ``[nircam.image2]``.
     overwrite : bool
     status : StepStatus, optional
         Pre-scanned CFP_* status cache.

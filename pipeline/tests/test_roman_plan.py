@@ -187,7 +187,7 @@ def test_a_block_job_stops_when_an_exposure_it_needs_is_missing(
 
 def test_shards_share_no_exposure_and_hold_them_all(tmp_path, sky, centre):
     from campfire_pipeline.config import load_config
-    from campfire_pipeline.nircam.status import StepStatus
+    from campfire_pipeline.imaging.status import StepStatus
     from campfire_pipeline.common import cfp
     from campfire_pipeline.roman import orchestrate
     ix, iy = centre

@@ -287,7 +287,7 @@ def file_unchanged(filepath, old_entry, flags_dir=None):
     is rewritten, and ``--overwrite`` forces the rebuild in the meantime.
 
     With ``flags_dir`` the input is the exposure *as the combine reads it*:
-    the file plus its combine flag file (``nircam/flags.py``). The flag file's
+    the file plus its combine flag file (``imaging/flags.py``). The flag file's
     token must then match the recorded one, so a mosaic is rebuilt when an
     input's bad-pixel or outlier flags change though the file itself has not.
     """
@@ -536,7 +536,7 @@ def software_versions(reduction_version=None):
     packages = {}
     for name in ('jwst', 'stcal', 'stdatamodels', 'drizzle', 'crds', 'numpy',
                  'scipy', 'astropy', 'photutils', 'tweakwcs', 'snowblind',
-                 'nmfwisp', 'jhat', 'sep'):
+                 'nmfwisp', 'sep'):
         try:
             packages[name] = metadata.version(name)
         except metadata.PackageNotFoundError:
