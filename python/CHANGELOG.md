@@ -17,6 +17,10 @@ pip install campfire-jwst==X.Y.Z
 
 ## Unreleased
 
+- **An API-key login says why it cannot deploy.** `campfire deploy` and
+  `campfire config` answered "Not logged in" to someone signed in with an API
+  key. They now say that these commands need a browser login, which also works
+  from a machine without a browser (`campfire login --browser`).
 - **Deploy: NIRSpec IFU observations.** `campfire deploy --obs` deploys an IFU
   observation's spectra like an MSA one's. The 2D spectrum of the spectrum
   JSON is the file's pseudo-slit (`P2D_SCI`, offsets in spaxels), and the JSON

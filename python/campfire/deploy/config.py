@@ -387,13 +387,31 @@ def _service_role_missing_error(config_path: str | None) -> None:
     sys.exit(1)
 
 
+def _signed_in_with_api_key() -> bool:
+    """Whether the stored credentials are an API key (``campfire login --api-key``)."""
+    try:
+        from campfire.api.session import resolve_base_url
+        from campfire.auth.tokens import TokenManager
+        return TokenManager(base_url=resolve_base_url()).is_api_key()
+    except Exception:
+        return False
+
+
 def _no_login_error() -> None:
-    """Default (login) mode but the user isn't logged in."""
-    print("Error: Not logged in — no deploy credentials available.")
-    print()
-    print("Deploys authenticate as you by default (uploads go via presigned URLs,")
-    print("so your machine needs no object-store write keys):")
-    print("  campfire login")
+    """Default (login) mode but there is no browser login to deploy with: an
+    API key carries no database session, so it cannot stand in for one."""
+    if _signed_in_with_api_key():
+        print("Error: You are signed in with an API key. Deploy and config commands "
+              "need a browser login.")
+        print()
+        print("It works without a browser on this machine: open the printed URL on any other.")
+        print("  campfire login --browser")
+    else:
+        print("Error: Not logged in — no deploy credentials available.")
+        print()
+        print("Deploys authenticate as you by default (uploads go via presigned URLs,")
+        print("so your machine needs no object-store write keys):")
+        print("  campfire login")
     print()
     print("For an unattended / CI deploy, opt into service-role mode explicitly:")
     print(f"  export {_DEPLOY_MODE_ENV}=service-role")

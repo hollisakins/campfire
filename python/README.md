@@ -81,7 +81,7 @@ from fitsgl.deploy import deploy_dataset
 
 ```bash
 campfire login              # Browser-based OAuth (recommended)
-campfire login --api-key    # Paste an API key (for headless systems)
+campfire login --api-key    # Paste an API key (sync, pull and the client; not deploy or config)
 ```
 
 ## CLI Workflow
