@@ -322,6 +322,34 @@ def test_mask_from_imaging_stays_in_the_imaging_frame(tmp_path):
     assert hdul['MASK'].data[int(round(float(far[1]))), int(round(float(far[0])))] == 0
 
 
+def test_offset_set_by_hand_replaces_the_registration():
+    """An offset set by hand is the total from the frames as calibrated: the
+    correction is its opposite whatever the frames already carry, and no
+    correlation is measured."""
+    samples = _samples(sources=[(0.3, 0.2)])
+    for prior in ((0.0, 0.0), (0.05, -0.1)):
+        h = sourcemask.build_source_mask(samples, [], [], dict(SETTINGS, offset=[0.02, -0.17]),
+                                         prior=prior)[0].header
+        assert h['CFSHFTMN']
+        assert h['CFSHFTX'] == pytest.approx(0.02 + prior[0])
+        assert h['CFSHFTY'] == pytest.approx(-0.17 + prior[1])
+        assert (h['CFWCSDX'], h['CFWCSDY']) == pytest.approx((-0.02, 0.17))
+        assert h['CFSHFTC1'] == 0.0
+
+
+def test_offset_set_by_hand_moves_detections_on_the_ifu_image():
+    """Without imaging, the detections on the quick image are where the IFU
+    WCS puts the source: an offset set by hand moves them to where it is."""
+    cosd = np.cos(np.radians(-30.0))
+    samples = _samples(sources=[(0.3, 0.2)])
+    hdul = sourcemask.build_source_mask(samples, [], [], dict(SETTINGS, offset=[0.2, -0.1]))
+    det = np.nan_to_num(hdul['DETECT'].data, nan=-np.inf)
+    y, x = np.unravel_index(np.argmax(det), det.shape)
+    ra, dec = sourcemask.WCS(hdul['DETECT'].header).all_pix2world(x, y, 0)
+    east, north = (float(ra) - 10.0) * 3600 * cosd, (float(dec) + 30.0) * 3600
+    assert (east, north) == pytest.approx((0.3 - 0.2, 0.2 + 0.1), abs=0.06)
+
+
 def _ifu_like_file(path):
     """A small IFUImageModel whose WCS gives (ra, dec, wavelength), like a
     NIRSpec IFU frame's, through two frames."""
@@ -412,3 +440,9 @@ def test_register_frames_applies_the_mask_correction(tmp_path, monkeypatch):
     _, rebuilt, _ = stage2.register_frames(obs, cal, {}, str(tmp_path))
     assert not rebuilt and len(built) == 1
     assert shifted == [(f, -0.2, 0.125) for f in cal]
+
+    # an offset set by hand that the mask does not carry rebuilds it
+    _, rebuilt, _ = stage2.register_frames(obs, cal, {'offset': [0.2, -0.125]}, str(tmp_path))
+    assert not rebuilt and len(built) == 1
+    _, rebuilt, _ = stage2.register_frames(obs, cal, {'offset': [0.1, 0.0]}, str(tmp_path))
+    assert rebuilt and len(built) == 2

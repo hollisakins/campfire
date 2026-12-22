@@ -69,6 +69,7 @@
         max_shift = 0.4 # arcsec searched in each axis
         psf_sigma = 0.07 # arcsec smoothing of the reference image for registration
         min_correlation = 0.3 # below this the shift is not trusted
+        offset = [] # arcsec (east, north) of the IFU WCS from the imaging, set by hand; replaces the registration
 
 [nirspec.ifu.stage3]
     scale = 0.0 # arcsec per spaxel; 0 lets cube_build choose (0.1)
