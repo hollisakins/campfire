@@ -244,6 +244,9 @@ def entry_stubs(fake_obs, monkeypatch):
     monkeypatch.setattr(dmod, 'validate_program_slug', lambda *a: None)
     monkeypatch.setattr(dmod, 'check_existing_objects',
                         lambda sb, names: {names[0]: {'target_name': names[0]}})
+    # every spectrum published: a redeploy over a live one
+    monkeypatch.setattr(dmod, 'fetch_hidden_spectra', lambda sb, spectra: {})
+    monkeypatch.setattr(dmod, 'publish_hidden_spectra', lambda sb, spectra, **k: {})
     import campfire.deploy.push as push
     seen = {}
 
@@ -345,7 +348,9 @@ def test_a_second_invocation_never_touches_another_deploys_scratch(
     assert (fake_obs.obs_dir / '.deploy_temp' / 'legacy.json').exists()
 
 
-def test_live_run_uploads_exactly_the_planned_files(fake_obs, entry_stubs, monkeypatch, capsys):
+@pytest.fixture
+def live_run(fake_obs, entry_stubs, monkeypatch):
+    """Every write of a confirmed deploy stubbed; ``calls`` is their order."""
     import campfire.deploy.nirspec_flags as flags
     import campfire.deploy.push as push
     import campfire.deploy.rate_exposures as rate_mod
@@ -423,7 +428,11 @@ def test_live_run_uploads_exactly_the_planned_files(fake_obs, entry_stubs, monke
     monkeypatch.setattr(dmod, 'log_deploy_event', note('audit'))
     monkeypatch.setattr(reg, 'set_active_deployment', note('repoint', 2))
     monkeypatch.setattr(dmod, 'mark_deployment_completed', note('complete'))
+    return SimpleNamespace(calls=calls, uploaded=uploaded, note=note)
 
+
+def test_live_run_uploads_exactly_the_planned_files(fake_obs, entry_stubs, live_run, capsys):
+    calls, uploaded = live_run.calls, live_run.uploaded
     result = dmod.deploy_observation(fake_obs.obs, {})
 
     assert result == {'field': 'cosmos', 'needs_reconcile': True}
@@ -443,6 +452,59 @@ def test_live_run_uploads_exactly_the_planned_files(fake_obs, entry_stubs, monke
     assert 'files:    16 uploaded' in out and '2 already in the cloud' in out
     assert 'objects:  2 updated, 0 new (of 10 in cosmos)' in out
     assert _scratch_dirs(fake_obs.obs_dir) == []
+
+
+def test_redeploy_over_a_revoked_deployment_publishes_its_spectra(
+        fake_obs, live_run, monkeypatch, capsys):
+    """#836: the upsert keeps an existing row's deploy_status, so without this
+    the deployment is 'published' and its spectra stay hidden."""
+    asked = {}
+
+    def publish(sb, spectra, **kw):
+        live_run.calls.append('publish')
+        asked.update(kw, n=len(spectra))
+        return {'revoked': 2}
+    monkeypatch.setattr(dmod, 'fetch_hidden_spectra', lambda sb, spectra: {'revoked': [1, 2]})
+    monkeypatch.setattr(dmod, 'publish_hidden_spectra', publish)
+
+    dmod.deploy_observation(fake_obs.obs, {})
+
+    calls = live_run.calls
+    assert calls.index('spectra') < calls.index('publish') < calls.index('reconcile')
+    assert asked['n'] == 2 and asked['deployment_id'] == 616 and asked['actor'] == 'u1'
+    out = capsys.readouterr().out
+    assert 'publishes 2 revoked' in out             # the plan, before the prompt
+    assert 'published 2 revoked spectra' in out
+
+
+def test_a_draft_deploy_publishes_nothing(fake_obs, live_run, monkeypatch):
+    monkeypatch.setattr(dmod, 'get_lifecycle_status', lambda sb: {'enabled': True})
+    monkeypatch.setattr(dmod, '_count_published_spectra', lambda sb, spectra: 0)
+    for name in ('fetch_hidden_spectra', 'publish_hidden_spectra'):
+        monkeypatch.setattr(dmod, name, lambda *a, _n=name, **k: pytest.fail(f'draft called {_n}'))
+    dmod.deploy_observation(fake_obs.obs, {}, draft=True)
+    assert live_run.calls[-1] == 'complete'
+
+
+def test_a_login_mode_deploy_with_files_to_prune_completes(
+        fake_obs, live_run, monkeypatch, capsys):
+    """#813: no OSN write keys, so the pruned files stay; everything after the
+    prune still runs."""
+    import campfire.deploy.prune as prune
+    import campfire.deploy.retain as retain
+    stale = {'id': 1, 'storage_key': 'data/products/nirspec/demo_p1/old_spec.fits',
+             'backend': 'osn', 'bucket': 'data', 'content_hash': 'sha256:0'}
+    monkeypatch.setattr(prune, 'plan_prune', lambda *a: prune.PrunePlan(files=[stale]))
+    monkeypatch.setattr(retain, 'required_hashes', lambda sb, hashes: set())
+
+    dmod.deploy_observation(fake_obs.obs, {})
+
+    calls = live_run.calls
+    assert {'aggregates', 'shutters', 'reconcile', 'finalize'} <= set(calls)
+    assert calls[-1] == 'complete'
+    out = capsys.readouterr().out
+    assert '1 files left (no OSN write keys on this machine)' in out     # the plan
+    assert '1 pruned file(s) not deleted' in out and 'Deploy complete' in out
 
 
 # ---------------------------------------------------------------------------

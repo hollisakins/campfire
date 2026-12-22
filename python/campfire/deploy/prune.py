@@ -25,10 +25,15 @@ the target-level ``redshift_quality`` / ``redshift_inspected`` rows that
 Files are matched on the live registry, not on the catalog rows, so an
 interrupted prune heals on the next deploy: the plan finds what is still
 registered for spectra / sources outside the summary. The same makes it safe
-to leave files behind: a catalog-only deploy (``--supabase-only``) prunes rows
-but touches no bucket, and a file a data release has frozen and not archived
-yet (``retain_required_hashes``) is never deleted; the next full deploy after
-the release's byte pass removes both.
+to leave files behind, for a later deploy to remove:
+
+* a catalog-only deploy (``--supabase-only``) prunes rows but touches no bucket;
+* a file a data release has frozen and not archived yet
+  (``retain_required_hashes``) is never deleted;
+* deleting needs OSN write keys, which a login-mode deploy does not have (its
+  uploads are presigned, and there is no presigned delete). Neither that nor a
+  bucket that refuses a delete stops the deploy: the steps after the prune
+  (aggregates, shutters, reconcile, completion) matter more than old bytes.
 
 Nothing is pruned when the deploy is narrowed (``--source-ids``), and a plan
 that would drop a large share of the observation's targets is refused as a
@@ -206,16 +211,33 @@ def releasable_files(sb, files: list[dict]) -> tuple[list[dict], int]:
     return free, len(files) - len(free)
 
 
+def can_delete_files(config: dict, files: list[dict]) -> bool:
+    """Whether this machine has write keys for the storage *files* live in."""
+    from campfire.deploy.backend import resolve_backend
+    from campfire.deploy.remove import storage_purpose
+    try:
+        for purpose in {storage_purpose(r) for r in files}:
+            resolve_backend(config, purpose)
+    except ValueError:
+        return False
+    return True
+
+
 def apply_prune(sb, config: dict, obs_name: str, plan: PrunePlan, *, delete_files: bool = True,
                 check=lambda step: None) -> dict:
     """Delete what *plan* names: catalog rows first, then files. Returns counts.
 
     ``delete_files=False`` (a catalog-only deploy) leaves every file; files a
-    data release still needs are always left (``files_held``).
+    data release still needs are always left (``files_held``). When the files
+    cannot be deleted, ``files_failed`` says why and how many there were
+    (``files_left``; some of them may be gone if the bucket failed part-way).
     """
-    from campfire.deploy.remove import delete_registered_objects
+    from botocore.exceptions import BotoCoreError, ClientError
 
-    counts = {'targets': 0, 'spectra': 0, 'files': 0, 'grid': 0, 'files_held': 0}
+    from campfire.deploy.remove import RemovalStorageError, delete_registered_objects
+
+    counts = {'targets': 0, 'spectra': 0, 'files': 0, 'grid': 0, 'files_held': 0,
+              'files_left': 0, 'files_failed': ''}
     if plan.refused or plan.empty:
         return counts
     ids = [r['spectrum_id'] for r in plan.spectra]
@@ -235,5 +257,8 @@ def apply_prune(sb, config: dict, obs_name: str, plan: PrunePlan, *, delete_file
     if plan.files and delete_files:
         free, counts['files_held'] = releasable_files(sb, plan.files)
         if free:
-            counts['files'] = delete_registered_objects(sb, config, obs_name, free, check=check)
+            try:
+                counts['files'] = delete_registered_objects(sb, config, obs_name, free, check=check)
+            except (ValueError, RemovalStorageError, BotoCoreError, ClientError) as e:
+                counts['files_left'], counts['files_failed'] = len(free), str(e)
     return counts

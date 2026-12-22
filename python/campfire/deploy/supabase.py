@@ -1229,6 +1229,47 @@ def spectrum_content_changed(
     return old_file != new_file
 
 
+def fetch_hidden_spectra(client: Client, spectra: list[dict]) -> dict[str, list[int]]:
+    """The rows of these spectra (deploy records) that are not published:
+    ``{'revoked': [spectrum_id, ...], 'draft': [...]}``, empty statuses absent."""
+    wanted = {spectrum_key(s) for s in spectra}
+    hidden: dict[str, list[int]] = {}
+    for row in _rows_for_targets(client, {k[0] for k in wanted},
+                                 'spectrum_id, target_name, grating, filter, deploy_status'):
+        if row.get('deploy_status') in ('revoked', 'draft') and spectrum_key(row) in wanted:
+            hidden.setdefault(row['deploy_status'], []).append(int(row['spectrum_id']))
+    return hidden
+
+
+def publish_hidden_spectra(
+    client: Client,
+    spectra: list[dict],
+    *,
+    actor: str | None = None,
+    deployment_id: int | None = None,
+    host: str | None = None,
+) -> dict[str, int]:
+    """Publish the rows of these spectra that an earlier revoke or draft left
+    hidden. Returns how many had each status.
+
+    The spectra upsert leaves ``deploy_status`` alone, so a row that existed
+    keeps the status it had. Goes through ``set_spectra_deploy_status`` and not
+    the upsert: that also recomputes ``has_published_spectrum`` on the targets
+    and objects, which is what readers are gated on, and logs the event.
+    """
+    hidden = fetch_hidden_spectra(client, spectra)
+    for status, ids in hidden.items():
+        client.rpc('set_spectra_deploy_status', {
+            'p_spectrum_db_ids': ids,
+            'p_to': 'published',
+            'p_action': 'recover' if status == 'revoked' else 'publish',
+            'p_actor': actor,
+            'p_deployment_id': deployment_id,
+            'p_host': host,
+        }).execute()
+    return {status: len(ids) for status, ids in hidden.items()}
+
+
 def _rows_for_targets(client: Client, target_names, columns: str, fetch_batch: int = 200):
     """Every spectra row of these targets (``columns`` selected), batched by target name."""
     target_names = sorted(target_names)

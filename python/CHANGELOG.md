@@ -17,6 +17,17 @@ pip install campfire-jwst==X.Y.Z
 
 ## Unreleased
 
+- **Deploy: redeploying over a revoked deployment publishes its spectra.** The
+  deployment was recorded as published while spectra that existed before kept
+  their `revoked` (or `draft`) status and stayed hidden. A normal deploy now
+  publishes every spectrum it writes, and the plan says how many were hidden.
+  Revoked spectra that are not in the new reduction stay revoked.
+- **Deploy: a prune that cannot delete files no longer stops the deploy.** A
+  login-mode deploy has no OSN write keys, so it crashed at the prune and
+  skipped the shutters, the object reconcile and completion. The files are now
+  left and reported, and the next deploy from a machine with the keys removes
+  them. When the bucket refuses a delete during a prune, the message no longer
+  suggests `campfire deploy remove`, which deletes the whole observation.
 - **Sync: rows deleted on the server leave the local catalog.** An incremental
   `campfire sync` kept spectra, files, photometry and line fits that `deploy
   remove` or a redeploy's prune had deleted, and `campfire pull` then listed
