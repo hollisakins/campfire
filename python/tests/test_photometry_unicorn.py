@@ -509,6 +509,18 @@ def _photometry_client(rows):
     return client
 
 
+def test_field_objects_leave_out_inactive_ones():
+    from campfire.deploy.photometry import _fetch_field_objects
+
+    row = {'object_name': 'x', 'ra': 150.0, 'dec': 2.0}
+    client = FakePostgrest({'objects': [
+        {**row, 'object_id': 1, 'field': 'cosmos', 'is_active': True},
+        {**row, 'object_id': 2, 'field': 'cosmos', 'is_active': False},
+        {**row, 'object_id': 3, 'field': 'uds', 'is_active': True},
+    ]})
+    assert [o['object_id'] for o in _fetch_field_objects(client, 'cosmos')] == [1]
+
+
 def test_supersede_deletes_only_other_catalogs_in_field():
     rows = (
         [{'match_id': i, 'field': 'egs', 'catalog_name': 'UNICORN EGS v0.9'} for i in range(1, 1201)]

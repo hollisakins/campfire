@@ -17,6 +17,9 @@ pip install campfire-jwst==X.Y.Z
 
 ## Unreleased
 
+- **Deploy: photometry is matched to active objects only.** An object retired
+  by reconciliation could still be cross-matched, and one whose programs no
+  longer exist failed the whole upsert batch with a permission error (42501).
 - **Deploy: redeploying over a revoked deployment publishes its spectra.** The
   deployment was recorded as published while spectra that existed before kept
   their `revoked` (or `draft`) status and stayed hidden. A normal deploy now
