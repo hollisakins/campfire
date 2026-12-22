@@ -17,6 +17,13 @@ pip install campfire-jwst==X.Y.Z
 
 ## Unreleased
 
+- **`drop-local` keeps files that changed since their last deploy.** It deleted
+  a local file once *any* version of it had been deployed, so a new local
+  reduction could be lost. It now hashes every file and deletes only those
+  identical to their cloud copy, which makes a large field slower. An exposure
+  re-saved since its deploy is kept even when its pixels and WCS are the same,
+  since its variance arrays may differ. `--verify` is still accepted and has no
+  effect. The restore hint shows the current `campfire pull` syntax.
 - **Deploy: redeploying over a revoked deployment publishes its spectra.** The
   deployment was recorded as published while spectra that existed before kept
   their `revoked` (or `draft`) status and stayed hidden. A normal deploy now

@@ -1726,7 +1726,7 @@ class LocalStore:
         behind ``campfire verify --deep``. Where hashing is load-bearing it
         happens elsewhere regardless: downloads stream-hash against
         ``content_hash``, push hashes changed candidates for dedup identity,
-        and ``drop-local --verify`` content-verifies before deleting.
+        and ``drop-local`` content-verifies every file before deleting.
         """
         import os as _os
         from concurrent.futures import ThreadPoolExecutor, as_completed

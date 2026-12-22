@@ -810,42 +810,78 @@ def registry_keys(client, bucket: str = 'data', backend: str | None = None) -> l
 # delete-local interlock (epic #210, B4)
 # ---------------------------------------------------------------------------
 
-class DeleteLocalPlan:
-    """What ``delete-local`` would do, after the verified-in-cloud interlock.
+#: Skip reason of a local file whose bytes are not the cloud copy's.
+DIFFERS_FROM_CLOUD = 'differs from the cloud copy'
 
-    Only files that have an *active registry row with a sha256 hash* are ever
-    candidates — so a file is never deleted unless a verified cloud copy exists.
-    ``--verify`` additionally hashes the local file and requires it to match the
-    registry hash (the cloud copy is byte-identical to what we're about to drop).
+
+class DeleteLocalPlan:
+    """What ``drop-local`` would do, after the verified-in-cloud interlock.
+
+    ``deletable`` holds only files whose sha256, computed for this plan, equals
+    the ``content_hash`` of their active registry row: the cloud copy is
+    byte-identical to what is about to be dropped. See :func:`plan_delete_local`.
     """
 
     def __init__(self):
         self.deletable: list[tuple] = []   # (local_path: Path, key, size_bytes)
         self.skipped: list[tuple] = []     # (local_path: Path, key, reason)
         self.absent: list[str] = []        # registered keys with no local file
+        self._stats: dict[Path, tuple] = {}   # stat of each file before it was hashed
 
     @property
     def total_bytes(self) -> int:
         return sum(sz for _, _, sz in self.deletable)
 
+    def record_stat(self, local: Path) -> None:
+        """Remember the file's stat. Call it before hashing, never after: a
+        rewrite in between must read as a change."""
+        self._stats[local] = _stat_token(local)
+
+    def changed_since_hashed(self, local: Path) -> bool:
+        """Whether the file was rewritten after it was verified. Hashing a field
+        takes minutes, so the caller checks this right before each unlink."""
+        return _stat_token(local) != self._stats[local]
+
+
+def _stat_token(path: Path) -> tuple:
+    st = path.stat()
+    return st.st_mtime_ns, st.st_size
+
 
 def plan_delete_local(
     client, observation, products_root: Path, *,
-    field: Optional[str] = None, verify: bool = False, bucket: str = 'data',
+    field: Optional[str] = None, bucket: str = 'data', progress: bool = False,
 ) -> DeleteLocalPlan:
     """Build a safe delete plan for a scope's local product files.
 
-    Scope is an ``observation`` (NIRSpec) or a ``field`` (NIRCam, whose rows carry
-    ``observation IS NULL``) — pass exactly one. Enumerates that scope's *active
+    Scope is an ``observation`` (NIRSpec) or a ``field`` (imaging, whose rows carry
+    ``observation IS NULL``): pass exactly one. Enumerates that scope's *active
     registry rows* (objects known to be in the cloud), maps each to its local path
-    via the layout contract, and clears only those that pass the interlock. Files
-    with no registry row are never touched — they are not in the candidate set.
+    via the layout contract, and clears only the files whose bytes match their row.
+    Files with no registry row are never touched: they are not in the candidate set.
+
+    Every candidate is read and hashed on every call. A registry row only says that
+    *some* version of the file was deployed; a file re-reduced since then has the
+    same key, and often the same size (FITS pads to whole blocks). Nothing cheaper
+    proves a match:
+
+    * The mirror's ``local_file_hash`` may have been adopted on a size match alone
+      (``LocalStore.verify_local_objects``).
+    * Its ``pushed_*`` stat is taken after the upload, so a file rewritten while a
+      push ran is recorded with the hash of the version before it.
+
+    The comparison is the whole-file hash for imaging exposures too, although push
+    dedups those on ``sci_dq_hash`` + ``wcs_hash`` (``campfire.storage.plan``).
+    That identity leaves out ERR and the variance arrays, which a re-reduction can
+    change alone (NIRCam's bkg step refits VAR_RNOISE), so it is no proof that the
+    cloud has the file. An exposure re-saved with the same science is kept as well:
+    the registry cannot tell the two cases apart.
     """
     from campfire.config import products_relpath
 
     q = (
         client.table('storage_objects')
-        .select('storage_key, content_hash, size_bytes')
+        .select('storage_key, content_hash')
         .eq('bucket', bucket)
         .eq('status', 'active')
     )
@@ -853,6 +889,7 @@ def plan_delete_local(
     resp = q.execute()
     rows = resp.data or []
     plan = DeleteLocalPlan()
+    candidates: list[tuple] = []   # (local_path, key, registry sha256)
     for r in rows:
         key = r.get('storage_key')
         if not key:
@@ -862,18 +899,23 @@ def plan_delete_local(
         if not local.exists():
             plan.absent.append(key)
             continue
-        # Interlock: the cloud copy must carry an authoritative sha256 (an etag is
-        # provisional — never delete a local file against an unverified cloud hash).
+        # An etag is provisional: there is no sha256 to compare the file with.
         if not chash.startswith('sha256:'):
             plan.skipped.append((local, key, 'registry hash is provisional (etag), not sha256'))
             continue
-        if verify:
-            local_hash, _ = hash_file(local)
-            if local_hash != chash:
-                plan.skipped.append((local, key, 'local hash != cloud hash'))
-                continue
-        size = r.get('size_bytes') or local.stat().st_size
-        plan.deletable.append((local, key, int(size)))
+        plan.record_stat(local)
+        candidates.append((local, key, chash))
+
+    hashed = hash_files_parallel(
+        (local for local, _key, _chash in candidates),
+        progress_desc='Checking local files against the cloud' if progress else None,
+    )
+    for local, key, chash in candidates:
+        local_hash, size = hashed[local]
+        if local_hash == chash:
+            plan.deletable.append((local, key, size))
+        else:
+            plan.skipped.append((local, key, DIFFERS_FROM_CLOUD))
     return plan
 
 
