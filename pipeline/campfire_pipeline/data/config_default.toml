@@ -765,6 +765,9 @@
     # background. Depth unchanged or up to 0.5% deeper on all nine Abell 2744
     # filters; fluxes and under-mask recovery unchanged.
     fill_pool = 16
+    # Smoothing (pixels) of the correction for pools of mixed ramp lengths
+    # (superbg.length_term); off unless set, e.g. for CEERS F2100W:
+    # length_match = 2.0
     # Pixels this far out of a pool's stack are flagged in every exposure
     # of the visit.
     # Of pixels above 5 sigma on SMILES, 70-93% repeat between halves of the
