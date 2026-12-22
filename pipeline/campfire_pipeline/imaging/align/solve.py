@@ -195,15 +195,21 @@ def _succeeded(fit_info):
     return str(fit_info.get('status', '')).startswith('SUCCESS')
 
 
+def _stretch(matrix):
+    """The most a 2x2 *matrix* stretches or squeezes any direction, as a
+    fraction (0 for a pure rotation). ``inf`` when it mirrors the field or is
+    not finite."""
+    matrix = np.asarray(matrix, dtype=float)
+    if not np.all(np.isfinite(matrix)) or np.linalg.det(matrix) <= 0:
+        return float('inf')
+    return float(np.max(np.abs(np.linalg.svd(matrix, compute_uv=False) - 1.0)))
+
+
 def _check_stretch(matrix):
     """Raise ``ValueError`` when a fit's 2x2 *matrix* stretches, skews or
     mirrors the field beyond :data:`_MAX_STRETCH`: its matches did not
     constrain it."""
-    matrix = np.asarray(matrix, dtype=float)
-    stretch = float('inf')
-    if np.all(np.isfinite(matrix)) and np.linalg.det(matrix) > 0:
-        stretch = float(np.max(np.abs(
-            np.linalg.svd(matrix, compute_uv=False) - 1.0)))
+    stretch = _stretch(matrix)
     if stretch > _MAX_STRETCH:
         raise ValueError(f"the fit stretches the field by {stretch:.2%} "
                          f"(limit {_MAX_STRETCH:.1%}): too few or badly "
