@@ -90,6 +90,7 @@ function makeSpectrum(): SpectrumData {
       aperture: rows((x, y) => aperture[y * NX + x]!),
       slit: { pa: PA, half_width: 0.25, bin: 0.1 },
       target: { ra: WCS.crval[0], dec: WCS.crval[1], a: 0.25, b: 0.25, pa: 0 },
+      aperture_corrected: false,
     },
   };
 }

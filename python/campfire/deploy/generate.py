@@ -205,7 +205,8 @@ def _ifu_payload(hdul) -> dict:
     so the image keeps its scale once the cube is read), the source mask,
     the aperture's weights, their celestial WCS (FITS conventions: crpix
     1-based, cd in deg per spaxel), the pseudo-slit, and the target's
-    aperture (centre, semi-axes in arcsec, position angle of ``a``)."""
+    aperture (centre, semi-axes in arcsec, position angle of ``a``), and
+    whether the 1D fluxes include the point-source aperture correction."""
     from astropy.wcs import WCS
 
     sci = hdul['SCI'].data
@@ -237,6 +238,7 @@ def _ifu_payload(hdul) -> dict:
                  'bin': float(p2d['CFP2DBIN'])},
         'target': {'ra': float(h0['SRCRA']), 'dec': float(h0['SRCDEC']),
                    'a': float(h0['CFAPA']), 'b': float(h0['CFAPB']), 'pa': float(h0['CFAPPA'])},
+        'aperture_corrected': bool(h0.get('CFAPCORR', False)),
     }
 
 

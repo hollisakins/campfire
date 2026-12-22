@@ -323,6 +323,36 @@ const scenarios = {
     await page.locator('button[title="Clear"]').click(); await settle();
     if (/PA/.test(await y2())) fail('Clear left the drawn slit in the 2-D panel');
   }],
+  'cube viewer: the aperture correction scales a drawn circle': ['?view=ifu', async () => {
+    const circle = () => page.evaluate(() => {
+      const t = document.querySelector('.js-plotly-plot')._fullData.find(d => d.name.startsWith('aperture'));
+      return { name: t.name, y: Array.from(t.y).filter(Number.isFinite).reduce((a, b) => a + b, 0) };
+    });
+    const button = page.locator('button[title="Point-source aperture correction"]');
+    await page.locator('button', { hasText: /^Load cube/ }).click();
+    await page.waitForSelector('[aria-label="Channel"][tabindex="0"]', { timeout: 15000 });
+    await boxZoom();
+    const zoomed = await ranges();
+    await page.locator('button[title^="Aperture"]').click();
+    const box = await page.locator('[aria-label="IFU cube"] svg[preserveAspectRatio]').boundingBox();
+    const draw = async (spaxels) => {                            // 25 spaxels across
+      const [x, y] = [box.x + box.width * 0.5, box.y + box.height * 0.5];
+      await page.mouse.move(x, y); await page.mouse.down();
+      await page.mouse.move(x + (box.width / 25) * spaxels, y, { steps: 5 }); await page.mouse.up(); await settle();
+    };
+    await draw(2.5);
+    const plain = await circle();
+    if (/corrected/.test(plain.name)) fail('corrected although the published spectrum is not');
+    await button.click(); await settle();
+    const on = await circle();
+    if (!/corrected/.test(on.name)) fail(`the legend does not say so (${on.name})`);
+    if (!(on.y / plain.y > 1.1 && on.y / plain.y < 1.3)) fail(`r = 0.25″ scaled by ${on.y / plain.y}`);
+    await expectSame('correction on', zoomed, XY);
+    await draw(7);                                               // past the curves
+    if (!(await button.isDisabled()) || /corrected/.test((await circle()).name)) fail('r = 0.7″ was corrected');
+    await draw(2.5);
+    if (!/corrected/.test((await circle()).name)) fail('the choice was lost on the next circle');
+  }],
   'comparison plot': ['?view=multi', async () => {
     const MX = ['xaxis', 'xaxis2'];
     await boxZoom();

@@ -15,7 +15,8 @@
  * again (Σ); −c subtracts the continuum of side bands. The image is always
  * S/N, linear, on the plot's 2-D scale and colormap, so one control sets both.
  * A spaxel's spectrum follows the pointer and can be pinned; a circle drawn on
- * the image is summed into a spectrum; a pseudo-slit drawn at any angle
+ * the image is summed into a spectrum, with the point-source aperture
+ * correction if asked (from the start when the published spectrum has it); a pseudo-slit drawn at any angle
  * through any point replaces the deployed one in the 2-D panel. Spectra summed
  * here are display-grade (lib/cube/cube.ts).
  *
@@ -24,7 +25,7 @@
  */
 
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { Download, Eraser, Layers, Pause, Play, X } from 'lucide-react';
+import { Download, Eraser, Layers, Pause, Play, Target, X } from 'lucide-react';
 import type { SpectrumData } from '@/app/api/spectrum/route';
 import type { Colorscale2D } from '@/lib/types';
 import { useCatalogSource } from '@/lib/sources/client';
@@ -34,6 +35,7 @@ import {
   bandMinusContinuumSnr, bandSnr, channelOf, channelWidths, circleWeights, makeCube, pseudo2d, sideBands,
   slitBins, spaxelSpectrum, weightedSpectrum, type Band, type Cube, type Spectrum1d,
 } from '@/lib/cube/cube';
+import { corrected, hasApcorr } from '@/lib/cube/apcorr';
 import { pixelDirection, pixToSky, positionAngle, skyToPix, spaxelScale, type CubeWcs } from '@/lib/cube/wcs';
 import { apertureRegion, paintLinear, pinColors, regionEdges, slitOutline, spectrumCsv } from '@/lib/cube/display';
 import { colorscaleLut } from '@/lib/utils/colorscale2d';
@@ -261,6 +263,8 @@ export default function CubePanel({ fitsPath, payload, wave, accent, snrRange, c
   const [hover, setHover] = useState<{ x: number; y: number } | null>(null);
   const [pins, setPins] = useState<Array<{ x: number; y: number; color: string }>>([]);
   const [aperture, setAperture] = useState<{ cx: number; cy: number; r: number } | null>(null);
+  /** correct the drawn circle; null = as the published spectrum is */
+  const [apcorrSet, setApcorr] = useState<boolean | null>(null);
   const [slit, setSlit] = useState<{ cx: number; cy: number; pa: number } | null>(null);
   const [showMask, setShowMask] = useState(false);
   const [playing, setPlaying] = useState(false);
@@ -404,9 +408,16 @@ export default function CubePanel({ fitsPath, payload, wave, accent, snrRange, c
   // spectra and marks for the plot
   const hoverSpectrum = useMemo(() => (cube && hover ? spaxelSpectrum(cube, hover.x, hover.y) : null), [cube, hover]);
   const pinSpectra = useMemo(() => (cube ? pins.map((p) => spaxelSpectrum(cube, p.x, p.y)) : []), [cube, pins]);
-  const apertureSpectrum = useMemo(
+  const apertureRadius = aperture && wcs ? aperture.r * spaxelScale(wcs) : 0;
+  const canCorrect = hasApcorr(apertureRadius);
+  const isCorrected = canCorrect && (apcorrSet ?? ifu?.aperture_corrected ?? false);
+  const apertureSum = useMemo(
     () => (cube && aperture ? weightedSpectrum(cube, circleWeights(nx, ny, aperture.cx, aperture.cy, aperture.r)) : null),
     [cube, aperture, nx, ny],
+  );
+  const apertureSpectrum = useMemo(
+    () => (apertureSum && isCorrected ? corrected(apertureSum, wave, apertureRadius) : apertureSum),
+    [apertureSum, isCorrected, wave, apertureRadius],
   );
   const slit2d = useMemo(() => {
     if (!cube || !slit) return null;
@@ -420,9 +431,8 @@ export default function CubePanel({ fitsPath, payload, wave, accent, snrRange, c
     if (hover && hoverSpectrum && !pins.some((p) => p.x === hover.x && p.y === hover.y)) {
       spectra.push(toOverlay('hover', `spaxel ${hover.x},${hover.y}`, HOVER_COLOR, wave, hoverSpectrum));
     }
-    if (aperture && apertureSpectrum && wcs) {
-      const r = aperture.r * spaxelScale(wcs);
-      spectra.push(toOverlay('aperture', `aperture r = ${r.toFixed(2)}″`, APERTURE_COLOR, wave, apertureSpectrum, 'dash'));
+    if (apertureSpectrum) {
+      spectra.push(toOverlay('aperture', `aperture r = ${apertureRadius.toFixed(2)}″${isCorrected ? ', corrected' : ''}`, APERTURE_COLOR, wave, apertureSpectrum, 'dash'));
     }
     const b = shownBand;
     const edgeLo = (i: number) => wave[i]! - dw[i]! / 2;
@@ -439,7 +449,7 @@ export default function CubePanel({ fitsPath, payload, wave, accent, snrRange, c
       slit: slit2d,
     });
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [pins, pinSpectra, hover, hoverSpectrum, aperture, apertureSpectrum, cube, shownBand?.[0], shownBand?.[1], contsub, slit2d, wave, dw, onOverlay, wcs]);
+  }, [pins, pinSpectra, hover, hoverSpectrum, apertureSpectrum, apertureRadius, isCorrected, cube, shownBand?.[0], shownBand?.[1], contsub, slit2d, wave, dw, onOverlay]);
 
   // pointer → spaxel coordinates (0-based, centre at the integer)
   const scale = IMAGE_H / (2 * view.half);
@@ -591,6 +601,14 @@ export default function CubePanel({ fitsPath, payload, wave, accent, snrRange, c
             <IconButton title="Source mask" active={showMask} onClick={() => setShowMask((m) => !m)}>
               <Layers size={14} />
             </IconButton>
+            {apertureSpectrum && (
+              <IconButton
+                title="Point-source aperture correction" active={isCorrected} disabled={!canCorrect}
+                onClick={() => setApcorr(!isCorrected)}
+              >
+                <Target size={14} />
+              </IconButton>
+            )}
             {aperture && apertureSpectrum && (
               <div className="relative">
                 <IconButton title="Export the aperture" active={exportOpen} onClick={() => setExportOpen((o) => !o)}>
@@ -600,8 +618,8 @@ export default function CubePanel({ fitsPath, payload, wave, accent, snrRange, c
                   <div className="absolute left-full top-0 z-10 ml-1 flex flex-col whitespace-nowrap rounded border border-border bg-card py-0.5 text-xs shadow-sm">
                     <button type="button" className="px-2 py-0.5 text-left hover:bg-card-hover" onClick={() => {
                       download(spectrumCsv(wave, apertureSpectrum, [
-                        `${fitsPath}: display-grade sum over a circle of r = ${(aperture.r * spaxelScale(wcs)).toFixed(3)} arcsec`,
-                        'no missing-spaxel or aperture correction; errors without covariance',
+                        `${fitsPath}: display-grade sum over a circle of r = ${apertureRadius.toFixed(3)} arcsec`,
+                        `${isCorrected ? 'point-source aperture correction applied' : 'no aperture correction'}; no missing-spaxel correction; errors without covariance`,
                       ]), `${stem}_aperture.csv`, 'text/csv');
                       setExportOpen(false);
                     }}>Spectrum (CSV)</button>
