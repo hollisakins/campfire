@@ -20,6 +20,7 @@ from campfire_pipeline.nircam.field import Field
 from campfire_pipeline.nircam.refcat import reference
 
 FILTERS = ['f115w', 'f277w', 'f444w']
+_APPLY_TIE_WORKER = align_run._apply_tie_worker     # ``tie_env`` replaces it
 
 
 def _field(tmp_path, tiles=None):
@@ -108,7 +109,8 @@ def stages(monkeypatch):
         log.append(('fit', filt, os.path.basename(refcat_path), tiles))
         return solved.get(filt, 0)
 
-    def fake_tie(field, align_cfg, filt, refcat_path, n, force=False):
+    def fake_tie(field, align_cfg, filt, refcat_path, n, force=False,
+                 version=None):
         log.append(('tie', filt, os.path.basename(refcat_path), force))
 
     monkeypatch.setattr(align_run, '_run_align', fake_align)
@@ -203,7 +205,7 @@ def tie_env(tmp_path, monkeypatch):
         env.exposures = [e['name'] for e in exposures]
         return SimpleNamespace(units=_units(env.shifts), stats={'n_units': 2})
 
-    def apply(path, wcs_map, refcat_hash):
+    def apply(path, wcs_map, refcat_hash, version=None):
         env.applied.append((os.path.basename(path), wcs_map['dx'], refcat_hash))
 
     monkeypatch.setattr(align_run, '_read_tie_exposures', read)
@@ -278,12 +280,49 @@ def test_the_tie_is_redone_only_when_what_it_depends_on_changed(tie_env):
 
 
 def test_an_interrupted_tie_leaves_no_record(tie_env, monkeypatch):
-    def boom(path, wcs_map, refcat_hash):
-        raise RuntimeError('disk full')
-    monkeypatch.setattr(align_run, '_apply_tie_worker', boom)
-    with pytest.raises(RuntimeError):
+    # a full disk is not about one exposure: it stops the run
+    from campfire_pipeline.imaging.align import apply as apply_mod
+
+    def boom(*a, **k):
+        raise OSError(28, 'No space left on device')
+    monkeypatch.setattr(align_run, '_apply_tie_worker', _APPLY_TIE_WORKER)
+    monkeypatch.setattr(apply_mod, 'apply_tie_map', boom)
+    with pytest.raises(OSError):
         _tie(tie_env)
     assert not os.path.exists(orchestrate.tie_state_path(tie_env.field, 'f444w'))
+
+
+def test_an_exposure_its_map_cannot_be_applied_to_does_not_stop_the_tie(
+        tie_env, monkeypatch, capsys):
+    # #735: one exposure with an unusable WCS aborted the whole align run.
+    from campfire_pipeline.imaging.align import apply as apply_mod
+    tie_env.shifts['jw01727002001'] = 5.0           # both visits move
+    bad = 'jw01727001001_02101_00001_nrcalong.fits'
+    applied, restored = [], []
+
+    def apply_tie_map(path, wcs_map, refcat_hash):
+        if os.path.basename(path) == bad:
+            raise ValueError('singular WCS')
+        applied.append(os.path.basename(path))
+
+    monkeypatch.setattr(align_run, '_apply_tie_worker', _APPLY_TIE_WORKER)
+    monkeypatch.setattr(apply_mod, 'apply_tie_map', apply_tie_map)
+    monkeypatch.setattr(apply_mod, 'restore_prealign', lambda path, version:
+                        restored.append((os.path.basename(path), version)))
+    units = _tie(tie_env, version='1.2.3')
+    assert len(applied) == 3 and bad not in applied     # the others went on
+    assert restored == [(bad, '1.2.3')]
+    assert list(units['applied']) == [True, True]
+    out = capsys.readouterr().out
+    assert 'singular WCS' in out
+    # listed with the visit it belongs to, as the per-visit fit's rejects are
+    warning = out[out.index('FAILED alignment'):]
+    assert '(1 of 2 detector(s))' in warning and bad in warning
+
+    # not a finished tie: the next run makes it again with nothing else changed
+    monkeypatch.setattr(apply_mod, 'apply_tie_map', lambda *a: None)
+    assert _tie(tie_env) is not None and tie_env.ties == 2
+    assert _tie(tie_env) is None and tie_env.ties == 2
 
 
 # --- the reference catalog build -----------------------------------------------

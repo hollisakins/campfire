@@ -502,6 +502,36 @@ def test_apply_tie_map_moves_the_wcs_by_the_map(tmp_path):
     assert tie.read_exposure(path, snr_min=0.0)['tie_map'] is None
 
 
+def test_restore_prealign_undoes_the_alignment(tmp_path):
+    # What an exposure gets when its tie map cannot be applied (#735): the WCS
+    # it had before align, NOT_ALIGNED, and its detections kept for the retry.
+    from campfire_pipeline.imaging.align.apply import restore_prealign
+
+    members, refcat, xy = _make_exposure(tmp_path, n_det=1)
+    path = members[0].path
+    before = _reload_residual(path, xy['nrca1'], refcat)
+    align_exposure_group(members, refcat, config={'_refcat_hash': 'old00000'})
+    assert _reload_residual(path, xy['nrca1'], refcat) < 0.02 < before
+    with fits.open(path) as hdul:
+        detections = Table(hdul['ALGNCAT'].data)
+        srcmask = hdul['SRCMASK'].data.copy()
+
+    restore_prealign(path, version='1.2.3')
+    assert _cfp_algn(path) == cfp.NOT_ALIGNED
+    assert _reload_residual(path, xy['nrca1'], refcat) == pytest.approx(before, abs=1e-6)
+    with fits.open(path) as hdul:
+        hdr = hdul[0].header
+        assert hdr['ALGNSTAL'] is True and hdr['ALGNTIED'] is False
+        assert hdr['ALGNVER'] == '1.2.3'
+        assert np.array_equal(Table(hdul['ALGNCAT'].data)['x'], detections['x'])
+        assert np.array_equal(hdul['SRCMASK'].data, srcmask)
+        assert 'ALGN_BAK' in hdul
+    # the next run solves it again, without --overwrite
+    align_exposure_group(members, refcat, config={'_refcat_hash': 'old00000'})
+    assert _cfp_algn(path) != cfp.NOT_ALIGNED
+    assert _reload_residual(path, xy['nrca1'], refcat) < 0.02
+
+
 def test_detection_fingerprint_follows_diagonal_striping():
     """The optional diagonal-striping step changes the pixels, so detections
     stored before it ran are not reused; exposures without it are unaffected."""

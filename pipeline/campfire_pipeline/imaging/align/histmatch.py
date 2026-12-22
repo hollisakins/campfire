@@ -28,6 +28,12 @@ tallest; survivors of a rough cut around the peak (``nfwhm``·FWHM clamped to
 left. The returned pairs feed ``tweakwcs``'s robust rigid fit — the matcher
 selects correspondences, the fit still decides the transform.
 
+One departure from JHAT: the histogram counts reference sources, not pairs
+(:func:`_pair_votes`). A saturated star is detected as many pieces at nearly
+one offset, and on a sparse star catalog two such stars used to outvote every
+real match. In two NEP F200W visits of 2 x 8 detectors, 36 and 27 pairs on two
+stars won over 73 and 50 matched catalog sources (#734).
+
 **Pooling is native.** The matcher sees the tangent-plane catalogs *after*
 ``tweakwcs`` concatenates a pool's detectors (shared ``group_id``), so every
 detector's pairs accumulate into ONE shared offset histogram — more detectors
@@ -117,7 +123,24 @@ _GROSS_PEAK_HALFWIDTH_BINS = 2
 _GROSS_TIGHT_PX = 2.5
 
 
-def _smoothed_hist_peak(d, binsize, gaussian_sigma):
+def _pair_votes(d, source, within):
+    """Weight of each pair in the offset histogram: one over the number of
+    pairs on the same reference *source* whose offset *d* is within *within*
+    of its own, so that detections piled on one source count as one.
+    """
+    order = np.lexsort((d, source))
+    _, group = np.unique(source[order], return_inverse=True)
+    v = d[order] - np.min(d)
+    # One sorted axis on which different sources are never within reach.
+    key = group * (np.max(v) + 2.0 * within + 1.0) + v
+    n = (np.searchsorted(key, key + within, side='right')
+         - np.searchsorted(key, key - within, side='left'))
+    votes = np.empty(len(d))
+    votes[order] = 1.0 / n
+    return votes
+
+
+def _smoothed_hist_peak(d, binsize, gaussian_sigma, weights=None):
     """Peak of the Gaussian-smoothed histogram of *d*: ``(center, height,
     fwhm)``.
 
@@ -125,7 +148,8 @@ def _smoothed_hist_peak(d, binsize, gaussian_sigma):
     *binsize* bins, smoothed by an (unnormalized, like pandas' rolling-gaussian
     sum) Gaussian kernel of *gaussian_sigma*, peak located on the smoothed
     curve. ``fwhm`` is measured by walking to half-height on each side
-    (clipped at the histogram edges).
+    (clipped at the histogram edges). *weights* are the pairs' votes (default:
+    one each).
     """
     lo = float(np.min(d))
     hi = float(np.max(d))
@@ -134,7 +158,8 @@ def _smoothed_hist_peak(d, binsize, gaussian_sigma):
     if nbins > _MAX_BINS:
         binsize = span / _MAX_BINS
         nbins = _MAX_BINS
-    hist, edges = np.histogram(d, bins=nbins, range=(lo, lo + nbins * binsize))
+    hist, edges = np.histogram(d, bins=nbins, range=(lo, lo + nbins * binsize),
+                               weights=weights)
 
     sigma_bins = max(gaussian_sigma / binsize, 1e-3)
     half = max(int(np.ceil(3.0 * sigma_bins)), 1)
@@ -322,7 +347,8 @@ class OffsetHistogramMatch(MatchCatalogs):
         ``dx_peak`` / ``dy_peak``, ``dx_fwhm_arcsec`` / ``dy_fwhm_arcsec``,
         ``dx_contrast`` / ``dy_contrast``
             Per-axis consensus peak from the rotation-slope scan: the winning
-            slope's smoothed peak height, that peak's FWHM in tangent-plane
+            slope's smoothed peak height (in reference sources, see
+            :func:`_pair_votes`), that peak's FWHM in tangent-plane
             arcsec, and its height over the tallest peak from a *well-separated*
             slope (see :meth:`_histogram_cut`). A ``nan`` contrast means the scan
             was degenerate — no slope was distinguishable from the winner — which
@@ -598,10 +624,11 @@ class OffsetHistogramMatch(MatchCatalogs):
 
     # -- per-axis histogram cut (rotation scan + rough cut + sigma clip) ----
 
-    def _histogram_cut(self, d, c, mask, *, binsize, gaussian_sigma,
+    def _histogram_cut(self, d, c, source, mask, *, binsize, gaussian_sigma,
                        rough_min, rough_max, label=None):
         """One JHAT ``histogram_cut``: refine *mask* by the consensus peak of
         offsets *d* against cross coordinate *c* (rotation-slope scan).
+        *source* is the reference source of each pair, which votes once.
 
         When *label* is given (``'dx'``/``'dy'``), the winning peak's height,
         FWHM (tangent-plane arcsec) and contrast are recorded in ``self.diag``.
@@ -621,6 +648,7 @@ class OffsetHistogramMatch(MatchCatalogs):
         # shifts the histogram as little as possible
         c0 = 0.5 * (float(np.min(c_sel)) + float(np.max(c_sel)))
         c_rel = c_sel - c0
+        votes = _pair_votes(d_sel, source[idx], rough_max)
 
         slopes = np.linspace(-self.slope_max, self.slope_max,
                              self.slope_nsteps + 1)
@@ -628,7 +656,7 @@ class OffsetHistogramMatch(MatchCatalogs):
         best = None   # (height, slope, center, fwhm)
         for k, slope in enumerate(slopes):
             center, height, fwhm = _smoothed_hist_peak(
-                d_sel - slope * c_rel, binsize, gaussian_sigma)
+                d_sel - slope * c_rel, binsize, gaussian_sigma, votes)
             heights[k] = height
             if best is None or height > best[0]:
                 best = (height, slope, center, fwhm)
@@ -753,7 +781,7 @@ class OffsetHistogramMatch(MatchCatalogs):
             axes = ((dy, im_x, 'dy'), (dx, im_y, 'dx'))
         for d, c, label in axes:
             mask = self._histogram_cut(
-                d, c, mask, binsize=binsize, gaussian_sigma=gaussian_sigma,
+                d, c, nn, mask, binsize=binsize, gaussian_sigma=gaussian_sigma,
                 rough_min=rough_min, rough_max=rough_max, label=label)
 
         im_idx = np.flatnonzero(mask)

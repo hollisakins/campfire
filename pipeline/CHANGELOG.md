@@ -111,6 +111,27 @@ published to PyPI when that PR merges.
 
 ### Algorithm
 
+- **Align counts a saturated star once.** The matcher's offset histogram
+  counted detections, and a saturated star is detected in many pieces: against
+  a sparse star catalog two of them could outvote every real match, and the
+  visit was fitted to those two (#734). It now counts reference sources. The two
+  NEP F200W visits that failed align on 16 and 15 of 16 detectors. For 40 other
+  NEP visits fitted to LS DR9, the median distance from the solution on a dense
+  catalog drops from 100 to 71 mas and the largest from 241 to 125 mas, with 653
+  detectors aligned where 624 were. On the dense catalog itself no solution
+  moves by more than 0.1 mas.
+
+- **Align rejects a fit that stretches the field, and one exposure no longer
+  stops a run.** A visit's fit (`visit_fitgeom = "general"`) whose matches do
+  not constrain scale and skew, such as the same two stars in every dither,
+  could come out stretched or squashed onto a line and still be stamped
+  SOLVED. A fit that changes the scale by more than 0.2% in any direction is
+  now no solution: the visit's exposures are fitted one by one, and those that
+  fail are NOT_ALIGNED (#734). An exposure the visit tie cannot be applied to
+  gets its pre-align WCS back, is stamped NOT_ALIGNED and is listed at the end,
+  where it used to abort the align run (#735). Exposures already aligned are
+  not checked again; `--overwrite` refits them.
+
 - **IFU: the WCS offset from the imaging can be set by hand.**
   `offset = [east, north]` (arcsec) in `[<obs>.stage2.source_mask]` replaces
   the registration, for an observation whose quick image correlates too
@@ -356,6 +377,9 @@ published to PyPI when that PR merges.
   found.
 
 ### Infrastructure
+- **The version lookup waits for a slow git.** Git's first access on a fresh
+  node can outlast 30 s on NFS, and the run's products were then stamped
+  `+unresolved`. It is now tried again, for up to 5 minutes in all (#576).
 - **MSA shutter outlines no longer require an N-shutter nod pattern.**
   `slits.get_exposure_table` refused exposures whose `nod_type` was not
   `N-SHUTTER-SLITLET`, so observations that nod across separate MSA

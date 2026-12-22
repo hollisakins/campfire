@@ -104,6 +104,8 @@ def test_derive_viewer_single_band_fallback_without_rgb():
     assert v["default"] == "single"
     assert v["band"] == "f444w"  # reddest present
     assert v["stretch"] == "asinh"
+    # orientation is the viewer's default (north up), as with an RGB view (#815)
+    assert "north_up" not in v
 
 
 def test_derive_viewer_single_when_fewer_than_three_rgb_filters():

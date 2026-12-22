@@ -540,6 +540,31 @@ def _write_solution(path, corrected_wcs, cfp_value, ImageModel,
         model.close()
 
 
+def restore_prealign(path, version=None):
+    """Give an aligned exposure its pre-align WCS back (``ALGN_BAK``) and stamp
+    it ``NOT_ALIGNED``, with every solve diagnostic undefined. The stored
+    detections stay, marked stale, for the next solve to reuse."""
+    ImageModel, update_fits_wcsinfo = model_io(path)
+    with fits.open(path, memmap=False) as hdul:
+        original = (_deserialize_gwcs_from_hdu(hdul[ALGN_BAK_EXTNAME])
+                    if ALGN_BAK_EXTNAME in hdul else None)
+        algncat = None
+        if ALGNCAT_EXTNAME in hdul:
+            hdu = hdul[ALGNCAT_EXTNAME]
+            algncat = fits.BinTableHDU(data=hdu.data.copy(),
+                                       header=hdu.header.copy(),
+                                       name=ALGNCAT_EXTNAME)
+    if original is None:
+        raise ValueError(f"{os.path.basename(path)} has no {ALGN_BAK_EXTNAME}")
+    values = {**dict.fromkeys(ALGN_DIAG_COMMENTS, ALGN_UNDEF),
+              'ALGNSTAL': True, 'ALGNTIED': False,
+              'ALGNVER': version or ALGN_UNDEF}
+    _write_solution(path, original, NOT_ALIGNED_SENTINEL, ImageModel,
+                    update_fits_wcsinfo, algncat=algncat,
+                    diag_updates={k: (v, ALGN_DIAG_COMMENTS[k])
+                                  for k, v in values.items()})
+
+
 def apply_tie_map(path, wcs_map, refcat_hash=None):
     """Give an aligned exposure the visit-tie map *wcs_map*
     (``align/tiemap.py``).

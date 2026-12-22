@@ -427,6 +427,15 @@ export function spectroscopy1(reader: SchemaReader): CatalogAdapter {
       });
       return { files, total: spectra.length };
     },
+    async spectrumFileNames(objectIds) {
+      const out = new Map<number, string[]>();
+      for (const s of await rowsIn(reader, 'spectra', 'object_id', objectIds)) {
+        const id = Number(s.object_id);
+        out.set(id, [...(out.get(id) ?? []), `${str(s.spectrum_name) ?? ''}_spec.fits`]);
+      }
+      for (const names of out.values()) names.sort();
+      return out;
+    },
     async adjacent(name, args) {
       const planned = plan({ ...args, viewMode: 'objects' });
       if ('error' in planned) return { prev: null, next: null, currentIndex: 0, total: 0 };

@@ -293,9 +293,14 @@ describe('the filtered list as CSV', () => {
     const out = await exportList(adapter, { filters: DEFAULT_FILTERS, sortColumn: 'object_name', sortDirection: 'asc', viewMode: 'objects' });
     if ('error' in out) throw new Error(out.error);
     const lines = out.csv.trim().split('\n');
-    expect(lines[0]).toBe('object_name,field,ra,dec,redshift,redshift_quality,redshift_auto,n_targets,n_spectra,programs,gratings,max_snr,max_exposure_time');
+    expect(lines[0]).toBe('object_name,field,ra,dec,redshift,redshift_quality,redshift_auto,n_targets,n_spectra,programs,gratings,max_snr,max_exposure_time,spectrum_files');
     expect(lines).toHaveLength(tables.objects.length + 1);
     expect(out.rows).toBe(tables.objects.length);
+    // the files of each object's spectra (#449)
+    for (const o of tables.objects) {
+      const names = tables.spectra.filter((s) => s.object_id === o.object_id).map((s) => `${s.spectrum_name}_spec.fits`).sort();
+      expect(lines.find((l) => l.startsWith(`${o.object_name},`))!.split(',').at(-1)).toBe(names.join(';'));
+    }
     expect(lines.slice(1).map((l) => l.split(',')[0]).sort()).toEqual(tables.objects.map((o) => String(o.object_name)).sort());
     const spectra = await exportList(adapter, { filters: DEFAULT_FILTERS, sortColumn: 'spectrum_name', sortDirection: 'asc', viewMode: 'spectra' });
     if ('error' in spectra) throw new Error(spectra.error);
@@ -304,7 +309,7 @@ describe('the filtered list as CSV', () => {
     // a filter the source cannot evaluate is an error, not an empty file
     expect(await exportList(adapter, { filters: { ...DEFAULT_FILTERS, list_ids: [1] }, sortColumn: 'object_name', sortDirection: 'asc', viewMode: 'objects' }))
       .toEqual({ error: expect.stringMatching(/lists/) });
-    expect(listCsv([{ target_name: 'a,"b"', programs: ['x', 'y'], spectra: [] } as never], 'objects').split('\n')[1]).toBe('"a,""b""",,,,,,,,,x y,,,');
+    expect(listCsv([{ target_name: 'a,"b"', programs: ['x', 'y'], spectra: [] } as never], 'objects').split('\n')[1]).toBe('"a,""b""",,,,,,,,,x y,,,,');
   });
 });
 

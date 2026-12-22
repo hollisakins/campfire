@@ -90,6 +90,7 @@ interface ObjectsCsvRow {
   line_columns: MeasurementColumns<'snr' | 'flux'> | null;  // the shown lines (phase 3c)
   band_columns: MeasurementColumns<'mag' | 'snr'> | null;   // the shown bands
   member_target_names: string; // semicolon-separated
+  spectrum_files: string | null; // semicolon-separated FITS file names
   distance: number | null;
   lists: string | null;        // semicolon-separated list slugs
   has_photometry: boolean;
@@ -447,6 +448,7 @@ function objectsRowsToCsv(rows: ObjectsCsvRow[], includeDistance: boolean, shown
     ...shownBands.flatMap((b) => [escapeCsvValue(`mag_${b}`), escapeCsvValue(`snr_${b}`)]),
     'max_exposure_time',
     'member_target_names',
+    'spectrum_files',
     'tags',
     'has_photometry',
     'photo_z',
@@ -484,6 +486,7 @@ function objectsRowsToCsv(rows: ObjectsCsvRow[], includeDistance: boolean, shown
       ...measurementCells(row, shownLines, shownBands),
       row.max_exposure_time != null ? row.max_exposure_time.toFixed(0) : '',
       escapeCsvValue(row.member_target_names || ''),
+      escapeCsvValue(row.spectrum_files),
       escapeCsvValue(row.lists || ''),
       row.has_photometry ? 1 : 0,
       row.photo_z != null ? row.photo_z.toFixed(6) : '',

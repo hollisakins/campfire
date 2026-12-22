@@ -8,6 +8,8 @@ dies with ``MatchSourceConfusionError`` (39% of COSMOS LW exposures) and the
 histogram-consensus matcher must instead recover the offset.
 """
 
+from pathlib import Path
+
 import numpy as np
 import pytest
 from astropy.table import Table
@@ -15,9 +17,11 @@ from astropy.table import Table
 from campfire_pipeline.nircam.align import histmatch
 from campfire_pipeline.nircam.align.histmatch import (
     OffsetHistogramMatch,
+    _pair_votes,
     _sigma_clip_median,
     _smoothed_hist_peak,
 )
+from campfire_pipeline.nircam.align.solve import _MAX_STRETCH, _stretch
 
 LW_PSCALE = 0.063   # arcsec / px
 SW_PSCALE = 0.031
@@ -387,35 +391,30 @@ def test_gross_bin_resolves_an_arcsec_scale_offset():
     The regression this pins: EGS visit jw06368060001 carries a 1.37" pointing
     error (confirmed independently in SW and LW). At a 0.5" gross bin the solve
     returned 69.38" and rejected every detector; at 0.25" it recovers the true
-    offset. Here the same failure is reproduced synthetically - a modest true
-    population against a dense field of decoys, offset by 1.4" - and asserted
-    PAIRED, so it cannot pass by the bin change being a no-op.
+    offset. Reproduced here with few true sources among many detections AND
+    many catalog rows that have no counterpart: the random pairs per bin grow
+    with the product of the two, and with the bin's area, until they bury the
+    true pairs. Over 24 draws of this scene the 0.5" bin recovers the offset in
+    9 and the 0.25" bin in all. Without the unmatched detections neither bin
+    failed in any of 192 draws, so they are what makes this a test.
     """
-    rng = np.random.default_rng(101)
-    truth = np.array([1.40, -0.30])
-    true = rng.uniform(0, 130, (90, 2))
-    im = true - truth + rng.normal(0, 0.01, true.shape)
-    ref = np.vstack([true, rng.uniform(-10, 140, (2500, 2))])
-    ref_tab, im_tab = _tab(ref), _tab(im)
+    n_true = 20
+    rng = np.random.default_rng(3)
+    true = rng.uniform(0, 130, (n_true, 2))
+    im = np.vstack([true - [1.37, 0.12] + rng.normal(0, 0.01, true.shape),
+                    rng.uniform(0, 130, (1000, 2))])
+    ref = np.vstack([true, rng.uniform(-10, 140, (1500, 2))])
 
     def recovered(binsize):
-        old = histmatch._GROSS_BIN_ARCSEC
-        histmatch._GROSS_BIN_ARCSEC = binsize
-        try:
-            m = OffsetHistogramMatch(searchrad=70.0)
-            ri, ii = m(ref_tab, im_tab, tp_pscale=LW_PSCALE)
-            # fraction of returned pairs that are the TRUE correspondence
-            return (np.mean(ri == ii) if len(ii) else 0.0), len(ii)
-        finally:
-            histmatch._GROSS_BIN_ARCSEC = old
+        with pytest.MonkeyPatch.context() as mp:
+            mp.setattr(histmatch, '_GROSS_BIN_ARCSEC', binsize)
+            ri, ii = OffsetHistogramMatch(searchrad=70.0)(
+                _tab(ref), _tab(im), tp_pscale=LW_PSCALE)
+        return int(np.sum((ri == ii) & (ii < n_true)))      # true pairs returned
 
-    frac_coarse, n_coarse = recovered(0.5)
-    frac_fine, n_fine = recovered(0.25)
-    # the shipped bin must actually resolve it ...
-    assert frac_fine > 0.9, (frac_fine, n_fine)
-    assert n_fine >= 50
-    # ... and the test must not be vacuous: a coarser bin does measurably worse
-    assert frac_fine >= frac_coarse
+    assert recovered(0.5) == 0              # the scene does defeat the old bin
+    assert histmatch._GROSS_BIN_ARCSEC == 0.25
+    assert recovered(histmatch._GROSS_BIN_ARCSEC) == n_true
 
 
 def test_correct_shift_beyond_d2d_max_survives_a_coincidental_pair():
@@ -556,3 +555,32 @@ def test_acquisition_failure_is_recovered_past_a_pile_of_detections():
     ri, ii = m(ref_tab, im_tab, tp_pscale=LW_PSCALE)
     assert len(ii) >= n_true - 2
     assert np.array_equal(ri, ii)
+
+
+@pytest.mark.parametrize('visit', ['jw05105014011', 'jw09263001017'])
+def test_saturated_stars_do_not_outvote_the_catalog(visit):
+    """Two NEP F200W visits (2 x 8 detectors) against LS DR9 stars, #734.
+
+    The catalogs are the real ones, in the tangent plane. Saturated stars are
+    detected up to 23 times each; counted per pair, two of them won and the fit
+    came out squashed onto a line.
+    """
+    with np.load(Path(__file__).parent / 'data/align_star_piles.npz') as f:
+        ref, im = f[f'{visit}_ref'].astype(float), f[f'{visit}_im'].astype(float)
+        pscale = float(f['pscale'])
+    ri, ii = OffsetHistogramMatch(searchrad=70.0)(
+        _tab(ref), _tab(im), tp_pscale=pscale)
+    assert len(np.unique(ri)) >= 15
+    # The affine through the matches, which the visit fit solves for.
+    centre = im[ii].mean(axis=0)
+    design = np.column_stack([im[ii] - centre, np.ones(len(ii))])
+    affine, *_ = np.linalg.lstsq(design, ref[ri], rcond=None)
+    assert _stretch(affine[:2].T) < _MAX_STRETCH
+    assert np.abs(affine[2] - centre).max() < 0.15
+
+
+def test_pair_votes_count_each_reference_source_once():
+    d = np.array([0.00, 0.01, 0.02, 0.50, 0.01, -0.30])
+    source = np.array([7, 7, 7, 7, 3, 3])
+    votes = _pair_votes(d, source, 0.05)
+    assert votes == pytest.approx([1 / 3, 1 / 3, 1 / 3, 1, 1, 1])

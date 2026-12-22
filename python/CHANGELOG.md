@@ -17,6 +17,11 @@ pip install campfire-jwst==X.Y.Z
 
 ## Unreleased
 
+- **A FitsGL dataset with no RGB view opens north up.** `campfire fitsgl
+  build` switched north-up off for a field with fewer than three RGB bands;
+  it now leaves the orientation to the viewer, as for every other field
+  (#815). A dataset already deployed changes when it is rebuilt and deployed
+  again.
 - **`push` and `deploy` upload exposures whose errors alone changed.** An
   exposure with new variances but the same pixels, DQ and WCS counted as
   unchanged, so the archive kept the old ones. The `ERR` and `VAR_*` arrays are

@@ -25,9 +25,12 @@ import {
   explorerBandsFromConfig,
   defaultViewFromConfig,
   defaultExplorerState,
+  enterRgb,
+  leaveTrilogy,
   loadFitsglConfig,
   rainbowAction,
   rgbActiveGroup,
+  selectBand,
   type FitsViewerHandle,
   type ExplorerBand,
   type ExplorerState,
@@ -329,10 +332,7 @@ export function FitsGLMapSurface({
         // of the dataset default (which may be RGB or a different band).
         const wanted = initialBandRef.current?.toLowerCase();
         const match = wanted ? b.find((bb) => bb.name.toLowerCase() === wanted) : undefined;
-        if (match) {
-          state = { ...state, mode: 'single', band: match.name,
-                    stretch: state.stretch === 'trilogy' ? 'asinh' : state.stretch };
-        }
+        if (match) state = selectBand(state, match.name);
         setViewState(state);
         setColormapName(dv.colormap ?? 'gray');
         setColormapReversed(false);
@@ -570,14 +570,13 @@ export function FitsGLMapSurface({
 
   // Band-rail intent handler (a pure state update → deriveViewerConfig): the
   // band dropdown's RGB_OPTION enters composite mode, a band name drops to
-  // single mode on it. trilogy is RGB-only, so leaving RGB coerces the curve.
+  // single mode on it. trilogy is RGB-only: selectBand coerces the curve and
+  // remembers it, so that enterRgb returns to the trilogy composite.
   const canComposite = bands.length >= 2;
-  const leaveTrilogy = (stretch: StretchMode): StretchMode => (stretch === 'trilogy' ? 'asinh' : stretch);
   const onSelectDisplay = useCallback((value: string) =>
     setViewState((s) => {
       if (!s) return s;
-      if (value === RGB_OPTION) return s.mode === 'rgb' ? s : { ...s, mode: 'rgb' };
-      return { ...s, mode: 'single', band: value, stretch: leaveTrilogy(s.stretch) };
+      return value === RGB_OPTION ? enterRgb(s) : selectBand(s, value);
     }), []);
   // Display-panel intent handlers. RGB construction lives entirely in the panel
   // (revised decision 1): channel assignment, simple|trilogy sub-mode, weights,

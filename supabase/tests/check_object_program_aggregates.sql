@@ -575,6 +575,11 @@ BEGIN
   IF ARRAY(SELECT c.object_name FROM public.get_csv_export_objects(slugs, p_fields := ARRAY['zzz_opa_field'], p_max_exposure_time_min := 1100) c) <> ARRAY['OPA-M2', 'OPA-M5'] THEN
     RAISE EXCEPTION 'OPA 6 public: CSV exposure >= 1100';
   END IF;
+  -- the CSV names the files of the spectra it counts: not a hidden program's, not a draft's
+  IF ARRAY(SELECT c.spectrum_files FROM public.get_csv_export_objects(slugs, p_fields := ARRAY['zzz_opa_field']) c)
+     <> ARRAY['opa_m1_pub_spec.fits', 'opa_m2_pub_spec.fits', 'opa_m3_pub_spec.fits', 'opa_m5_pub_spec.fits'] THEN
+    RAISE EXCEPTION 'OPA 6 public: CSV spectrum files %', ARRAY(SELECT c.spectrum_files FROM public.get_csv_export_objects(slugs, p_fields := ARRAY['zzz_opa_field']) c);
+  END IF;
 
   -- gratings (P's G395M, M5's draft G140H), every mode
   SELECT * INTO r FROM public.get_filtered_objects_paginated(slugs, p_fields := ARRAY['zzz_opa_field'], p_gratings := ARRAY['G395M']);

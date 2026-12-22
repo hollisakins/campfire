@@ -239,6 +239,71 @@ def test_no_geometric_match_not_aligned():
     assert all(ds.dof == 'identity' for ds in sol.detectors)
 
 
+def _two_stars_in_every_dither(seed=0, n_exp=3):
+    """A pool whose only matches are the same two catalog stars, seen in each of
+    *n_exp* dithers, among detections and catalog rows with no counterpart."""
+    rng = np.random.default_rng(seed)
+    star = rng.uniform((100, 100), (900, 1900), (2, 2))
+    ra, dec = _mock([_BASE_RA, _BASE_DEC])(star[:, 0], star[:, 1])
+    refcat = Table({
+        'RA': np.concatenate([ra, _BASE_RA + rng.uniform(-.03, .03, 12) / _COSD]),
+        'DEC': np.concatenate([dec, _BASE_DEC + rng.uniform(-.03, .03, 12)])})
+    pointed = _mock([_BASE_RA + 0.2 / 3600 / _COSD, _BASE_DEC])
+    detectors = [DetectorInput(f'e{e}|nrc0', pointed, _wcsinfo(), Table({
+        'x': np.concatenate([star[:, 0] + rng.normal(0, .05, 2), rng.uniform(20, 1000, 20)]),
+        'y': np.concatenate([star[:, 1] + rng.normal(0, .05, 2), rng.uniform(20, 2000, 20)]),
+    })) for e in range(n_exp)]
+    return detectors, refcat
+
+
+def test_a_fit_its_matches_do_not_constrain_is_not_a_solution():
+    # #734: six matches pass `min_matched` and span enough sky, but they lie at
+    # two places, so scale and skew are free. The `general` fit goes through all
+    # six with a singular matrix and used to be SOLVED with every detector
+    # squashed onto a line.
+    detectors, refcat = _two_stars_in_every_dither()
+    config = dict(key='visit', fine_fitgeom='none', dva_repivot=False,
+                  match_radius=0.5, max_residual_arcsec=0.1)
+    sol = solve_exposure_group(detectors, refcat, coarse_fitgeom='general', **config)
+    assert sol.status == 'NOT_ALIGNED'
+    assert all(d.dof == 'identity' for d in sol.detectors)
+    # the matches are real: a fit they do constrain takes them
+    assert solve_exposure_group(detectors, refcat, coarse_fitgeom='rshift',
+                                **config).status == 'SOLVED'
+
+
+def test_a_real_scale_error_is_still_fitted():
+    # 5e-4, five times the largest velocity aberration
+    detectors, refcat = _build_group(n_det=1, offset=(0.5, 0.0))
+    d = detectors[0]
+    crval = [_BASE_RA + 0.5 / 3600 / _COSD, _BASE_DEC]
+    scaled = DetectorInput(d.detector, _mock(crval, cd=_rot_cd(0, 1e-5 * 1.0005)),
+                           d.wcsinfo, d.catalog)
+    sol = solve_exposure_group([scaled], refcat, key='v', coarse_fitgeom='general',
+                               fine_fitgeom='none')
+    assert sol.status == 'SOLVED'
+    assert sol.detectors[0].residual_arcsec < 1e-3
+
+
+@pytest.mark.parametrize('matrix, ok', [
+    (np.eye(2) * 1.0005, True),
+    (np.array(_rot_cd(120.0, 1.0)), True),              # rotation is no stretch
+    ([[1.0, 5e-4], [0.0, 1.0]], True),
+    (np.diag([1.0, 1.005]), False),
+    ([[1.0, 0.01], [0.0, 1.0]], False),                 # skew
+    (np.diag([1.0, -1.0]), False),                      # mirrored
+    (np.diag([1.0, 0.0]), False),
+    (np.full((2, 2), np.nan), False),
+])
+def test_check_stretch(matrix, ok):
+    from campfire_pipeline.imaging.align.solve import _check_stretch
+    if ok:
+        _check_stretch(matrix)
+    else:
+        with pytest.raises(ValueError, match='stretches the field'):
+            _check_stretch(matrix)
+
+
 # --- footprint clip ---------------------------------------------------------
 
 def test_footprint_clip_survives_refcat_decoys():

@@ -21,6 +21,7 @@ exposure reader/writer + ``CFP_ALGN`` stamp live in the orchestration layer).
    convergence. Unlike ``tweakwcs.XYXYMatch`` (pair *enumeration*, which dies
    with ``MatchSourceConfusionError`` on clustered extragalactic catalogs),
    nothing here is enumerated and nothing can overflow.
+   A fit that stretches the field is no solution (:func:`_check_stretch`).
 3. *Group gate* — accept the pool only if enough sources match one-to-one and
    span enough sky to condition a rotation; else reject to NOT_ALIGNED.
 4. *Fine* — EVERY detector with enough verified matches gets an individual
@@ -75,6 +76,16 @@ from campfire_pipeline.imaging.align.histmatch import OffsetHistogramMatch
 # A coarse iterate pass that moves the shared WCS by less than this (arcsec) has
 # converged — well below a NIRCam pixel (31 mas SW / 63 mas LW).
 _REFINE_CONVERGE_ARCSEC = 0.01
+
+# The most a fit may stretch or skew the field, as a fraction. Real scale errors
+# are far smaller (velocity aberration is 1e-4), and so is what a `general` fit
+# finds on well-spread matches (under 5e-4 with four sources at 30 mas). Matches
+# on a line, or the same two stars in every dither, do not constrain one: it
+# comes out stretched by 0.2% to 100%, reproduces its own few pairs, and
+# `tweakwcs` reports SUCCESS. Shift and rotation alone never stretch.
+# Don't raise it to keep more visits: on a sparse star catalog the largest of 40
+# NEP visits was 0.13%, and fits above 0.15% were typically twice as far off.
+_MAX_STRETCH = 2e-3
 
 # Per-detector fine-fit geometry ladder, richest first. ``fine_fitgeom`` sets the
 # ceiling; a detector drops down it by its unique-match count / coverage.
@@ -184,6 +195,27 @@ def _as_float(value, default=float('nan')):
 
 def _succeeded(fit_info):
     return str(fit_info.get('status', '')).startswith('SUCCESS')
+
+
+def _stretch(matrix):
+    """The most a 2x2 *matrix* stretches or squeezes any direction, as a
+    fraction (0 for a pure rotation). ``inf`` when it mirrors the field or is
+    not finite."""
+    matrix = np.asarray(matrix, dtype=float)
+    if not np.all(np.isfinite(matrix)) or np.linalg.det(matrix) <= 0:
+        return float('inf')
+    return float(np.max(np.abs(np.linalg.svd(matrix, compute_uv=False) - 1.0)))
+
+
+def _check_stretch(matrix):
+    """Raise ``ValueError`` when a fit's 2x2 *matrix* stretches, skews or
+    mirrors the field beyond :data:`_MAX_STRETCH`: its matches did not
+    constrain it."""
+    stretch = _stretch(matrix)
+    if stretch > _MAX_STRETCH:
+        raise ValueError(f"the fit stretches the field by {stretch:.2%} "
+                         f"(limit {_MAX_STRETCH:.1%}): too few or badly "
+                         f"spread matches")
 
 
 def _coverage_arcsec(ra, dec):
@@ -339,7 +371,8 @@ def _coarse(detectors, wcs_by_det, refcat, key, *, match0, match_iter, niter,
     stage) around the now-small residual, the rigid fit peeling off the roll
     each pass. *first_info* is pass 0's fit (the gross shift/rot the input WCS
     was off by, for provenance); *last_info* is the converged fit (its rmse is
-    the final quality).
+    the final quality). A pass whose fit fails :func:`_check_stretch` is
+    discarded like one that raised, so the transform kept is always a sane one.
 
     *diag* mirrors that convention for the matcher's peak confidence
     (``OffsetHistogramMatch.diag``, overwritten on every call): pass 0's keys are
@@ -358,10 +391,14 @@ def _coarse(detectors, wcs_by_det, refcat, key, *, match0, match_iter, niter,
         try:
             c, fi = _pool_fit(detectors, wcs_by_det, refcat, match, key=key,
                               fitgeom=fitgeom, nclip=nclip, sigma=sigma)
+            if _succeeded(fi):
+                _check_stretch(fi['matrix'])
         except Exception as e:  # noqa: BLE001 — a matcher/fit crash degrades to
             # NOT_ALIGNED, never aborts the worker. Keep any prior good pass.
             log(f"align solve[{key}]: coarse pass {i} raised "
-                f"{type(e).__name__}: {e}; keeping the last good transform.")
+                f"{type(e).__name__}: {e}; "
+                + ("keeping the last good transform." if correctors
+                   else "no transform to keep."))
             break
         finally:
             if i == 0:
@@ -594,6 +631,7 @@ def _fine_groups_fit(correctors, detectors, prelim, refcat, ref_sky, groups, *,
             shift = (fit['shift_ld'] + fit['center_ld']
                      - np.dot(fit['center_ld'], fit['matrix_ld'].T)).astype(float)
             matrix = np.array(fit['matrix_ld'], dtype=np.float64)
+            _check_stretch(matrix)
             shift = np.array(shift, dtype=np.float64)
             for trial in trials:
                 # Each member's own plane, named explicitly as the plane the
@@ -870,6 +908,8 @@ def solve_exposure_group(detectors, refcat, *, key='group', pool_modules=None,
                     trial, tfi = _fine_fit(corr, d.detector, d.catalog, refcat,
                                            src_idx, ref_idx, geom, key=key,
                                            nclip=nclip, sigma=sigma)
+                    if _succeeded(tfi):
+                        _check_stretch(tfi['matrix'])
                 except Exception as e:  # noqa: BLE001 — keep the coarse solution
                     log(f"align solve[{key}]: fine {geom} fit for {d.detector} "
                         f"raised {type(e).__name__}: {e}; keeping coarse.")
