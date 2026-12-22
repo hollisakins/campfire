@@ -923,6 +923,7 @@ def download_objects(
             filters=list(filters) if filters else None,
             tiles=list(tiles) if tiles else None,
             stale_only=stale_only,
+            unconfirmed=force,
         )
         plan = PullPlan(fetch=pending) if dr else plan_pull(store, pending, products_dir, force=force)
     to_download = plan.rows

@@ -444,6 +444,10 @@ class Campfire:
                     "Specify at least one of: observations, programs, fields, or stale_only=True"
                 )
 
+        # files changed, removed or added since the last sync
+        self._local.verify_local_objects(
+            self._products_dir, product_types=list(FINAL_PRODUCT_TYPES), observations=sorted(target_obs))
+
         dl_session = create_download_session(max_workers)
         self._api_session._ensure_valid_token()
         stats = download_objects(

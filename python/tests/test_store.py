@@ -1047,6 +1047,7 @@ class TestRebuild:
             assert (spec["local_path"], spec["local_file_hash"], spec["local_file_mtime"],
                     spec["local_file_size"]) == ("nirspec/uds_p1/uds_prism_100_spec.fits", "sha256:a", 12.5, 10)
             assert spec["synced_hash"] == "sha256:a"          # on record as the server's bytes
+            assert spec["synced_at"] is None                  # ... perhaps only by its size
             rate = rows["data/products/nirspec/uds_p1/jw01_nrs1_rate.fits"]
             assert rate["synced_hash"] is None
             assert (rate["pushed_identity"], rate["pushed_mtime"], rate["pushed_size"]) == ("sha256:b", 3.5, 10)

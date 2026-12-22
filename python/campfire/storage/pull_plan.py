@@ -17,7 +17,9 @@ anything else          keeps it: changed on this machine (whether or not
 =====================  ==================================================
 
 ``force`` replaces the last kind as well, and moves the file on disk to
-``.superseded/`` first (:func:`set_aside`).
+``.superseded/`` first (:func:`set_aside`). Its caller also passes the files
+taken for the server's by their size alone (``get_pending_objects(unconfirmed=
+True)``), which would otherwise never be read.
 
 The decision rests on the file's actual hash, never on what the ledger presumes
 from its size and date: a re-reduction often has the size of the file it

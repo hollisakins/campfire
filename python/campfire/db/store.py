@@ -274,7 +274,9 @@ CREATE TABLE IF NOT EXISTS _meta (
 -- the archive (its last download or push): the base that tells a file the
 -- server moved from one changed here (campfire.storage.pull_plan). A copy whose
 -- file changed since it was recorded has local_path but no local_file_hash
--- until something reads it.
+-- until something reads it. synced_at is when the copy was last known by its
+-- bytes to be the archive's (downloaded, pushed or read); NULL on a copy taken
+-- for the archive's by its size alone.
 -- The pushed_* columns track what this machine last confirmed in the cloud
 -- (push side: pushed_identity is the content identity — sci_dq for NIRCam
 -- exposures, whole-file otherwise — at last successful push, pushed_mtime/size
@@ -407,8 +409,10 @@ def _carried_storage_rows(db_path: Path) -> List[dict]:
             r["spectrum_name"] = r.pop("spectrum_id")
         # before version 15 no base was recorded: a copy on record as the
         # server's bytes has them as its base, any other has none
-        if "synced_hash" not in r and r.get("local_file_hash") == r.get("content_hash"):
-            r["synced_hash"] = r.get("local_file_hash")
+        if "synced_hash" not in r:
+            if r.get("local_file_hash") == r.get("content_hash"):
+                r["synced_hash"] = r.get("local_file_hash")
+            r["synced_at"] = None       # nor whether its size alone said so
     return rows
 
 
@@ -1572,6 +1576,7 @@ class LocalStore:
         filters: Optional[List[str]] = None,
         tiles: Optional[List[str]] = None,
         stale_only: bool = False,
+        unconfirmed: bool = False,
     ) -> Dict[str, List[dict]]:
         """Find storage objects not on this machine as the server has them,
         grouped by scope.
@@ -1581,7 +1586,9 @@ class LocalStore:
         downloaded: ``campfire.storage.pull_plan`` keeps the files changed on
         this machine. ``stale_only`` narrows to files on this machine whose
         server copy moved since the last download or push (or that have no
-        such base on record). ``gratings`` narrows NIRSpec
+        such base on record). ``unconfirmed`` adds the files taken for the
+        server's by their size alone, for a caller that reads them.
+        ``gratings`` narrows NIRSpec
         finals (joined to the science spectrum); the registry has no grating
         column, so exposure-level intermediates are always included. ``filters``
         narrows per-filter NIRCam products against the typed ``filter`` scope
@@ -1626,7 +1633,8 @@ class LocalStore:
 
         where.append(
             "(so.local_file_hash IS NULL OR "
-            "(so.content_hash IS NOT NULL AND so.local_file_hash != so.content_hash))"
+            "(so.content_hash IS NOT NULL AND so.local_file_hash != so.content_hash)"
+            + (" OR so.synced_at IS NULL" if unconfirmed else "") + ")"
         )
         if stale_only:
             where.append("so.local_path IS NOT NULL AND so.content_hash IS NOT so.synced_hash")
@@ -1908,10 +1916,9 @@ class LocalStore:
             if not tracked and _adoptable(row, size):
                 self._conn.execute(
                     """UPDATE storage_objects SET local_path = ?, local_file_hash = ?,
-                       synced_hash = ?, local_file_mtime = ?, local_file_size = ?, synced_at = ?
+                       synced_hash = ?, local_file_mtime = ?, local_file_size = ?, synced_at = NULL
                        WHERE storage_key = ?""",
-                    (rel, row["content_hash"], row["content_hash"], mtime, size, now,
-                     row["storage_key"]),
+                    (rel, row["content_hash"], row["content_hash"], mtime, size, row["storage_key"]),
                 )
                 discovered += 1
             else:

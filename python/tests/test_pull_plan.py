@@ -134,6 +134,20 @@ def test_a_reduction_presumed_the_servers_by_its_size_is_still_kept(tree):
     assert tree.path().read_bytes() == MINE_SAME_SIZE
 
 
+def test_force_reads_a_file_presumed_the_servers_by_its_size(tree, monkeypatch):
+    tree.server(V1)
+    tree.server(V1, source=11)
+    tree.write(MINE_SAME_SIZE)              # 10: a reduction of the same size
+    tree.write(V1, source=11)               # 11: really the server's
+    assert tree.pull()["to_download"] == 0
+    assert tree.pull(force=True)["downloaded"] == 1
+    assert tree.path().read_bytes() == V1 and tree.asides() == [MINE_SAME_SIZE]
+    # once read or downloaded a file is known by its bytes: no second read
+    monkeypatch.setattr(pull_plan, "hash_files_parallel",
+                        lambda paths, **kw: pytest.fail("read again") if paths else {})
+    assert tree.pull(force=True)["to_download"] == 0
+
+
 def test_a_file_that_was_only_touched_is_neither_changed_nor_downloaded(pulled):
     pulled.write(V1)
     pulled.store.verify_local_objects(pulled.products)
@@ -310,21 +324,34 @@ def test_a_copy_with_no_base_is_not_called_a_change(pulled, cli):
 # The Python client and push
 # ---------------------------------------------------------------------------
 
-def test_the_client_keeps_local_changes_too(pulled, monkeypatch):
+def _client(tree, monkeypatch):
     import campfire.api.session as session
     from campfire.client import Campfire
 
-    monkeypatch.setattr(session, "create_download_session", lambda max_workers=4: pulled)
+    monkeypatch.setattr(session, "create_download_session", lambda max_workers=4: tree)
     cf = Campfire.__new__(Campfire)
-    cf._dr, cf._local, cf._products_dir, cf._api = None, pulled.store, pulled.products, pulled
+    cf._dr, cf._local, cf._products_dir, cf._api = None, tree.store, tree.products, tree
     cf._api_session = SimpleNamespace(_ensure_valid_token=lambda: None)
+    return cf
 
+
+def test_the_client_keeps_local_changes_too(pulled, monkeypatch):
+    cf = _client(pulled, monkeypatch)
     assert cf.download(stale_only=True)["message"] == "All files up to date"
     pulled.write(MINE)
     pulled.server(V2)
     assert cf.download(stale_only=True) == {"downloaded": 0, "failed": 0, "bytes": 0, "kept": 1}
     assert cf.download(observations=[OBS], force=True)["downloaded"] == 1
     assert pulled.path().read_bytes() == V2 and pulled.asides() == [MINE]
+
+
+@pytest.mark.parametrize("mine", [MINE, MINE_SAME_SIZE], ids=["other size", "same size"])
+def test_the_client_sees_a_change_made_since_the_last_sync(pulled, monkeypatch, mine):
+    cf = _client(pulled, monkeypatch)
+    pulled.write(mine)
+    assert cf.download(observations=[OBS])["kept"] == 1
+    assert cf.download(observations=[OBS], force=True)["downloaded"] == 1
+    assert pulled.path().read_bytes() == V1 and pulled.asides() == [mine]
 
 
 def test_open_spectrum_opens_an_unrecorded_reduction_instead_of_replacing_it(tree, monkeypatch):

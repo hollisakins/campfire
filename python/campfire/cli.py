@@ -1404,14 +1404,16 @@ def _pull_live(sel, *, stale=False, no_annotations=False, workers=4, force=False
         click.echo(f"  Detected {verify['cleared']} missing local file(s)"
                    + ("." if stale else ", will re-download."))
     if verify["discovered"]:
-        click.echo(f"  Found {verify['discovered']} existing local file(s), skipping download.")
+        click.echo(f"  Found {verify['discovered']} existing local file(s)"
+                   + ("." if force else ", skipping download."))
 
     click.echo("Checking files...")
     plan = plan_pull(
         store,
         store.get_pending_objects(
             observations=target_obs, product_types=product_types, gratings=gratings,
-            fields=target_fields, filters=filters, tiles=tiles, stale_only=stale),
+            fields=target_fields, filters=filters, tiles=tiles, stale_only=stale,
+            unconfirmed=force),
         _products_dir(), force=force)
     total_files, total_bytes = _show_plan(plan.fetch, target_obs + target_fields, kept=plan.kept)
     _show_kept(plan.kept, _products_dir())

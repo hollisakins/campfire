@@ -347,7 +347,7 @@ def _record_unchanged(store, plan: PushPlan, server_rows: dict[str, dict],
         content_hash = server_rows[t.r2_key].get('content_hash')
         mtime, size = plan.stats[t.r2_key]
         old = local_rows.get(t.r2_key) or {}
-        if (old.get('local_file_hash') == old.get('synced_hash') == content_hash
+        if (old.get('synced_at') and old.get('local_file_hash') == old.get('synced_hash') == content_hash
                 and old.get('local_file_mtime') == mtime and old.get('local_file_size') == size):
             continue
         rel = _tree_relpath(t.local_path, prod_dir)
