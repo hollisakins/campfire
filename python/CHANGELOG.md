@@ -17,6 +17,10 @@ pip install campfire-jwst==X.Y.Z
 
 ## Unreleased
 
+- **`deploy lines` works on pulled observations.** It needed the
+  `_summary.ecsv` that only a local reduction has. Without one it publishes
+  the `_lines.fits` products on disk (`--source-ids` still narrows them),
+  under the program the catalog has for the observation.
 - **An API-key login says why it cannot deploy.** `campfire deploy` and
   `campfire config` answered "Not logged in" to someone signed in with an API
   key. They now say that these commands need a browser login, which also works
