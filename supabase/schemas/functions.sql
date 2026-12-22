@@ -7538,7 +7538,9 @@ RETURNS TABLE(
   band_snr DOUBLE PRECISION,
   -- the several-columns maps (phase 3c, #660)
   line_columns JSONB,
-  band_columns JSONB
+  band_columns JSONB,
+  -- the FITS file names of the object's spectra, ';'-separated (#449)
+  spectrum_files TEXT
 )
 LANGUAGE plpgsql STABLE
 SET plan_cache_mode = 'force_custom_plan'
@@ -7791,7 +7793,8 @@ BEGIN
     bv.mag AS band_mag,
     bv.snr AS band_snr,
     lc.line_columns,
-    bc.band_columns
+    bc.band_columns,
+    sf.spectrum_files
   FROM page_objects po
   LEFT JOIN LATERAL public.object_scoped_aggregates(po.object_id, v_filtered_program_slugs, p_include_unpublished) sa ON true
   LEFT JOIN LATERAL (
@@ -7799,6 +7802,15 @@ BEGIN
     FROM public.targets t
     WHERE t.object_id = po.object_id AND t.program_slug = ANY(v_filtered_program_slugs)
   ) mt ON true
+  -- the spectra n_spectra counts: same programs, same publication scope
+  LEFT JOIN LATERAL (
+    SELECT string_agg(f.name, ';' ORDER BY f.name) AS spectrum_files
+    FROM public.targets t
+    JOIN public.spectra s ON s.target_name = t.target_name
+    CROSS JOIN LATERAL (SELECT regexp_replace(s.fits_path, '^.*/', '') AS name) f
+    WHERE t.object_id = po.object_id AND t.program_slug = ANY(v_filtered_program_slugs)
+      AND (p_include_unpublished OR s.deploy_status = 'published')
+  ) sf ON true
   LEFT JOIN LATERAL (
     SELECT string_agg(ol.slug, ';' ORDER BY ol.slug) AS lists
     FROM object_list_members olm

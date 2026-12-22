@@ -413,6 +413,12 @@ export function workspace1(reader: SchemaReader): CatalogAdapter {
       });
       return { files, total: spectra.length };
     },
+    async spectrumFileNames(objectIds) {
+      const members = await membersOf(objectIds);
+      return new Map([...members].map(([id, m]) => [
+        id, m.spectra.map((s) => (str(s.fits_path) ?? '').replace(/^.*\//, '')).sort(),
+      ]));
+    },
     async adjacent(name, args) {
       const planned = plan({ ...args, viewMode: 'objects' });
       if ('error' in planned) return { prev: null, next: null, currentIndex: 0, total: 0 };

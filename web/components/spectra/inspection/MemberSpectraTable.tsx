@@ -11,7 +11,8 @@ interface MemberSpectraTableProps {
 /**
  * Compact summary table for the inspection dashboard right panel.
  * One row per member spectrum (across all member targets) showing
- * grating, observation, z_auto, SNR, DQ. Read-only — DQ editing happens
+ * grating, observation, z_auto, SNR, DQ, and the photometric redshift (with
+ * its 68% range) last, when the object has one. Read-only — DQ editing happens
  * on the object detail page's spectrum cards.
  */
 export const MemberSpectraTable: React.FC<MemberSpectraTableProps> = ({ object }) => {
@@ -90,6 +91,25 @@ export const MemberSpectraTable: React.FC<MemberSpectraTableProps> = ({ object }
                 </tr>
               );
             })}
+            {object.photo_z != null && (
+              <tr className="border-t border-border">
+                <td className="py-1 pr-2 text-text-primary">Photo-z</td>
+                <td
+                  className="py-1 pr-2 text-text-secondary truncate max-w-[80px]"
+                  title={object.photometry?.catalog_name}
+                >
+                  {object.photometry?.catalog_name ?? '—'}
+                </td>
+                <td className="py-1 pr-2 text-right font-mono text-text-primary">
+                  {object.photo_z.toFixed(4)}
+                </td>
+                <td colSpan={2} className="py-1 font-mono text-text-secondary whitespace-nowrap">
+                  {object.photo_z_err_lo != null && object.photo_z_err_hi != null && (
+                    <>({object.photo_z_err_lo.toFixed(2)}&ndash;{object.photo_z_err_hi.toFixed(2)})</>
+                  )}
+                </td>
+              </tr>
+            )}
           </tbody>
         </table>
       </div>

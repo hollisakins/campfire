@@ -291,7 +291,6 @@ def derive_viewer(rgb_channels, band_filters, trilogy=None, instruments=None):
         'band': _reddest(band_filters, instruments),
         'stretch': 'asinh',
         'colormap': 'gray',
-        'north_up': False,
     }
 
 

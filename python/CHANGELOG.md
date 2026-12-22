@@ -17,6 +17,11 @@ pip install campfire-jwst==X.Y.Z
 
 ## Unreleased
 
+- **A FitsGL dataset with no RGB view opens north up.** `campfire fitsgl
+  build` switched north-up off for a field with fewer than three RGB bands;
+  it now leaves the orientation to the viewer, as for every other field
+  (#815). A dataset already deployed changes when it is rebuilt and deployed
+  again.
 - **`campfire pull` keeps files changed on this machine.** A pull replaced any
   file that differed from the server's, so a new local reduction was
   overwritten by the older deployed one, with no copy kept: by `pull --stale`,

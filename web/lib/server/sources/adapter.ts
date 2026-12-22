@@ -69,6 +69,8 @@ export interface CatalogAdapter {
   lines(spectrumIds: number[]): Promise<ObjectLinesResponse>;
   /** The FITS of every spectrum a filtered list selects (objects view: of its objects), up to `limit` spectra. */
   listFits(args: Pick<ListArgs, 'filters' | 'viewMode' | 'sortColumn' | 'sortDirection'>, limit: number): Promise<{ files: FitsRef[]; total: number } | { error: string }>;
+  /** The FITS file names of each object's spectra, sorted, by the object's key. */
+  spectrumFileNames(objectIds: number[]): Promise<Map<number, string[]>>;
   /** The object before and after `name` in the filtered, sorted objects list. */
   adjacent(name: string, args: Pick<ListArgs, 'filters' | 'sortColumn' | 'sortDirection'>): Promise<{ prev: string | null; next: string | null; currentIndex: number; total: number }>;
   /** The apertures within `radiusArcsec` of a position (the cutout's slit overlay). */
