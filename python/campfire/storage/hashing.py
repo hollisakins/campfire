@@ -1,22 +1,29 @@
 """Content hashing — the single implementation for both transfer directions.
 
-Three kinds of content identity live here:
+Four kinds of content identity live here:
 
 * **Whole-file** (``hash_file`` / ``compute_file_hash``): the authoritative
   ``content_hash`` stored in the ``storage_objects`` registry and verified on
   download. Byte-exact, so it churns whenever a FITS is re-saved with fresh
   header timestamps.
 * **Science-only** (``sci_dq_hash``): SHA-256 over the SCI+DQ+CFMASK+CFSPIKE arrays of
-  a FITS file — the pixel half of the *change-detection* identity for push
+  a FITS file — the pixel part of the *change-detection* identity for push
   dedup (epic #261, D1). Stable across a science-identical re-save, which is
   exactly why whole-file hashes can't drive "should I re-upload this exposure".
 * **Astrometric** (``wcs_hash``): SHA-256 over the WCS-defining header cards.
   The array digests alone are blind to a re-*alignment*: ``align`` (and
   ``wcs_shift``) rewrite an exposure's WCS without touching a single SCI or DQ
   pixel, so a re-aligned exposure used to dedup as "unchanged" and the cloud
-  copy kept its pre-alignment astrometry forever. The two digests together are
-  the exposure identity — see :func:`exposure_identity` and
-  ``campfire.storage.plan``.
+  copy kept its pre-alignment astrometry forever.
+* **Errors** (``ExposureIdentity.err``): SHA-256 over ERR and the variance
+  arrays, which a step can also change alone (NIRCam's bkg step fits
+  VAR_RNOISE to the sky scatter). A digest of its own rather than more arrays
+  in ``sci_dq_hash``: the pipeline's mosaic manifests record that recipe
+  (``compute_exposure_identity``), and every registered exposure would look
+  changed under another one.
+
+The last three together are the exposure identity — see
+:func:`exposure_identity` and ``campfire.storage.plan``.
 
 Historically ``campfire/sync.py`` and ``campfire/deploy/registry.py`` each had
 their own streamer (64 KB vs 1 MB chunks, hash-only vs hash+size); both now
@@ -31,7 +38,7 @@ import re
 import warnings
 from concurrent.futures import ThreadPoolExecutor, as_completed
 from pathlib import Path
-from typing import Iterable, Optional, Tuple
+from typing import Iterable, NamedTuple, Optional
 
 _HASH_CHUNK = 1 << 20  # 1 MB: one sequential read beats many small reads on NFS
 
@@ -164,7 +171,7 @@ def _wcs_digest_from_hdul(hdul) -> Optional[str]:
 def wcs_hash(path) -> Optional[str]:
     """Return ``'sha256:<hex>'`` over a FITS file's WCS header cards, or None.
 
-    The astrometric half of the exposure identity (see
+    The astrometric part of the exposure identity (see
     :func:`exposure_identity`). Header-only, so it costs a header parse rather
     than a data read.
 
@@ -210,9 +217,9 @@ def sci_dq_hash(path) -> Optional[str]:
     before.
 
     Returns None if none of the arrays are present or the file is unreadable
-    (never dedup on an empty hash). This is the *pixel* half of an exposure's
-    identity only — pair it with :func:`wcs_hash`, or call
-    :func:`exposure_identity` to get both from one open.
+    (never dedup on an empty hash). This is the *pixel* part of an exposure's
+    identity only: :func:`exposure_identity` gives the whole of it from one
+    open.
     """
     from astropy.io import fits
 
@@ -232,17 +239,40 @@ def sci_dq_hash(path) -> Optional[str]:
     return f'sha256:{h.hexdigest()}' if hashed_any else None
 
 
-def exposure_identity(path) -> Tuple[Optional[str], Optional[str]]:
-    """Return ``(sci_dq_hash, wcs_hash)`` for one exposure, from a single open.
+# Bumped if the recipe below ever changes (as _WCS_DIGEST_VERSION). It also
+# makes "no error arrays" a digest like any other, so a missing one can only
+# mean a registry row written before err_hash existed, or an unreadable file.
+_ERR_DIGEST_VERSION = b'campfire-err-1\n'
 
-    The full change-detection identity of a NIRCam canonical exposure: what the
-    pixels are *and* where they are on the sky. Computed together because the
-    pixel digest already reads the whole file — pulling the WCS cards out of the
-    same HDUList costs nothing, whereas a second :func:`wcs_hash` call would
-    re-open (and on NFS, re-read) it.
 
-    Either element is None when that component is absent or unreadable; see
-    ``campfire.storage.plan`` for how each None is interpreted (never as a
+def _err_digest_from_hdul(hdul) -> str:
+    """``'sha256:<hex>'`` over ERR and every ``VAR_*`` array of an HDUList
+    opened with ``do_not_scale_image_data=True``."""
+    h = hashlib.sha256()
+    h.update(_ERR_DIGEST_VERSION)
+    for hdu in sorted((u for u in hdul if u.name == 'ERR' or u.name.startswith('VAR_')),
+                      key=lambda u: (u.name, u.ver)):
+        if hdu.data is not None:
+            h.update(f'{hdu.name}|{hdu.data.dtype.str}|{hdu.data.shape}\n'.encode())
+            h.update(hdu.data.tobytes())
+    return f'sha256:{h.hexdigest()}'
+
+
+class ExposureIdentity(NamedTuple):
+    """The change-detection identity of an imaging exposure: what its pixels
+    are, where they are on the sky, and how uncertain they are. The fields are
+    the registry's ``sci_dq_hash``, ``wcs_hash`` and ``err_hash``."""
+
+    sci_dq: Optional[str] = None
+    wcs: Optional[str] = None
+    err: Optional[str] = None
+
+
+def exposure_identity(path) -> ExposureIdentity:
+    """The :class:`ExposureIdentity` of one exposure, from a single open.
+
+    A field is None when that component is absent or the file is unreadable;
+    see ``campfire.storage.plan`` for how each None is interpreted (never as a
     match).
     """
     from astropy.io import fits
@@ -262,9 +292,10 @@ def exposure_identity(path) -> Tuple[Optional[str], Optional[str]]:
                         h.update(data.tobytes())
                         hashed_any = True
                 wcs = _wcs_digest_from_hdul(hdul)
+                err = _err_digest_from_hdul(hdul)
     except Exception:
-        return None, None
-    return (f'sha256:{h.hexdigest()}' if hashed_any else None), wcs
+        return ExposureIdentity()
+    return ExposureIdentity(f'sha256:{h.hexdigest()}' if hashed_any else None, wcs, err)
 
 
 def sci_dq_hashes_parallel(
@@ -307,20 +338,19 @@ def sci_dq_hashes_parallel(
 def exposure_identities_parallel(
     paths: Iterable[Path], *, max_workers: Optional[int] = None,
     progress_desc: Optional[str] = None,
-) -> dict[Path, Tuple[Optional[str], Optional[str]]]:
+) -> dict[Path, ExposureIdentity]:
     """:func:`exposure_identity` for many files concurrently.
 
-    Returns ``{path: (sci_dq_hash, wcs_hash)}``. Same shape and failure
-    semantics as :func:`sci_dq_hashes_parallel` — a per-file failure records
-    ``(None, None)`` so it can never be mistaken for a match — and the same
-    tqdm bar, since this pass is the dominant local cost before a NIRCam
+    Returns ``{path: ExposureIdentity}``. Same shape and failure semantics as
+    :func:`sci_dq_hashes_parallel` — a per-file failure records an empty
+    identity so it can never be mistaken for a match — and the same tqdm bar, since this pass is the dominant local cost before a NIRCam
     upload starts.
     """
     unique = list({Path(p) for p in paths})
     if not unique:
         return {}
     workers = max(1, min(max_workers or default_hash_workers(), len(unique)))
-    out: dict[Path, Tuple[Optional[str], Optional[str]]] = {}
+    out: dict[Path, ExposureIdentity] = {}
     pbar = None
     if progress_desc:
         from tqdm import tqdm
@@ -333,7 +363,7 @@ def exposure_identities_parallel(
                 try:
                     out[path] = fut.result()
                 except Exception:
-                    out[path] = (None, None)
+                    out[path] = ExposureIdentity()
                 if pbar:
                     pbar.update(1)
     finally:

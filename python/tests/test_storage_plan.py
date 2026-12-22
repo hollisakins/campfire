@@ -4,13 +4,14 @@ Pure classification: no Supabase, no network. Covers the new/changed/unchanged
 split, the pushed_* stat fast path (skip without reading), identity-kind
 selection (sci_dq for NIRCam exposures vs whole-file), provisional-etag
 handling, the confirmed-unchanged bookkeeping that arms the fast path, and the
-two-component exposure identity (science + astrometry) with its legacy-row
+three-part exposure identity (science, astrometry, errors) with its legacy-row
 reconciliation.
 """
 
 import os
 from pathlib import Path
 
+import pytest
 from campfire_layout import KeyScheme, Scope, storage_key
 
 from campfire.deploy.r2 import UploadTask
@@ -80,7 +81,7 @@ def test_new_file_uploads_without_plan_time_hash(tmp_path):
     plan = plan_push([task], server_rows={}, progress=False)
     assert plan.new == [task]
     assert _core(plan.to_upload) == _core([task])
-    # New files are not hashed at plan time (registration hashes per batch).
+    # New files are not hashed at plan time (PushPlan.sending does, as they go).
     assert task.r2_key not in plan.identities
 
 
@@ -191,7 +192,7 @@ def test_fast_path_ignored_when_server_identity_moved(tmp_path):
 
 # --- sci_dq identity end-to-end ------------------------------------------------
 
-def _exposure_task(tmp_path, name='jw001_nrca1.fits', seed=1.0, crval=None):
+def _exposure_task(tmp_path, name='jw001_nrca1.fits', seed=1.0, crval=None, var=1.0):
     import numpy as np
     from astropy.io import fits as afits
     sci = afits.ImageHDU(np.full((4, 4), seed, dtype='f4'), name='SCI')
@@ -207,7 +208,9 @@ def _exposure_task(tmp_path, name='jw001_nrca1.fits', seed=1.0, crval=None):
         sci.header['CD1_1'] = -8.6e-6
         sci.header['CD2_2'] = 8.6e-6
     dq = afits.ImageHDU(np.zeros((4, 4), dtype='i4'), name='DQ')
-    hdul = afits.HDUList([afits.PrimaryHDU(), sci, dq])
+    err = [afits.ImageHDU(np.full((4, 4), v, dtype='f4'), name=n)
+           for n, v in (('ERR', 0.5), ('VAR_RNOISE', var))]
+    hdul = afits.HDUList([afits.PrimaryHDU(), sci, dq, *err])
     p = tmp_path / name
     hdul.writeto(p)
     key = storage_key('nircam_exposure', Scope(field='cosmos', filt='f444w'),
@@ -223,13 +226,18 @@ def _realign(path, crval):
         hdul['SCI'].header['CRVAL2'] = crval[1]
 
 
+def _exposure_row(task, content_hash='sha256:' + '9' * 64, **over):
+    """The registry row of the exposure as it is on disk now, under another
+    whole-file hash by default (a pipeline re-save moves that one)."""
+    sci, wcs, err = exposure_identity(task.local_path)
+    return _row(task.r2_key, content_hash,
+                **{'sci_dq': sci, 'wcs_hash': wcs, 'err_hash': err, **over})
+
+
 def test_sci_dq_resave_with_header_change_skips(tmp_path):
     from astropy.io import fits as afits
     task = _exposure_task(tmp_path)
-    digest = sci_dq_hash(task.local_path)
-    # Server row: matching science digest, but a DIFFERENT whole-file hash
-    # (as after a pipeline re-save).
-    rows = {task.r2_key: _row(task.r2_key, 'sha256:' + '9' * 64, sci_dq=digest)}
+    rows = {task.r2_key: _exposure_row(task)}
     # Touch a header keyword → whole file changes, science unchanged.
     with afits.open(task.local_path, mode='update') as hdul:
         hdul[0].header['HISTORY'] = 'resaved'
@@ -266,9 +274,8 @@ def test_realignment_uploads_despite_identical_science(tmp_path):
     # not touch one SCI or DQ pixel, so a science-only identity said "unchanged"
     # and the cloud copy kept its pre-alignment astrometry forever.
     task = _exposure_task(tmp_path, crval=(150.0, 2.0))
-    sci, wcs_before = exposure_identity(task.local_path)
-    rows = {task.r2_key: _row(task.r2_key, 'sha256:' + '9' * 64,
-                              sci_dq=sci, wcs_hash=wcs_before)}
+    sci, wcs_before, _err = exposure_identity(task.local_path)
+    rows = {task.r2_key: _exposure_row(task)}
 
     _realign(task.local_path, (150.0001, 2.0001))
     plan = plan_push([task], rows, progress=False)
@@ -286,9 +293,7 @@ def test_resave_without_wcs_change_still_skips(tmp_path):
     # is still an upload we skip.
     from astropy.io import fits as afits
     task = _exposure_task(tmp_path, crval=(150.0, 2.0))
-    sci, wcs = exposure_identity(task.local_path)
-    rows = {task.r2_key: _row(task.r2_key, 'sha256:' + '9' * 64,
-                              sci_dq=sci, wcs_hash=wcs)}
+    rows = {task.r2_key: _exposure_row(task)}
     with afits.open(task.local_path, mode='update') as hdul:
         hdul[0].header['DATE'] = '2026-07-27T00:00:00'
     plan = plan_push([task], rows, progress=False)
@@ -296,29 +301,62 @@ def test_resave_without_wcs_change_still_skips(tmp_path):
     assert plan.to_upload == []
 
 
-def test_both_components_must_match_to_skip(tmp_path):
+@pytest.mark.parametrize('column', ['sci_dq', 'wcs_hash', 'err_hash'])
+def test_every_component_must_match_to_skip(tmp_path, column):
     task = _exposure_task(tmp_path, crval=(150.0, 2.0))
-    sci, wcs = exposure_identity(task.local_path)
-    # Right WCS, wrong science → upload.
-    rows = {task.r2_key: _row(task.r2_key, 'sha256:' + '9' * 64,
-                              sci_dq='sha256:' + '0' * 64, wcs_hash=wcs)}
+    assert plan_push([task], {task.r2_key: _exposure_row(task)}, progress=False).to_upload == []
+    rows = {task.r2_key: _exposure_row(task, **{column: 'sha256:' + '0' * 64})}
     assert _core(plan_push([task], rows, progress=False).changed) == _core([task])
-    # Right science, wrong WCS → upload.
-    rows = {task.r2_key: _row(task.r2_key, 'sha256:' + '9' * 64,
-                              sci_dq=sci, wcs_hash='sha256:' + '0' * 64)}
-    assert _core(plan_push([task], rows, progress=False).changed) == _core([task])
+
+
+@pytest.mark.parametrize('ext', ['ERR', 'VAR_RNOISE'])
+def test_error_change_uploads_despite_identical_science_and_wcs(tmp_path, ext):
+    # #928: the bkg step refits VAR_RNOISE and touches no SCI or DQ pixel, so
+    # the cloud copy kept the old variances.
+    from astropy.io import fits as afits
+    task = _exposure_task(tmp_path, crval=(150.0, 2.0))
+    before = exposure_identity(task.local_path)
+    rows = {task.r2_key: _exposure_row(task)}
+    with afits.open(task.local_path, mode='update') as hdul:
+        hdul[ext].data[:] = 7.0
+
+    plan = plan_push([task], rows, progress=False)
+
+    assert _core(plan.changed) == _core([task])
+    after = exposure_identity(task.local_path)
+    assert after[:2] == before[:2] and after.err != before.err
+
+
+def test_exposure_without_error_arrays_has_an_err_digest(tmp_path):
+    # None must only ever mean "not recorded", or such a row would be
+    # reconciled again by every push.
+    from astropy.io import fits as afits
+    task = _exposure_task(tmp_path)
+    with afits.open(task.local_path) as hdul:
+        afits.HDUList([hdu.copy() for hdu in hdul[:3]]).writeto(task.local_path, overwrite=True)
+    assert exposure_identity(task.local_path).err.startswith('sha256:')
 
 
 def test_composed_identity_arms_the_stat_fast_path(tmp_path, monkeypatch):
     task = _exposure_task(tmp_path, crval=(150.0, 2.0))
-    sci, wcs = exposure_identity(task.local_path)
-    st = os.stat(task.local_path)
-    rows = {task.r2_key: _row(task.r2_key, 'sha256:' + '9' * 64,
-                              sci_dq=sci, wcs_hash=wcs)}
-    local = {task.r2_key: {'pushed_identity': compose_identity(sci, wcs),
-                           'pushed_mtime': st.st_mtime,
-                           'pushed_size': st.st_size}}
+    rows = {task.r2_key: _exposure_row(task)}
+    local = {task.r2_key: _pushed(task, exposure_identity(task.local_path))}
+    _forbid_reading(monkeypatch)
 
+    plan = plan_push([task], rows, local_rows=local, progress=False)
+    assert plan.unchanged == [task]
+    assert plan.fast_skipped == 1
+    assert plan.backfill == []
+
+
+def _pushed(task, parts):
+    """The local mirror's record of having pushed the file as it is now."""
+    st = os.stat(task.local_path)
+    return {'pushed_identity': compose_identity(*parts),
+            'pushed_mtime': st.st_mtime, 'pushed_size': st.st_size}
+
+
+def _forbid_reading(monkeypatch):
     import campfire.storage.plan as plan_mod
 
     def _boom(*a, **k):
@@ -326,9 +364,38 @@ def test_composed_identity_arms_the_stat_fast_path(tmp_path, monkeypatch):
     monkeypatch.setattr(plan_mod, 'hash_files_parallel', _boom)
     monkeypatch.setattr(plan_mod, 'exposure_identities_parallel', _boom)
 
+
+def test_a_record_without_the_errors_is_not_trusted(tmp_path):
+    # An older client compared science and WCS alone, so its "already pushed"
+    # may be of a file whose variances the cloud never got.
+    task = _exposure_task(tmp_path, crval=(150.0, 2.0))
+    parts = exposure_identity(task.local_path)
+    rows = {task.r2_key: _exposure_row(task, err_hash=None)}
+    local = {task.r2_key: _pushed(task, parts[:2])}
+
     plan = plan_push([task], rows, local_rows=local, progress=False)
-    assert plan.unchanged == [task]
+
+    assert plan.fast_skipped == 0
+    assert _core(plan.changed) == _core([task])
+
+
+def test_a_record_with_the_errors_completes_the_row_unread(tmp_path, monkeypatch):
+    # A dry run reconciled the row and wrote nothing to the registry: the live
+    # run right after it neither reads the file again nor loses the digest.
+    task = _exposure_task(tmp_path, crval=(150.0, 2.0))
+    parts = exposure_identity(task.local_path)
+    row = _exposure_row(task, err_hash=None)
+    local = {task.r2_key: _pushed(task, parts)}
+    _forbid_reading(monkeypatch)
+
+    plan = plan_push([task], {task.r2_key: row}, local_rows=local, progress=False)
     assert plan.fast_skipped == 1
+    assert plan.backfill == [(task.r2_key, row['content_hash'], {'err_hash': parts.err})]
+
+    # A server without the column gives rows without it: nothing to write.
+    del row['err_hash']
+    plan = plan_push([task], {task.r2_key: row}, local_rows=local, progress=False)
+    assert plan.fast_skipped == 1 and plan.backfill == []
 
 
 def test_wcsless_exposure_identity_is_bare_science_digest(tmp_path):
@@ -343,33 +410,34 @@ def test_wcsless_exposure_identity_is_bare_science_digest(tmp_path):
 
 # --- legacy-row reconciliation (no stampede on the first upgraded push) --------
 
-def test_legacy_row_reconciles_without_uploading(tmp_path):
-    # Row predates wcs_hash. The science digest matches and the cloud object is
+@pytest.mark.parametrize('missing', [('err_hash',), ('wcs_hash', 'err_hash')])
+def test_legacy_row_reconciles_without_uploading(tmp_path, missing):
+    # Row predates a digest. The others match and the cloud object is
     # byte-identical to this file, which proves the cloud copy carries this WCS
-    # — so: no upload, and the row learns its digest.
+    # and these errors — so: no upload, and the row learns what it lacks.
     task = _exposure_task(tmp_path, crval=(150.0, 2.0))
-    sci, wcs = exposure_identity(task.local_path)
+    parts = exposure_identity(task.local_path)
+    digests = {'wcs_hash': parts.wcs, 'err_hash': parts.err}
     whole = compute_file_hash(task.local_path)
-    rows = {task.r2_key: _row(task.r2_key, whole, sci_dq=sci, wcs_hash=None)}
+    rows = {task.r2_key: _exposure_row(task, whole, **dict.fromkeys(missing))}
 
     plan = plan_push([task], rows, progress=False)
 
     assert plan.unchanged == [task]
     assert plan.to_upload == []
-    assert plan.backfill == [(task.r2_key, wcs)]
+    assert plan.backfill == [(task.r2_key, whole, {c: digests[c] for c in missing})]
     # The confirmed identity is the COMPOSED token, so the next run fast-paths
-    # against a row that now carries both components.
-    assert plan.confirmed[0][1] == compose_identity(sci, wcs)
+    # against a row that now carries every component.
+    assert plan.confirmed[0][1] == compose_identity(*parts)
 
 
-def test_legacy_row_with_differing_bytes_uploads(tmp_path):
-    # Same science, no recorded astrometry, and the cloud bytes are NOT ours —
-    # unprovable, so it uploads. This is the re-aligned exposure the old
-    # identity silently skipped.
+@pytest.mark.parametrize('column', ['wcs_hash', 'err_hash'])
+def test_legacy_row_with_differing_bytes_uploads(tmp_path, column):
+    # Same science, a digest not recorded, and the cloud bytes are NOT ours —
+    # unprovable, so it uploads. This is the exposure the old identity
+    # silently skipped.
     task = _exposure_task(tmp_path, crval=(150.0, 2.0))
-    sci, wcs = exposure_identity(task.local_path)
-    rows = {task.r2_key: _row(task.r2_key, 'sha256:' + '9' * 64,
-                              sci_dq=sci, wcs_hash=None)}
+    rows = {task.r2_key: _exposure_row(task, **{column: None})}
 
     plan = plan_push([task], rows, progress=False)
 

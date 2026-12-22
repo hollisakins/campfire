@@ -1088,7 +1088,7 @@ def _build_nircam_plan(field, filters, *, draft, products=None, tiles=None,
 
 def _check_nircam_plan_remote(client, plan, store, *, progress=True):
     """The remote half of the plan, read-only: which exposure rows exist and
-    which files the cloud registry already holds (no wcs_hash backfill, so a
+    which files the cloud registry already holds (no digest backfill, so a
     dry run writes nothing to the server)."""
     from campfire.deploy.push import plan_remote_push
     plan.existing_exposures = len(_existing_exposure_keys(client, plan.records))
@@ -1126,7 +1126,7 @@ def _execute_nircam_plan(plan, client, store, config, *, steal_lease=False, chan
 
     # Re-check the upload set under the lease (the plan's check ran before the
     # prompt): cheap, since files the first pass confirmed take the stat fast
-    # path. This pass writes the legacy exposure wcs_hash backfill a dry run
+    # path. This pass writes the legacy exposure digest backfill a dry run
     # must not.
     push_plan, server_rows = plan_remote_push(client, store, plan.upload_tasks,
                                               backend=_CANONICAL_BACKEND, progress=False,
@@ -1159,13 +1159,11 @@ def _execute_nircam_plan(plan, client, store, config, *, steal_lease=False, chan
     tree_flusher = registration_flusher(
         client, store, push_plan, backend=_CANONICAL_BACKEND,
         deployment_id=deployment_id, uploaded_by=user_id,
-        cfpipe_version=plan.cfpipe_version, max_workers=upload_workers,
-        heartbeat=lease.heartbeat)
+        cfpipe_version=plan.cfpipe_version, heartbeat=lease.heartbeat)
     mosaic_flusher = registration_flusher(
         client, store, push_plan, backend=_CANONICAL_BACKEND,
         deployment_id=deployment_id, uploaded_by=user_id,
-        max_workers=upload_workers, stored_sizes=stored_sizes,
-        heartbeat=lease.heartbeat)
+        stored_sizes=stored_sizes, heartbeat=lease.heartbeat)
 
     def _register(task):
         (mosaic_flusher if task.r2_key in mosaic_keys else tree_flusher).add(task)
@@ -1180,7 +1178,7 @@ def _execute_nircam_plan(plan, client, store, config, *, steal_lease=False, chan
         _success, n_failed, failures = upload_files_parallel(
             config, push_plan.to_upload, desc='OSN upload', max_workers=upload_workers,
             succeeded_out=uploaded, backend=_CANONICAL_BACKEND,
-            on_success=_register, stored_sizes_out=stored_sizes)
+            on_success=_register, stored_sizes_out=stored_sizes, guard=push_plan.sending)
         tree_flusher.flush()
         mosaic_flusher.flush()
         if failures:
@@ -1211,11 +1209,12 @@ def _execute_nircam_plan(plan, client, store, config, *, steal_lease=False, chan
             manifest_flusher = registration_flusher(
                 client, store, manifest_plan, backend=_CANONICAL_BACKEND,
                 deployment_id=deployment_id, uploaded_by=user_id,
-                max_workers=upload_workers, heartbeat=lease.heartbeat)
+                heartbeat=lease.heartbeat)
             _ok, m_failed, m_failures = upload_files_parallel(
                 config, manifests_to_send, desc='OSN manifest upload',
                 max_workers=upload_workers, succeeded_out=manifests_uploaded,
-                backend=_CANONICAL_BACKEND, on_success=manifest_flusher.add)
+                backend=_CANONICAL_BACKEND, on_success=manifest_flusher.add,
+                guard=manifest_plan.sending)
             manifest_flusher.flush()
             n_failed += m_failed
             print(f"  {len(manifests_uploaded):,} mosaic manifest(s) uploaded"

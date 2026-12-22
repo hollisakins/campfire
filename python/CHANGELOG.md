@@ -17,6 +17,20 @@ pip install campfire-jwst==X.Y.Z
 
 ## Unreleased
 
+- **`push` and `deploy` upload exposures whose errors alone changed.** An
+  exposure with new variances but the same pixels, DQ and WCS counted as
+  unchanged, so the archive kept the old ones. The `ERR` and `VAR_*` arrays are
+  now compared too. The first push of each field reads every exposure once,
+  and uploads those re-saved since their upload: it cannot tell whether their
+  errors changed. The check is stored in a new database column
+  (`storage_objects.err_hash`); until a server has it, each machine relies on
+  its own record.
+- **`push` and `deploy` notice files rewritten while they run.** If `cfpipe`
+  replaced a file during a push, the new version could be recorded as uploaded
+  when the archive had the old one, so it was never sent, and `drop-local`
+  could delete the only copy. Such a file now fails ("rewritten on disk ...
+  push again") or, if it was rewritten after its upload, is sent by the next
+  push.
 - **`drop-local` keeps files that changed since their last deploy.** It deleted
   a local file once *any* version of it had been deployed, so a new local
   reduction could be lost. It now hashes every file and deletes only those
