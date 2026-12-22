@@ -17,6 +17,12 @@ pip install campfire-jwst==X.Y.Z
 
 ## Unreleased
 
+- **Sync: rows deleted on the server leave the local catalog.** An incremental
+  `campfire sync` kept spectra, files, photometry and line fits that `deploy
+  remove` or a redeploy's prune had deleted, and `campfire pull` then listed
+  the files as "no access". It now reads the server's deletion journal. The
+  journal reaches back a few days: a sync after a longer gap, and the first
+  one with this version, is a full one.
 - **`deploy lines` works on pulled observations.** It needed the
   `_summary.ecsv` that only a local reduction has. Without one it publishes
   the `_lines.fits` products on disk (`--source-ids` still narrows them),
