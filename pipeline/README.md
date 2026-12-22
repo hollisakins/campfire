@@ -67,7 +67,7 @@ cfpipe nirspec stage2 --obs <obs> --processes 4              # Calibration, mask
 cfpipe nirspec stage3 --obs <obs> --processes 4              # Outlier rejection, cube, background, extraction
 ```
 
-`zfit`, `linefit` and `summary` work on an IFU observation as on an MSA one. The products are one `<obs>_<grating>_<filter>_<id>_spec.fits` per target and grating/filter: the target's 1D spectrum (`SPEC1D`, as for MSA) and the background-subtracted cube it came from (`SCI`, `ERR`, ...; the layout is in `nirspec/ifu/spectrum.py`). The cube's WCS is tied to the field's NIRCam imaging when there is any. Working files beside them: the cube `<obs>_<grating>_<filter>_s3d.fits`, the source mask `<obs>_srcmask.fits`, and the QA plots (`_srcmask.pdf`, `_slicebg.pdf`, `_cube.pdf`, `_spec.pdf`). Targets are prior positions written into the observation, each with its extraction aperture:
+`zfit`, `linefit` and `summary` work on an IFU observation as on an MSA one. The products are one `<obs>_<grating>_<filter>_<id>_spec.fits` per target and grating/filter: the target's 1D spectrum (`SPEC1D`, as for MSA, plus `apcorr`: the point-source aperture correction for circular apertures of 0.10–0.50", to multiply the fluxes by; it is not applied) and the background-subtracted cube it came from (`SCI`, `ERR`, ...; the layout is in `nirspec/ifu/spectrum.py`). The cube's WCS is tied to the field's NIRCam imaging when there is any. Working files beside them: the cube `<obs>_<grating>_<filter>_s3d.fits`, the source mask `<obs>_srcmask.fits`, and the QA plots (`_srcmask.pdf`, `_slicebg.pdf`, `_cube.pdf`, `_spec.pdf`). Targets are prior positions written into the observation, each with its extraction aperture:
 
 ```toml
 [my_ifu_obs]

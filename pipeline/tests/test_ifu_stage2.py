@@ -446,3 +446,63 @@ def test_register_frames_applies_the_mask_correction(tmp_path, monkeypatch):
     assert not rebuilt and len(built) == 1
     _, rebuilt, _ = stage2.register_frames(obs, cal, {'offset': [0.1, 0.0]}, str(tmp_path))
     assert rebuilt and len(built) == 2
+
+# --- calibration of the rate files -------------------------------------------
+
+def _calibrate(monkeypatch, tmp_path, spec2, **kwargs):
+    from campfire_pipeline.common import crds_prefetch
+    rates = [str(tmp_path / f'jw{i}_nrs1_rate.fits') for i in range(3)]
+    fetched = []
+    monkeypatch.setattr(crds_prefetch, 'prefetch_references',
+                        lambda files, name: fetched.append((list(files), name)))
+    monkeypatch.setattr(stage2, 'run_spec2_single', spec2)
+    return rates, fetched, lambda: stage2.calibrate(rates, **kwargs)
+
+
+def test_references_are_fetched_for_the_uncalibrated_exposures(monkeypatch, tmp_path):
+    rates, fetched, run = _calibrate(
+        monkeypatch, tmp_path,
+        lambda f, **k: None if 'jw2' in f else f.replace('_rate', '_cal'))
+    (tmp_path / 'jw0_nrs1_cal.fits').write_bytes(b'')
+    # jw2 has no data on the detector: skipped, not a failure
+    assert run() == [f.replace('_rate', '_cal') for f in rates[:2]]
+    assert fetched == [(rates[1:], 'Spec2Pipeline')]
+
+
+def test_a_failed_exposure_stops_stage2_after_the_others(monkeypatch, tmp_path):
+    tried = []
+
+    def spec2(f, **k):
+        tried.append(f)
+        if 'jw0' in f:
+            raise FileNotFoundError('sflat')
+        return f.replace('_rate', '_cal')
+    rates, _, run = _calibrate(monkeypatch, tmp_path, spec2)
+    with pytest.raises(RuntimeError, match='1 of 3 rate files failed.*\n.*jw0_nrs1_rate.*sflat'):
+        run()
+    assert tried == rates
+
+
+def test_a_failed_rerun_leaves_no_old_calibrated_file(monkeypatch, tmp_path):
+    from jwst.pipeline import Spec2Pipeline
+    old = tmp_path / 'jw0_nrs1_cal.fits'
+    old.write_bytes(b'old')
+
+    def boom(*a, **k):
+        raise FileNotFoundError('sflat')
+    monkeypatch.setattr(Spec2Pipeline, 'call', boom)
+    with pytest.raises(FileNotFoundError):
+        stage2.run_spec2_single(str(tmp_path / 'jw0_nrs1_rate.fits'), overwrite=True)
+    assert not old.exists()
+
+
+def test_prefetch_downloads_each_set_of_references_once(monkeypatch):
+    from campfire_pipeline.common import crds_prefetch as cp
+    fetched = []
+    monkeypatch.setattr(cp, 'pipeline_reftypes', lambda name: ['sflat', 'area', 'pars-x'])
+    monkeypatch.setattr(cp, 'crds_params', lambda f: {'grating': f[0]})
+    monkeypatch.setattr(cp, 'recommend', lambda p, types: {
+        'sflat': f"sflat_{p['grating']}.fits", 'area': 'area.fits', 'pars-x': 'N/A'})
+    monkeypatch.setattr(cp, 'fetch', lambda p, types, name: fetched.append((name, types)))
+    cp.prefetch_references(['a1', 'a2', 'b1'], 'Spec2Pipeline')
+    assert fetched == [('a1', ['area', 'sflat']), ('b1', ['area', 'sflat'])]

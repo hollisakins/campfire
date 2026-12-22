@@ -209,9 +209,13 @@ def run_stage3(obs, stage_config, n_processes=1, overwrite=False, stage2_config=
     from campfire_pipeline.nirspec.ifu.stage2 import register_frames
 
     log(f"IFU stage 3 config for {obs.name}: {stage_config}")
-    cal_files = [f.replace('_rate.fits', '_cal.fits')
-                 for f in obs.select_files(obs.glob('_rate.fits'))]
-    cal_files = [f for f in cal_files if os.path.exists(f)]
+    expected = [f.replace('_rate.fits', '_cal.fits')
+                for f in obs.select_files(obs.glob('_rate.fits'))]
+    cal_files = [f for f in expected if os.path.exists(f)]
+    missing = [os.path.basename(f) for f in expected if f not in cal_files]
+    if missing:
+        log(f"{len(missing)} of {len(expected)} rate files have no calibrated frame (no data "
+            f"on the detector, or stage2 failed): {', '.join(missing)}")
     if not cal_files:
         raise RuntimeError(f"No calibrated frames for observation {obs.name}: run stage2 first")
     mask_file = os.path.join(obs.workspace_dir, f'{obs.name}_srcmask.fits')

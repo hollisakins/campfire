@@ -4,7 +4,10 @@ For each rate file:
 
 1. ``Spec2Pipeline`` with its per-exposure ``cube_build`` and ``extract_1d``
    skipped (neither feeds stage 3). An exposure whose disperser puts no
-   light on the detector (the prism on NRS2) is skipped.
+   light on the detector (the prism on NRS2) is skipped. The reference
+   files are downloaded before the workers start, and an exposure that
+   fails stops the stage once the others are done: a cube with exposures
+   missing looks like any other. A rerun calibrates only what is missing.
 2. **Masks.** Failed-open shutter pixels, which ``msa_flagging`` marks but
    leaves in, are grown and set ``DO_NOT_USE``; so are the outer pixels of
    each slice, where the flat and the slice-edge losses are least certain.
@@ -65,7 +68,7 @@ def run_spec2_single(rate_file, failed_open_grow=2, slice_edge=2, overwrite=Fals
     """Calibrate one rate file and apply the stage 2 masks.
 
     Returns the ``_cal.fits`` path, or None when the exposure has no data on
-    its detector or the pipeline failed.
+    its detector.
     """
     from stdatamodels.jwst.datamodels import dqflags
 
@@ -74,6 +77,8 @@ def run_spec2_single(rate_file, failed_open_grow=2, slice_edge=2, overwrite=Fals
     if overwrite or not os.path.exists(cal_file):
         from jwst.assign_wcs.util import NoDataOnDetectorError
         from jwst.pipeline import Spec2Pipeline
+        if os.path.exists(cal_file):
+            os.remove(cal_file)   # so that a failure does not leave the old one
         try:
             Spec2Pipeline.call(
                 rate_file, output_dir=workspace, save_results=True,
@@ -81,13 +86,6 @@ def run_spec2_single(rate_file, failed_open_grow=2, slice_edge=2, overwrite=Fals
         except NoDataOnDetectorError:
             log(f"{os.path.basename(rate_file)}: no data on this detector, skipped")
             return None
-        except Exception as e:
-            log(f"ERROR: Spec2Pipeline FAILED for {rate_file}: {e}")
-            import traceback
-            log(traceback.format_exc())
-            return None
-    if not os.path.exists(cal_file):
-        return None
 
     with fits.open(cal_file, mode='update') as hdul:
         if not hdul[0].header.get('CFIFUMSK', False):
@@ -100,6 +98,44 @@ def run_spec2_single(rate_file, failed_open_grow=2, slice_edge=2, overwrite=Fals
             hdul[0].header['CFFOGROW'] = (int(failed_open_grow), '[pix] growth of failed-open pixels')
             hdul[0].header['CFSLEDGE'] = (int(slice_edge), '[pix] slice edge masked')
     return cal_file
+
+
+def _try_spec2(rate_file, **kwargs):
+    """``(cal file or None, error or None)`` of one rate file, so that one
+    failure does not discard the exposures that were calibrated."""
+    from campfire_pipeline.common.parallel import _RetryOnIOError
+    try:
+        return _RetryOnIOError(run_spec2_single)(rate_file, **kwargs), None
+    except Exception as e:
+        import traceback
+        log(f"ERROR: Spec2Pipeline FAILED for {rate_file}: {e}\n{traceback.format_exc()}")
+        return None, f"{type(e).__name__}: {e}"
+
+
+def calibrate(rate_files, n_processes=1, overwrite=False, **kwargs):
+    """Run Spec2 and the masks on *rate_files*; returns the ``_cal.fits`` paths.
+
+    Raises when any exposure failed, after all of them were tried.
+    """
+    from campfire_pipeline.common.crds_prefetch import prefetch_references
+    from campfire_pipeline.common.parallel import dispatch
+
+    pending = [f for f in rate_files
+               if overwrite or not os.path.exists(f.replace('_rate.fits', '_cal.fits'))]
+    if pending:
+        prefetch_references(pending, 'Spec2Pipeline')
+    results = dispatch(_try_spec2, rate_files, n_processes=n_processes,
+                       overwrite=overwrite, **kwargs)
+    failed = [f"  {os.path.basename(f)}: {error}"
+              for f, (_, error) in zip(rate_files, results) if error]
+    if failed:
+        raise RuntimeError(
+            f"{len(failed)} of {len(rate_files)} rate files failed to calibrate; run stage2 "
+            "again to retry them:\n" + "\n".join(failed))
+    cal_files = sorted(f for f, _ in results if f)
+    log(f"{len(cal_files)} of {len(rate_files)} rate files calibrated, "
+        f"{len(rate_files) - len(cal_files)} with no data on the detector")
+    return cal_files
 
 
 def _restored_sci(hdul):
@@ -330,11 +366,9 @@ def run_stage2(obs, stage_config, n_processes=1, overwrite=False, root=None):
     rate_files = obs.select_files(obs.glob('_rate.fits'))
     if not rate_files:
         raise RuntimeError(f"No rate files for observation {obs.name}: run stage1 first")
-    cal_files = dispatch(run_spec2_single, rate_files, n_processes=n_processes, retry=True,
-                         failed_open_grow=stage_config['failed_open_grow'],
-                         slice_edge=stage_config['slice_edge'], overwrite=overwrite)
-    cal_files = sorted(f for f in cal_files if f)
-    log(f"{len(cal_files)} of {len(rate_files)} rate files calibrated")
+    cal_files = calibrate(rate_files, n_processes=n_processes, overwrite=overwrite,
+                          failed_open_grow=stage_config['failed_open_grow'],
+                          slice_edge=stage_config['slice_edge'])
     if not cal_files:
         return cal_files
 

@@ -15,7 +15,7 @@ downloaded), groups the exposures by the exact set of files recommended, and
 downloads each distinct set once. Whatever selection keys any rmap uses now or
 later, the warmed set is the set the workers will request.
 
-Mirrors the NIRSpec pattern in ``nirspec/stage1.py`` and ``nirspec/stage2.py``.
+The CRDS calls are in ``common/crds_prefetch.py``, shared with NIRSpec's IFU stage 2.
 
 Two anchors keep the warmed set aligned with what the run will actually use:
 
@@ -35,94 +35,14 @@ opening them, so re-running a finished field opens nothing.
 import os
 import time
 
+from campfire_pipeline.common.crds_prefetch import (
+    crds_params as _crds_params,
+    fetch as _fetch,
+    is_file as _is_file,
+    pipeline_reftypes as _reftypes,
+    recommend as _recommend,
+)
 from campfire_pipeline.common.io import log
-
-
-_REFTYPES_CACHE = {}
-
-
-def _config_reftype(cls):
-    """The ``pars-*`` reftype stpipe looks up for a step or pipeline class."""
-    getter = getattr(cls, 'get_config_reftype', None)
-    if getter is not None:
-        try:
-            return getter()
-        except Exception:
-            pass
-    return f"pars-{cls.__name__.lower()}"
-
-
-def _reftypes(pipeline_name):
-    """Return the deduplicated reftypes a JWST pipeline run asks CRDS for.
-
-    The calibration ``reference_file_types`` (an instance property aggregated
-    from the substeps, with duplicates when steps share refs) followed by the
-    ``pars-*`` parameter reftypes of the pipeline and of each of its steps.
-    """
-    if pipeline_name in _REFTYPES_CACHE:
-        return _REFTYPES_CACHE[pipeline_name]
-    from jwst import pipeline as jwst_pipeline
-    cls = getattr(jwst_pipeline, pipeline_name)
-    candidates = list(cls().reference_file_types)
-    candidates.append(_config_reftype(cls))
-    for step_cls in getattr(cls, 'step_defs', {}).values():
-        candidates.append(_config_reftype(step_cls))
-    seen = set()
-    out = []
-    for r in candidates:
-        if r not in seen:
-            seen.add(r)
-            out.append(r)
-    _REFTYPES_CACHE[pipeline_name] = out
-    return out
-
-
-def _crds_params(uncal_file):
-    """Build the canonical CRDS lookup parameters dict from an uncal.
-
-    Goes through the JWST datamodel layer so the rmap match resolves to the
-    same files ``Step.get_reference_file()`` will pick at run-time. Building
-    the dict by hand from ``fits.getheader`` risks drift on derived/normalized
-    keys (e.g. ``CHANNEL`` for NIRCam) and silently downloads the wrong
-    references.
-    """
-    from stdatamodels.jwst import datamodels
-    with datamodels.open(uncal_file) as model:
-        return dict(model.get_crds_parameters())
-
-
-def _is_file(value):
-    """True for a recommended reference file name (not ``N/A`` / not found)."""
-    if not isinstance(value, str) or not value:
-        return False
-    upper = value.upper()
-    return 'N/A' not in upper and 'NOT FOUND' not in upper
-
-
-def _recommend(params, reftypes):
-    """``{reftype: file}`` CRDS recommends for ``params``; downloads nothing."""
-    import crds
-    return crds.getrecommendations(params, reftypes=reftypes,
-                                   observatory='jwst')
-
-
-def _fetch(params, reftypes, key_label):
-    """Run one ``crds.getreferences()`` under the CRDS cache lock; non-fatal.
-
-    A failure is logged and swallowed: the warm-up is best-effort, and a
-    worker that still misses a reference downloads it itself.
-    """
-    import crds
-    from crds.core import crds_cache_locking
-    try:
-        with crds_cache_locking.get_cache_lock():
-            refs = crds.getreferences(params, reftypes=reftypes,
-                                      observatory='jwst')
-        cached = [k for k, v in refs.items() if _is_file(v)]
-        log(f"  Cached {len(cached)}/{len(reftypes)} references: "
-            f"{', '.join(sorted(cached))}")
-    except Exception as e:
-        log(f"  CRDS prefetch warning for {key_label}: {e}")
 
 
 def prefetch_process_references(field, filters, status=None, overwrite=False):

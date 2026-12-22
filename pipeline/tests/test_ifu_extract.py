@@ -78,6 +78,20 @@ def test_missing_spaxels_are_made_up_from_the_profile_or_left_nan():
     assert np.isnan(out['fnu'][2]) and out['coverage'][2] < 0.8
 
 
+def test_aperture_correction():
+    from campfire_pipeline.nirspec.ifu.apcorr import aperture_correction
+
+    wave = np.array([0.6, 1.8, 3.0, 5.0, 5.3])
+    table = np.array([aperture_correction(wave, r) for r in np.arange(0.10, 0.501, 0.02)])
+    assert np.all(table > 1) and np.all(np.diff(table, axis=0) < 0)
+    # measured on the stars at 1.8 and 5.0 micron
+    assert 1 / aperture_correction(wave, 0.15)[[1, 3]] == pytest.approx([0.731, 0.582], abs=0.002)
+    assert np.all(np.isnan(aperture_correction(wave, 0.09)))
+    assert np.all(np.isnan(aperture_correction(wave, 0.51)))
+    assert np.all(np.isnan(aperture_correction(wave, 0.4, 0.2)))
+    assert np.isnan(aperture_correction([0.55, 5.4], 0.25)).all()
+
+
 # --- the spectrum file --------------------------------------------------------
 
 # a prism-like non-linear wavelength grid, as cube_build writes it with linear_wave=False
@@ -170,6 +184,10 @@ def test_spectrum_file_is_the_spectrum_and_its_cube(tmp_path, table):
         assert h['APERTURE'].data.sum() * SCALE ** 2 == pytest.approx(np.pi * 0.25 ** 2, rel=0.03)
         assert list(h['EXPOSURES'].data['source_ra']) == [53.0, 53.0]
         assert set(h['SPEC1D'].columns.names) >= {'wave', 'fnu', 'fnu_err', 'flam', 'flam_err'}
+        # the correction is offered, not applied
+        assert np.allclose(h['SPEC1D'].data['fnu'], spec['fnu']) and p['CFAPCORR'] is False
+        inside = h['SPEC1D'].data['wave'] < 5.3
+        assert np.all(h['SPEC1D'].data['apcorr'][inside] > 1.1)
     wav, flux, err, mask = _load_and_prepare_spectrum(path)
     assert mask.sum() == 30 - 10 and np.allclose(flux, spec['fnu'])   # it drops 5 at each end
     meta = read_fits_metadata(tmp_path / 'obs_prism_clear_3_spec.fits', 'obs')
