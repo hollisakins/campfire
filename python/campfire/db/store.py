@@ -1775,8 +1775,8 @@ class LocalStore:
         behind ``campfire verify --deep``. Where hashing is load-bearing it
         happens elsewhere regardless: downloads stream-hash against
         ``content_hash``, a pull hashes every file it would replace, push
-        hashes changed candidates for dedup identity, and ``drop-local
-        --verify`` content-verifies before deleting.
+        hashes changed candidates for dedup identity, and ``drop-local``
+        hashes every file before deleting it.
 
         Returns counts: ``cleared``, ``discovered``, ``changed`` (files that
         are not, or no longer known to be, the server's bytes) and ``rehashed``

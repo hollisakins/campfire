@@ -22,6 +22,13 @@ pip install campfire-jwst==X.Y.Z
   it now leaves the orientation to the viewer, as for every other field
   (#815). A dataset already deployed changes when it is rebuilt and deployed
   again.
+- **`drop-local` keeps files that changed since their last deploy.** It deleted
+  a local file once *any* version of it had been deployed, so a new local
+  reduction could be lost. It now hashes every file and deletes only those
+  identical to their cloud copy, which makes a large field slower. An exposure
+  re-saved since its deploy is kept even when its pixels and WCS are the same,
+  since its variance arrays may differ. `--verify` is still accepted and has no
+  effect. The restore hint shows the current `campfire pull` syntax.
 - **`campfire pull` keeps files changed on this machine.** A pull replaced any
   file that differed from the server's, so a new local reduction was
   overwritten by the older deployed one, with no copy kept: by `pull --stale`,

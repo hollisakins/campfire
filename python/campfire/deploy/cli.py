@@ -942,23 +942,22 @@ def revoke(ctx, config_path, obs, dry_run, local, field, instruments):
 @click.option('--obs', multiple=True, cls=_VariadicOption,
               help='NIRSpec observation name(s) whose local product files to delete.')
 @click.option('--field', 'fields', multiple=True, cls=_VariadicOption,
-              help='NIRCam field name(s) whose local product files to delete.')
-@click.option('--verify', is_flag=True,
-              help='Hash each local file and require it to match the registry sha256 '
-                   'before deleting (default: trust the registry row exists + has a hash).')
+              help='Imaging field name(s) whose local product files to delete.')
+@click.option('--verify', is_flag=True, hidden=True,
+              help='No effect: every file is verified. Accepted for older scripts.')
 @click.option('--yes', is_flag=True, help='Actually delete (default is a dry-run preview).')
 @click.option('--local', is_flag=True, help='Use local Supabase (127.0.0.1:54321).')
 @click.pass_context
 def delete_local(ctx, config_path, obs, fields, verify, yes, local):
-    """Delete local product files that are verified-present in cloud storage (B4).
+    """Delete local product files whose exact bytes are in cloud storage.
 
-    Scope by NIRSpec `--obs` and/or NIRCam `--field`. The verified-in-cloud
-    interlock: only files that have an *active registry row carrying a sha256
-    hash* are candidates, so a local file is never deleted unless a verified cloud
-    copy exists. --verify additionally requires the local file to hash-match the
-    cloud copy. Files with no registry row are never touched. Dry-run by default —
-    pass --yes to unlink. The delete half of the reduce -> deploy -> delete-local
-    -> re-download restore loop.
+    Scope by NIRSpec `--obs` and/or imaging `--field`. Every local file is hashed
+    and deleted only when it matches the sha256 of its deployed copy. A file
+    changed since its last deploy, or never deployed, is kept. Dry-run by default:
+    pass --yes to delete. Both read every file, so a large field takes a while.
+
+    An exposure re-saved since its deploy is kept even when its pixels and WCS
+    are the same, because its variance arrays may not be.
     """
     from campfire.deploy import registry as reg
     from campfire.config import products_dir
@@ -973,16 +972,19 @@ def delete_local(ctx, config_path, obs, fields, verify, yes, local):
 
     grand_deleted = 0
     grand_bytes = 0
+    differing = 0
     scopes = [('obs', o) for o in obs] + [('field', f) for f in fields]
     for kind, name in scopes:
-        plan = (reg.plan_delete_local(sb, None, proot, field=name, verify=verify)
+        plan = (reg.plan_delete_local(sb, None, proot, field=name, progress=True)
                 if kind == 'field'
-                else reg.plan_delete_local(sb, name, proot, verify=verify))
+                else reg.plan_delete_local(sb, name, proot, progress=True))
         print(f"\n{name}: {len(plan.deletable)} deletable "
               f"({_fmt_bytes(plan.total_bytes)}), {len(plan.skipped)} skipped, "
               f"{len(plan.absent)} registered-but-absent")
         for local_path, _key, reason in plan.skipped:
             print(f"  skip {local_path.name}: {reason}")
+            if reason == reg.DIFFERS_FROM_CLOUD:
+                differing += 1
         if not yes:
             for local_path, _key, _size in plan.deletable[:10]:
                 print(f"  [dry-run] would delete {local_path}")
@@ -991,19 +993,33 @@ def delete_local(ctx, config_path, obs, fields, verify, yes, local):
             continue
         for local_path, _key, size in plan.deletable:
             try:
+                if plan.changed_since_hashed(local_path):
+                    print(f"  skip {local_path.name}: changed while files were being checked")
+                    continue
                 local_path.unlink()
                 grand_deleted += 1
                 grand_bytes += size
             except OSError as e:
                 print(f"  ! failed to delete {local_path}: {e}")
 
+    if differing:
+        print(f"\nKept {differing} file(s) that differ from their cloud copy: "
+              f"deploy them first.")
+        if fields:
+            print("A deploy skips an exposure when only its error arrays or header changed, "
+                  "and a manifest rebuilt for the same mosaic: delete those by hand if you "
+                  "do not need them.")
     if yes:
-        print(f"\nDeleted {grand_deleted} files ({_fmt_bytes(grand_bytes)} freed). "
-              f"Restore with: campfire pull spec --obs <name> "
-              f"(or --field <name> --intermediate for NIRCam).")
+        print(f"\nDeleted {grand_deleted} files ({_fmt_bytes(grand_bytes)} freed).")
+        if grand_deleted:
+            print("Restore with:")
+            for flag, names, modality in (('--obs', obs, SPECTROSCOPY),
+                                          ('--field', fields, IMAGING)):
+                if names:
+                    print(f"  campfire pull {modality.alias} {flag} {' '.join(names)} "
+                          f"--products {','.join(modality.product_names())}")
     else:
-        print(f"\nDry run — pass --yes to delete. Interlock: only registered, "
-              f"sha256-hashed{'+verified' if verify else ''} files are candidates.")
+        print("\nDry run — pass --yes to delete.")
 
 
 @deploy_group.command()
