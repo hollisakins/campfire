@@ -105,12 +105,16 @@ campfire pull spec --field cosmos --grating PRISM         # ... of a field, one 
 campfire pull spec --obs ember_uds_p4 --products spectra,exposures
 campfire pull im --field cosmos --filters f444w --tile A1 # mosaics
 campfire pull im --field nep --products exposures,expmaps # inputs for your own mosaics
-campfire pull --stale                                     # re-download reprocessed files, any modality
+campfire pull --stale                                     # replace files reprocessed on the server, any modality
 ```
 
 `--products` defaults to the finals (`spectra` / `mosaics`); `--instrument` defaults to every
 instrument of the modality. A narrower (`--grating`, `--filters`, `--tile`) that matches nothing
 is an error listing what is available. `campfire push spec|im` takes the same options.
+
+A pull never replaces a file changed on this machine since it was downloaded or deployed, such
+as a new reduction: it keeps the file and lists it. `--force` takes the archive's version and
+moves yours to `.superseded/` beside it.
 
 ### 2b. Publish emission-line fits (deploy machines)
 

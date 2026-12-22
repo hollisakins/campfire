@@ -52,11 +52,10 @@ The first sync is a full one, and so is the next one after a few days without a 
 Syncing catalog (updating existing)...
 ✓ Incremental sync complete: 146 observations, 212 objects, 530 spectra updated.
 
-⚠ 3 local file(s) have been updated on the server.
-  Run: campfire pull --stale
+⚠ 3 local file(s) updated on the server. Run: campfire pull --stale
 ```
 
-It also names the latest data release, and says when your program access has changed since the last full sync (run `campfire sync --full` then).
+Files you changed on your machine are counted on their own line. The sync also names the latest data release, and says when your program access has changed since the last full sync (run `campfire sync --full` then).
 
 ---
 
@@ -109,11 +108,14 @@ campfire pull --provenance paper.campfire.json # the files a provenance file rec
 | `--filters NAME` | im | Only these filters |
 | `--tile NAME` | im | Only mosaics of these tiles |
 | `--dr TAG` | spec, im | From a data release (see [Data releases](#data-releases)) |
+| `--force` | all but `--dr`, `--provenance` | Also replace files changed on your machine |
 | `--workers N` | all | Parallel downloads (default 4) |
 | `--yes` | all | Do not ask for confirmation |
 | `--dry-run` | all | Show what would be downloaded, without downloading |
 
 An option that takes names accepts several, separated by spaces or by repeating the option. A narrowing option that matches nothing is an error that lists what is available. Only new or changed files are downloaded, and each is checked against its sha256.
+
+A file you changed since it was downloaded or deployed, such as your own reduction, is kept and listed. `--force` replaces it with the archive's version and moves yours to `.superseded/` in the same folder.
 
 ```
 Checking files...
@@ -275,7 +277,7 @@ Catalog: 146 observations (last synced 2026-12-01 14:30)
   capers_cosmos_p1          480/960      —               750.0 MB
   ceers1                    312/312      —               118.4 MB
 
-⚠ 3 local file(s) updated on server. Run: campfire pull --stale
+⚠ 3 local file(s) updated on the server. Run: campfire pull --stale
 
 Disk usage: 868.4 MB
 ```

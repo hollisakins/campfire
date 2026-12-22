@@ -702,7 +702,7 @@ def sync_metadata(
 
     export_catalogs(store, meta_dir)
 
-    # 4. Detect stale local files (server hash != local hash, via the mirror)
+    # 4. Detect stale local files (only the server's copy moved, via the mirror)
     stale = store.get_stale_objects()
 
     obs_set = set(store.get_synced_observations())
@@ -798,8 +798,14 @@ def _download_and_verify_key(
     are the decompressed content — matching the registry ``content_hash`` /
     ``size_bytes`` (both describe the plain ``.fits``). ``products_relpath``
     already strips the ``.gz`` from the destination path.
+
+    A planned row (``storage.pull_plan``) carries the stat its destination had
+    when it was judged replaceable: a file that changed since (a reduction
+    running meanwhile) is kept, and the download fails. A ``forced`` row's file
+    is set aside.
     """
     from .config import products_relpath
+    from .storage.pull_plan import local_stat, same_stat, set_aside
     from campfire_layout import is_compressed_key
 
     key = obj["storage_key"]
@@ -848,6 +854,12 @@ def _download_and_verify_key(
                 f"Hash mismatch for {key}: expected {expected}, got {computed_hash}"
             )
 
+        if "local_stat" in obj:
+            if not same_stat(local_stat(local_path), obj["local_stat"]):
+                tmp_path.unlink()
+                raise DownloadError("the file on this machine changed during the pull; kept")
+            if obj["status"] == "forced":
+                set_aside(local_path, obj["local_file_hash"])
         tmp_path.rename(local_path)
         st = local_path.stat()
         return {
@@ -879,27 +891,41 @@ def download_objects(
     filters: Optional[List[str]] = None,
     dr: Optional[str] = None,
     tiles: Optional[List[str]] = None,
+    stale_only: bool = False,
+    force: bool = False,
+    plan=None,
 ) -> dict:
     """Download storage objects for the given observations/fields + product types.
 
     The single, product-type-agnostic download engine: plan locally from the
     storage_objects mirror, presign the to-download set, fetch in parallel,
-    verify ``content_hash``, and record local state. ``fields`` selects
+    verify ``content_hash``, and record local state. Files changed on this
+    machine since they were last downloaded or pushed are kept, and counted in
+    ``kept``; ``force`` sets them aside and replaces them
+    (``storage.pull_plan``). *plan* is a :class:`~campfire.storage.pull_plan.PullPlan`
+    the caller already made, and stands for the selection. ``fields`` selects
     field-scoped NIRCam rows (``observation IS NULL``); ``filters`` narrows those
     to specific NIRCam filters and ``tiles`` their mosaics to specific tiles. Used for NIRSpec finals, intermediates, and
     NIRCam alike. With ``dr=<tag>`` (``campfire pull spec --dr``) the store is the
     release's, the urls are the release's archived copies, and the verified
     ``content_hash`` is the hash of those bytes (the release store carries it).
+    A release tree holds the release's bytes and nothing else, so any other file
+    in it is replaced.
     """
-    pending = store.get_pending_objects(
-        observations=list(observations),
-        product_types=list(product_types),
-        gratings=gratings,
-        fields=list(fields) if fields else None,
-        filters=list(filters) if filters else None,
-        tiles=list(tiles) if tiles else None,
-    )
-    to_download = [row for rows in pending.values() for row in rows]
+    from .storage.pull_plan import PullPlan, plan_pull
+
+    if plan is None:
+        pending = store.get_pending_objects(
+            observations=list(observations),
+            product_types=list(product_types),
+            gratings=gratings,
+            fields=list(fields) if fields else None,
+            filters=list(filters) if filters else None,
+            tiles=list(tiles) if tiles else None,
+            stale_only=stale_only,
+        )
+        plan = PullPlan(fetch=pending) if dr else plan_pull(store, pending, products_dir, force=force)
+    to_download = plan.rows
 
     stats = {
         "to_download": len(to_download),
@@ -907,7 +933,8 @@ def download_objects(
         "downloaded": 0,
         "failed": 0,
         "unauthorized": 0,
-        "by_observation": {obs: len(rows) for obs, rows in pending.items()},
+        "kept": len(plan.kept),
+        "by_observation": {obs: len(rows) for obs, rows in plan.fetch.items()},
     }
 
     if dry_run or not to_download:

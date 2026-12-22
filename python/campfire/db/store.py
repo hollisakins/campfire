@@ -52,7 +52,7 @@ from campfire.modality import client_product_types
 #   science-only NIRCam identity, and the pushed_* columns carry the PUSH-side
 #   bookkeeping (`campfire push` / deploy dedup) — the mirror now serves both
 #   transfer directions.
-SCHEMA_VERSION = 14  # 14: the six catalog tables from campfire.model (<thing>_id integer keys, <thing>_name names; lines and long photometry tables; lists as JSON); 13: spectra.filter (#683); 12: line_fits / catalog_matches table names; 11: objects.needs_review; 10: spectra.science_hash; 9: line_fits
+SCHEMA_VERSION = 15  # 15: storage_objects.synced_hash; 14: the six catalog tables from campfire.model (<thing>_id integer keys, <thing>_name names; lines and long photometry tables; lists as JSON); 13: spectra.filter (#683); 12: line_fits / catalog_matches table names; 11: objects.needs_review; 10: spectra.science_hash; 9: line_fits
 
 #: ``_meta`` key holding the catalog model version the six model tables were built from.
 MODEL_VERSION_META = "mirror_model_version"
@@ -269,8 +269,13 @@ CREATE TABLE IF NOT EXISTS _meta (
 -- local↔cloud availability layer for every product type and BOTH transfer
 -- directions. Server columns mirror /api/v1/sync/storage (content_hash is the
 -- server's authoritative whole-file hash; sci_dq_hash the science-only NIRCam
--- identity). The local_* columns track what's materialized on disk (pull side);
--- the pushed_* columns track what this machine last confirmed in the cloud
+-- identity). The local_* columns track what's materialized on disk (pull side).
+-- synced_hash is the content_hash this machine's copy last had in common with
+-- the archive (its last download or push): the base that tells a file the
+-- server moved from one changed here (campfire.storage.pull_plan). A copy whose
+-- file changed since it was recorded has local_path but no local_file_hash
+-- until something reads it.
+-- The pushed_* columns track what this machine last confirmed in the cloud
 -- (push side: pushed_identity is the content identity — sci_dq for NIRCam
 -- exposures, whole-file otherwise — at last successful push, pushed_mtime/size
 -- the file stat at that moment, giving the rsync-style skip-without-rehashing
@@ -301,6 +306,7 @@ CREATE TABLE IF NOT EXISTS storage_objects (
     local_file_hash TEXT,
     local_file_mtime REAL,
     local_file_size INTEGER,
+    synced_hash TEXT,
     synced_at TEXT,
     pushed_identity TEXT,
     pushed_mtime REAL,
@@ -399,6 +405,10 @@ def _carried_storage_rows(db_path: Path) -> List[dict]:
     for r in rows:
         if "spectrum_name" not in r and "spectrum_id" in r:
             r["spectrum_name"] = r.pop("spectrum_id")
+        # before version 15 no base was recorded: a copy on record as the
+        # server's bytes has them as its base, any other has none
+        if "synced_hash" not in r and r.get("local_file_hash") == r.get("content_hash"):
+            r["synced_hash"] = r.get("local_file_hash")
     return rows
 
 
@@ -1561,11 +1571,17 @@ class LocalStore:
         fields: Optional[List[str]] = None,
         filters: Optional[List[str]] = None,
         tiles: Optional[List[str]] = None,
+        stale_only: bool = False,
     ) -> Dict[str, List[dict]]:
-        """Find storage objects that need downloading, grouped by scope.
+        """Find storage objects not on this machine as the server has them,
+        grouped by scope.
 
         A row is pending if it isn't materialized locally, or its local hash no
-        longer matches the server's content_hash. ``gratings`` narrows NIRSpec
+        longer matches the server's content_hash. Not all of it is to be
+        downloaded: ``campfire.storage.pull_plan`` keeps the files changed on
+        this machine. ``stale_only`` narrows to files on this machine whose
+        server copy moved since the last download or push (or that have no
+        such base on record). ``gratings`` narrows NIRSpec
         finals (joined to the science spectrum); the registry has no grating
         column, so exposure-level intermediates are always included. ``filters``
         narrows per-filter NIRCam products against the typed ``filter`` scope
@@ -1612,13 +1628,16 @@ class LocalStore:
             "(so.local_file_hash IS NULL OR "
             "(so.content_hash IS NOT NULL AND so.local_file_hash != so.content_hash))"
         )
+        if stale_only:
+            where.append("so.local_path IS NOT NULL AND so.content_hash IS NOT so.synced_hash")
         where_sql = " AND ".join(where)
 
         rows = self._conn.execute(
             f"""
             SELECT so.storage_key, so.content_hash, so.size_bytes, so.product_type,
                    so.observation, so.field, so.filter, so.spectrum_name, so.exposure_ref,
-                   so.local_file_hash
+                   so.local_path, so.local_file_hash, so.local_file_mtime, so.local_file_size,
+                   so.synced_hash
             FROM storage_objects so
             {join}
             WHERE {where_sql}
@@ -1638,7 +1657,7 @@ class LocalStore:
                     d["product_type"], d.get("field") or "",
                     d["storage_key"].rsplit("/", 1)[-1], tile_set):
                 continue
-            d["status"] = "new" if d["local_file_hash"] is None else "updated"
+            d["status"] = "new" if d["local_path"] is None else "updated"
             # NIRSpec rows key on observation; field-scoped NIRCam rows
             # (observation NULL) key on field.
             result.setdefault(d["observation"] or d.get("field"), []).append(d)
@@ -1652,43 +1671,62 @@ class LocalStore:
         local_file_size: Optional[int] = None,
         local_file_mtime: Optional[float] = None,
     ) -> None:
-        """Record that a storage object has been materialized locally."""
-        now = datetime.now(timezone.utc).isoformat()
-        self._conn.execute(
-            """UPDATE storage_objects SET local_path = ?, local_file_hash = ?,
-               local_file_mtime = ?, local_file_size = ?, synced_at = ?
-               WHERE storage_key = ?""",
-            (local_path, local_file_hash, local_file_mtime, local_file_size, now, storage_key),
-        )
-        self._conn.commit()
+        """Record that the file on disk is the archive's: downloaded, pushed,
+        or found to be. ``local_file_hash`` becomes the base (``synced_hash``)
+        a later pull compares with."""
+        self.mark_objects_synced([{
+            "storage_key": storage_key, "local_path": local_path, "local_file_hash": local_file_hash,
+            "local_file_size": local_file_size, "local_file_mtime": local_file_mtime}])
 
     def mark_objects_synced(self, rows) -> None:
         """:meth:`mark_object_synced` for many rows (dicts with ``storage_key``,
         ``local_path`` and the ``local_file_*`` values) in one transaction."""
         now = datetime.now(timezone.utc).isoformat()
         self._conn.executemany(
-            """UPDATE storage_objects SET local_path = ?, local_file_hash = ?,
+            """UPDATE storage_objects SET local_path = ?, local_file_hash = ?, synced_hash = ?,
                local_file_mtime = ?, local_file_size = ?, synced_at = ?
                WHERE storage_key = ?""",
-            [(r["local_path"], r.get("local_file_hash"), r.get("local_file_mtime"),
-              r.get("local_file_size"), now, r["storage_key"]) for r in rows],
+            [(r["local_path"], r.get("local_file_hash"), r.get("local_file_hash"),
+              r.get("local_file_mtime"), r.get("local_file_size"), now, r["storage_key"]) for r in rows],
         )
         self._conn.commit()
 
+    def mark_objects_changed(self, rows) -> None:
+        """Record files that are not the archive's bytes (same dicts as
+        :meth:`mark_objects_synced`). The base stays what it was;
+        ``local_file_hash`` None is a file that changed and was not read."""
+        self._conn.executemany(
+            """UPDATE storage_objects SET local_path = ?, local_file_hash = ?,
+               local_file_mtime = ?, local_file_size = ? WHERE storage_key = ?""",
+            [(r["local_path"], r.get("local_file_hash"), r.get("local_file_mtime"),
+              r.get("local_file_size"), r["storage_key"]) for r in rows],
+        )
+        self._conn.commit()
+
+    _LOCAL_STATE_SELECT = """
+        SELECT storage_key, observation, field, product_type, spectrum_name,
+               local_path, content_hash AS server_hash, local_file_hash, synced_hash
+        FROM storage_objects
+        WHERE status = 'active' AND local_path IS NOT NULL AND content_hash IS NOT NULL
+    """
+
     def get_stale_objects(self) -> List[dict]:
-        """Locally materialized objects whose server hash differs from local."""
+        """Files on this machine that only the server changed since they were
+        downloaded or pushed: the ones a pull replaces."""
         rows = self._conn.execute(
-            """
-            SELECT storage_key, observation, field, product_type, spectrum_name,
-                   local_path, content_hash AS server_hash, local_file_hash
-            FROM storage_objects
-            WHERE local_path IS NOT NULL
-              AND content_hash IS NOT NULL
-              AND local_file_hash IS NOT NULL
-              AND content_hash != local_file_hash
-            """
-        ).fetchall()
+            self._LOCAL_STATE_SELECT
+            + " AND local_file_hash = synced_hash AND content_hash != synced_hash").fetchall()
         return [dict(r) for r in rows]
+
+    def get_changed_objects(self) -> List[dict]:
+        """Files changed on this machine since they were downloaded or pushed
+        (or never either): the ones a pull keeps. ``server_moved`` marks those
+        the server has another version of, too."""
+        rows = self._conn.execute(
+            self._LOCAL_STATE_SELECT
+            + " AND (local_file_hash IS NULL OR (local_file_hash != content_hash"
+              " AND local_file_hash IS NOT synced_hash))").fetchall()
+        return [{**dict(r), "server_moved": r["server_hash"] != r["synced_hash"]} for r in rows]
 
     def verify_local_objects(
         self,
@@ -1704,9 +1742,10 @@ class LocalStore:
     ) -> dict:
         """Reconcile the storage_objects mirror's local state with the filesystem.
 
-        Clears rows whose file vanished, re-checks files whose stat changed, and
-        discovers already-present files (a fresh mirror after a schema bump — or
-        a reducer tree the pipeline wrote — gets adopted into the ledger).
+        Clears rows whose file vanished, notes files whose stat changed since
+        they were recorded, and discovers already-present files (a fresh mirror
+        after a schema bump — or a reducer tree the pipeline wrote — gets
+        adopted into the ledger).
         Scoped to mirrored, downloadable product types, and optionally to
         ``observations`` (NIRSpec) / ``fields`` (field-scoped NIRCam rows).
 
@@ -1714,19 +1753,26 @@ class LocalStore:
         ONE bulk directory scan — candidate directories are derived from the
         keys and listed with ``os.scandir`` (READDIRPLUS-friendly, threaded
         across directories), so no per-file stat calls and, by default, **no
-        file reads**. A present file whose size matches the server's
-        ``size_bytes`` ADOPTS the server ``content_hash`` as its local hash —
-        a presumption, not a verification (accepted trade-off: same-size silent
-        corruption goes undetected; truncation/partials are caught by the size
-        check). A size mismatch clears/skips the row so the object shows as
-        pending and ``pull`` re-fetches it.
+        file reads**. A file whose stat changed since it was recorded is kept on
+        record as changed on this machine, its hash unknown: it may be a new
+        reduction, and a pull reads it before deciding (a size match says
+        little, FITS files are padded to whole blocks). A file not on record
+        whose size matches the server's ``size_bytes`` ADOPTS the server
+        ``content_hash`` — a presumption, not a verification, which a pull
+        checks before it replaces the file; one of another size is recorded as
+        changed.
 
         ``deep=True`` restores true content hashing (parallel) for files whose
         stat changed or that were newly discovered — the explicit paranoid mode
         behind ``campfire verify --deep``. Where hashing is load-bearing it
         happens elsewhere regardless: downloads stream-hash against
-        ``content_hash``, push hashes changed candidates for dedup identity,
-        and ``drop-local --verify`` content-verifies before deleting.
+        ``content_hash``, a pull hashes every file it would replace, push
+        hashes changed candidates for dedup identity, and ``drop-local
+        --verify`` content-verifies before deleting.
+
+        Returns counts: ``cleared``, ``discovered``, ``changed`` (files that
+        are not, or no longer known to be, the server's bytes) and ``rehashed``
+        (files read, ``deep`` only).
         """
         import os as _os
         from concurrent.futures import ThreadPoolExecutor, as_completed
@@ -1817,7 +1863,8 @@ class LocalStore:
                 pbar.close()
 
         # --- In-memory classification. Every SQLite write stays on this thread.
-        cleared = rehashed = discovered = mismatched = 0
+        cleared = rehashed = discovered = 0
+        changed: list = []
         to_hash: list = []  # deep mode: (row, rel, size, mtime, is_discovery)
 
         def _adoptable(row, size: int) -> bool:
@@ -1835,7 +1882,7 @@ class LocalStore:
                     self._conn.execute(
                         """UPDATE storage_objects SET local_path = NULL,
                            local_file_hash = NULL, local_file_mtime = NULL,
-                           local_file_size = NULL, synced_at = NULL
+                           local_file_size = NULL, synced_hash = NULL, synced_at = NULL
                            WHERE storage_key = ?""",
                         (row["storage_key"],),
                     )
@@ -1849,6 +1896,7 @@ class LocalStore:
                 and row["local_file_size"] is not None
                 and abs(mtime - row["local_file_mtime"]) < 0.001
                 and size == row["local_file_size"]
+                and not (deep and row["local_file_hash"] is None)
             ):
                 continue  # unchanged since last recorded — nothing to do
 
@@ -1857,58 +1905,18 @@ class LocalStore:
                 to_hash.append((row, rel, size, mtime, not tracked))
                 continue
 
-            prior = row["local_file_hash"]
-            if tracked and prior is not None and prior != row["content_hash"]:
-                # Known-stale row (the cloud object changed since this file was
-                # last verified). Adopting the new server hash here would mark
-                # old bytes as current and pull would skip the update — the one
-                # drift this ledger exists to surface. Keep the honest prior
-                # hash while the file looks like the same bytes; void it once
-                # the size disagrees.
-                if size == row["local_file_size"]:
-                    self._conn.execute(
-                        """UPDATE storage_objects SET local_file_mtime = ?
-                           WHERE storage_key = ?""",
-                        (mtime, row["storage_key"]),
-                    )
-                    rehashed += 1
-                else:
-                    mismatched += 1
-                    cleared += 1
-                    self._conn.execute(
-                        """UPDATE storage_objects SET local_path = NULL,
-                           local_file_hash = NULL, local_file_mtime = NULL,
-                           local_file_size = NULL, synced_at = NULL
-                           WHERE storage_key = ?""",
-                        (row["storage_key"],),
-                    )
-                continue
-
-            if _adoptable(row, size):
+            if not tracked and _adoptable(row, size):
                 self._conn.execute(
                     """UPDATE storage_objects SET local_path = ?, local_file_hash = ?,
-                       local_file_mtime = ?, local_file_size = ?, synced_at = ?
+                       synced_hash = ?, local_file_mtime = ?, local_file_size = ?, synced_at = ?
                        WHERE storage_key = ?""",
-                    (rel, row["content_hash"], mtime, size, now, row["storage_key"]),
+                    (rel, row["content_hash"], row["content_hash"], mtime, size, now,
+                     row["storage_key"]),
                 )
-                if tracked:
-                    rehashed += 1
-                else:
-                    discovered += 1
+                discovered += 1
             else:
-                # Size disagrees with the cloud object (or no authoritative
-                # hash to adopt): a partial/foreign file. Leave it out of the
-                # ledger so the object reads as pending and pull re-fetches.
-                mismatched += 1
-                if tracked:
-                    self._conn.execute(
-                        """UPDATE storage_objects SET local_path = NULL,
-                           local_file_hash = NULL, local_file_mtime = NULL,
-                           local_file_size = NULL, synced_at = NULL
-                           WHERE storage_key = ?""",
-                        (row["storage_key"],),
-                    )
-                    cleared += 1
+                changed.append({"storage_key": row["storage_key"], "local_path": rel,
+                                "local_file_mtime": mtime, "local_file_size": size})
 
         # --- deep mode: true content hashing, parallel, only what changed.
         if to_hash:
@@ -1919,28 +1927,33 @@ class LocalStore:
             )
             for row, rel, size, mtime, is_discovery in to_hash:
                 actual_hash = hashes[Path(products_dir / rel)][0]
-                self._conn.execute(
-                    """UPDATE storage_objects SET local_path = ?, local_file_hash = ?,
-                       local_file_mtime = ?, local_file_size = ?, synced_at = ?
-                       WHERE storage_key = ?""",
-                    (rel, actual_hash, mtime, size, now, row["storage_key"]),
-                )
+                if actual_hash == row["content_hash"]:
+                    self._conn.execute(
+                        """UPDATE storage_objects SET local_path = ?, local_file_hash = ?,
+                           synced_hash = ?, local_file_mtime = ?, local_file_size = ?, synced_at = ?
+                           WHERE storage_key = ?""",
+                        (rel, actual_hash, actual_hash, mtime, size, now, row["storage_key"]),
+                    )
+                else:
+                    changed.append({"storage_key": row["storage_key"], "local_path": rel,
+                                    "local_file_hash": actual_hash,
+                                    "local_file_mtime": mtime, "local_file_size": size})
                 if is_discovery:
                     discovered += 1
                 else:
                     rehashed += 1
 
-        if cleared or discovered or rehashed:
-            self._conn.commit()
+        self.mark_objects_changed(changed)   # commits the updates above with it
         return {"cleared": cleared, "rehashed": rehashed,
-                "discovered": discovered, "mismatched": mismatched}
+                "discovered": discovered, "changed": len(changed)}
 
     def remove_observation_objects(self, observation: str) -> int:
         """Clear local-download state for all storage objects in an observation."""
         cursor = self._conn.execute(
             """UPDATE storage_objects
                SET local_path = NULL, local_file_hash = NULL,
-                   local_file_mtime = NULL, local_file_size = NULL, synced_at = NULL
+                   local_file_mtime = NULL, local_file_size = NULL,
+                   synced_hash = NULL, synced_at = NULL
                WHERE observation = ?""",
             (observation,),
         )

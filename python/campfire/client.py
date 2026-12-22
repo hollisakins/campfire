@@ -398,8 +398,15 @@ class Campfire:
         stale_only: bool = False,
         max_workers: int = 4,
         show_progress: bool = True,
+        force: bool = False,
     ) -> dict:
-        """Download FITS files for matching spectra (final products)."""
+        """Download FITS files for matching spectra (final products).
+
+        ``stale_only`` replaces the downloaded files the server has updated
+        since. Files changed on this machine are kept, and counted in the
+        returned ``kept``; ``force=True`` replaces them too and moves yours to
+        ``.superseded/``.
+        """
         from .api.session import create_download_session
         from .sync import download_objects
         from .db.store import FINAL_PRODUCT_TYPES
@@ -415,10 +422,11 @@ class Campfire:
         target_obs = set()
 
         if stale_only:
-            stale_files = self._local.get_stale_objects()
-            target_obs = set(f["observation"] for f in stale_files if f.get("observation"))
+            pending = self._local.get_pending_objects(
+                product_types=list(FINAL_PRODUCT_TYPES), stale_only=True)
+            target_obs = {f["observation"] for rows in pending.values() for f in rows if f.get("observation")}
             if not target_obs:
-                return {"downloaded": 0, "failed": 0, "bytes": 0, "message": "All files up to date"}
+                return {"downloaded": 0, "failed": 0, "bytes": 0, "kept": 0, "message": "All files up to date"}
         else:
             if observations:
                 target_obs.update(observations)
@@ -447,11 +455,14 @@ class Campfire:
             max_workers=max_workers,
             download_session=dl_session,
             gratings=gratings,
+            stale_only=stale_only,
+            force=force,
         )
         return {
             "downloaded": stats.get("downloaded", 0),
             "failed": stats.get("failed", 0),
             "bytes": stats.get("download_bytes", 0),
+            "kept": stats.get("kept", 0),
         }
 
     # -------------------------------------------------------------------------
@@ -1078,7 +1089,12 @@ class Campfire:
 
         # Try local first
         if self._local and self._products_dir:
+            from .config import products_relpath
             local_path = self._local.find_local_path(spectrum_name)
+            if local_path is None and not self._dr:
+                # a file the catalog has no record of (a reduction made here)
+                # is opened too, never downloaded over
+                local_path = products_relpath(fits_path)
             if local_path:
                 full_path = self._products_dir / local_path
                 if full_path.exists():
