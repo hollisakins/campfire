@@ -50,7 +50,7 @@ from campfire_layout import KeyScheme, Scope, storage_key
 
 from campfire.config import ensure_data_dir, meta_dir, products_dir
 from campfire.storage.plan import (
-    PushPlan, compose_identity, identity_kind_for_key, plan_push,
+    PushPlan, compose_identity, identity_kind_for_key, plan_push, pushed_record,
 )
 from campfire.storage.pull_plan import local_stat, same_stat
 from campfire.storage.transfer import BatchFlusher
@@ -390,7 +390,8 @@ def _mirror_batch(store, batch: list[UploadTask], rows: list[dict], prod_dir: Pa
             compose_identity(row.get('sci_dq_hash'), row.get('wcs_hash'), row.get('err_hash'))
             if kind == 'sci_dq' else row.get('content_hash')
         )
-        store.mark_object_pushed(t.r2_key, identity, mtime, size, commit=False)
+        store.mark_object_pushed(t.r2_key, pushed_record(identity, row.get('content_hash'), kind),
+                                 mtime, size, commit=False)
         # Pull-side write-through: the file as it was sent IS byte-identical to
         # the cloud copy — record it so `status`/`pull` see it without a verify
         # pass.

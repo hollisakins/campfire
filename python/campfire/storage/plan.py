@@ -93,15 +93,22 @@ def compose_identity(sci_dq: Optional[str], wcs: Optional[str],
                      err: Optional[str] = None) -> Optional[str]:
     """The exposure identity token: science, astrometric and error digests.
 
-    A single opaque string, because that is what both sides of the comparison
-    store in one column (``storage_objects.pushed_identity`` on the local
-    mirror). A digest that is None is left out, so a token says which ones it
-    was made from. None in, None out: an exposure with no readable science
-    digest has no identity at all.
+    A single opaque string, because that is what the local mirror stores in one
+    column (:func:`pushed_record`). A digest that is None is left out, so a
+    token says which ones it was made from. None in, None out: an exposure with
+    no readable science digest has no identity at all.
     """
     if not sci_dq:
         return None
     return sci_dq + (f'+wcs={wcs}' if wcs else '') + (f'+err={err}' if err else '')
+
+
+def pushed_record(identity: Optional[str], content_hash: Optional[str],
+                  kind: str) -> Optional[str]:
+    """What the local mirror records as ``pushed_identity`` for a file with this
+    identity. An exposure's names the cloud content it was found in as well,
+    for a registry row that does not record the whole identity."""
+    return f'{identity}+cloud={content_hash}' if identity and kind == 'sci_dq' else identity
 
 
 def server_identity_for(row: Optional[dict], kind: str) -> Optional[str]:
@@ -130,17 +137,21 @@ def server_identity_for(row: Optional[dict], kind: str) -> Optional[str]:
     return None
 
 
-def _confirmed_against(pushed: Optional[str], identity: str, kind: str) -> bool:
+def _confirmed_against(pushed: Optional[str], row: dict, identity: str, kind: str) -> bool:
     """Whether the mirror's ``pushed_identity`` was confirmed against this
-    cloud identity.
+    row, whose identity is *identity*.
 
-    For an exposure row without an ``err_hash``, only a record that names one
-    counts: an older client recorded files whose errors alone had changed as
-    being in the cloud, and those must be read once more.
+    An exposure row without an ``err_hash`` cannot tell that another machine
+    uploaded other errors, nor can the record of an older client, which did not
+    compare them. So there the record must name the errors, and the cloud must
+    still hold the very content it was made for.
     """
-    if kind == 'sci_dq' and '+err=' not in identity:
-        return (pushed or '').startswith(f'{identity}+err=')
-    return pushed == identity
+    if kind != 'sci_dq':
+        return pushed == identity
+    mine, _, cloud = (pushed or '').partition('+cloud=')
+    if '+err=' in identity:
+        return mine == identity
+    return mine.startswith(f'{identity}+err=') and cloud == row.get('content_hash')
 
 
 class FileRewritten(RuntimeError):
@@ -170,7 +181,7 @@ class PushPlan:
     ``(mtime, size)`` when the plan was made. ``confirmed`` lists
     ``(r2_key, identity, mtime, size)`` for identity-verified unchanged files —
     the caller records these in the mirror so the next run takes the stat fast
-    path — where ``identity`` is the *composed* token. ``backfill`` lists ``(r2_key, content_hash, digests)`` for
+    path — where ``identity`` is a :func:`pushed_record`. ``backfill`` lists ``(r2_key, content_hash, digests)`` for
     legacy rows proven unchanged: the registry columns to fill in, and the cloud
     content they were proven for.
     """
@@ -294,7 +305,7 @@ def plan_push(
         lrow = local_rows.get(key)
         if (
             lrow
-            and _confirmed_against(lrow.get('pushed_identity'), identity, kind)
+            and _confirmed_against(lrow.get('pushed_identity'), row, identity, kind)
             and lrow.get('pushed_mtime') is not None
             and lrow.get('pushed_size') is not None
             and abs(st.st_mtime - lrow['pushed_mtime']) < _MTIME_TOL
@@ -305,7 +316,7 @@ def plan_push(
             # The record names the err_hash an older row lacks: a dry run
             # reconciled the row without writing, or the column is new there.
             if kind == 'sci_dq' and 'err_hash' in row and not row['err_hash']:
-                err = lrow['pushed_identity'].rpartition('+err=')[2]
+                err = lrow['pushed_identity'].partition('+err=')[2].partition('+cloud=')[0]
                 plan.backfill.append((key, row['content_hash'], {'err_hash': err}))
             continue
 
@@ -348,7 +359,8 @@ def plan_push(
             # Identical on every comparable component — skip the upload and
             # record the fresh stat so the next run takes the fast path.
             verdict[idx] = 'unchanged'
-            plan.confirmed.append((key, local_identity, st.st_mtime, st.st_size))
+            plan.confirmed.append((key, pushed_record(local_identity, row.get('content_hash'), kind),
+                                   st.st_mtime, st.st_size))
             continue
 
         # A legacy row (every digest it records matches, one is not recorded)
@@ -382,7 +394,8 @@ def plan_push(
             plan.whole_file[key] = (whole, size)
             if whole == row.get('content_hash'):
                 verdict[idx] = 'unchanged'
-                plan.confirmed.append((key, local_identity, st.st_mtime, st.st_size))
+                plan.confirmed.append((key, pushed_record(local_identity, whole, 'sci_dq'),
+                                       st.st_mtime, st.st_size))
                 # A column the row does not have at all is one the server lacks.
                 missing = {c: h for c, h in (('wcs_hash', plan.wcs_hashes[key]),
                                              ('err_hash', plan.err_hashes[key]))

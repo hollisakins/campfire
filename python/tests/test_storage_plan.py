@@ -22,6 +22,7 @@ from campfire.storage.plan import (
     compose_identity,
     identity_kind_for_key,
     plan_push,
+    pushed_record,
     server_identity_for,
 )
 
@@ -349,10 +350,11 @@ def test_composed_identity_arms_the_stat_fast_path(tmp_path, monkeypatch):
     assert plan.backfill == []
 
 
-def _pushed(task, parts):
-    """The local mirror's record of having pushed the file as it is now."""
+def _pushed(task, parts, content_hash='sha256:' + '9' * 64):
+    """The local mirror's record of having pushed the file as it is now, when
+    the cloud's copy was *content_hash* (that of `_exposure_row` by default)."""
     st = os.stat(task.local_path)
-    return {'pushed_identity': compose_identity(*parts),
+    return {'pushed_identity': pushed_record(compose_identity(*parts), content_hash, 'sci_dq'),
             'pushed_mtime': st.st_mtime, 'pushed_size': st.st_size}
 
 
@@ -377,6 +379,24 @@ def test_a_record_without_the_errors_is_not_trusted(tmp_path):
 
     assert plan.fast_skipped == 0
     assert _core(plan.changed) == _core([task])
+
+
+@pytest.mark.parametrize('has_column', [False, True])
+def test_errors_uploaded_by_another_machine_are_seen_without_err_hash(tmp_path, has_column):
+    # Before the server has err_hash, the row of another reducer's
+    # variance-only upload has our identity: only its content_hash moved.
+    # Skipping would leave our file out, and writing our digest to that row
+    # would hide the difference for good.
+    task = _exposure_task(tmp_path, crval=(150.0, 2.0))
+    local = {task.r2_key: _pushed(task, exposure_identity(task.local_path))}
+    row = _exposure_row(task, content_hash='sha256:' + '8' * 64, err_hash=None)
+    if not has_column:
+        del row['err_hash']
+
+    plan = plan_push([task], {task.r2_key: row}, local_rows=local, progress=False)
+
+    assert _core(plan.changed) == _core([task])
+    assert plan.backfill == []
 
 
 def test_a_record_with_the_errors_completes_the_row_unread(tmp_path, monkeypatch):
@@ -428,7 +448,7 @@ def test_legacy_row_reconciles_without_uploading(tmp_path, missing):
     assert plan.backfill == [(task.r2_key, whole, {c: digests[c] for c in missing})]
     # The confirmed identity is the COMPOSED token, so the next run fast-paths
     # against a row that now carries every component.
-    assert plan.confirmed[0][1] == compose_identity(*parts)
+    assert plan.confirmed[0][1] == pushed_record(compose_identity(*parts), whole, 'sci_dq')
 
 
 @pytest.mark.parametrize('column', ['wcs_hash', 'err_hash'])
