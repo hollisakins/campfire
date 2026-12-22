@@ -23,6 +23,7 @@ after the spectra upsert, so the catalog rows always exist first).
 from __future__ import annotations
 
 import shutil
+import sys
 from pathlib import Path
 
 from campfire_layout import KeyScheme, Scope, storage_key
@@ -54,6 +55,29 @@ def get_lines_paths(summary, obs_dir: Path) -> list[Path]:
         if p.exists():
             paths.append(p)
     return paths
+
+
+def find_lines_paths(obs_dir: Path, obs_name: str,
+                     source_ids: list[int] | None = None) -> list[Path]:
+    """The ``<obs>_<grating>_<filter>_<source>_lines.fits`` products on disk,
+    for an observation without a summary (its spectra were pulled, not reduced
+    here)."""
+    paths = sorted(obs_dir.glob(f'{obs_name}_*{_LINES_SUFFIX}'))
+    if source_ids:
+        wanted = {str(s) for s in source_ids}
+        paths = [p for p in paths if p.name[:-len(_LINES_SUFFIX)].rsplit('_', 1)[-1] in wanted]
+    return paths
+
+
+def _catalog_program_slug(sb, obs_name: str) -> str:
+    """The program of an observation the catalog already has."""
+    rows = (sb.table('observations').select('program_slug')
+            .eq('observation', obs_name).execute().data)
+    if not rows:
+        print(f"Error: {obs_name} is not in the catalog. Deploy its spectra first: "
+              f"campfire deploy --obs {obs_name}")
+        sys.exit(1)
+    return rows[0]['program_slug']
 
 
 def line_fit_versions(lines_paths) -> list[str]:
@@ -256,14 +280,20 @@ def deploy_lines(obs_name: str, config: dict, *, dry_run: bool = False,
     """Standalone ``campfire deploy lines --obs``: publish the line fits of an
     already-deployed observation (upload the products, upsert the rows).
 
+    The summary ECSV names the products when there is one. An observation
+    whose spectra came from ``campfire pull spec`` has none: every product on
+    disk is published then, under the program the catalog has for it.
+
     Products fit with a non-release pipeline version trigger the same
     warn-and-confirm prompt as a spectra deploy (``auto_approve`` skips it)."""
     obs_dir = resolve_obs_dir(obs_name)
-    summary = load_summary(obs_dir, obs_name)
-    if source_ids:
-        summary = filter_by_source_ids(summary, source_ids)
-    program_slug = get_program_slug(summary)
-    lines_paths = get_lines_paths(summary, obs_dir)
+    summary = load_summary(obs_dir, obs_name, required=False)
+    if summary is None:
+        lines_paths = find_lines_paths(obs_dir, obs_name, source_ids)
+    else:
+        if source_ids:
+            summary = filter_by_source_ids(summary, source_ids)
+        lines_paths = get_lines_paths(summary, obs_dir)
     print(f"Found {len(lines_paths)} line-fit products for {obs_name}")
     if not lines_paths:
         print("Nothing to deploy — run `cfpipe nirspec linefit --obs "
@@ -271,6 +301,11 @@ def deploy_lines(obs_name: str, config: dict, *, dry_run: bool = False,
         return
     if not confirm_non_release_line_fits(lines_paths, dry_run=dry_run, auto_approve=auto_approve):
         return
+    sb = None
+    if summary is None or not dry_run:
+        sb = get_supabase_client(config)
+    program_slug = (_catalog_program_slug(sb, obs_name) if summary is None
+                    else get_program_slug(summary))
     if dry_run:
         print("=== DRY RUN ===")
         publish_line_fits(None, obs_name, lines_paths, program_slug=program_slug,
@@ -280,7 +315,6 @@ def deploy_lines(obs_name: str, config: dict, *, dry_run: bool = False,
             print(f"Would upload {n_up} _lines.fits products (+ _lines.json sidecars) to OSN")
         return
 
-    sb = get_supabase_client(config)
     if upload:
         temp_dir = new_deploy_temp_dir(obs_dir)
         try:

@@ -164,8 +164,9 @@ class NirspecDeployPlan:
     """Everything one ``campfire deploy --obs`` will upload and write.
 
     The local half is filled by the builder before anything touches the
-    network; ``existing_targets``, ``push`` and ``n_published_redraft`` are the
-    read-only remote check (``None`` when it was not made).
+    network; ``existing_targets``, ``push``, ``n_published_redraft`` and
+    ``n_hidden_published`` are the read-only remote check (``None`` / empty
+    when it was not made).
     """
 
     obs_name: str
@@ -203,8 +204,10 @@ class NirspecDeployPlan:
     # Remote check (read-only)
     existing_targets: Optional[int] = None
     n_published_redraft: Optional[int] = None
+    n_hidden_published: dict = field(default_factory=dict)  # {'revoked' | 'draft': spectra it publishes}
     push: object = None  # campfire.storage.plan.PushPlan
     prune: object = None  # campfire.deploy.prune.PrunePlan; None = not checked / --source-ids
+    prune_files_left: str = ''  # why the pruned files stay in the bucket, '' when they are deleted
 
     @property
     def upload_tasks(self) -> list:
@@ -242,17 +245,19 @@ def render_nirspec_plan(plan: NirspecDeployPlan, *, dry_run: bool) -> str:
         tnote += ("; inspection data RESET" if plan.force_overwrite
                   else "; inspection kept")
     rows.append(("Targets (source × observation)", f"{len(plan.targets):,}", tnote))
-    rows.append(("Spectra (target × grating)", f"{len(plan.spectra):,}", ''))
+    publishes = ', '.join(f"{n:,} {status}" for status, n in sorted(plan.n_hidden_published.items()))
+    rows.append(("Spectra (target × grating)", f"{len(plan.spectra):,}",
+                 f"publishes {publishes}" if publishes else ''))
     pr = plan.prune
     if pr is not None and not pr.refused and not pr.empty:
         note = f"{len(pr.targets):,} targets, {len(pr.spectra):,} spectra"
-        extra = [f"{len(pr.files):,} files"] if pr.files and not plan.supabase_only else []
+        extra = [f"{len(pr.files):,} files"] if pr.files and not plan.prune_files_left else []
         if pr.grid_ids:
             extra.append(f"{len(pr.grid_ids):,} grid rows")
         if extra:
             note += f"; deletes {', '.join(extra)}"
-        if pr.files and plan.supabase_only:
-            note += f"; {len(pr.files):,} files left (--supabase-only)"
+        if pr.files and plan.prune_files_left:
+            note += f"; {len(pr.files):,} files left ({plan.prune_files_left})"
         rows.append(("Pruned (not in this reduction)", f"{len(pr.targets) + len(pr.spectra):,}", note))
     if plan.n_line_fits:
         rows.append(("Line fits", f"{plan.n_line_fits:,}", "inspected-redshift fits only"))

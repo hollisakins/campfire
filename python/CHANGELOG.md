@@ -17,6 +17,31 @@ pip install campfire-jwst==X.Y.Z
 
 ## Unreleased
 
+- **Deploy: redeploying over a revoked deployment publishes its spectra.** The
+  deployment was recorded as published while spectra that existed before kept
+  their `revoked` (or `draft`) status and stayed hidden. A normal deploy now
+  publishes every spectrum it writes, and the plan says how many were hidden.
+  Revoked spectra that are not in the new reduction stay revoked.
+- **Deploy: a prune that cannot delete files no longer stops the deploy.** A
+  login-mode deploy has no OSN write keys, so it crashed at the prune and
+  skipped the shutters, the object reconcile and completion. The files are now
+  left and reported, and the next deploy from a machine with the keys removes
+  them. When the bucket refuses a delete during a prune, the message no longer
+  suggests `campfire deploy remove`, which deletes the whole observation.
+- **Sync: rows deleted on the server leave the local catalog.** An incremental
+  `campfire sync` kept spectra, files, photometry and line fits that `deploy
+  remove` or a redeploy's prune had deleted, and `campfire pull` then listed
+  the files as "no access". It now reads the server's deletion journal. The
+  journal reaches back a few days: a sync after a longer gap, and the first
+  one with this version, is a full one.
+- **`deploy lines` works on pulled observations.** It needed the
+  `_summary.ecsv` that only a local reduction has. Without one it publishes
+  the `_lines.fits` products on disk (`--source-ids` still narrows them),
+  under the program the catalog has for the observation.
+- **An API-key login says why it cannot deploy.** `campfire deploy` and
+  `campfire config` answered "Not logged in" to someone signed in with an API
+  key. They now say that these commands need a browser login, which also works
+  from a machine without a browser (`campfire login --browser`).
 - **Deploy: NIRSpec IFU observations.** `campfire deploy --obs` deploys an IFU
   observation's spectra like an MSA one's. The 2D spectrum of the spectrum
   JSON is the file's pseudo-slit (`P2D_SCI`, offsets in spaxels), and the JSON

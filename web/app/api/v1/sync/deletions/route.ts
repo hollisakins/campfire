@@ -11,14 +11,15 @@ import { validateAuth } from '@/lib/api-auth';
  * bootstrapped from a sync snapshot applies these after its catch-up walk: a
  * hard delete after the snapshot was built (a photometry supersede, `deploy
  * remove`) leaves nothing for the catch-up to return, so without this the
- * snapshot's copy of the row would outlive it. See get_sync_deletions.
+ * snapshot's copy of the row would outlive it. An incremental sync asks the
+ * same since its last run, for the same reason. See get_sync_deletions.
  *
  * Only integer ids, unscoped -- the same contract as the sync routes'
  * `deleted_ids` tombstones: nothing about a deleted row is disclosed, and an
  * id the client never mirrored deletes nothing.
  *
  * The journal is trimmed to the oldest snapshot the builder keeps; a `since`
- * older than that is answered 410 (the client then walks live).
+ * older than that is answered 410 (the client then syncs in full).
  */
 
 const STREAMS = ['objects', 'spectra', 'storage', 'photometry', 'line_fits'] as const;

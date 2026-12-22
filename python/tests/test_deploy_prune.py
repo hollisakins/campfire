@@ -124,7 +124,8 @@ def test_apply_deletes_catalog_rows_then_files(monkeypatch):
     plan = pr.plan_prune(sb, OBS, *_records((100, 'PRISM', 'CLEAR')))
     deleted = _capture_deletes(monkeypatch)
     counts = pr.apply_prune(sb, {}, OBS, plan)
-    assert counts == {'targets': 1, 'spectra': 1, 'files': 5, 'grid': 1, 'files_held': 0}
+    assert counts == {'targets': 1, 'spectra': 1, 'files': 5, 'grid': 1, 'files_held': 0,
+                      'files_left': 0, 'files_failed': ''}
     # spectra go before their targets (plain FK), files last
     assert [t for t, _n in sb.db['_log']] == ['spectra', 'spectrum_exposures', 'targets']
     assert [t['target_name'] for t in sb.db['targets']] == [f'{OBS}_100']
@@ -198,7 +199,8 @@ def test_a_summary_that_drops_most_targets_is_refused():
     assert plan.refused and 'drops 10 of 30' in plan.refused
     assert plan.empty
     assert pr.apply_prune(sb, {}, OBS, plan) == {'targets': 0, 'spectra': 0, 'files': 0, 'grid': 0,
-                                                 'files_held': 0}
+                                                 'files_held': 0, 'files_left': 0,
+                                                 'files_failed': ''}
 
 
 def test_a_handful_is_always_allowed():
@@ -275,10 +277,66 @@ def test_catalog_only_prune_touches_no_files(monkeypatch):
     assert len(pr.plan_prune(sb, OBS, *_records((100, 'PRISM', 'CLEAR'))).files) == 5
 
 
-def test_catalog_only_plan_says_files_are_left():
+@pytest.mark.parametrize('why', ['--supabase-only', 'no OSN write keys on this machine'])
+def test_plan_says_why_files_are_left(why):
     from campfire.deploy.deploy_plan import NirspecDeployPlan, render_nirspec_plan
     plan = NirspecDeployPlan(obs_name=OBS, field='goods-s', program_slug='dd6541',
-                             targets=[], spectra=[], file_groups=[], supabase_only=True)
+                             targets=[], spectra=[], file_groups=[], prune_files_left=why)
     plan.prune = pr.plan_prune(_sb_two_sources(), OBS, *_records((100, 'PRISM', 'CLEAR')))
     text = render_nirspec_plan(plan, dry_run=True)
-    assert '5 files left (--supabase-only)' in text and 'deletes 5 files' not in text
+    assert f'5 files left ({why})' in text and 'deletes 5 files' not in text
+
+
+# ---------------------------------------------------------------------------
+# Files that cannot be deleted never stop the deploy (#813)
+# ---------------------------------------------------------------------------
+
+OSN = {'r2_osn': {'endpoint': 'https://osn.example', 'access_key_id': 'k',
+                  'secret_access_key': 's', 'bucket_name': 'b'}}
+
+
+def test_without_write_keys_the_rows_go_and_the_files_are_reported():
+    """A login-mode deploy has no OSN write keys: its uploads are presigned."""
+    sb = _sb_two_sources()
+    plan = pr.plan_prune(sb, OBS, *_records((100, 'PRISM', 'CLEAR')))
+    counts = pr.apply_prune(sb, {}, OBS, plan)
+    assert counts['targets'] == 1 and counts['spectra'] == 1
+    assert counts['files'] == 0 and counts['files_left'] == 5
+    assert 'CAMPFIRE_S3_OSN_*' in counts['files_failed']
+    # still registered, so a deploy that has the keys finds and deletes them
+    assert len(pr.plan_prune(sb, OBS, *_records((100, 'PRISM', 'CLEAR'))).files) == 5
+
+
+def test_a_bucket_that_refuses_a_delete_does_not_stop_the_deploy(monkeypatch):
+    import campfire.deploy.backend as backend
+
+    class Refuses:
+        def delete_objects(self, Bucket, Delete):
+            return {'Errors': [{'Key': Delete['Objects'][0]['Key'], 'Code': 'AccessDenied'}]}
+    monkeypatch.setattr(backend, 'make_client_for', lambda cfg, purpose: Refuses())
+    sb = _sb_two_sources()
+    plan = pr.plan_prune(sb, OBS, *_records((100, 'PRISM', 'CLEAR')))
+    counts = pr.apply_prune(sb, OSN, OBS, plan)
+    assert counts['files_left'] == 5 and 'AccessDenied' in counts['files_failed']
+    # never the advice `deploy remove` gives: it would delete the observation
+    assert 'deploy remove' not in counts['files_failed']
+
+
+def test_a_lost_lease_still_stops_the_prune(monkeypatch):
+    import campfire.deploy.backend as backend
+    monkeypatch.setattr(backend, 'make_client_for', lambda cfg, purpose: object())
+    sb = _sb_two_sources()
+    plan = pr.plan_prune(sb, OBS, *_records((100, 'PRISM', 'CLEAR')))
+
+    def check(step):
+        if step.startswith('files'):
+            raise RuntimeError('lease lost')
+    with pytest.raises(RuntimeError, match='lease lost'):
+        pr.apply_prune(sb, OSN, OBS, plan, check=check)
+
+
+def test_can_delete_files_needs_the_keys_of_every_bucket():
+    files = [{'backend': 'osn', 'bucket': 'data'}]
+    assert pr.can_delete_files(OSN, files) and not pr.can_delete_files({}, files)
+    assert not pr.can_delete_files(OSN, files + [{'backend': 'r2', 'bucket': 'data'}])
+    assert pr.can_delete_files({}, [])

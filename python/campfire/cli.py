@@ -321,8 +321,9 @@ def login(browser: Optional[bool], base_url: Optional[str]):
     """
     Authenticate with CAMPFIRE.
 
-    By default, opens a browser for secure authentication.
-    Use --api-key for headless environments.
+    --browser works without a browser on this machine too: open the printed
+    URL on any other. --api-key covers sync, pull and the Python client, but
+    not the deploy and config commands.
     """
     base_url = base_url or resolve_base_url()
     creds = CredentialManager()
@@ -801,7 +802,7 @@ def sync_cmd(full: bool, no_snapshot: bool, base_url: Optional[str],
         # Check for client updates (non-blocking), from the answer fetched above
         _check_client_version(base_url, server_version)
         # The newest data release; a changed program set (non-blocking)
-        _sync_tail(api, store, full=not is_incremental)
+        _sync_tail(api, store, full=not result.get("incremental"))
     except (ClientTooOld, CatalogModelMismatch) as e:
         click.echo(f"✗ {e}", err=True)
         sys.exit(1)

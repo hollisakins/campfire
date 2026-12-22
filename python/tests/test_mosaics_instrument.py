@@ -252,7 +252,7 @@ def test_a_vocabulary_entry_joins_every_list(second_instrument):
 
 def _store(meta=None, storage_cursor='2026-01-03T00:00:00Z'):
     store = MagicMock()
-    held = dict(meta or {})
+    held = {'deletions_applied_through': '2026-01-03T00:00:00Z', **(meta or {})}
     store.get_meta.side_effect = lambda k: held.get(k)
     store.set_meta.side_effect = lambda k, v: held.__setitem__(k, v)
     for name in ('objects', 'spectra', 'photometry', 'line_fits'):
@@ -284,6 +284,7 @@ def _api(storage_calls):
     for name in ('objects', 'spectra', 'photometry', 'line_fits'):
         getattr(api, f'fetch_all_{name}').side_effect = empty
     api.fetch_tags.return_value = []
+    api.get_sync_deletions.return_value = {}
     return api
 
 

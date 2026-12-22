@@ -26,7 +26,12 @@ import type { SyncStreamName } from '@/lib/server/sync-streams';
 /** Bump when the file format changes; the client refuses versions it does not know. */
 export const SYNC_SNAPSHOT_FORMAT_VERSION = 2;
 
-/** Newest ready snapshots kept; older files and rows are pruned by the builder. */
+/**
+ * Newest ready snapshots kept; older files and rows are pruned by the builder.
+ * It is also how far back the deletion journal reaches (sync_deletions, trimmed
+ * to the oldest kept snapshot): a client that last synced before that gets a
+ * full sync instead of an incremental one.
+ */
 export const SYNC_SNAPSHOT_KEEP = 3;
 
 export const SYNC_SNAPSHOT_PREFIX = 'sync-snapshots/';
