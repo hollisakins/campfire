@@ -238,6 +238,7 @@ def plan_remote_push(
             for key, identity, mtime, size in plan.confirmed:
                 store.mark_object_pushed(key, identity, mtime, size, commit=False)
             store.commit()
+            _record_unchanged(store, plan, server_rows, local_rows)
         except Exception as e:  # noqa: BLE001 - the mirror must not sink a push
             print(f"  Note: local storage mirror write failed ({type(e).__name__}: {e}); "
                   f"planning continues from the cloud registry.")
@@ -335,6 +336,36 @@ def registration_flusher(
     return BatchFlusher(_flush, batch_size=batch_size)
 
 
+def _record_unchanged(store, plan: PushPlan, server_rows: dict[str, dict],
+                      local_rows: dict[str, dict]) -> None:
+    """Record the tree files the plan found in the cloud already as this
+    machine's copy of it, so they are not listed as changed here. An exposure
+    counts by its identity: a re-save with other bytes is the same exposure."""
+    prod_dir = products_dir().resolve()
+    rows = []
+    for t in plan.unchanged:
+        content_hash = server_rows[t.r2_key].get('content_hash')
+        mtime, size = plan.stats[t.r2_key]
+        old = local_rows.get(t.r2_key) or {}
+        if (old.get('synced_at') and old.get('local_file_hash') == old.get('synced_hash') == content_hash
+                and old.get('local_file_mtime') == mtime and old.get('local_file_size') == size):
+            continue
+        rel = _tree_relpath(t.local_path, prod_dir)
+        if rel is not None:
+            rows.append({'storage_key': t.r2_key, 'local_path': rel, 'local_file_hash': content_hash,
+                         'local_file_mtime': mtime, 'local_file_size': size})
+    store.mark_objects_synced(rows)
+
+
+def _tree_relpath(path, prod_dir: Path) -> Optional[str]:
+    """*path* relative to the products tree; None for a file outside it (a
+    product generated in a temporary directory)."""
+    try:
+        return str(Path(path).resolve().relative_to(prod_dir))
+    except ValueError:
+        return None
+
+
 def _mirror_batch(store, batch: list[UploadTask], rows: list[dict], prod_dir: Path) -> None:
     """Record one registered batch in the local mirror: the registry rows, the
     pushed_* fast-path state and, for tree files, the synced local copy."""
@@ -357,15 +388,13 @@ def _mirror_batch(store, batch: list[UploadTask], rows: list[dict], prod_dir: Pa
             t.r2_key, identity, st.st_mtime, st.st_size, commit=False)
         # Pull-side write-through: a pushed tree file IS materialized
         # locally and byte-identical to the cloud copy — record it so
-        # `status`/`pull` see it without a verify pass. Generated
-        # (temp-dir) products fall outside the products tree and skip.
-        try:
-            rel = Path(t.local_path).resolve().relative_to(prod_dir)
-        except ValueError:
+        # `status`/`pull` see it without a verify pass.
+        rel = _tree_relpath(t.local_path, prod_dir)
+        if rel is None:
             continue
         store.mark_object_synced(
             storage_key=t.r2_key,
-            local_path=str(rel),
+            local_path=rel,
             local_file_hash=row.get('content_hash'),
             local_file_size=st.st_size,
             local_file_mtime=st.st_mtime,

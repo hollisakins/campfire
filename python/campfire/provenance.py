@@ -338,19 +338,6 @@ def plan_pull(doc: dict, *, api) -> list[dict]:
     return entries
 
 
-def _set_aside(path: Path) -> Path:
-    """Move a file that is not the bytes about to land to
-    ``.superseded/<name>.<12 hex of its hash>`` beside it (design §4.8: the
-    evidence survives a refresh); returns the new path."""
-    aside = path.parent / '.superseded' / f"{path.name}.{sha256_of(path)[7:19]}"
-    aside.parent.mkdir(exist_ok=True)
-    if aside.exists():
-        path.unlink()
-    else:
-        path.replace(aside)
-    return aside
-
-
 def pull(doc: dict, data_dir: Path, *, api, release_loader=None, fetch=None, dry_run: bool = False,
          log=None) -> dict:
     """Fetch the bytes a provenance document records (:func:`plan_pull`):
@@ -368,6 +355,7 @@ def pull(doc: dict, data_dir: Path, *, api, release_loader=None, fetch=None, dry
     sit in a release tree whose catalog did not load."""
     from .config import products_relpath
     from .dr_store import release_dir
+    from .storage.pull_plan import set_aside
 
     data_dir = Path(data_dir)
     say = log or (lambda m: None)
@@ -410,7 +398,7 @@ def pull(doc: dict, data_dir: Path, *, api, release_loader=None, fetch=None, dry
                     p['status'] = 'refused'
                     continue
                 if p['dest'].exists():
-                    p['set_aside'] = str(_set_aside(p['dest']))
+                    p['set_aside'] = str(set_aside(p['dest']))
                 try:
                     result = fetch({'storage_key': p['storage_key'], 'content_hash': p['expected']}, url, p['root'])
                 except Exception as e:  # noqa: BLE001 - one failure never stops the run

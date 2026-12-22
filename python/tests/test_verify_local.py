@@ -2,8 +2,9 @@
 
 The reducer-scale regression (CANDIDE, post-#364): a fresh mirror over a
 pipeline-written tree made verify full-hash ~60k files over NFS. Verify is now
-an rsync-style quick check — one scandir pass, adopt the server hash when the
-size matches, read file contents ONLY under --deep.
+an rsync-style quick check — one scandir pass, adopt the server hash for a file
+not on record when the size matches, read file contents ONLY under --deep. A
+recorded file that changed is noted, never dropped or presumed (#717).
 """
 
 import hashlib
@@ -57,6 +58,14 @@ def _row(store, key):
     return store.get_storage_rows_by_keys([key])[key]
 
 
+def _pending(store, key, obs="obs1"):
+    rows = store.get_pending_objects(observations=[obs], product_types=["nirspec_spec"])
+    return any(r["storage_key"] == key for r in rows.get(obs, []))
+
+
+NOTHING = {"cleared": 0, "rehashed": 0, "discovered": 0, "changed": 0}
+
+
 # --- adoption (the quick check) ----------------------------------------------
 
 def test_discovery_adopts_server_hash_on_size_match_without_reading(store, products, monkeypatch):
@@ -70,26 +79,25 @@ def test_discovery_adopts_server_hash_on_size_match_without_reading(store, produ
     monkeypatch.setattr("campfire.storage.hashing.hash_file", _boom)
 
     res = store.verify_local_objects(products)
-    assert res["discovered"] == 1 and res["mismatched"] == 0
+    assert res["discovered"] == 1 and res["changed"] == 0
     row = _row(store, key)
     assert row["local_path"] == rel
     assert row["local_file_hash"] == row["content_hash"]  # adopted, not computed
+    assert row["synced_hash"] == row["content_hash"]
     assert row["local_file_size"] == 100
 
 
-def test_size_mismatch_left_pending_not_adopted(store, products):
+def test_a_file_of_another_size_is_recorded_as_changed(store, products):
     key, rel = _seed_row(store, content=b"x" * 100)
-    _materialize(products, rel, content=b"x" * 37)  # truncated/partial
+    _materialize(products, rel, content=b"x" * 37)
 
     res = store.verify_local_objects(products)
-    assert res["discovered"] == 0
-    assert res["mismatched"] == 1
+    assert res["discovered"] == 0 and res["changed"] == 1
     row = _row(store, key)
-    assert row["local_path"] is None  # stays pending → pull re-fetches
-    # And the pull differ agrees:
-    pending = store.get_pending_objects(observations=["obs1"],
-                                        product_types=["nirspec_spec"])
-    assert any(r["storage_key"] == key for r in pending.get("obs1", []))
+    assert row["local_path"] == rel
+    assert row["local_file_hash"] is None and row["synced_hash"] is None
+    # still not the server's: a pull looks at it
+    assert _pending(store, key)
 
 
 def test_etag_row_not_adopted(store, products):
@@ -97,7 +105,7 @@ def test_etag_row_not_adopted(store, products):
     key, rel = _seed_row(store, content_hash="etag:abc123")
     _materialize(products, rel)
     res = store.verify_local_objects(products)
-    assert res["discovered"] == 0 and res["mismatched"] == 1
+    assert res["discovered"] == 0 and res["changed"] == 1
 
 
 # --- tracked-row transitions ---------------------------------------------------
@@ -117,72 +125,61 @@ def test_unchanged_stat_is_noop(store, products):
     key, rel = _seed_row(store)
     _materialize(products, rel)
     store.verify_local_objects(products)
-    res = store.verify_local_objects(products)
-    assert res == {"cleared": 0, "rehashed": 0, "discovered": 0, "mismatched": 0}
+    assert store.verify_local_objects(products) == NOTHING
 
 
-def test_stat_change_same_size_readopts(store, products):
-    key, rel = _seed_row(store)
-    p = _materialize(products, rel)
-    store.verify_local_objects(products)
-    os.utime(p, (1e9, 1e9))  # touch: mtime changes, size unchanged
-
-    res = store.verify_local_objects(products)
-    assert res["rehashed"] == 1  # refreshed via adoption
-    assert abs(_row(store, key)["local_file_mtime"] - 1e9) < 1e-3
-
-
-def test_stat_change_new_size_clears(store, products):
+@pytest.mark.parametrize("content", [b"y" * 100, b"y" * 55], ids=["same size", "other size"])
+def test_a_rewritten_file_stays_on_record_as_changed(store, products, content):
+    # A size match says nothing: FITS is padded to whole blocks, so a
+    # re-reduction often has the size of the file it replaces.
     key, rel = _seed_row(store, content=b"x" * 100)
     p = _materialize(products, rel)
     store.verify_local_objects(products)
-    p.write_bytes(b"y" * 55)  # rewritten with different size
+    p.write_bytes(content)
+    os.utime(p, (1e9, 1e9))
 
-    res = store.verify_local_objects(products)
-    assert res["mismatched"] == 1 and res["cleared"] == 1
-    assert _row(store, key)["local_path"] is None
+    assert store.verify_local_objects(products) == {**NOTHING, "changed": 1}
+    row = _row(store, key)
+    assert row["local_path"] == rel and row["local_file_hash"] is None
+    assert row["synced_hash"] == row["content_hash"]     # what it was before
+    [changed] = store.get_changed_objects()
+    assert changed["storage_key"] == key and not changed["server_moved"]
+    assert store.get_stale_objects() == []
+    # noted once: the next check has nothing to report, the state is on record
+    assert store.verify_local_objects(products) == NOTHING
+    assert len(store.get_changed_objects()) == 1
 
 
-def test_stale_row_touch_never_adopts_new_server_hash(store, products):
-    # Codex P1 on #375: cloud object re-deployed (new hash, same size — FITS
-    # block padding makes this common) + any local mtime change must NOT
-    # promote the old bytes to "current", or pull skips the update forever.
+def test_a_touched_old_download_still_gets_the_servers_update(store, products):
+    # Codex P1 on #375: cloud object re-deployed (new hash, same size) + any
+    # local mtime change must NOT promote the old bytes to "current", or pull
+    # skips the update forever.
+    from campfire.storage.pull_plan import plan_pull
+
     key, rel = _seed_row(store, content=b"x" * 100)
-    h_old = _row(store, key)["content_hash"]
     p = _materialize(products, rel)
     store.verify_local_objects(products)
-
     _seed_row(store, content=b"y" * 100)  # cloud update: same size, new hash
     os.utime(p, (2e9, 2e9))  # local touch
 
-    res = store.verify_local_objects(products)
-    row = _row(store, key)
-    assert row["local_file_hash"] == h_old  # honest prior hash kept
-    assert row["local_file_hash"] != row["content_hash"]
-    assert any(s["storage_key"] == key for s in store.get_stale_objects())
-    # mtime bookkeeping refreshed so the next verify no-ops:
-    assert store.verify_local_objects(products) == {
-        "cleared": 0, "rehashed": 0, "discovered": 0, "mismatched": 0}
+    store.verify_local_objects(products)
+    pending = store.get_pending_objects(observations=["obs1"], stale_only=True)
+    plan = plan_pull(store, pending, products, progress=False)
+    assert [(r["storage_key"], r["status"]) for r in plan.rows] == [(key, "updated")]
+    assert plan.kept == []
 
 
-def test_stale_row_rewritten_clears_to_pending(store, products):
-    # Cloud updated to a new size AND the local file rewritten to exactly that
-    # size: the prior hash is void and there's no evidence for the new one —
-    # clear to pending rather than adopt.
+def test_both_sides_changed(store, products):
     key, rel = _seed_row(store, content=b"x" * 100)
     p = _materialize(products, rel)
     store.verify_local_objects(products)
-
     _seed_row(store, content=b"y" * 80)  # cloud update: 80 bytes
     p.write_bytes(b"z" * 80)  # local rewrite, coincidentally matching size
 
-    res = store.verify_local_objects(products)
-    assert res["mismatched"] == 1 and res["cleared"] == 1
-    row = _row(store, key)
-    assert row["local_path"] is None  # pending → pull re-fetches
-    pending = store.get_pending_objects(observations=["obs1"],
-                                        product_types=["nirspec_spec"])
-    assert any(r["storage_key"] == key for r in pending.get("obs1", []))
+    assert store.verify_local_objects(products)["changed"] == 1
+    [changed] = store.get_changed_objects()
+    assert changed["server_moved"] and changed["local_file_hash"] is None
+    assert _pending(store, key)
 
 
 # --- deep mode ------------------------------------------------------------------
@@ -197,8 +194,21 @@ def test_deep_hashes_real_content(store, products):
     row = _row(store, key)
     assert row["local_file_hash"] == compute_file_hash(p)
     assert row["local_file_hash"] != row["content_hash"]  # true state recorded
-    # A content mismatch recorded under --deep shows up as stale:
-    assert any(s["storage_key"] == key for s in store.get_stale_objects())
+    # not known to be an old download, so not one the server updated:
+    assert [r["storage_key"] for r in store.get_changed_objects()] == [key]
+    assert store.get_stale_objects() == []
+
+
+def test_deep_settles_what_the_quick_check_only_noted(store, products):
+    key, rel = _seed_row(store)
+    p = _materialize(products, rel)
+    store.verify_local_objects(products)
+    os.utime(p, (1e9, 1e9))
+    store.verify_local_objects(products)
+    assert store.get_changed_objects()
+
+    assert store.verify_local_objects(products, deep=True) == {**NOTHING, "rehashed": 1}
+    assert store.get_changed_objects() == [] and not _pending(store, key)
 
 
 # --- scoping ---------------------------------------------------------------------

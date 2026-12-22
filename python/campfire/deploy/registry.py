@@ -65,6 +65,7 @@ from campfire.storage.hashing import (  # noqa: E402  (re-export)
     hash_file,
     hash_files_parallel,
 )
+from campfire.storage.pull_plan import local_stat, same_stat  # noqa: E402
 
 
 def normalize_sha256(file_hash: str | None) -> str | None:
@@ -835,17 +836,12 @@ class DeleteLocalPlan:
     def record_stat(self, local: Path) -> None:
         """Remember the file's stat. Call it before hashing, never after: a
         rewrite in between must read as a change."""
-        self._stats[local] = _stat_token(local)
+        self._stats[local] = local_stat(local)
 
     def changed_since_hashed(self, local: Path) -> bool:
         """Whether the file was rewritten after it was verified. Hashing a field
         takes minutes, so the caller checks this right before each unlink."""
-        return _stat_token(local) != self._stats[local]
-
-
-def _stat_token(path: Path) -> tuple:
-    st = path.stat()
-    return st.st_mtime_ns, st.st_size
+        return not same_stat(local_stat(local), self._stats[local])
 
 
 def plan_delete_local(
@@ -866,7 +862,8 @@ def plan_delete_local(
     proves a match:
 
     * The mirror's ``local_file_hash`` may have been adopted on a size match alone
-      (``LocalStore.verify_local_objects``).
+      (``LocalStore.verify_local_objects``), or for an exposure on push's identity
+      (``deploy.push._record_unchanged``), which is not its bytes (below).
     * Its ``pushed_*`` stat is taken after the upload, so a file rewritten while a
       push ran is recorded with the hash of the version before it.
 
