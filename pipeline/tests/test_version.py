@@ -402,3 +402,47 @@ class TestSharedDeadline:
             )
         timeout = run.call_args.kwargs['timeout']
         assert 0 < timeout <= 7.0, f'timeout must be the remaining budget, got {timeout}'
+
+    def test_a_slow_first_answer_is_waited_for(self, tmp_path):
+        """#576: git's first access on a cold node outlasted the whole budget,
+        and every product of the run was stamped ``+unresolved``."""
+        import subprocess
+
+        now = [1000.0]
+        timeouts = []
+
+        def cold_then_warm(cmd, timeout, **kwargs):
+            timeouts.append(timeout)
+            if len(timeouts) <= 2:
+                now[0] += timeout
+                raise subprocess.TimeoutExpired(cmd, timeout)
+            return mock.Mock(stdout='pipeline-v1.2.3\n')
+
+        with (
+            mock.patch.object(version_mod.time, 'monotonic', lambda: now[0]),
+            mock.patch.object(version_mod.subprocess, 'run', side_effect=cold_then_warm),
+        ):
+            deadline = now[0] + version_mod._GIT_TIME_BUDGET
+            assert version_mod._run_git(['describe'], tmp_path, deadline) == 'pipeline-v1.2.3'
+        assert timeouts == [30, 60, 210], 'each try longer, all within the budget'
+
+    def test_a_hung_git_gives_up_at_the_deadline(self, tmp_path):
+        import subprocess
+
+        now = [1000.0]
+
+        def hang(cmd, timeout, **kwargs):
+            now[0] += timeout
+            raise subprocess.TimeoutExpired(cmd, timeout)
+
+        with (
+            mock.patch.object(version_mod.time, 'monotonic', lambda: now[0]),
+            mock.patch.object(version_mod.subprocess, 'run', side_effect=hang),
+        ):
+            try:
+                version_mod._run_git(['describe'], tmp_path)
+            except version_mod._GitUnavailable:
+                pass
+            else:
+                raise AssertionError('a hung git must raise _GitUnavailable')
+        assert now[0] == 1000.0 + version_mod._GIT_TIME_BUDGET

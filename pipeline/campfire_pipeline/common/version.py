@@ -43,8 +43,15 @@ a local segment ending in ``unresolved``, and therefore always fails deploy's
     everything timed out                       -> 0.0.0.dev0+unresolved
     tag+distance ok, dirty check timed out     -> 0.4.1.dev3+g7f4e2c1.unresolved
 
+**The budget is long, and a slow git is tried again** (#576). The first git
+access of a freshly allocated node, over a cold NFS mount, outlasts 30 s even
+when nothing else runs; repeated, it answers in under a second. A run lasts
+hours and its products carry the string for good, so it can wait.
+
 Resolution is cached per process (``lru_cache``), so every product a process
-writes carries the same string and the git cost is paid once.
+writes carries the same string and the git cost is paid once. A command
+resolves it in the parent process and hands it to its workers, which do not run
+git themselves.
 """
 
 from __future__ import annotations
@@ -87,31 +94,42 @@ class _GitUnavailable(Exception):
 # even though up to four probes run. Generous because the result is cached
 # per process, so this is a once-per-run cap, and blowing it permanently
 # degrades the CMPFRVER provenance for everything the process writes
-# (#463: git on contended NFS blew a 5 s budget).
-_GIT_TIME_BUDGET = 30
+# (git on NFS blew a 5 s budget in #463 and a 30 s one in #576).
+_GIT_TIME_BUDGET = 300
+# How long each try of one probe may take, within that budget: a cold first
+# read warms the cache for the next.
+_GIT_TRIES = (30, 60, _GIT_TIME_BUDGET)
 
 
 def _run_git(args: list[str], cwd: Path, deadline: float | None = None) -> str | None:
     if deadline is None:
-        timeout: float = _GIT_TIME_BUDGET
-    else:
-        timeout = deadline - time.monotonic()
-        if timeout <= 0:
-            raise _GitUnavailable(f"git {args[0]}: shared git deadline exhausted")
-    try:
-        result = subprocess.run(
-            ['git', *args],
-            cwd=cwd,
-            check=True,
-            capture_output=True,
-            text=True,
-            timeout=timeout,
-        )
-    except subprocess.CalledProcessError:
-        return None
-    except (FileNotFoundError, subprocess.TimeoutExpired) as exc:
-        raise _GitUnavailable(f"git {args[0]}: {exc}") from exc
-    return result.stdout.strip() or None
+        deadline = time.monotonic() + _GIT_TIME_BUDGET
+    for limit in _GIT_TRIES:
+        remaining = deadline - time.monotonic()
+        if remaining <= 0:
+            break
+        try:
+            result = subprocess.run(
+                ['git', *args],
+                cwd=cwd,
+                check=True,
+                capture_output=True,
+                text=True,
+                timeout=min(limit, remaining),
+            )
+        except subprocess.CalledProcessError:
+            return None
+        except FileNotFoundError as exc:
+            raise _GitUnavailable(f"git {args[0]}: {exc}") from exc
+        except subprocess.TimeoutExpired as exc:
+            logger.warning(
+                "%s; the pipeline version needs its answer (cold or busy file "
+                "system?), waiting up to %.0f s more",
+                exc, max(deadline - time.monotonic(), 0),
+            )
+            continue
+        return result.stdout.strip() or None
+    raise _GitUnavailable(f"git {args[0]}: no answer within the shared git deadline")
 
 
 def _bump_patch(base: str) -> str:

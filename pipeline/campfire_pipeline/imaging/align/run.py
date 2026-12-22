@@ -12,6 +12,7 @@ MIRI run it; MIRI one filter at a time with that filter's settings
 import hashlib
 import json
 import os
+from types import SimpleNamespace
 
 import numpy as np
 
@@ -306,11 +307,28 @@ def _run_align(field, config, filtname, n_processes, overwrite, status,
     return len(pending)
 
 
-def _apply_tie_worker(path, wcs_map, refcat_hash):
-    """``dispatch`` worker: apply a visit-tie map to one exposure."""
-    from campfire_pipeline.imaging.align.apply import apply_tie_map
-    apply_tie_map(path, wcs_map, refcat_hash)
-    return path
+def _apply_tie_worker(path, wcs_map, refcat_hash, version=None):
+    """``dispatch`` worker: apply a visit-tie map to one exposure.
+
+    Returns ``None``, or why the map could not be applied to this exposure: it
+    then has its pre-align WCS back and is stamped NOT_ALIGNED, and the others
+    go on. A full disk or exhausted memory is not about one exposure and
+    raises.
+    """
+    from campfire_pipeline.imaging.align.apply import (
+        apply_tie_map, restore_prealign,
+    )
+    try:
+        apply_tie_map(path, wcs_map, refcat_hash)
+    except (OSError, MemoryError):
+        raise
+    except Exception as e:  # noqa: BLE001 — one bad exposure must not abort the field
+        reason = f"{type(e).__name__}: {e}"
+        log(f"tie: FAILED on {os.path.basename(path)} — {reason}; restoring "
+            f"its pre-align WCS and stamping NOT_ALIGNED.")
+        restore_prealign(path, version)
+        return reason
+    return None
 
 
 def tie_state_path(field, filtname):
@@ -331,7 +349,7 @@ def _tie_fingerprint(names, refcat_hash, tie_cfg):
 
 
 def _tie_filter(field, align_cfg, filtname, refcat_path, n_processes,
-                force=False):
+                force=False, version=None):
     """Tie the visits of one filter to each other and apply the result: the
     second stage of the align phase (``align/tie.py``).
 
@@ -348,6 +366,10 @@ def _tie_filter(field, align_cfg, filtname, refcat_path, n_processes,
     The tie is skipped when nothing it depends on has changed since the last
     one (:func:`_tie_fingerprint`), unless *force* (a visit was just re-fitted
     to the catalog, or ``--overwrite``).
+
+    An exposure its map cannot be applied to becomes NOT_ALIGNED
+    (:func:`_apply_tie_worker`) and is listed at the end. The next run fits it
+    again and repeats the tie. *version* is stamped on it.
     """
     from astropy.table import Table
 
@@ -397,16 +419,22 @@ def _tie_filter(field, align_cfg, filtname, refcat_path, n_processes,
         f"more than {tolerance:g} mas; rewriting {len(tasks)} exposure(s)"
         + (f": {', '.join(sorted(moved)[:12])}"
            f"{' ...' if len(moved) > 12 else ''}" if moved else ''))
+    failed = {}         # unit -> paths its map could not be applied to
     if tasks:
-        dispatch(_apply_tie_worker, tasks, n_processes=n_processes,
-                 use_starmap=True)
+        reasons = dispatch(_apply_tie_worker, tasks, n_processes=n_processes,
+                           use_starmap=True, version=version)
+        unit_of = {p: _tie.unit_key_of(e, by_module) for p, e in pairs}
+        for (path, _, _), reason in zip(tasks, reasons):
+            if reason is not None:
+                failed.setdefault(unit_of[path], []).append(path)
 
     # Recorded only now: an interrupted run leaves no record, so the next one
-    # ties again from wherever the exposures are.
+    # ties again from wherever the exposures are. Without a fingerprint when a
+    # map could not be applied everywhere: that tie is not finished either.
     units['change_mas'] = [change[str(u)] for u in units['unit']]
     units['applied'] = [str(u) in moved for u in units['unit']]
     units.meta.update(
-        fingerprint=fingerprint, filter=filtname,
+        fingerprint='' if failed else fingerprint, filter=filtname,
         refcat=os.path.basename(refcat_path), refcat_rc=refcat_hash,
         tolerance_mas=tolerance, n_exposures=len(pairs),
         tie={k: (list(v) if isinstance(v, tuple) else v)
@@ -418,6 +446,12 @@ def _tie_filter(field, align_cfg, filtname, refcat_path, n_processes,
         result.detectors.write(det_state, format='ascii.ecsv', overwrite=True)
     elif os.path.exists(det_state):
         os.remove(det_state)
+    if failed:
+        n_of = {u: sum(1 for p, _ in pairs if unit_of[p] == u) for u in failed}
+        _warn_not_aligned(field, [
+            (SimpleNamespace(key=u, n_members=n_of[u]),
+             [SimpleNamespace(path=p) for p in paths])
+            for u, paths in failed.items()])
     return units
 
 
@@ -459,4 +493,5 @@ def run_align(field, config, filters=None, n_processes=1, overwrite=False,
                             status, refcat_path=refcat_path)
         if tie_visits:
             _tie_filter(field, align_cfg, filt, refcat_path, n_processes,
-                        force=bool(solved) or overwrite)
+                        force=bool(solved) or overwrite,
+                        version=_resolve_reduction_version(config))
