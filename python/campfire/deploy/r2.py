@@ -33,7 +33,7 @@ import gzip
 import os
 import shutil
 import tempfile
-from contextlib import contextmanager
+from contextlib import contextmanager, nullcontext
 from pathlib import Path
 from typing import Callable, Iterator, NamedTuple, Optional
 
@@ -373,6 +373,7 @@ def upload_files_presigned(
     on_success: Optional[Callable[[UploadTask], None]] = None,
     stored_sizes_out: Optional[dict[str, int]] = None,
     progress: Optional[tqdm] = None,
+    guard: Callable = nullcontext,
 ) -> tuple[int, int, list[str]]:
     """
     Upload files using presigned URLs.
@@ -402,6 +403,8 @@ def upload_files_presigned(
     progress : tqdm, optional
         A byte-counted bar owned by the caller (see :func:`byte_progress`),
         shared across batches. One is made per call when omitted.
+    guard : callable, optional
+        See :func:`upload_files_parallel`.
 
     Returns
     -------
@@ -425,12 +428,16 @@ def upload_files_presigned(
         if on_success is not None:
             on_success(task)
 
+    def _upload(t: UploadTask):
+        with guard(t):
+            return _upload_to_presigned_url(
+                session, urls[t.r2_key], t.local_path, t.content_type,
+                compress=is_compressed_key(t.r2_key))
+
     def _run(bar):
         return run_transfers(
             runnable,
-            lambda t: _upload_to_presigned_url(
-                session, urls[t.r2_key], t.local_path, t.content_type,
-                compress=is_compressed_key(t.r2_key)),
+            _upload,
             max_workers=max_workers,
             desc=desc,
             label=lambda t: t.local_path.name,
@@ -518,13 +525,15 @@ def upload_files_direct(
     on_success: Optional[Callable[[UploadTask], None]] = None,
     stored_sizes_out: Optional[dict[str, int]] = None,
     progress: Optional[tqdm] = None,
+    guard: Callable = nullcontext,
 ) -> tuple[int, int, list[str]]:
     """
     Upload multiple files via boto3 in parallel with progress bar.
 
     ``succeeded_out``, if given, collects the ``r2_key`` of each landed object;
     ``on_success(task)`` runs on the calling thread per landed object;
-    ``progress`` is a caller-owned byte bar (one is made when omitted).
+    ``progress`` is a caller-owned byte bar (one is made when omitted);
+    ``guard`` is described at :func:`upload_files_parallel`.
 
     Returns
     -------
@@ -542,12 +551,16 @@ def upload_files_direct(
         if on_success is not None:
             on_success(task)
 
+    def _upload(t: UploadTask):
+        with guard(t):
+            return upload_to_r2(client, bucket, t.local_path, t.r2_key,
+                                t.content_type, cache_control,
+                                compress=is_compressed_key(t.r2_key))
+
     def _run(bar):
         return run_transfers(
             tasks,
-            lambda t: upload_to_r2(client, bucket, t.local_path, t.r2_key,
-                                   t.content_type, cache_control,
-                                   compress=is_compressed_key(t.r2_key)),
+            _upload,
             max_workers=max_workers,
             desc=desc,
             label=lambda t: t.local_path.name,
@@ -580,6 +593,7 @@ def upload_files_parallel(
     backend: str,
     on_success: Optional[Callable[[UploadTask], None]] = None,
     stored_sizes_out: Optional[dict[str, int]] = None,
+    guard: Callable = nullcontext,
 ) -> tuple[int, int, list[str]]:
     """
     Upload files to the object store, dispatching on the resolved deploy auth mode.
@@ -620,6 +634,12 @@ def upload_files_parallel(
         ``on_success(task)`` runs on the calling thread as each upload lands —
         the hook for durable mid-transfer bookkeeping (per-batch registry
         writes, local-mirror updates).
+    guard : callable, optional
+        ``guard(task)`` is a context manager each upload runs inside, on its
+        worker thread; one that raises fails that upload. An upload whose
+        registry row comes from the files on disk passes ``PushPlan.sending``
+        (``campfire.storage.plan``), so that a file rewritten meanwhile is
+        never registered.
 
     Returns
     -------
@@ -685,7 +705,7 @@ def upload_files_parallel(
                         urls, pending, max_workers=max_workers,
                         desc=desc, succeeded_out=landed, session=session,
                         on_success=on_success, stored_sizes_out=stored_sizes_out,
-                        progress=bar,
+                        progress=bar, guard=guard,
                     )
                     total_success += s
                     if succeeded_out is not None:
@@ -742,5 +762,5 @@ def upload_files_parallel(
     return upload_files_direct(
         client, backend_cfg.bucket, tasks, max_workers=max_workers, desc=desc,
         succeeded_out=succeeded_out, cache_control=cache_control,
-        on_success=on_success, stored_sizes_out=stored_sizes_out,
+        on_success=on_success, stored_sizes_out=stored_sizes_out, guard=guard,
     )

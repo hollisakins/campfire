@@ -6,10 +6,10 @@ left it "not a database") must leave the server registration in place, warn once
 and let the remaining batches register.
 """
 import sqlite3
-from types import SimpleNamespace
 
 from campfire.deploy import push, registry
 from campfire.deploy.r2 import UploadTask
+from campfire.storage.plan import PushPlan
 
 
 class BrokenStore:
@@ -35,12 +35,15 @@ def test_a_failed_mirror_write_does_not_abort_registration(tmp_path, monkeypatch
                         lambda batch, **kw: [{"storage_key": t.r2_key} for t in batch])
     monkeypatch.setattr(registry, "upsert_storage_objects",
                         lambda client, rows: registered.extend(rows))
-    plan = SimpleNamespace(identities={}, wcs_hashes={}, whole_file={})
+    plan = PushPlan()
     store = BrokenStore()
 
     flusher = push.registration_flusher(object(), store, plan, backend="osn", batch_size=2)
     for i in range(5):
-        flusher.add(_task(i, tmp_path))
+        task = _task(i, tmp_path)
+        with plan.sending(task):
+            pass
+        flusher.add(task)
     flusher.flush()
 
     assert [r["storage_key"] for r in registered] == [f"spectra/x/f{i}.json" for i in range(5)]

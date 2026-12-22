@@ -1342,8 +1342,8 @@ class LocalStore:
     ) -> None:
         """Record that the local file for ``storage_key`` is confirmed in-cloud.
 
-        ``identity`` is the content identity that was pushed (sci_dq hash for
-        NIRCam exposures, whole-file sha256 otherwise); ``mtime``/``size`` are
+        ``identity`` is the content identity that was pushed
+        (``campfire.storage.plan.pushed_record``); ``mtime``/``size`` are
         the file's stat at that moment — together they are the next run's
         skip-without-rehashing fast path. Also called for dedup-skipped files
         whose identity matched the cloud (refreshing the stat), so a

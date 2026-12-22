@@ -30,6 +30,11 @@ pull``/``status`` use) caches the server rows and records the pushed_* stat
 fast-path, so an unchanged re-push never re-reads file contents. The mirror is
 a cache, not an authority: planning always re-fetches the candidate keys from
 the server registry, so a stale mirror can never mis-skip.
+
+``cfpipe`` may rewrite files while they are being pushed. Each upload runs
+under ``PushPlan.sending`` (``campfire.storage.plan``), which fails the ones
+rewritten before or during it, and the mirror records the stat of the version
+that was sent, so the next push sends the new one.
 """
 
 from __future__ import annotations
@@ -44,21 +49,21 @@ from typing import Callable, Iterable, Optional
 from campfire_layout import KeyScheme, Scope, storage_key
 
 from campfire.config import ensure_data_dir, meta_dir, products_dir
-from campfire.storage.hashing import exposure_identities_parallel
 from campfire.storage.plan import (
-    PushPlan, compose_identity, identity_kind_for_key, plan_push,
+    PushPlan, compose_identity, identity_kind_for_key, plan_push, pushed_record,
 )
+from campfire.storage.pull_plan import local_stat, same_stat
 from campfire.storage.transfer import BatchFlusher
 from campfire.deploy.r2 import UploadTask, upload_files_parallel
 
 # Registry columns fetched for push planning — the mirror-row shape (everything
-# the local storage_objects cache carries) plus wcs_hash, so fetched rows double
-# as a cache refresh for the keys being pushed. wcs_hash is deliberately NOT
-# mirrored locally: the planner always reads it from the live server fetch
-# below, so mirroring it would cost every reducer a forced re-sync (a client
-# schema bump) to store a column no decision reads.
+# the local storage_objects cache carries) plus wcs_hash and err_hash, so fetched
+# rows double as a cache refresh for the keys being pushed. Those two are
+# deliberately NOT mirrored locally: the planner always reads them from the live
+# server fetch below, so mirroring them would cost every reducer a forced
+# re-sync (a client schema bump) to store columns no decision reads.
 _PLAN_COLUMNS = (
-    'id, backend, bucket, storage_key, content_hash, sci_dq_hash, wcs_hash, '
+    'id, backend, bucket, storage_key, content_hash, sci_dq_hash, wcs_hash, err_hash, '
     'size_bytes, content_type, product_type, instrument, status, observation, '
     'field, filter, spectrum_name, exposure_ref, deployment_id, cfpipe_version, '
     'created_at, updated_at'
@@ -168,17 +173,29 @@ def fetch_registry_rows(client, keys: list[str], *, backend: str) -> dict[str, d
     ``campfire sync`` last ran. ``backend`` scopes to the destination store
     (a legacy R2 twin row must not satisfy an OSN push).
     """
+    from campfire.deploy.registry import lacks_err_hash
+
+    columns = _PLAN_COLUMNS
     out: dict[str, dict] = {}
     # batches sized by encoded URL length, not key count: a fixed 200 keys
     # blew past the gateway's request-line limit (414, #657)
-    for chunk in url_batches(keys):
-        resp = (
+    def fetch(chunk):
+        return (
             client.table('storage_objects')
-            .select(_PLAN_COLUMNS)
+            .select(columns)
             .eq('backend', backend)
             .in_('storage_key', chunk)
             .execute()
         )
+
+    for chunk in url_batches(keys):
+        try:
+            resp = fetch(chunk)
+        except Exception as e:  # noqa: BLE001 - re-raised unless it is the column
+            if not lacks_err_hash(e):
+                raise
+            columns = _PLAN_COLUMNS.replace('err_hash, ', '')
+            resp = fetch(chunk)
         for r in (resp.data or []):
             out[r['storage_key']] = r
     return out
@@ -208,7 +225,7 @@ def plan_remote_push(
     paths that actually go on to transfer bytes opt in. Skipping the write is
     free: the reconciliation is re-derived on the next run.
     """
-    from campfire.deploy.registry import backfill_wcs_hashes
+    from campfire.deploy.registry import backfill_exposure_digests
 
     keys = [t.r2_key for t in tasks]
     server_rows = fetch_registry_rows(client, keys, backend=backend)
@@ -217,16 +234,16 @@ def plan_remote_push(
     plan = plan_push(tasks, server_rows, local_rows=local_rows,
                      max_workers=max_workers, progress=progress)
 
-    # Legacy exposure rows learn their astrometric digest — no bytes move, and
-    # the next push compares on the full exposure identity. Best-effort: a
+    # Legacy exposure rows learn the digests they lack — no bytes move, and the
+    # next push compares on the full exposure identity. Best-effort: a
     # failed backfill only means the same reconciliation runs again next time.
     if plan.backfill and apply_backfill:
         try:
-            n = backfill_wcs_hashes(client, plan.backfill)
+            n = backfill_exposure_digests(client, plan.backfill, progress=progress)
             if n:
-                print(f"  Backfilled wcs_hash on {n} unchanged exposure row(s)")
+                print(f"  Completed the digests of {n} unchanged exposure row(s)")
         except Exception as e:  # noqa: BLE001 - bookkeeping must not sink a push
-            print(f"  Note: wcs_hash backfill skipped ({e})")
+            print(f"  Note: exposure digest backfill skipped ({e})")
 
     if store:
         # Cache the fresh server rows (preserves local_*/pushed_* on conflict)
@@ -255,7 +272,6 @@ def registration_flusher(
     deployment_id: Optional[int] = None,
     uploaded_by: Optional[str] = None,
     cfpipe_version: Optional[str] = None,
-    max_workers: Optional[int] = None,
     batch_size: int = REGISTRATION_BATCH,
     stored_sizes: Optional[dict[str, int]] = None,
     heartbeat: Optional[Callable[[], None]] = None,
@@ -263,10 +279,12 @@ def registration_flusher(
     """Build the per-batch registration hook for an upload pass.
 
     Feed the returned flusher as ``on_success=flusher.add`` to
-    ``upload_files_parallel`` and call ``flusher.flush()`` after. Every
-    ``batch_size`` landed files it: builds registry rows (reusing the plan's
-    hashes — no second read for plan-hashed files), upserts them to the server
-    registry, mirrors them locally, and records the pushed_* fast-path state.
+    ``upload_files_parallel``, with ``guard=plan.sending``, and call
+    ``flusher.flush()`` after. Every ``batch_size`` landed files it: builds
+    registry rows from the plan's hashes (never from the file, which may have
+    been rewritten since it was sent; a file the guard did not hash is a
+    KeyError), upserts them to the server registry, mirrors them locally, and
+    records the pushed_* fast-path state.
     Durable-progress is the point: bytes already in the store stay skippable
     even if the process dies mid-run.
 
@@ -281,38 +299,26 @@ def registration_flusher(
     prod_dir = products_dir().resolve()
 
     def _flush(batch: list[UploadTask]) -> None:
-        # Exposure identities (science + astrometric digests): reuse the plan's
-        # values when it hashed the file, compute for plan-unhashed (new) files.
-        sci_dq: dict[str, str] = {}
-        wcs: dict[str, str] = {}
-        need = []
-        for t in batch:
-            if identity_kind_for_key(t.r2_key) != 'sci_dq':
-                continue
-            h = plan.identities.get(t.r2_key)
-            if h:
-                sci_dq[t.r2_key] = h
-                w = plan.wcs_hashes.get(t.r2_key)
-                if w:
-                    wcs[t.r2_key] = w
-            else:
-                need.append(t)
-        if need:
-            by_path = exposure_identities_parallel(
-                [t.local_path for t in need], max_workers=max_workers)
-            for t in need:
-                h, w = by_path.get(Path(t.local_path), (None, None))
-                if h:
-                    sci_dq[t.r2_key] = h
-                if w:
-                    wcs[t.r2_key] = w
-
+        exposures = [t.r2_key for t in batch if identity_kind_for_key(t.r2_key) == 'sci_dq']
         rows = build_registry_rows(
             batch, backend=backend, deployment_id=deployment_id,
             uploaded_by=uploaded_by, cfpipe_version=cfpipe_version,
-            sci_dq_hashes=sci_dq, wcs_hashes=wcs, precomputed=plan.whole_file,
-            max_workers=max_workers, stored_sizes=stored_sizes,
+            sci_dq_hashes={k: plan.identities[k] for k in exposures},
+            wcs_hashes={k: plan.wcs_hashes[k] for k in exposures},
+            err_hashes={k: plan.err_hashes[k] for k in exposures},
+            precomputed={t.r2_key: plan.whole_file[t.r2_key] for t in batch},
+            stored_sizes=stored_sizes,
         )
+        # Rewritten since it was sent: the row still describes the cloud's copy,
+        # except for the science hash, which was just read from the new file.
+        rewritten = {t.r2_key for t in batch
+                     if not same_stat(local_stat(t.local_path), plan.stats[t.r2_key])}
+        for row in rows:
+            if row['storage_key'] in rewritten:
+                row['science_hash'] = None
+        if rewritten:
+            print(f"\n  Note: {len(rewritten)} file(s) were rewritten on disk after their upload; "
+                  f"push again to send the new version.")
         upsert_storage_objects(client, rows)
 
         # The local mirror is best-effort (see open_reducer_store): it only
@@ -322,7 +328,7 @@ def registration_flusher(
         # once and the mirror is dropped for the rest of the run, never the push.
         if mirror['store'] is not None:
             try:
-                _mirror_batch(mirror['store'], batch, rows, prod_dir)
+                _mirror_batch(mirror['store'], batch, rows, prod_dir, plan.stats)
             except Exception as e:  # noqa: BLE001 - the mirror must not sink a push
                 mirror['store'] = None
                 print(f"\n  Note: local storage mirror write failed ({type(e).__name__}: {e}); "
@@ -366,29 +372,29 @@ def _tree_relpath(path, prod_dir: Path) -> Optional[str]:
         return None
 
 
-def _mirror_batch(store, batch: list[UploadTask], rows: list[dict], prod_dir: Path) -> None:
+def _mirror_batch(store, batch: list[UploadTask], rows: list[dict], prod_dir: Path,
+                  stats: dict[str, tuple]) -> None:
     """Record one registered batch in the local mirror: the registry rows, the
-    pushed_* fast-path state and, for tree files, the synced local copy."""
+    pushed_* fast-path state and, for tree files, the synced local copy.
+    *stats* is what each file's ``(mtime, size)`` was when it was sent: one
+    rewritten since then differs from it, and is read by the next push."""
     store.upsert_storage_objects(rows)
     by_key = {r['storage_key']: r for r in rows}
     for t in batch:
         row = by_key.get(t.r2_key)
         if row is None:
             continue  # unregistered product type
-        try:
-            st = os.stat(t.local_path)
-        except OSError:
-            continue
+        mtime, size = stats[t.r2_key]
         kind = identity_kind_for_key(t.r2_key)
         identity = (
-            compose_identity(row.get('sci_dq_hash'), row.get('wcs_hash'))
+            compose_identity(row.get('sci_dq_hash'), row.get('wcs_hash'), row.get('err_hash'))
             if kind == 'sci_dq' else row.get('content_hash')
         )
-        store.mark_object_pushed(
-            t.r2_key, identity, st.st_mtime, st.st_size, commit=False)
-        # Pull-side write-through: a pushed tree file IS materialized
-        # locally and byte-identical to the cloud copy — record it so
-        # `status`/`pull` see it without a verify pass.
+        store.mark_object_pushed(t.r2_key, pushed_record(identity, row.get('content_hash'), kind),
+                                 mtime, size, commit=False)
+        # Pull-side write-through: the file as it was sent IS byte-identical to
+        # the cloud copy — record it so `status`/`pull` see it without a verify
+        # pass.
         rel = _tree_relpath(t.local_path, prod_dir)
         if rel is None:
             continue
@@ -396,8 +402,8 @@ def _mirror_batch(store, batch: list[UploadTask], rows: list[dict], prod_dir: Pa
             storage_key=t.r2_key,
             local_path=rel,
             local_file_hash=row.get('content_hash'),
-            local_file_size=st.st_size,
-            local_file_mtime=st.st_mtime,
+            local_file_size=size,
+            local_file_mtime=mtime,
         )
     store.commit()
 
@@ -504,7 +510,7 @@ def push_observation(
     success, failed, failures = upload_files_parallel(
         config, plan.to_upload, desc='Pushing to OSN',
         max_workers=upload_workers, backend='osn', on_success=flusher.add,
-        stored_sizes_out=stored_sizes)
+        stored_sizes_out=stored_sizes, guard=plan.sending)
     flusher.flush()
 
     print(f"  Pushed: {success}, Failed: {failed}, "
@@ -722,7 +728,7 @@ def _push_field_instrument(
     success, failed, failures = upload_files_parallel(
         config, plan.to_upload, desc='Pushing to OSN',
         max_workers=upload_workers, backend='osn', on_success=flusher.add,
-        stored_sizes_out=stored_sizes)
+        stored_sizes_out=stored_sizes, guard=plan.sending)
     flusher.flush()
 
     print(f"  Pushed: {success}, Failed: {failed}, "

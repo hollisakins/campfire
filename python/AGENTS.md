@@ -52,9 +52,12 @@ resend after a lost answer would be refused as another run's.
 
 **Storage plane invariants.**
 - All data products live on OSN; map tiles are the only R2 exception.
-- Dedup is by content identity: whole-file hash, except NIRCam exposures, which
-  need both `sci_dq_hash` and `wcs_hash` to match (`align` moves astrometry
-  without touching a pixel).
+- Dedup is by content identity: whole-file hash, except imaging exposures, which
+  need `sci_dq_hash`, `wcs_hash` and `err_hash` to match (`align` moves astrometry
+  and `bkg` refits the variances without touching a SCI or DQ pixel).
+- The registry only holds hashes of bytes that were uploaded, though `cfpipe` may
+  rewrite a file meanwhile: `drop-local` deletes on that hash. An upload of files
+  from the products tree passes `guard=plan.sending` (`storage/plan.py`).
 - A pull never replaces a file changed on this machine. `storage/pull_plan.py`
   decides three-way, from the file's actual hash, the server's and the base of the
   last download or push (`synced_hash`); a size or date match proves nothing.

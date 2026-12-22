@@ -18,6 +18,7 @@ out loud (see ``presign.request_put_urls``).
 """
 
 from .hashing import (
+    ExposureIdentity,
     compute_file_hash,
     default_hash_workers,
     exposure_identities_parallel,
@@ -32,6 +33,7 @@ from .transfer import BatchFlusher, TransferResult, run_transfers
 
 __all__ = [
     "BatchFlusher",
+    "ExposureIdentity",
     "TransferResult",
     "compute_file_hash",
     "create_transfer_session",

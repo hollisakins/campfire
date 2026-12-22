@@ -8,13 +8,14 @@ rows for those keys, classify each file as **new** (no active cloud object),
 
 Content identity is per-product-type, not per-direction:
 
-* NIRCam canonical exposures compare on the **exposure identity**: the
-  science-only ``sci_dq_hash`` *and* the astrometric ``wcs_hash``, both of which
-  must match to skip an upload. Whole-file hashes churn on every pipeline
-  re-save (header timestamps), so they cannot drive dedup (epic #261, D1) — but
-  the science digest alone is blind to a re-alignment, which rewrites an
-  exposure's WCS without touching one SCI or DQ pixel. Pixels *and* sky
-  position together are what makes an exposure the exposure it is.
+* Imaging instruments' canonical exposures compare on the **exposure
+  identity**: the science-only ``sci_dq_hash``, the astrometric ``wcs_hash``
+  *and* the ``err_hash`` of ERR and the variances, all of which must match to
+  skip an upload. Whole-file hashes churn on every pipeline re-save (header
+  timestamps), so they cannot drive dedup (epic #261, D1) — but the science
+  digest alone is blind to a re-alignment, which rewrites an exposure's WCS
+  without touching one SCI or DQ pixel, and to a step that refits only the
+  variances (#928).
 * Everything else compares on the whole-file ``content_hash``. Only an
   authoritative ``sha256:`` value is comparable; a provisional ``etag:`` row
   (bucket-metadata backfill) always re-uploads.
@@ -28,35 +29,45 @@ stat changed, and then only to answer "did the science or the astrometry change,
 or was this a re-save". The pipeline's own manifest logic (``file_unchanged``)
 uses the same idiom at reduction time.
 
-**Legacy exposure rows.** Registry rows written before ``wcs_hash`` existed
-carry a science digest and a NULL astrometric one, so their exposure identity
-is not directly comparable. Rather than re-upload an entire NIRCam corpus over
-a slow link, those rows are *reconciled*: when the science digest still matches,
-the local whole-file sha256 is compared against the row's authoritative
-``content_hash``, and a byte-for-byte match proves the cloud copy carries this
-file's WCS — so the upload is skipped and the row's ``wcs_hash`` is backfilled
+**Legacy exposure rows.** Registry rows written before ``wcs_hash`` or
+``err_hash`` existed have it NULL, so their exposure identity is not directly
+comparable. Rather than re-upload an entire NIRCam corpus over a slow link,
+those rows are *reconciled*: when every digest they do carry matches, the local
+whole-file sha256 is compared against the row's authoritative ``content_hash``,
+and a byte-for-byte match proves the cloud copy carries this file's WCS and
+errors — so the upload is skipped and the row's missing digests are backfilled
 (``PushPlan.backfill``). Anything that fails that proof uploads, which is the
-correct outcome: it is exactly the re-aligned exposure the old identity missed.
+correct outcome: it is exactly the exposure the shorter identity missed.
+
+**A file rewritten while the push runs.** ``cfpipe`` can replace a file at any
+moment of a push that takes hours. Every upload therefore runs inside
+:meth:`PushPlan.sending`: the file is hashed before its bytes go, and must have
+the stat the plan saw both before and after, so a hash is registered only for
+bytes the cloud has. ``drop-local`` deletes on the strength of that hash (#928).
 
 This module is pure bookkeeping — no Supabase, no network. The deploy-side
 wrapper (``campfire.deploy.push``) fetches the server rows for the candidate
 keys, applies the plan's bookkeeping to the local mirror, and flushes the
-``wcs_hash`` backfill to the registry.
+digest backfill to the registry.
 """
 
 from __future__ import annotations
 
 import os
+from contextlib import contextmanager
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Dict, List, Optional, Tuple
 
 from campfire.modality import exposure_types
 
-from .hashing import exposure_identities_parallel, hash_files_parallel
+from .hashing import (
+    ExposureIdentity, exposure_identities_parallel, exposure_identity, hash_file, hash_files_parallel,
+)
+from .pull_plan import same_stat
 
-# Product types whose push identity is the science-only SCI+DQ+CFMASK+CFSPIKE
-# digest: every imaging instrument's canonical exposure (today {'nircam_exposure'}).
+# Product types whose push identity is the exposure identity (kind 'sci_dq'):
+# every imaging instrument's canonical exposure.
 IDENTITY_SCI_DQ_TYPES = frozenset(exposure_types())
 
 # mtime comparison tolerance (matches verify_local_objects).
@@ -78,20 +89,26 @@ def identity_kind_for_key(storage_key: str) -> str:
     return 'sci_dq' if product_type in IDENTITY_SCI_DQ_TYPES else 'whole_file'
 
 
-def compose_identity(sci_dq: Optional[str],
-                     wcs: Optional[str]) -> Optional[str]:
-    """The exposure identity token: science digest + astrometric digest.
+def compose_identity(sci_dq: Optional[str], wcs: Optional[str],
+                     err: Optional[str] = None) -> Optional[str]:
+    """The exposure identity token: science, astrometric and error digests.
 
-    A single opaque string, because that is what both sides of the comparison
-    store in one column (``storage_objects.pushed_identity`` on the local
-    mirror). ``wcs=None`` composes to the bare science digest, so a file with no
-    WCS component — and every ``pushed_identity`` recorded before this existed —
-    keeps its old token and its stat fast path. None in, None out: an exposure
-    with no readable science digest has no identity at all.
+    A single opaque string, because that is what the local mirror stores in one
+    column (:func:`pushed_record`). A digest that is None is left out, so a
+    token says which ones it was made from. None in, None out: an exposure with
+    no readable science digest has no identity at all.
     """
     if not sci_dq:
         return None
-    return f'{sci_dq}+wcs={wcs}' if wcs else sci_dq
+    return sci_dq + (f'+wcs={wcs}' if wcs else '') + (f'+err={err}' if err else '')
+
+
+def pushed_record(identity: Optional[str], content_hash: Optional[str],
+                  kind: str) -> Optional[str]:
+    """What the local mirror records as ``pushed_identity`` for a file with this
+    identity. An exposure's names the cloud content it was found in as well,
+    for a registry row that does not record the whole identity."""
+    return f'{identity}+cloud={content_hash}' if identity and kind == 'sci_dq' else identity
 
 
 def server_identity_for(row: Optional[dict], kind: str) -> Optional[str]:
@@ -102,23 +119,51 @@ def server_identity_for(row: Optional[dict], kind: str) -> Optional[str]:
     whole-file hash, or a legacy exposure row without a science digest.
 
     For ``sci_dq`` rows this is the composed exposure identity. A row with a
-    science digest but a NULL ``wcs_hash`` (written before the astrometric
-    component existed) therefore composes to the bare science digest, which will
-    not equal a local identity that *does* carry a WCS — see the reconciliation
-    pass in :func:`plan_push`, which resolves those without re-uploading files
-    that are provably unchanged.
+    NULL ``wcs_hash`` or ``err_hash`` (written before that component existed)
+    composes to a shorter token, which will not equal a local identity — see
+    the reconciliation pass in :func:`plan_push`, which resolves those without
+    re-uploading files that are provably unchanged.
     """
     if not row or row.get('status') != 'active':
         return None
     if kind == 'sci_dq':
         h = row.get('sci_dq_hash')
         if h and h.startswith('sha256:'):
-            return compose_identity(h, row.get('wcs_hash'))
+            return compose_identity(h, row.get('wcs_hash'), row.get('err_hash'))
         return None
     h = row.get('content_hash')
     if h and h.startswith('sha256:'):
         return h
     return None
+
+
+def _confirmed_against(pushed: Optional[str], row: dict, identity: str, kind: str) -> bool:
+    """Whether the mirror's ``pushed_identity`` was confirmed against this
+    row, whose identity is *identity*.
+
+    An exposure row without an ``err_hash`` cannot tell that another machine
+    uploaded other errors, nor can the record of an older client, which did not
+    compare them. So there the record must name the errors, and the cloud must
+    still hold the very content it was made for.
+    """
+    if kind != 'sci_dq':
+        return pushed == identity
+    mine, _, cloud = (pushed or '').partition('+cloud=')
+    if '+err=' in identity:
+        return mine == identity
+    return mine.startswith(f'{identity}+err=') and cloud == row.get('content_hash')
+
+
+class FileRewritten(RuntimeError):
+    """A file changed on disk while it was being pushed."""
+
+
+def _fresh_stat(path: Path) -> Tuple[float, int]:
+    """``(mtime, size)`` of the file at *path* now. Through an open: on NFS a
+    bare stat may be answered from a cache up to a minute old."""
+    with open(path, 'rb') as f:
+        st = os.fstat(f.fileno())
+    return st.st_mtime, st.st_size
 
 
 @dataclass
@@ -127,17 +172,18 @@ class PushPlan:
 
     ``to_upload`` preserves the input task order (new + changed interleaved).
     ``identities`` maps ``r2_key`` → the local **registerable** digest for every
-    task hashed at plan time (the science-only digest for exposures, the
-    whole-file sha256 otherwise), and ``wcs_hashes`` the matching astrometric
-    digest for exposures — the two go into their own registry columns, so they
-    are kept apart here rather than composed. ``whole_file`` carries
-    ``(sha256, size)`` for plan-hashed whole-file tasks so registration never
-    re-reads them. ``confirmed`` lists ``(r2_key, identity, mtime, size)`` for
-    identity-verified unchanged files — the caller records these in the mirror
-    so the next run takes the stat fast path — where ``identity`` is the
-    *composed* token. ``backfill`` lists ``(r2_key, wcs_hash)`` for legacy rows
-    proven unchanged by the reconciliation pass, for the caller to write back to
-    the registry.
+    task hashed so far (the science-only digest for exposures, the whole-file
+    sha256 otherwise), and ``wcs_hashes`` / ``err_hashes`` the other digests of
+    an exposure — each goes into its own registry column, so they are kept
+    apart here rather than composed. ``whole_file`` carries ``(sha256, size)``.
+    What planning did not need, :meth:`sending` fills in as each file goes out,
+    so registration never reads a file again. ``stats`` is each file's
+    ``(mtime, size)`` when the plan was made. ``confirmed`` lists
+    ``(r2_key, identity, mtime, size)`` for identity-verified unchanged files —
+    the caller records these in the mirror so the next run takes the stat fast
+    path — where ``identity`` is a :func:`pushed_record`. ``backfill`` lists ``(r2_key, content_hash, digests)`` for
+    legacy rows proven unchanged: the registry columns to fill in, and the cloud
+    content they were proven for.
     """
 
     to_upload: List = field(default_factory=list)
@@ -148,10 +194,33 @@ class PushPlan:
     fast_skipped: int = 0
     identities: Dict[str, Optional[str]] = field(default_factory=dict)
     wcs_hashes: Dict[str, Optional[str]] = field(default_factory=dict)
+    err_hashes: Dict[str, Optional[str]] = field(default_factory=dict)
     whole_file: Dict[str, Tuple[str, int]] = field(default_factory=dict)
     stats: Dict[str, Tuple[float, int]] = field(default_factory=dict)
     confirmed: List[Tuple[str, str, float, int]] = field(default_factory=list)
-    backfill: List[Tuple[str, str]] = field(default_factory=list)
+    backfill: List[Tuple[str, str, Dict[str, str]]] = field(default_factory=list)
+
+    def _set_exposure(self, key: str, identity: ExposureIdentity) -> None:
+        self.identities[key], self.wcs_hashes[key], self.err_hashes[key] = identity
+
+    @contextmanager
+    def sending(self, task):
+        """Run one upload of *task* so that the hashes recorded here are those
+        of the bytes sent (module docstring). Raises :class:`FileRewritten`,
+        before the upload or after it, when the file is no longer the one the
+        plan saw. Called from the upload workers; each touches its own key."""
+        key, path = task.r2_key, Path(task.local_path)
+        now = _fresh_stat(path)
+        planned = self.stats.setdefault(key, now)
+        if not same_stat(now, planned):
+            raise FileRewritten('rewritten on disk since the push began, not uploaded; push again')
+        if identity_kind_for_key(key) == 'sci_dq' and key not in self.identities:
+            self._set_exposure(key, exposure_identity(path))
+        if key not in self.whole_file:
+            self.whole_file[key] = hash_file(path)
+        yield
+        if not same_stat(_fresh_stat(path), planned):
+            raise FileRewritten('rewritten on disk during its upload; push again')
 
     def summary(self) -> str:
         parts = [
@@ -165,7 +234,7 @@ class PushPlan:
             # "reconciled", not "backfilled": the plan only determines these —
             # whether the registry write happens is the caller's call (a dry run
             # never writes). The actual write count is printed by the backfill.
-            parts.append(f"{len(self.backfill)} legacy wcs_hash reconciled")
+            parts.append(f"{len(self.backfill)} legacy row(s) reconciled")
         if self.missing:
             parts.append(f"{len(self.missing)} missing locally")
         return ", ".join(parts)
@@ -189,9 +258,9 @@ def plan_push(
     server_rows
         ``{storage_key: row}`` fetched from the **server** registry for these
         keys (authoritative — never a possibly-stale full mirror). Rows carry
-        ``status`` / ``content_hash`` / ``sci_dq_hash`` / ``wcs_hash``. The last
-        is read only from here, never from the local mirror, so a reducer whose
-        mirror predates it still plans correctly.
+        ``status`` / ``content_hash`` / ``sci_dq_hash`` / ``wcs_hash`` /
+        ``err_hash``. The last two are read only from here, never from the local
+        mirror, so a reducer whose mirror predates them still plans correctly.
     local_rows
         ``{storage_key: row}`` from the local mirror, supplying the
         ``pushed_*`` stat fast-path bookkeeping. Optional: without it every
@@ -236,7 +305,7 @@ def plan_push(
         lrow = local_rows.get(key)
         if (
             lrow
-            and lrow.get('pushed_identity') == identity
+            and _confirmed_against(lrow.get('pushed_identity'), row, identity, kind)
             and lrow.get('pushed_mtime') is not None
             and lrow.get('pushed_size') is not None
             and abs(st.st_mtime - lrow['pushed_mtime']) < _MTIME_TOL
@@ -244,6 +313,11 @@ def plan_push(
         ):
             verdict[idx] = 'unchanged'
             plan.fast_skipped += 1
+            # The record names the err_hash an older row lacks: a dry run
+            # reconciled the row without writing, or the column is new there.
+            if kind == 'sci_dq' and 'err_hash' in row and not row['err_hash']:
+                err = lrow['pushed_identity'].partition('+err=')[2].partition('+cloud=')[0]
+                plan.backfill.append((key, row['content_hash'], {'err_hash': err}))
             continue
 
         undecided.append((idx, task, kind, identity, row, st))
@@ -257,7 +331,7 @@ def plan_push(
 
     exp_local = exposure_identities_parallel(
         exp_paths, max_workers=max_workers,
-        progress_desc='Hashing exposures (SCI+DQ+WCS)' if progress else None,
+        progress_desc='Hashing exposures' if progress else None,
     ) if exp_paths else {}
     whole_local = hash_files_parallel(
         whole_paths, max_workers=max_workers,
@@ -265,18 +339,17 @@ def plan_push(
     ) if whole_paths else {}
 
     # Legacy exposure rows that survive the identity comparison and need the
-    # whole-file proof: (index, task, path, sci_dq, wcs, row, stat).
+    # whole-file proof: (index, task, path, local_identity, row, stat).
     reconcile: List[Tuple] = []
 
     for idx, task, kind, identity, row, st in undecided:
         key = task.r2_key
         path = Path(task.local_path)
-        sci = wcs = None
+        exposure = ExposureIdentity()
         if kind == 'sci_dq':
-            sci, wcs = exp_local.get(path, (None, None))
-            plan.identities[key] = sci
-            plan.wcs_hashes[key] = wcs
-            local_identity = compose_identity(sci, wcs)
+            exposure = exp_local.get(path, exposure)
+            plan._set_exposure(key, exposure)
+            local_identity = compose_identity(*exposure)
         else:
             local_identity, size = whole_local[path]
             plan.whole_file[key] = (local_identity, size)
@@ -286,46 +359,49 @@ def plan_push(
             # Identical on every comparable component — skip the upload and
             # record the fresh stat so the next run takes the fast path.
             verdict[idx] = 'unchanged'
-            plan.confirmed.append((key, local_identity, st.st_mtime, st.st_size))
+            plan.confirmed.append((key, pushed_record(local_identity, row.get('content_hash'), kind),
+                                   st.st_mtime, st.st_size))
             continue
 
-        # A legacy row (science digest matches, no astrometric digest recorded)
-        # is not evidence of a change — only of a row written before the WCS
+        # A legacy row (every digest it records matches, one is not recorded)
+        # is not evidence of a change — only of a row written before that digest
         # was part of the identity. Defer it to the reconciliation pass rather
         # than re-uploading a whole corpus on the first post-upgrade push.
-        if (
-            kind == 'sci_dq'
-            and wcs is not None
-            and row is not None
-            and not row.get('wcs_hash')
-            and row.get('sci_dq_hash') == sci
-        ):
-            reconcile.append((idx, task, path, sci, wcs, row, st))
+        if kind == 'sci_dq' and identity == compose_identity(
+                exposure.sci_dq,
+                exposure.wcs if row.get('wcs_hash') else None,
+                exposure.err if row.get('err_hash') else None):
+            reconcile.append((idx, task, path, local_identity, row, st))
             continue
 
         verdict[idx] = 'changed'
 
     # Reconciliation: the cloud object's bytes ARE this local file's bytes iff
     # the whole-file sha256 matches the row's authoritative content_hash — which
-    # proves the cloud copy carries this WCS, so the row can simply learn its
-    # wcs_hash. Anything else uploads: a byte difference with no recorded
-    # astrometry is unprovable, and is precisely the re-aligned exposure the
-    # science-only identity used to skip.
+    # proves the cloud copy carries this WCS and these errors, so the row can
+    # simply learn the digests it lacks. Anything else uploads: a byte
+    # difference with a digest not recorded is unprovable, and is precisely the
+    # exposure the shorter identity used to skip.
     if reconcile:
         legacy_hashes = hash_files_parallel(
-            [p for _i, _t, p, _sci, _w, _r, _s in reconcile],
+            [p for _i, _t, p, _id, _r, _s in reconcile],
             max_workers=max_workers,
             progress_desc='Reconciling legacy exposure rows' if progress else None,
         )
-        for idx, task, path, sci, wcs, row, st in reconcile:
+        for idx, task, path, local_identity, row, st in reconcile:
             key = task.r2_key
             whole, size = legacy_hashes[path]
             plan.whole_file[key] = (whole, size)
             if whole == row.get('content_hash'):
                 verdict[idx] = 'unchanged'
-                identity = compose_identity(sci, wcs)
-                plan.confirmed.append((key, identity, st.st_mtime, st.st_size))
-                plan.backfill.append((key, wcs))
+                plan.confirmed.append((key, pushed_record(local_identity, whole, 'sci_dq'),
+                                       st.st_mtime, st.st_size))
+                # A column the row does not have at all is one the server lacks.
+                missing = {c: h for c, h in (('wcs_hash', plan.wcs_hashes[key]),
+                                             ('err_hash', plan.err_hashes[key]))
+                           if h and c in row and not row[c]}
+                if missing:
+                    plan.backfill.append((key, whole, missing))
             else:
                 verdict[idx] = 'changed'
 

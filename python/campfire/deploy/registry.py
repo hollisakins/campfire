@@ -30,6 +30,8 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import Iterable, Iterator, Optional
 
+from tqdm import tqdm
+
 from campfire_layout import (
     ARCHIVE_ROOT,
     KeyScheme,
@@ -159,6 +161,7 @@ def row_for_key(
     bucket: Optional[str] = None,
     sci_dq_hash: Optional[str] = None,
     wcs_hash: Optional[str] = None,
+    err_hash: Optional[str] = None,
     stored_size_bytes: Optional[int] = None,
     science_hash: Optional[str] = None,
 ) -> dict | None:
@@ -204,11 +207,13 @@ def row_for_key(
         # Science-only change-detection digest (epic #261, N1). Only NIRCam
         # canonical exposures carry one today; None leaves the column NULL.
         'sci_dq_hash': sci_dq_hash,
-        # Astrometric half of the same change-detection identity: a re-aligned
-        # exposure has identical SCI/DQ pixels and a different WCS, so without
-        # this the re-alignment never reaches the cloud. NULL for everything
-        # that compares on the whole-file hash.
+        # The rest of the same change-detection identity: a re-aligned exposure
+        # has identical SCI/DQ pixels and a different WCS, one whose variances
+        # were refitted differs in ERR and VAR_* alone, and without these
+        # neither ever reaches the cloud. NULL for everything that compares on
+        # the whole-file hash.
         'wcs_hash': wcs_hash,
+        'err_hash': err_hash,
         # Science-content hash (P0b, NIRSpec FITS finals and line-fit products):
         # the identity that survives the DR stamp and CMPFRTIM reruns. NULL for
         # everything else; see campfire_pipeline.metadata.science_hash.
@@ -251,6 +256,7 @@ def build_registry_rows(
     succeeded_keys: Optional[set[str]] = None,
     sci_dq_hashes: Optional[dict[str, str]] = None,
     wcs_hashes: Optional[dict[str, str]] = None,
+    err_hashes: Optional[dict[str, str]] = None,
     max_workers: Optional[int] = None,
     precomputed: Optional[dict[str, tuple[str, int]]] = None,
     stored_sizes: Optional[dict[str, int]] = None,
@@ -268,16 +274,19 @@ def build_registry_rows(
     ``sci_dq_hashes`` optionally supplies a precomputed ``sha256:<hex>`` science-only
     digest per storage key (NIRCam exposures, epic #261) — the ``content_hash`` is
     still the whole-file sha256, but ``sci_dq_hash`` carries the science-only digest
-    that change-detection compares against. ``wcs_hashes`` supplies the astrometric
-    digest that goes with it; the pair is the exposure identity, and an exposure
-    registered without the WCS half would dedup as unchanged after a re-alignment.
+    that change-detection compares against. ``wcs_hashes`` and ``err_hashes`` supply
+    the digests that go with it; together they are the exposure identity
+    (``campfire.storage.plan``).
 
     ``precomputed`` optionally supplies ``{r2_key: ('sha256:<hex>', size)}``
     whole-file digests already computed upstream (the push planner hashes
-    changed files to decide the upload) — those files are not re-read here.
+    changed files to decide the upload, ``PushPlan.sending`` the rest) — those
+    files are not re-read here. A file that a reduction can rewrite meanwhile
+    must come with its hash: what is read here may not be what was uploaded.
     """
     sci_dq_hashes = sci_dq_hashes or {}
     wcs_hashes = wcs_hashes or {}
+    err_hashes = err_hashes or {}
     precomputed = precomputed or {}
     stored_sizes = stored_sizes or {}
     selected: list[tuple[UploadTask, Path]] = []
@@ -308,6 +317,7 @@ def build_registry_rows(
             cfpipe_version=cfpipe_version,
             sci_dq_hash=sci_dq_hashes.get(task.r2_key),
             wcs_hash=wcs_hashes.get(task.r2_key),
+            err_hash=err_hashes.get(task.r2_key),
             stored_size_bytes=stored_sizes.get(task.r2_key),
             science_hash=_science_hash_for(task.r2_key, local),
         )
@@ -417,40 +427,38 @@ def supersede_unused_align_catalogs(client, field: str, keep_keys: set[str], *,
     return len(ids)
 
 
-def backfill_wcs_hashes(client, pairs: list[tuple[str, str]]) -> int:
-    """Record ``wcs_hash`` on legacy rows the push planner proved unchanged.
+def backfill_exposure_digests(client, entries: list[tuple[str, str, dict]], *,
+                              progress: bool = False) -> int:
+    """Fill in the digests that legacy exposure rows lack.
 
-    ``pairs`` is ``PushPlan.backfill``: keys whose cloud object is byte-identical
+    ``entries`` is ``PushPlan.backfill``: keys whose cloud object is byte-identical
     to the local file (whole-file sha256 == the row's ``content_hash``), so the
-    local astrometric digest describes the cloud copy too. Writing it costs no
-    transfer and completes the row's exposure identity, so the *next* push
-    compares on both components — and a subsequent re-alignment is finally seen.
+    local digests describe the cloud copy too. Writing them costs no transfer and
+    completes the row's exposure identity, so the *next* push compares on all of
+    it.
 
-    Guarded with ``is_('wcs_hash', 'null')`` so this can only ever fill a hole:
-    a row another reducer has since re-uploaded (with its own, possibly
-    different, WCS) is left alone rather than being stamped with ours. Returns
-    the number of rows written.
+    Guarded with the ``content_hash`` the proof was made for and ``IS NULL``, so
+    this can only ever fill a hole: a row another reducer has since re-uploaded
+    is left alone rather than being stamped with ours. One request per exposure
+    (each has digests of its own), once in the life of a row. Returns the number
+    of rows written.
     """
-    if not pairs:
-        return 0
-    # Group by digest so identical values go out as one filtered UPDATE rather
-    # than one request per exposure (a field's exposures rarely share a WCS, but
-    # the grouping costs nothing and bounds the request count when they do).
-    by_hash: dict[str, list[str]] = {}
-    for key, wcs in pairs:
-        if wcs:
-            by_hash.setdefault(wcs, []).append(key)
     written = 0
-    for wcs, keys in by_hash.items():
-        for chunk in url_batches(keys):
-            resp = (client.table('storage_objects')
-                    .update({'wcs_hash': wcs})
-                    .in_('storage_key', chunk)
-                    .eq('status', 'active')
-                    .is_('wcs_hash', 'null')
-                    .execute())
-            written += len(resp.data or [])
+    for key, content_hash, digests in tqdm(entries, desc='Completing exposure rows', unit='row',
+                                           disable=not progress):
+        q = (client.table('storage_objects').update(digests)
+             .eq('storage_key', key).eq('status', 'active').eq('content_hash', content_hash))
+        for column in digests:
+            q = q.is_(column, 'null')
+        written += len(q.execute().data or [])
     return written
+
+
+def lacks_err_hash(exc: Exception) -> bool:
+    """Whether *exc* is the answer of a server without ``storage_objects.err_hash``:
+    its migration arrives with a release, and a client from ``dev`` is ahead of it.
+    Such a push works without the column."""
+    return getattr(exc, 'code', None) in ('42703', 'PGRST204') and 'err_hash' in str(exc)
 
 
 def fetch_active_content_hashes(client, keys: list[str]) -> dict[str, str]:
@@ -592,12 +600,19 @@ def upsert_storage_objects(client, rows: list[dict], batch_size: int = UPSERT_BA
         # deploy's "Proceed?" prompt) surfaced as "Server disconnected" and
         # aborted the deploy mid-upload. The upsert is idempotent on its
         # conflict key, so resending it is safe.
-        retry_transient(
-            lambda b=batch: client.table('storage_objects').upsert(
-                b, on_conflict='backend,bucket,storage_key'
-            ).execute(),
-            what='registry upsert', log=print,
-        )
+        def upsert(rows):
+            retry_transient(
+                lambda: client.table('storage_objects').upsert(
+                    rows, on_conflict='backend,bucket,storage_key'
+                ).execute(),
+                what='registry upsert', log=print,
+            )
+        try:
+            upsert(batch)
+        except Exception as e:  # noqa: BLE001 - re-raised unless it is the column
+            if not lacks_err_hash(e):
+                raise
+            upsert([{k: v for k, v in r.items() if k != 'err_hash'} for r in batch])
     return len(rows)
 
 
@@ -864,15 +879,13 @@ def plan_delete_local(
     * The mirror's ``local_file_hash`` may have been adopted on a size match alone
       (``LocalStore.verify_local_objects``), or for an exposure on push's identity
       (``deploy.push._record_unchanged``), which is not its bytes (below).
-    * Its ``pushed_*`` stat is taken after the upload, so a file rewritten while a
-      push ran is recorded with the hash of the version before it.
+    * Its ``pushed_*`` stat may be of a file rewritten while an older client's push
+      ran, recorded with the hash of the version before it (#928).
 
     The comparison is the whole-file hash for imaging exposures too, although push
-    dedups those on ``sci_dq_hash`` + ``wcs_hash`` (``campfire.storage.plan``).
-    That identity leaves out ERR and the variance arrays, which a re-reduction can
-    change alone (NIRCam's bkg step refits VAR_RNOISE), so it is no proof that the
-    cloud has the file. An exposure re-saved with the same science is kept as well:
-    the registry cannot tell the two cases apart.
+    dedups those on an identity that leaves out whatever is not science, WCS or
+    errors (``campfire.storage.plan``). An exposure re-saved with the same identity
+    is kept: it is not the file the cloud has.
     """
     from campfire.config import products_relpath
 
