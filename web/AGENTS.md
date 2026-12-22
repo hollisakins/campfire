@@ -229,6 +229,7 @@ programs they may read).
 
 Don't hand-edit these; regenerate them (CI fails on drift):
 - `lib/linelist.json`: from `pipeline/.../nirspec/linelist.py` via `scripts/sync_linelist.py`.
+- `lib/cube/apcorr.json`: from `pipeline/.../nirspec/ifu/apcorr.py` via `scripts/sync_apcorr.py`.
 - `lib/layout-products.json`: from `layout/` via `scripts/sync_layout_products.py`.
 - `public/etc/models/`: a verbatim copy of `etc/campfire_etc/models/` via `npm run etc-models`.
 - `lib/supabase/database.types.ts`: the database schema as TypeScript, via

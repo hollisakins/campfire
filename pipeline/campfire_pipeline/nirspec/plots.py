@@ -1392,7 +1392,8 @@ def plot_ifu_spectrum_qa(spec_file, out_path, title=None):
     _style_axes(ax_cov)
     sub = (f"target {target['id']} at {target['ra']:.6f} {target['dec']:+.6f}; aperture "
            f"a={target['a']:.2f}\" b={target['b']:.2f}\" pa={target['pa']:.0f}; "
-           f"{ph.get('EFFEXPTM', np.nan):.0f} s; no aperture correction")
+           f"{ph.get('EFFEXPTM', np.nan):.0f} s; "
+           f"{'point-source' if ph.get('CFAPCORR') else 'no'} aperture correction")
     _ifu_title(fig, title or os.path.basename(spec_file), sub)
     fig.tight_layout()
     fig.savefig(out_path, dpi=150)

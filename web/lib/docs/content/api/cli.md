@@ -46,7 +46,7 @@ campfire sync --full --no-snapshot
 | `--full` | Sync the whole catalog instead of only what changed since the last sync |
 | `--no-snapshot` | With a full sync, read every row from the API instead of starting from the server's nightly copy of the catalog |
 
-The first sync is a full one. A sync also checks the downloaded files against the catalog, and reports files that were replaced on the server since you downloaded them:
+The first sync is a full one, and so is the next one after a few days without a sync. A sync also checks the downloaded files against the catalog, and reports files that were replaced on the server since you downloaded them:
 
 ```
 Syncing catalog (updating existing)...

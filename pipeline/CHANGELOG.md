@@ -217,15 +217,18 @@ published to PyPI when that PR merges.
     `shape` column says `ellipse` or `rect`.
   - The summary gains `mode`: `msa`, `fixed_slit` or `ifu`.
 
-- **IFU spectra carry a point-source aperture correction, not applied.**
+- **IFU spectra carry a point-source aperture correction, applied on request.**
   `SPEC1D` gains `apcorr`: the factor from the flux in the target's aperture
   to that within 1.0", per channel, to multiply fluxes and errors by when
   the target is a point source. One set of curves for every grating and the
   prism, measured on standard-star cubes made by this pipeline (PID 6645,
   all nine grating/filter settings), good to about 1% at r = 0.15" (up to 3%
   for a single setting) and 0.4% at 0.25"; circular apertures of 0.10" to
-  0.50" only, NaN otherwise (`nirspec/ifu/apcorr.py`). Fluxes are unchanged
-  (`CFAPCORR = False`); `cfpipe nirspec stage3` adds the column to spectra
+  0.50" only, NaN otherwise (`nirspec/ifu/apcorr.py`). A target with
+  `point_source = true` in `[[<obs>.targets]]` has it applied to its fluxes
+  and errors (`CFAPCORR = True`), which the redshift and line fits then use;
+  other targets' fluxes are unchanged (`CFAPCORR = False`). The portal's
+  cube viewer corrects a drawn circle with the same curves. `cfpipe nirspec stage3` adds the column to spectra
   from existing cubes without rebuilding them.
 
 - **IFU stage 2 no longer loses exposures silently.** It started its workers

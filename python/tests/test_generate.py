@@ -414,6 +414,9 @@ def test_ifu_spectrum_json_is_its_pseudo_slit_and_its_images(tmp_path):
     assert ifu["srcmask"][0][0] == 255 and ifu["wcs"]["crpix"] == [4.0, 4.0]
     assert ifu["wcs"]["cd"][0][0] == pytest.approx(-0.1 / 3600)
     assert ifu["target"] == {"ra": 53.0, "dec": -27.0, "a": 0.3, "b": 0.2, "pa": 40.0}
+    assert ifu["aperture_corrected"] is False
+    fits.setval(path, "CFAPCORR", value=True)
+    assert read_spectrum_data(path)["ifu"]["aperture_corrected"] is True
     # the 1-D sidecar stays the 1-D sidecar, and says what it is
     one_d = spectrum_1d_payload(data)
     assert "ifu" not in one_d and "snr_2d" not in one_d and one_d["mode"] == "ifu"

@@ -219,8 +219,18 @@ def _delete_live_objects(sb: Client, config: dict, obs_name: str,
     dropped only for keys the bucket did not refuse. Returns how many rows
     were removed.
     """
-    return delete_registered_objects(sb, config, obs_name, _fetch_live_objects(sb, obs_name),
-                                     check=check)
+    try:
+        return delete_registered_objects(sb, config, obs_name, _fetch_live_objects(sb, obs_name),
+                                         check=check)
+    except RemovalStorageError as e:
+        raise RemovalStorageError(
+            f"{e}. Re-run `campfire deploy remove --obs {obs_name}` to finish") from e
+
+
+def storage_purpose(row: dict) -> str:
+    """The configured storage (``backend.PURPOSE_SECTIONS``) a registry row's
+    bytes live in, from its backend and logical bucket ('data' | 'tiles')."""
+    return 'osn' if row['backend'] == 'osn' else ('tiles' if row['bucket'] == 'tiles' else 'data')
 
 
 def delete_registered_objects(sb: Client, config: dict, obs_name: str, rows: list[dict],
@@ -230,18 +240,20 @@ def delete_registered_objects(sb: Client, config: dict, obs_name: str, rows: lis
     *rows* carry ``storage_key``, ``backend`` and ``bucket``. Shared by
     ``deploy remove`` (every live row of the observation) and the deploy's
     prune of targets a re-reduction no longer has (``deploy/prune.py``).
+
+    Needs this machine's own write keys (there is no presigned delete): raises
+    ``ValueError`` before deleting anything when they are not configured.
     """
     from campfire.deploy.backend import make_client_for, resolve_backend
 
-    # the row's backend + logical bucket ('data' | 'tiles') name the storage
-    # purpose; the physical bucket comes from that purpose's config
     groups: dict[str, list[str]] = {}
     for r in rows:
-        purpose = 'osn' if r['backend'] == 'osn' else ('tiles' if r['bucket'] == 'tiles' else 'data')
-        groups.setdefault(purpose, []).append(r['storage_key'])
+        groups.setdefault(storage_purpose(r), []).append(r['storage_key'])
+    # every purpose's client first: a missing key stops before the first delete
+    clients = {purpose: make_client_for(config, purpose) for purpose in groups}
     removed = 0
     for purpose, keys in groups.items():
-        client = make_client_for(config, purpose)
+        client = clients[purpose]
         bucket = resolve_backend(config, purpose).bucket
         for n, i in enumerate(range(0, len(keys), DELETE_BATCH), start=1):
             batch = keys[i:i + DELETE_BATCH]
@@ -253,8 +265,7 @@ def delete_registered_objects(sb: Client, config: dict, obs_name: str, rows: lis
                 first = errors[0]
                 raise RemovalStorageError(
                     f"{bucket} refused to delete {len(errors)} object(s) (first: {first.get('Key')}: "
-                    f"{first.get('Code')}); their registry rows were kept. Re-run "
-                    f"`campfire deploy remove --obs {obs_name}` to finish")
+                    f"{first.get('Code')}); their registry rows were kept")
             resp = sb.rpc('remove_observation_storage_rows',
                           {'p_observation': obs_name, 'p_keys': batch}).execute()
             removed += int(resp.data or 0)

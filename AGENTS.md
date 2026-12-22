@@ -71,6 +71,7 @@ Programs carry access control: proprietary programs are visible only to their me
 | `layout/campfire_layout/products.py` (+ `bijection.py` dispatch tables) | `web/lib/layout-products.json` | `python scripts/sync_layout_products.py` (checked by `pipeline/tests/test_layout.py`) |
 | `model/model.json` (the data model) | `supabase/schemas/catalog.sql`, `python/campfire/model.json` | `python scripts/sync_model.py` (checked by `python/tests/test_model_sync.py`); a changed description or unit of a catalog column also needs the migration `python scripts/sync_model.py --column-comments` prints |
 | `pipeline/campfire_pipeline/nirspec/linelist.py` | `web/lib/linelist.json` (read by `linelist.ts`) | `python scripts/sync_linelist.py` |
+| `pipeline/campfire_pipeline/nirspec/ifu/apcorr.py` | `web/lib/cube/apcorr.json` (read by `apcorr.ts`) | `python scripts/sync_apcorr.py` |
 | `etc/campfire_etc/models/` | `web/public/etc/models/` | `cd web && npm run etc-models` |
 | `supabase/schemas/*.sql` (a local database reset from them) | `web/lib/supabase/database.types.ts` | `bash scripts/sync_db_types.sh` |
 

@@ -245,3 +245,56 @@ def test_non_release_line_fit_versions(tmp_path):
     assert confirm_non_release_line_fits(paths[:1], dry_run=False, auto_approve=False) is True
     assert confirm_non_release_line_fits(paths, dry_run=False, auto_approve=True) is True
     assert confirm_non_release_line_fits(paths, dry_run=True, auto_approve=False) is True
+
+
+# ---------------------------------------------------------------------------
+# `deploy lines` on a pulled observation: no _summary.ecsv (#838)
+# ---------------------------------------------------------------------------
+
+@pytest.fixture
+def pulled_obs(tmp_path, monkeypatch):
+    """An observation directory as `campfire pull spec` + `linefit` leave it."""
+    from astropy.io import fits
+
+    from campfire.deploy import lines
+
+    for name in ("obs1_g395m_f290lp_10", "obs1_prism_clear_10", "obs1_prism_clear_110"):
+        fits.PrimaryHDU(header=fits.Header({"CMPFRVER": "1.2.3", "ZSRC": "inspected"})).writeto(
+            tmp_path / f"{name}_lines.fits")
+    (tmp_path / "obs1_prism_clear_10_spec.fits").write_bytes(b"x")
+    monkeypatch.setattr(lines, "resolve_obs_dir", lambda obs: tmp_path)
+    published = []
+
+    def publish(sb, obs_name, paths, *, program_slug, **kw):
+        published.append((program_slug, [p.name for p in paths], kw.get("dry_run", False)))
+        return dict(rows=len(paths), refused_auto=0, missing_spectra=0)
+    monkeypatch.setattr(lines, "publish_line_fits", publish)
+    return lines, published
+
+
+@pytest.mark.parametrize("dry_run", [True, False])
+def test_deploy_lines_without_a_summary(pulled_obs, monkeypatch, dry_run):
+    from tests.fakes import FakePostgrest
+
+    lines, published = pulled_obs
+    sb = FakePostgrest(tables={"observations": [
+        {"observation": "obs1", "program_slug": "ember-uds"},
+        {"observation": "obs2", "program_slug": "other"}]})
+    monkeypatch.setattr(lines, "get_supabase_client", lambda config: sb)
+
+    lines.deploy_lines("obs1", {}, dry_run=dry_run, upload=False)
+    lines.deploy_lines("obs1", {}, dry_run=dry_run, upload=False, source_ids=[10])
+
+    every = ["obs1_g395m_f290lp_10_lines.fits", "obs1_prism_clear_10_lines.fits",
+             "obs1_prism_clear_110_lines.fits"]
+    assert published == [("ember-uds", every, dry_run), ("ember-uds", every[:2], dry_run)]
+
+
+def test_deploy_lines_of_an_observation_not_in_the_catalog(pulled_obs, monkeypatch, capsys):
+    from tests.fakes import FakePostgrest
+
+    lines, published = pulled_obs
+    monkeypatch.setattr(lines, "get_supabase_client", lambda config: FakePostgrest())
+    with pytest.raises(SystemExit):
+        lines.deploy_lines("obs1", {}, upload=False)
+    assert "not in the catalog" in capsys.readouterr().out and published == []

@@ -67,7 +67,7 @@ cfpipe nirspec stage2 --obs <obs> --processes 4              # Calibration, mask
 cfpipe nirspec stage3 --obs <obs> --processes 4              # Outlier rejection, cube, background, extraction
 ```
 
-`zfit`, `linefit` and `summary` work on an IFU observation as on an MSA one. The products are one `<obs>_<grating>_<filter>_<id>_spec.fits` per target and grating/filter: the target's 1D spectrum (`SPEC1D`, as for MSA, plus `apcorr`: the point-source aperture correction for circular apertures of 0.10–0.50", to multiply the fluxes by; it is not applied) and the background-subtracted cube it came from (`SCI`, `ERR`, ...; the layout is in `nirspec/ifu/spectrum.py`). The cube's WCS is tied to the field's NIRCam imaging when there is any. Working files beside them: the cube `<obs>_<grating>_<filter>_s3d.fits`, the source mask `<obs>_srcmask.fits`, and the QA plots (`_srcmask.pdf`, `_slicebg.pdf`, `_cube.pdf`, `_spec.pdf`). Targets are prior positions written into the observation, each with its extraction aperture:
+`zfit`, `linefit` and `summary` work on an IFU observation as on an MSA one. The products are one `<obs>_<grating>_<filter>_<id>_spec.fits` per target and grating/filter: the target's 1D spectrum (`SPEC1D`, as for MSA, plus `apcorr`: the point-source aperture correction for circular apertures of 0.10–0.50", applied only to targets with `point_source = true`) and the background-subtracted cube it came from (`SCI`, `ERR`, ...; the layout is in `nirspec/ifu/spectrum.py`). The cube's WCS is tied to the field's NIRCam imaging when there is any. Working files beside them: the cube `<obs>_<grating>_<filter>_s3d.fits`, the source mask `<obs>_srcmask.fits`, and the QA plots (`_srcmask.pdf`, `_slicebg.pdf`, `_cube.pdf`, `_spec.pdf`). Targets are prior positions written into the observation, each with its extraction aperture:
 
 ```toml
 [my_ifu_obs]
@@ -82,6 +82,7 @@ id = 1                      # integer, unique in the observation
 ra = 3.5798375
 dec = -30.4015722
 radius = 0.3                # aperture radius, arcsec (default 0.25); or a, b (arcsec), pa (deg E of N)
+point_source = true         # apply the point-source aperture correction to the fluxes (default false)
 ```
 
 Stage 3 extracts again from an existing cube, so an aperture can be changed without rebuilding it. When the IFU data correlate too poorly with the imaging for the registration to be trusted (the log says it was rejected), set the IFU WCS's offset from the imaging by hand, e.g. from a line's peak in the cube against the source's imaging position: `[<obs>.stage2.source_mask] offset = [east, north]` (arcsec), then rerun `stage2` and `stage3 --overwrite`. Settings are `[nirspec.ifu.stage1]` (differences from `[nirspec.stage1]`), `[nirspec.ifu.stage2]` and `[nirspec.ifu.stage3]`; per observation, `[<obs>.stage2]` etc.

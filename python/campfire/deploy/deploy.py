@@ -11,6 +11,7 @@ Each public function follows the same pattern:
 
 import re
 import shutil
+import socket
 import sys
 from pathlib import Path
 
@@ -48,6 +49,7 @@ from campfire.deploy.supabase import (
     check_existing_objects,
     deploy_event_metadata,
     deploy_shutters as db_deploy_shutters,
+    fetch_hidden_spectra,
     ScopeLease,
     get_lifecycle_status,
     get_supabase_client,
@@ -55,6 +57,7 @@ from campfire.deploy.supabase import (
     insert_deployment,
     log_deploy_event,
     mark_deployment_completed,
+    publish_hidden_spectra,
     recompute_target_aggregates,
     refresh_filter_options,
     refresh_programs_overview,
@@ -575,11 +578,12 @@ def _build_nirspec_plan(
     )
 
 
-def _check_plan_remote(sb, plan: NirspecDeployPlan, store, *, progress: bool = True,
-                       prune: bool = True) -> None:
+def _check_plan_remote(sb, plan: NirspecDeployPlan, store, config: dict, *,
+                       progress: bool = True, prune: bool = True) -> None:
     """The remote half of the plan, read-only: which targets already exist,
-    which files the cloud registry already holds, and (for --draft) how many
-    published spectra the deploy would take back to draft.
+    which files the cloud registry already holds, and which spectra change
+    visibility (published ones a --draft takes back to draft; revoked or draft
+    ones any other deploy publishes).
 
     ``plan_remote_push`` runs without its wcs_hash backfill here, so a dry run
     writes nothing to the server (it refreshes the local mirror's cache only,
@@ -596,13 +600,20 @@ def _check_plan_remote(sb, plan: NirspecDeployPlan, store, *, progress: bool = T
             plan.warnings.append(
                 f"--draft hides {plan.n_published_redraft:,} currently-PUBLISHED spectrum "
                 f"row(s) until they are re-published")
+    else:
+        plan.n_hidden_published = {
+            status: len(ids) for status, ids in fetch_hidden_spectra(sb, plan.spectra).items()}
     if not plan.supabase_only:
         from campfire.deploy.push import plan_remote_push
         plan.push, _ = plan_remote_push(sb, store, plan.upload_tasks, backend='osn',
                                         progress=progress)
     if prune:
-        from campfire.deploy.prune import plan_prune
+        from campfire.deploy.prune import can_delete_files, plan_prune
         plan.prune = plan_prune(sb, plan.obs_name, plan.targets, plan.spectra)
+        if plan.supabase_only:
+            plan.prune_files_left = '--supabase-only'
+        elif not can_delete_files(config, plan.prune.files):
+            plan.prune_files_left = 'no OSN write keys on this machine'
         if plan.prune.refused:
             plan.warnings.append("Prune refused: " + plan.prune.refused)
         if plan.prune.kept:
@@ -744,7 +755,7 @@ def deploy_observation(
         if not supabase_only:
             from campfire.deploy.push import open_reducer_store
             store = open_reducer_store(config)
-        _check_plan_remote(sb, plan, store, prune=not source_ids)
+        _check_plan_remote(sb, plan, store, config, prune=not source_ids)
 
         print()
         print(render_nirspec_plan(plan, dry_run=dry_run))
@@ -900,6 +911,15 @@ def _execute_nirspec_plan(
     n_spec, changed_hashes = batch_upsert_spectra(sb, plan.spectra)
     print(f"  {n_obj:,} targets ({len(new_target_names):,} new), "
           f"{n_spec:,} spectra ({len(changed_hashes):,} with new content)")
+    # Only the spectra this deploy wrote: a revoked one that is not in this
+    # reduction was hidden on purpose and stays hidden.
+    if not plan.draft:
+        shown = publish_hidden_spectra(sb, plan.spectra, actor=user_id,
+                                       deployment_id=deployment_id, host=socket.gethostname())
+        if shown:
+            print("  published "
+                  + ", ".join(f"{n:,} {status}" for status, n in sorted(shown.items()))
+                  + " spectra")
 
     # Emission-line catalog rows for the spectra that carry a _lines.fits
     # product. Inspected-redshift fits only; fits made at the auto redshift are
@@ -922,6 +942,10 @@ def _execute_nirspec_plan(
         if pruned['files_held']:
             print(f"  {pruned['files_held']:,} pruned file(s) left in place: a data release still "
                   f"needs them (or its state could not be read); a later deploy removes them")
+        if pruned['files_left']:
+            print(f"  ! {pruned['files_left']:,} pruned file(s) not deleted: {pruned['files_failed']}\n"
+                  f"    They are out of the catalog; the next deploy of {obs_name} from a machine "
+                  f"with OSN write keys removes them.")
         if prune_plan.refused:
             print(f"  ! prune refused: {prune_plan.refused}")
 

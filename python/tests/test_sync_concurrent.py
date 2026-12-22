@@ -50,11 +50,15 @@ def _make_fake_api(objects, spectra, storage, photometry, tags, line_fits=()):
     api.fetch_all_photometry.side_effect = _fetcher(photometry)
     api.fetch_all_line_fits.side_effect = _fetcher(list(line_fits))
     api.fetch_tags.return_value = tags
+    api.get_sync_deletions.return_value = {}
     return api
 
 
 def _make_fake_store():
     store = MagicMock()
+    # An earlier sync applied the server's hard deletes, so one that has
+    # cursors may be incremental.
+    store.get_meta.side_effect = {"deletions_applied_through": "2026-01-01T00:00:00+00:00"}.get
     # Full sync path: no incremental cursors.
     store.get_max_objects_updated_at.return_value = None
     store.get_max_spectra_updated_at.return_value = None
@@ -581,6 +585,7 @@ def test_deploy_written_rows_do_not_skip_other_reducers_rows(tmp_path):
               "updated_at": "2026-11-25T00:00:00+00:00"}
     store.upsert_storage_objects([synced])
     store.set_storage_sync_cursor(synced["updated_at"])
+    store.set_meta("deletions_applied_through", synced["updated_at"])
     # Another reducer deploys on Nov 30; this machine deploys on Dec 2 and
     # records its own registry rows in the mirror.
     theirs = {"storage_key": "spectra/theirs/theirs_prism_clear_1_spec.fits", "id": 1,

@@ -10,6 +10,7 @@ import gzip
 import hashlib
 import io
 import json
+from datetime import datetime, timezone
 from pathlib import Path
 
 import pytest
@@ -366,6 +367,7 @@ def test_full_resync_keeps_local_state_of_rows_the_catchup_restores(tmp_path, st
 
 def test_incremental_sync_never_asks_for_a_snapshot(tmp_path, store):
     store.upsert_objects([_obj(1)])
+    store.set_meta("deletions_applied_through", STARTED_AT)
     api = FakeAPI(info=_snapshot_info()[0], catchup={"_objects_total": 1})
     sync_metadata(api, store, tmp_path / "meta")
     assert api.snapshot_requests == 0
@@ -376,3 +378,77 @@ def test_use_snapshot_false_walks_live(tmp_path, store):
     sync_metadata(api, store, tmp_path / "meta", full=True, use_snapshot=False)
     assert api.snapshot_requests == 0
     assert _ids(store, "objects") == [1]
+
+
+# ---------------------------------------------------------------------------
+# Hard deletes between two syncs (#837): a row deleted outright leaves nothing
+# for an incremental walk to return, so each sync asks the deletion journal.
+# ---------------------------------------------------------------------------
+
+def _first_sync(store, tmp_path):
+    """Two spectra with everything that hangs off them, synced live."""
+    live = {"objects": [_obj(1), _obj(2)], "spectra": [_spec(1), _spec(2)],
+            "storage": [_storage(1), _storage(2)], "photometry": [_phot(1), _phot(2)]}
+    sync_metadata(FakeAPI(live=live), store, tmp_path / "meta")
+    assert _ids(store, "storage_objects") == [1001, 1002]
+
+
+def test_incremental_sync_drops_rows_hard_deleted_since_the_last_one(tmp_path, store):
+    _first_sync(store, tmp_path)
+    store.mark_object_synced(
+        storage_key=_storage(2)["storage_key"], local_path="nirspec/obs/two.fits",
+        local_file_hash="sha256:old", local_file_size=10)       # differs: a pending download
+    assert len(store.get_pending_objects()["obs"]) == 2
+
+    api = FakeAPI(catchup={"_objects_total": 1},
+                  deleted={"objects": [2], "spectra": [102], "storage": [1002],
+                           "photometry": [502], "line_fits": [102, 999]})
+    before = store.get_meta("deletions_applied_through")
+    result = sync_metadata(api, store, tmp_path / "meta")
+
+    assert api.deletion_requests == [before]
+    assert result["incremental"] is True and result["needs_full_sync"] is False
+    assert _ids(store, "objects") == [1] and _ids(store, "spectra") == [101]
+    assert _ids(store, "storage_objects") == [1001] and _ids(store, "catalog_matches") == [501]
+    assert [r["storage_key"] for r in store.get_pending_objects()["obs"]] == [
+        _storage(1)["storage_key"]]
+    assert result["objects_purged"] == 1 and result["purged_spectra"] == 1
+    assert result["storage_purged"] == 1
+    assert result["orphaned_files"] == ["nirspec/obs/two.fits"]
+    assert store.get_meta("deletions_applied_through") > before
+
+
+@pytest.mark.parametrize("why", ["journal_trimmed", "never_recorded"])
+def test_unknown_deletions_make_the_sync_a_full_one(tmp_path, store, capsys, why):
+    _first_sync(store, tmp_path)
+    if why == "never_recorded":                                # an index from an older client
+        store.set_meta("deletions_applied_through", "")
+    api = FakeAPI(live={"objects": [_obj(1)], "spectra": [_spec(1)], "storage": [_storage(1)]})
+    api.deleted = None                                         # 410
+    result = sync_metadata(api, store, tmp_path / "meta")
+
+    assert result["incremental"] is False
+    assert not any(c[1] is not None for c in api.calls)        # no incremental walk wasted
+    assert _ids(store, "storage_objects") == [1001] and _ids(store, "spectra") == [101]
+    assert "fetching the full catalog" in capsys.readouterr().err
+    # recorded now: the next sync is incremental again
+    again = sync_metadata(FakeAPI(catchup={"_objects_total": 1}), store, tmp_path / "meta")
+    assert again["incremental"] is True
+
+
+def test_a_failed_sync_leaves_the_deletions_for_the_next(tmp_path, store):
+    _first_sync(store, tmp_path)
+    before = store.get_meta("deletions_applied_through")
+    with pytest.raises(requests.ConnectionError):
+        sync_metadata(FakeAPI(fail={"catchup"}, deleted={"storage": [1002]}), store,
+                      tmp_path / "meta")
+    assert store.get_meta("deletions_applied_through") == before
+    assert _ids(store, "storage_objects") == [1001, 1002]
+
+
+def test_the_deletion_watermark_overlaps_the_sync_that_set_it(tmp_path, store):
+    """A delete committed while the sync ran is stamped before the sync ended."""
+    started = datetime.now(timezone.utc)
+    _first_sync(store, tmp_path)
+    recorded = datetime.fromisoformat(store.get_meta("deletions_applied_through"))
+    assert recorded < started

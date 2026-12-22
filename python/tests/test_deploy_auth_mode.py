@@ -169,6 +169,27 @@ def test_login_is_default_and_resolves_storage(monkeypatch):
     assert config["r2"]["bucket_name"] == "x"
 
 
+@pytest.mark.parametrize("kind, says", [
+    ("api_key", "signed in with an API key"), (None, "Not logged in")])
+def test_no_browser_login_says_which_credentials_are_missing(monkeypatch, capsys, kind, says):
+    # An API key is a valid sign-in for `campfire status`, sync and pull, so
+    # "Not logged in" would send its owner looking in the wrong place (#724).
+    class NoBrowserLogin(_LoginTM):
+        def is_oauth(self):
+            return False
+
+        def is_api_key(self):
+            return kind == "api_key"
+
+    _clear_env(monkeypatch)
+    monkeypatch.setattr("campfire.auth.tokens.TokenManager", NoBrowserLogin)
+    with pytest.raises(SystemExit):
+        load_config()
+    out = capsys.readouterr().out
+    assert says in out and "campfire login" in out
+    assert ("campfire login --browser" in out) == (kind == "api_key")
+
+
 def test_local_mode(monkeypatch):
     _clear_env(monkeypatch)
     sb = load_config(local=True)["supabase"]

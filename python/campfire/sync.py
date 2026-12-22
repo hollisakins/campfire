@@ -9,7 +9,7 @@ import json
 import sys
 import zlib
 from concurrent.futures import ThreadPoolExecutor, as_completed
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from typing import Dict, List, Optional, Tuple
 
@@ -432,6 +432,53 @@ def _bootstrap_from_snapshot(api, store, meta_dir: Path, sync_ts: str,
     return {"snapshot_id": snapshot_id, "started_at": info["started_at"]}
 
 
+#: ``_meta`` key: hard deletes up to this moment are applied to the local index.
+#: The incremental walks cannot see them (a row that is gone has no
+#: ``updated_at`` to return), so every sync also asks the server's deletion
+#: journal for the ids removed since then.
+_DELETIONS_META = "deletions_applied_through"
+
+#: How far before a sync's start its watermark is set. The journal stamps the
+#: server's clock at the start of the deleting transaction and the watermark is
+#: this machine's, so a delete still in flight, or a clock running fast, would
+#: fall behind it for good. Ids listed twice cost nothing: they are gone.
+_DELETIONS_OVERLAP = timedelta(hours=1)
+
+
+def _deletions_since_last_sync(api, store) -> Optional[dict]:
+    """Ids hard-deleted on the server since the last completed sync, per stream.
+
+    None when they cannot be known: an index that never recorded a watermark
+    (it may hold rows deleted at any time before), or a journal the server has
+    already trimmed past it (it reaches back a few nightly snapshots). Only a
+    full sync finds the rows to drop then.
+    """
+    since = store.get_meta(_DELETIONS_META)
+    if not isinstance(since, str) or not since:
+        return None
+    return api.get_sync_deletions(since)
+
+
+def _apply_deletions(store, deleted: Optional[dict]) -> dict:
+    """Drop the rows the server's deletion journal names. Returns counts per
+    stream, plus ``orphaned_files`` (local files whose registry row went)."""
+    deleted = deleted or {}
+    dropped = {"objects": 0, "spectra": 0, "storage": 0, "photometry": 0, "line_fits": 0,
+               "orphaned_files": []}
+    for stream, method in (
+        ("objects", store.delete_objects_by_ids),
+        ("spectra", store.delete_spectra_by_ids),
+        ("photometry", store.delete_photometry_by_ids),
+        ("line_fits", store.delete_line_fits_by_spectrum_ids),
+    ):
+        if deleted.get(stream):
+            dropped[stream] = method(deleted[stream])
+    if deleted.get("storage"):
+        res = store.delete_storage_objects_by_ids(deleted["storage"])
+        dropped["storage"], dropped["orphaned_files"] = res["purged"], res["orphaned_files"]
+    return dropped
+
+
 def _purge_after_bootstrap(store, purge_ts: str) -> dict:
     """The full-sync purge of a snapshot bootstrap, run after its catch-up."""
     purged = {
@@ -494,7 +541,9 @@ def sync_metadata(
     server's nightly catalog snapshot when it offers one (and
     ``use_snapshot``), else by walking every stream. On subsequent syncs,
     only fetches records modified since the last sync (incremental), using
-    the server-side ``updated_at`` timestamp.
+    the server-side ``updated_at`` timestamp, and drops the rows the server
+    hard-deleted since then (its deletion journal). When the journal no longer
+    reaches back to the last sync, the sync is a full one.
 
     Before anything else it compares the server's catalog model
     (``catalog_model`` in ``/version``) with the one this client is written
@@ -529,6 +578,18 @@ def sync_metadata(
     if pending and pending.get("phase") != "catchup":
         full = True
         pending = None
+
+    # Rows hard-deleted since the last sync. Asked for before the walks: an id
+    # on the list never comes back, so no walk below can return it, and what is
+    # deleted from here on falls to the next sync (_DELETIONS_OVERLAP).
+    deleted = None
+    if not full and pending is None:
+        deleted = _deletions_since_last_sync(api, store)
+        if deleted is None:
+            if store.get_max_objects_updated_at() is not None:
+                print("  The server cannot list what was deleted since the last sync; "
+                      "fetching the full catalog.", file=sys.stderr)
+            full = True
 
     # Incremental cursors are store reads, so resolve them here on the main thread
     # before the workers start (workers must not touch the single-threaded
@@ -566,6 +627,9 @@ def sync_metadata(
     fetched = _fetch_all_concurrent(api, cursors, use_bars, show_progress)
 
     # 2. Apply to the local store serially (single-threaded SQLite connection).
+    #    Deletions first: the objects step ends by comparing counts with the
+    #    server.
+    dropped = _apply_deletions(store, deleted)
     obj_count, obj_purged, incremental, needs_full_sync = _apply_objects(
         store, fetched["objects"], cursors["objects"], sync_ts
     )
@@ -607,27 +671,9 @@ def sync_metadata(
             return sync_metadata(api, store, meta_dir, show_progress=show_progress,
                                  full=True, use_snapshot=False,
                                  server_version=server_version)
-        obj_purged += store.delete_objects_by_ids(deleted.get("objects") or [])
-        n = store.delete_spectra_by_ids(deleted.get("spectra") or [])
-        if n:
-            spec_purge = spec_purge or {}
-            spec_purge["purged_spectra"] = spec_purge.get("purged_spectra", 0) + n
-        res = store.delete_storage_objects_by_ids(deleted.get("storage") or [])
-        storage_purged += res["purged"]
-        storage_orphaned = list(storage_orphaned) + res["orphaned_files"]
-        phot_purged += store.delete_photometry_by_ids(deleted.get("photometry") or [])
-        lines_purged += store.delete_line_fits_by_spectrum_ids(deleted.get("line_fits") or [])
-
+        dropped = _apply_deletions(store, deleted)
         purged = _purge_after_bootstrap(store, pending["purge_ts"])
-        obj_purged += purged["objects"]
-        storage_purged += purged["storage"]
-        phot_purged += purged["photometry"]
-        lines_purged += purged["line_fits"]
-        if purged["spectra"]:
-            spec_purge = spec_purge or {}
-            spec_purge["purged_spectra"] = (
-                spec_purge.get("purged_spectra", 0) + purged["spectra"])
-        storage_orphaned = list(storage_orphaned) + purged["orphaned_files"]
+        dropped = {key: dropped[key] + purged[key] for key in dropped}
         # The catch-up's count check ran before the purge; redo it on the
         # purged mirror.
         server_total = fetched["objects"][1]
@@ -635,8 +681,18 @@ def sync_metadata(
         needs_full_sync = server_total > 0 and local_total != server_total
         store.set_meta("snapshot_id", str(pending["snapshot_id"]))
         store.set_meta("snapshot_started_at", pending["started_at"])
+    obj_purged += dropped["objects"]
+    storage_purged += dropped["storage"]
+    phot_purged += dropped["photometry"]
+    lines_purged += dropped["line_fits"]
+    if dropped["spectra"]:
+        spec_purge = spec_purge or {}
+        spec_purge["purged_spectra"] = spec_purge.get("purged_spectra", 0) + dropped["spectra"]
+    storage_orphaned = list(storage_orphaned) + dropped["orphaned_files"]
     # Every walk that got here completed: nothing left to recover.
     _set_bootstrap_state(store, None)
+    store.set_meta(_DELETIONS_META,
+                   (datetime.fromisoformat(sync_ts) - _DELETIONS_OVERLAP).isoformat())
     store.set_storage_sync_cursor(
         _next_storage_cursor(cursors["storage"], fetched["storage"][0]))
     store.set_meta(_MIRRORED_META, json.dumps(sorted(MIRRORED_PRODUCT_TYPES)))
