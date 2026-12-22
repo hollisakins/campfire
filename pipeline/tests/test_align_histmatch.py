@@ -8,6 +8,8 @@ dies with ``MatchSourceConfusionError`` (39% of COSMOS LW exposures) and the
 histogram-consensus matcher must instead recover the offset.
 """
 
+from pathlib import Path
+
 import numpy as np
 import pytest
 from astropy.table import Table
@@ -15,9 +17,11 @@ from astropy.table import Table
 from campfire_pipeline.nircam.align import histmatch
 from campfire_pipeline.nircam.align.histmatch import (
     OffsetHistogramMatch,
+    _pair_votes,
     _sigma_clip_median,
     _smoothed_hist_peak,
 )
+from campfire_pipeline.nircam.align.solve import _MAX_STRETCH, _stretch
 
 LW_PSCALE = 0.063   # arcsec / px
 SW_PSCALE = 0.031
@@ -551,3 +555,32 @@ def test_acquisition_failure_is_recovered_past_a_pile_of_detections():
     ri, ii = m(ref_tab, im_tab, tp_pscale=LW_PSCALE)
     assert len(ii) >= n_true - 2
     assert np.array_equal(ri, ii)
+
+
+@pytest.mark.parametrize('visit', ['jw05105014011', 'jw09263001017'])
+def test_saturated_stars_do_not_outvote_the_catalog(visit):
+    """Two NEP F200W visits (2 x 8 detectors) against LS DR9 stars, #734.
+
+    The catalogs are the real ones, in the tangent plane. Saturated stars are
+    detected up to 23 times each; counted per pair, two of them won and the fit
+    came out squashed onto a line.
+    """
+    with np.load(Path(__file__).parent / 'data/align_star_piles.npz') as f:
+        ref, im = f[f'{visit}_ref'].astype(float), f[f'{visit}_im'].astype(float)
+        pscale = float(f['pscale'])
+    ri, ii = OffsetHistogramMatch(searchrad=70.0)(
+        _tab(ref), _tab(im), tp_pscale=pscale)
+    assert len(np.unique(ri)) >= 15
+    # The affine through the matches, which the visit fit solves for.
+    centre = im[ii].mean(axis=0)
+    design = np.column_stack([im[ii] - centre, np.ones(len(ii))])
+    affine, *_ = np.linalg.lstsq(design, ref[ri], rcond=None)
+    assert _stretch(affine[:2].T) < _MAX_STRETCH
+    assert np.abs(affine[2] - centre).max() < 0.15
+
+
+def test_pair_votes_count_each_reference_source_once():
+    d = np.array([0.00, 0.01, 0.02, 0.50, 0.01, -0.30])
+    source = np.array([7, 7, 7, 7, 3, 3])
+    votes = _pair_votes(d, source, 0.05)
+    assert votes == pytest.approx([1 / 3, 1 / 3, 1 / 3, 1, 1, 1])

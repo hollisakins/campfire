@@ -111,6 +111,15 @@ published to PyPI when that PR merges.
 
 ### Algorithm
 
+- **Align counts a saturated star once.** The matcher's offset histogram
+  counted detections, and a saturated star is detected in many pieces: against
+  a sparse star catalog two of them could outvote every real match, and the
+  visit was fitted to those two (#734). It now counts reference sources. The two
+  NEP F200W visits that failed align on 16 and 15 of 16 detectors, where the
+  limit below alone left as few as 8 and 7. Against a dense catalog made from
+  the same detections, solutions move by under 2 mas and are as accurate as
+  before.
+
 - **Align rejects a fit that stretches the field, and one exposure no longer
   stops a run.** A visit's fit (`visit_fitgeom = "general"`) whose matches do
   not constrain scale and skew, such as the same two stars in every dither,
