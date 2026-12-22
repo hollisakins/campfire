@@ -185,7 +185,7 @@ def _match(match_id, object_name, bands, **extra):
 
 class TestSchema:
     def test_schema_version(self, store):
-        assert store._get_schema_version() == SCHEMA_VERSION == 14
+        assert store._get_schema_version() == SCHEMA_VERSION == 15
 
     def test_model_version_recorded(self, store):
         major, minor = model.catalog_version()
@@ -1046,7 +1046,10 @@ class TestRebuild:
             assert spec["spectrum_name"] == "uds_prism_100"   # v13 spectrum_id held the name
             assert (spec["local_path"], spec["local_file_hash"], spec["local_file_mtime"],
                     spec["local_file_size"]) == ("nirspec/uds_p1/uds_prism_100_spec.fits", "sha256:a", 12.5, 10)
+            assert spec["synced_hash"] == "sha256:a"          # on record as the server's bytes
+            assert spec["synced_at"] is None                  # ... perhaps only by its size
             rate = rows["data/products/nirspec/uds_p1/jw01_nrs1_rate.fits"]
+            assert rate["synced_hash"] is None
             assert (rate["pushed_identity"], rate["pushed_mtime"], rate["pushed_size"]) == ("sha256:b", 3.5, 10)
             assert s.find_local_path("uds_prism_100") == "nirspec/uds_p1/uds_prism_100_spec.fits"
             # the catalog starts empty and every cursor with it: the next sync is a full one

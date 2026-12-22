@@ -17,6 +17,21 @@ pip install campfire-jwst==X.Y.Z
 
 ## Unreleased
 
+- **`campfire pull` keeps files changed on this machine.** A pull replaced any
+  file that differed from the server's, so a new local reduction was
+  overwritten by the older deployed one, with no copy kept: by `pull --stale`,
+  and by a plain `campfire pull` of the observation. The client now records the
+  version each file was last downloaded or pushed as, and replaces a file only
+  if it still is that version. It checks the file's contents before replacing
+  it, not its size or date. Files changed here are kept and listed; `--force`
+  (`cf.download(force=True)`) takes the archive's version and moves yours to
+  `.superseded/`. `pull --stale` fetches only the files the server updated, no
+  longer everything in their observations. `sync` and `status` count files
+  updated on the server and files modified here separately, and
+  `campfire verify` reports `changed` in place of `mismatched`. The local
+  database is rebuilt once, keeping the record of downloaded and pushed files,
+  and the next sync is a full one. A file already out of date at that point
+  has no recorded version, so it is kept until a pull with `--force`.
 - **Deploy: redeploying over a revoked deployment publishes its spectra.** The
   deployment was recorded as published while spectra that existed before kept
   their `revoked` (or `draft`) status and stayed hidden. A normal deploy now

@@ -55,6 +55,11 @@ resend after a lost answer would be refused as another run's.
 - Dedup is by content identity: whole-file hash, except NIRCam exposures, which
   need both `sci_dq_hash` and `wcs_hash` to match (`align` moves astrometry
   without touching a pixel).
+- A pull never replaces a file changed on this machine. `storage/pull_plan.py`
+  decides three-way, from the file's actual hash, the server's and the base of the
+  last download or push (`synced_hash`); a size or date match proves nothing.
+  New code that writes into the live `products/` tree uses it, or sets the file
+  it replaces aside.
 - `campfire push` moves bytes only (no catalog writes, no publication) and fetches
   live registry rows itself. Never make it depend on the local mirror being complete:
   the mirror holds finals only.

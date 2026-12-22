@@ -161,7 +161,7 @@ def test_verify_scopes_the_local_scan_by_modality(tmp_path, monkeypatch):
     class FakeStore:
         def verify_local_objects(self, root, **kw):
             calls.append(kw)
-            return {'cleared': 0, 'rehashed': 0, 'discovered': 0}
+            return {'cleared': 0, 'rehashed': 0, 'discovered': 0, 'changed': 0}
 
         def close(self):
             pass

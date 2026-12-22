@@ -200,6 +200,30 @@ _ACCESS_META = "access_fingerprint"      # the caller's program set at the last 
 _LATEST_DR_META = "latest_dr_seen"       # the newest published release the tail announced
 
 
+def _own_files(rows) -> str:
+    """What is known of files that are not the archive's, nor old downloads."""
+    changed = [r for r in rows if r["synced_hash"]]
+    both = sum(1 for r in changed if r["server_moved"])
+    parts = []
+    if changed:
+        parts.append(f"{len(changed)} changed on this machine since the last pull or deploy"
+                     + (f" ({both} also updated on the server)" if both else ""))
+    if len(rows) > len(changed):
+        parts.append(f"{len(rows) - len(changed)} with no pull or deploy on record")
+    return ", ".join(parts)
+
+
+def _show_local_drift(store) -> None:
+    """The files that differ from the server's, by which side changed: old
+    downloads a pull replaces, and files changed here that it keeps."""
+    stale, changed = store.get_stale_objects(), store.get_changed_objects()
+    if stale:
+        click.echo(f"\n⚠ {len(stale)} local file(s) updated on the server. Run: campfire pull --stale")
+    if changed:
+        click.echo(f"\n{len(changed)} local file(s) may hold your own changes, and a pull keeps those: "
+                   f"{_own_files(changed)}.")
+
+
 def _sync_tail(api, store, *, full: bool, say=click.echo) -> None:
     """The tail of ``campfire sync`` (P5-3, design §4.6): the newest published
     data release, and whether the caller's program set moved since the last
@@ -673,10 +697,7 @@ def status(obs_scope, field_scope, base_url: Optional[str]):
     except Exception:
         pass
 
-    # Stale files (server hash != local hash, via the mirror)
-    stale = store.get_stale_objects()
-    if stale:
-        click.echo(f"\n⚠ {len(stale)} local file(s) updated on server. Run: campfire pull --stale")
+    _show_local_drift(store)
 
     # Disk usage
     if data_dir.exists():
@@ -787,17 +808,11 @@ def sync_cmd(full: bool, no_snapshot: bool, base_url: Optional[str],
             verify = store.verify_local_objects(pd, show_progress=True)
             if verify["cleared"]:
                 click.echo(f"  Detected {verify['cleared']} missing local file(s).")
-            if verify["rehashed"]:
-                click.echo(f"  Refreshed {verify['rehashed']} modified local file(s).")
             if verify["discovered"]:
                 click.echo(f"  Found {verify['discovered']} existing local file(s).")
-            if verify.get("mismatched"):
-                click.echo(f"  {verify['mismatched']} local file(s) don't match the "
-                           f"cloud object (partial/foreign) — left as pending.")
 
-        if result["stale_count"] > 0:
-            click.echo(f"\n⚠ {result['stale_count']} local file(s) have been updated on the server.")
-            click.echo("  Run: campfire pull --stale")
+        # after the check above: it finds the files changed on this machine
+        _show_local_drift(store)
 
         # Check for client updates (non-blocking), from the answer fetched above
         _check_client_version(base_url, server_version)
@@ -826,10 +841,12 @@ _PULL_LEGACY_FLAGS = ("--obs", "--program", "--field", "--grating", "--filters",
 
 
 def _transfer_options(f):
-    """--workers / --yes / --dry-run / --base-url, shared by every pull form."""
+    """--workers / --force / --yes / --dry-run / --base-url, shared by every pull form."""
     f = click.option("--base-url", default=None, help="API base URL")(f)
     f = click.option("--dry-run", is_flag=True, help="Show the plan without downloading")(f)
     f = click.option("--yes", is_flag=True, help="Skip confirmation")(f)
+    f = click.option("--force", is_flag=True,
+                     help="Also replace files changed on this machine (yours move to .superseded/)")(f)
     f = click.option("--workers", default=4, show_default=True, help="Parallel download workers")(f)
     return f
 
@@ -851,7 +868,7 @@ def _products_option(modality):
 @cli.group(name="pull", cls=ModalityGroup, legacy_flags=_PULL_LEGACY_FLAGS,
            invoke_without_command=True)
 @click.option("--stale", is_flag=True,
-              help="Re-download every local file the server has updated, any modality")
+              help="Replace the local files the server has updated since, any modality")
 @click.option("--provenance", "provenance_file", default=None, metavar="FILE",
               type=click.Path(exists=True, dir_okay=False, path_type=Path),
               help="Fetch the bytes a provenance file records: into the live tree while live "
@@ -860,7 +877,7 @@ def _products_option(modality):
               help="Skip regenerating review annotations (admins with the deploy extra)")
 @_transfer_options
 @click.pass_context
-def pull_group(ctx, stale, provenance_file, no_annotations, workers, yes, dry_run, base_url):
+def pull_group(ctx, stale, provenance_file, no_annotations, workers, force, yes, dry_run, base_url):
     """Pull cloud data products into the local tree (alias: download).
 
     The cloud→local half of the storage plane. Pick a modality, then a scope:
@@ -872,6 +889,10 @@ def pull_group(ctx, stale, provenance_file, no_annotations, workers, yes, dry_ru
     Each takes --products (default: the finals), --instrument, its own
     narrowers (spec: --grating; im: --filters, --tile) and --dr TAG for a
     data release. Run a subcommand with no scope to list what is available.
+
+    A file changed on this machine since it was downloaded or deployed (a new
+    reduction, say) is kept and listed. --force takes the archive's version
+    anyway and moves yours to .superseded/ beside it.
 
     \b
     Examples:
@@ -889,18 +910,21 @@ def pull_group(ctx, stale, provenance_file, no_annotations, workers, yes, dry_ru
             raise click.UsageError("--stale and --provenance span every modality; "
                                    "use them without a subcommand.", ctx)
         # Transfer flags given before the subcommand still apply to it.
-        ctx.obj = dict(no_annotations=no_annotations, workers=workers, yes=yes,
+        ctx.obj = dict(no_annotations=no_annotations, workers=workers, force=force, yes=yes,
                        dry_run=dry_run, base_url=base_url)
         return
     if provenance_file and stale:
         raise click.UsageError("--provenance takes its selection from the file; "
                                "it does not combine with --stale.", ctx)
+    if provenance_file and force:
+        raise click.UsageError("--provenance always sets a file it replaces aside; "
+                               "it takes no --force.", ctx)
     if provenance_file:
         _pull_provenance(provenance_file, yes, dry_run, base_url)
         return
     if stale:
         _pull_live(None, stale=True, no_annotations=no_annotations, workers=workers,
-                   yes=yes, dry_run=dry_run, base_url=base_url)
+                   force=force, yes=yes, dry_run=dry_run, base_url=base_url)
         return
     raise click.UsageError("Pick a modality: `campfire pull spec ...` or `campfire pull im ...` "
                            "(run either with no scope to list what is available).", ctx)
@@ -910,12 +934,18 @@ def _merged_transfer(ctx, **local):
     """Subcommand transfer flags, OR'd with any given before the subcommand."""
     parent = ctx.obj or {}
     out = dict(local)
-    for k in ("no_annotations", "yes", "dry_run"):
+    for k in ("no_annotations", "force", "yes", "dry_run"):
         out[k] = bool(local.get(k)) or bool(parent.get(k))
     out["base_url"] = local.get("base_url") or parent.get("base_url")
     if parent.get("workers") not in (None, 4) and local.get("workers") == 4:
         out["workers"] = parent["workers"]
     return out
+
+
+def _refuse_release_force(dr_tag, transfer) -> None:
+    if dr_tag and transfer["force"]:
+        raise click.UsageError("--force is for the live tree; a release's tree always holds "
+                               "the release's own files.")
 
 
 @click.command(name="spectroscopy")
@@ -938,8 +968,8 @@ def _merged_transfer(ctx, **local):
 @_transfer_options
 @click.pass_context
 def pull_spectroscopy(ctx, obs_filter, program_filter, field_filter, download_all, instruments,
-                      products, grating_filter, dr_tag, public_only, no_annotations, workers, yes, dry_run,
-                      base_url):
+                      products, grating_filter, dr_tag, public_only, no_annotations, workers, force, yes,
+                      dry_run, base_url):
     """Spectra and their exposures, by observation, program or field.
 
     \b
@@ -958,8 +988,8 @@ def pull_spectroscopy(ctx, obs_filter, program_filter, field_filter, download_al
       campfire pull spec --obs ember_egs_p1 --products spectra,exposures
       campfire pull spec --dr DR2026.1 --program EMBER-UDS
     """
-    t = _merged_transfer(ctx, no_annotations=no_annotations, workers=workers, yes=yes,
-                         dry_run=dry_run, base_url=base_url)
+    t = _merged_transfer(ctx, no_annotations=no_annotations, workers=workers, force=force,
+                         yes=yes, dry_run=dry_run, base_url=base_url)
     sel = _Selection(
         modality=SPECTROSCOPY,
         instruments=resolve_instruments(SPECTROSCOPY, instruments),
@@ -967,6 +997,7 @@ def pull_spectroscopy(ctx, obs_filter, program_filter, field_filter, download_al
         fields=normalize_names(field_filter), all=download_all,
         gratings=normalize_names(grating_filter))
     sel.products = resolve_products(SPECTROSCOPY, sel.instruments, products, verb="pull")
+    _refuse_release_force(dr_tag, t)
     if public_only and not dr_tag:
         click.echo("✗ --public-only can only be used with --dr TAG.", err=True)
         sys.exit(2)
@@ -992,7 +1023,7 @@ def pull_spectroscopy(ctx, obs_filter, program_filter, field_filter, download_al
 @_transfer_options
 @click.pass_context
 def pull_imaging(ctx, field_filter, download_all, instruments, products, filter_filter,
-                 tile_filter, dr_tag, no_annotations, workers, yes, dry_run, base_url):
+                 tile_filter, dr_tag, no_annotations, workers, force, yes, dry_run, base_url):
     """Mosaics, exposures and exposure maps, by field.
 
     \b
@@ -1011,8 +1042,8 @@ def pull_imaging(ctx, field_filter, download_all, instruments, products, filter_
       campfire pull im --field egs --filters f277w f356w f444w --products mosaics,exposures
       campfire pull im --field cosmos --tile A1 A2 --filters f444w
     """
-    t = _merged_transfer(ctx, no_annotations=no_annotations, workers=workers, yes=yes,
-                         dry_run=dry_run, base_url=base_url)
+    t = _merged_transfer(ctx, no_annotations=no_annotations, workers=workers, force=force,
+                         yes=yes, dry_run=dry_run, base_url=base_url)
     sel = _Selection(
         modality=IMAGING,
         instruments=resolve_instruments(IMAGING, instruments),
@@ -1023,6 +1054,7 @@ def pull_imaging(ctx, field_filter, download_all, instruments, products, filter_
     if sel.tiles and "mosaics" not in sel.products:
         raise click.UsageError("--tile narrows mosaics; exposures and expmaps cover the whole "
                                "field. Add mosaics to --products, or drop --tile.", ctx)
+    _refuse_release_force(dr_tag, t)
     if dr_tag:
         _pull_release(dr_tag, sel, t["workers"], t["yes"], t["dry_run"], t["base_url"])
         return
@@ -1108,7 +1140,7 @@ def _list_imaging(store, *, tag: Optional[str] = None) -> None:
     rows = store._conn.execute(
         """SELECT field, COUNT(DISTINCT LOWER(filter)) AS n_filters,
                   COUNT(*) AS n, SUM(size_bytes) AS bytes,
-                  SUM(local_file_hash IS NOT NULL) AS local
+                  SUM(local_path IS NOT NULL) AS local
            FROM storage_objects
            WHERE product_type IN (%s) AND status = 'active' AND field IS NOT NULL
            GROUP BY field ORDER BY field""" % ",".join("?" * len(mosaic_types())),
@@ -1228,21 +1260,28 @@ def _check_narrowers(sel, store, target_obs, target_fields) -> None:
             sys.exit(1)
 
 
-def _show_plan(pending, scopes, *, verb_new="new") -> tuple:
-    """Print the per-scope and per-product plan; returns (files, bytes)."""
+def _show_plan(pending, scopes, *, verb_new="new", kept=()) -> tuple:
+    """Print the per-scope and per-product plan; returns (files, bytes).
+    *kept* are the files changed on this machine that stay."""
+    from collections import Counter
+
     from .sync import format_size
     total_files = total_bytes = 0
     by_type: dict = {}
+    n_kept = Counter(r.get("observation") or r.get("field") for r in kept)
     for scope in scopes:
         rows = pending.get(scope, [])
+        kept_here = [f"{n_kept[scope]} kept (yours)"] if n_kept[scope] else []
         if not rows:
-            click.echo(f"  {scope}: up to date")
+            click.echo(f"  {scope}: {', '.join(kept_here) or 'up to date'}")
             continue
-        new = sum(1 for r in rows if r["status"] == "new")
-        upd = len(rows) - new
+        n = Counter(r["status"] for r in rows)
         size = sum(r.get("size_bytes") or 0 for r in rows)
-        parts = ([f"{new} {verb_new}"] if new else []) + ([f"{upd} updated"] if upd else [])
-        click.echo(f"  {scope}: {', '.join(parts)} ({format_size(size)})")
+        parts = [f"{n[status]} {label}" for status, label in (
+            ("new", verb_new), ("updated", "updated"),
+            ("forced", "replacing yours (--force)")) if n[status]]
+        click.echo(f"  {scope}: {', '.join(parts)} ({format_size(size)})"
+                   + (f"; {kept_here[0]}" if kept_here else ""))
         total_files += len(rows)
         total_bytes += size
         for r in rows:
@@ -1255,11 +1294,26 @@ def _show_plan(pending, scopes, *, verb_new="new") -> tuple:
     return total_files, total_bytes
 
 
-def _pull_live(sel, *, stale=False, no_annotations=False, workers=4, yes=False, dry_run=False,
-               base_url=None):
+def _show_kept(kept, products) -> None:
+    """Name the files a pull leaves alone, and how to replace them."""
+    if not kept:
+        return
+    click.echo(f"\nKept {len(kept)} local file(s) that differ from the archive's: {_own_files(kept)}.")
+    for r in kept[:10]:
+        click.echo(f"  {products / r['local_path']}")
+    if len(kept) > 10:
+        click.echo(f"  ... and {len(kept) - 10} more")
+    click.echo("To replace them with the archive's version, add --force (yours move to .superseded/).")
+
+
+def _pull_live(sel, *, stale=False, no_annotations=False, workers=4, force=False, yes=False,
+               dry_run=False, base_url=None):
     """The live tree: one selection (or every stale file), planned locally from
-    the storage_objects mirror and fetched by the product-agnostic engine."""
+    the storage_objects mirror and fetched by the product-agnostic engine.
+    Files changed on this machine are kept unless *force*
+    (``storage.pull_plan``)."""
     from .config import products_dir as _products_dir
+    from .storage.pull_plan import plan_pull
     from .sync import download_objects, format_size, refresh_storage_scope
     from .db.store import FINAL_PRODUCT_TYPES, DOWNLOADABLE_PRODUCT_TYPES
     from .api.session import create_download_session
@@ -1282,7 +1336,8 @@ def _pull_live(sel, *, stale=False, no_annotations=False, workers=4, yes=False, 
         sys.exit(1)
 
     if stale:
-        stale_files = store.get_stale_objects()
+        stale_files = [f for rows in store.get_pending_objects(
+            product_types=list(DOWNLOADABLE_PRODUCT_TYPES), stale_only=True).values() for f in rows]
         if not stale_files:
             click.echo("All local files are up to date.")
             store.close()
@@ -1290,9 +1345,8 @@ def _pull_live(sel, *, stale=False, no_annotations=False, workers=4, yes=False, 
         target_obs = sorted({f["observation"] for f in stale_files if f.get("observation")})
         target_fields = sorted({f["field"] for f in stale_files
                                 if not f.get("observation") and f.get("field")})
-        product_types = sorted({f["product_type"] for f in stale_files
-                                if f.get("product_type") in DOWNLOADABLE_PRODUCT_TYPES})
-        click.echo(f"Found {len(stale_files)} stale file(s) across "
+        product_types = sorted({f["product_type"] for f in stale_files})
+        click.echo(f"Found {len(stale_files)} file(s) that differ on the server across "
                    f"{len(target_obs) + len(target_fields)} scope(s)")
         gratings = filters = tiles = None
     else:
@@ -1347,23 +1401,25 @@ def _pull_live(sel, *, stale=False, no_annotations=False, workers=4, yes=False, 
         _products_dir(), product_types=product_types, show_progress=True,
         observations=target_obs or None, fields=target_fields or None)
     if verify["cleared"]:
-        click.echo(f"  Detected {verify['cleared']} missing local file(s), will re-download.")
-    if verify.get("rehashed"):
-        click.echo(f"  Re-verified {verify['rehashed']} modified local file(s).")
+        click.echo(f"  Detected {verify['cleared']} missing local file(s)"
+                   + ("." if stale else ", will re-download."))
     if verify["discovered"]:
-        click.echo(f"  Found {verify['discovered']} existing local file(s), skipping download.")
-    if verify.get("mismatched"):
-        click.echo(f"  {verify['mismatched']} local file(s) don't match the cloud object "
-                   f"(partial/foreign); will re-download.")
+        click.echo(f"  Found {verify['discovered']} existing local file(s)"
+                   + ("." if force else ", skipping download."))
 
     click.echo("Checking files...")
-    pending = store.get_pending_objects(
-        observations=target_obs, product_types=product_types, gratings=gratings,
-        fields=target_fields, filters=filters, tiles=tiles)
-    total_files, total_bytes = _show_plan(pending, target_obs + target_fields)
+    plan = plan_pull(
+        store,
+        store.get_pending_objects(
+            observations=target_obs, product_types=product_types, gratings=gratings,
+            fields=target_fields, filters=filters, tiles=tiles, stale_only=stale,
+            unconfirmed=force),
+        _products_dir(), force=force)
+    total_files, total_bytes = _show_plan(plan.fetch, target_obs + target_fields, kept=plan.kept)
+    _show_kept(plan.kept, _products_dir())
 
     if total_files == 0:
-        click.echo("\nAll files up to date.")
+        click.echo("\nNothing to download." if plan.kept else "\nAll files up to date.")
         store.close()
         # Annotations are not hash-tracked — regenerate them even when the
         # products are current (an inspector may have edited masks since). Not
@@ -1388,8 +1444,7 @@ def _pull_live(sel, *, stale=False, no_annotations=False, workers=4, yes=False, 
     api_session._ensure_valid_token()
     stats = download_objects(
         api, target_obs, product_types, store, _products_dir(),
-        max_workers=workers, download_session=dl_session,
-        gratings=gratings, fields=target_fields, filters=filters, tiles=tiles)
+        max_workers=workers, download_session=dl_session, plan=plan)
 
     click.echo("\n✓ Download complete")
     click.echo(f"  Files downloaded: {stats.get('downloaded', 0)}")
@@ -1486,8 +1541,8 @@ def _pull_release(tag, sel, workers, yes, dry_run, base_url, public_only=False):
                                             deep=True)
         if verify.get("discovered"):
             click.echo(f"  Found {verify['discovered']} existing local file(s), skipping download.")
-        if verify.get("cleared") or verify.get("mismatched"):
-            click.echo(f"  {verify.get('cleared', 0) + verify.get('mismatched', 0)} local file(s) missing or "
+        if verify["cleared"] or verify["changed"]:
+            click.echo(f"  {verify['cleared'] + verify['changed']} local file(s) missing or "
                        f"not the release's bytes; will fetch.")
 
         grating_list = sel.gratings or None
@@ -2110,12 +2165,10 @@ def _verify(observations, fields, modality, *, cloud, deep, as_json, local):
     payload["local"] = local_totals
     if not as_json:
         click.echo(f"  cleared (file vanished): {local_totals['cleared']}")
-        click.echo(f"  {'re-hashed' if deep else 'refreshed'} (file changed): "
-                   f"{local_totals['rehashed']}")
+        if deep:
+            click.echo(f"  re-hashed: {local_totals['rehashed']}")
         click.echo(f"  discovered (already present): {local_totals['discovered']}")
-        if local_totals.get("mismatched"):
-            click.echo(f"  mismatched (size ≠ cloud object; left pending): "
-                       f"{local_totals['mismatched']}")
+        click.echo(f"  changed on this machine: {local_totals['changed']}")
 
     drift = False
     if cloud:

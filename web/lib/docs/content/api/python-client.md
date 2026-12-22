@@ -128,7 +128,7 @@ It returns a dict with, among others, `observations` (the number of observations
 
 ```python
 cf.download(observations=None, programs=None, fields=None, gratings=None,
-            stale_only=False, max_workers=4, show_progress=True)
+            stale_only=False, max_workers=4, show_progress=True, force=False)
 ```
 
 Downloads spectrum files, as `campfire pull spec` does. Needs a local catalog (`sync()` first).
@@ -148,10 +148,11 @@ cf.download(stale_only=True)                          # files replaced on the se
 | `gratings` | list[str] | None | Gratings |
 | `stale_only` | bool | False | Only files replaced on the server since they were downloaded |
 | `max_workers` | int | 4 | Parallel downloads |
+| `force` | bool | False | Also replace files changed on your machine; yours move to `.superseded/` |
 
-At least one of `observations`, `programs`, `fields` or `stale_only=True` is required. Each file is checked against its sha256.
+At least one of `observations`, `programs`, `fields` or `stale_only=True` is required. Each file is checked against its sha256. It returns a dict with the counts `downloaded`, `failed` and `kept` (files changed on your machine, which are not replaced) and the `bytes` downloaded.
 
-When spectra are reduced again on the server, `sync()` detects the change by comparing the server's file hashes with those of your downloaded copies:
+When spectra are reduced again on the server, `sync()` detects the change by comparing the server's file hashes with those of the copies you downloaded:
 
 ```python
 result = cf.sync()
