@@ -27,6 +27,7 @@ that covariance is not included: the error of a sum over many spaxels is
 an underestimate, which the user corrects as suits their measurement.
 
 No aperture correction is applied: the flux is what falls in the aperture.
+The point-source correction is a column of the spectrum file (``apcorr.py``).
 Nor is the spectrum scaled to the imaging, as for MSA spectra: on GS-3073
 (PID 1216) the synthetic photometry of an r = 0.25 or 0.5 arcsec aperture is
 1.00 to 1.17 times JADES DR5's in the same aperture (F277W to F444W), with

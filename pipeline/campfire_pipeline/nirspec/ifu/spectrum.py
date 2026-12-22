@@ -15,7 +15,9 @@ is the cube, not a 2D slit spectrum. Readers tell the two apart by
                    ``SRCRA``/``SRCDEC``), its aperture (``CFAP*``) and
                    the slices' position angle (``CFSLCPA``)
  1    SPEC1D       wave (um), fnu, fnu_err (uJy), flam, flam_err
-                   (erg/s/cm2/A), coverage (``extract.py``)
+                   (erg/s/cm2/A), coverage (``extract.py``); apcorr, the
+                   point-source aperture correction, not applied: multiply
+                   fluxes and errors by it (``apcorr.py``)
  2    SCI          the cube (nwave, ny, nx), MJy/sr, background-subtracted,
                    with its 3D WCS
  3    ERR          its error
@@ -53,7 +55,7 @@ from astropy.io import fits
 from astropy.table import Table
 from astropy.wcs import WCS
 
-from campfire_pipeline.nirspec.ifu import extract
+from campfire_pipeline.nirspec.ifu import apcorr, extract
 from campfire_pipeline.nirspec.ifu.geometry import cube_celestial, cube_wave
 
 CUBE_HDUS = ('SCI', 'ERR', 'DQ', 'WMAP', 'BKG', 'SRCMASK')
@@ -112,6 +114,7 @@ def write_target_spectrum(cube_file, target, settings, out_path=None):
                           (abs(wcs.proj_plane_pixel_scales()[0].value) * np.pi / 180) ** 2)
         spec = extract.extract_spectrum(sci, err, wave, weights, spaxel_sr,
                                         min_coverage=settings['min_coverage'])
+        spec['apcorr'] = apcorr.aperture_correction(wave, a, b)
         primary = cube[0].header.copy()
         primary['FILENAME'] = (os.path.basename(out_path), 'Name of the file')
         primary['EFFEXPTM'] = (exposure_time(cube['HDRTAB'].data),
@@ -124,7 +127,8 @@ def write_target_spectrum(cube_file, target, settings, out_path=None):
         primary['CFAPA'] = (a, '[arcsec] aperture semi-axis a')
         primary['CFAPB'] = (b, '[arcsec] aperture semi-axis b')
         primary['CFAPPA'] = (pa, '[deg] position angle of a, east of north')
-        primary['CFAPCORR'] = (False, 'no aperture correction applied')
+        primary['CFAPCORR'] = (False, 'aperture correction (apcorr) applied to fluxes')
+        primary['CFAPCREF'] = (apcorr.REFERENCE_RADIUS, '[arcsec] radius apcorr corrects to')
         primary['CFCUBE'] = (os.path.basename(cube_file), 'cube the spectrum was extracted from')
 
         t = Table(spec)

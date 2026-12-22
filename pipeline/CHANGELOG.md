@@ -209,6 +209,26 @@ published to PyPI when that PR merges.
     `shape` column says `ellipse` or `rect`.
   - The summary gains `mode`: `msa`, `fixed_slit` or `ifu`.
 
+- **IFU spectra carry a point-source aperture correction, not applied.**
+  `SPEC1D` gains `apcorr`: the factor from the flux in the target's aperture
+  to that within 1.0", per channel, to multiply fluxes and errors by when
+  the target is a point source. One set of curves for every grating and the
+  prism, measured on standard-star cubes made by this pipeline (PID 6645,
+  all nine grating/filter settings), good to about 1% at r = 0.15" (up to 3%
+  for a single setting) and 0.4% at 0.25"; circular apertures of 0.10" to
+  0.50" only, NaN otherwise (`nirspec/ifu/apcorr.py`). Fluxes are unchanged
+  (`CFAPCORR = False`); `cfpipe nirspec stage3` adds the column to spectra
+  from existing cubes without rebuilding them.
+
+- **IFU stage 2 no longer loses exposures silently.** It started its workers
+  without downloading the CRDS references first, so on a new grating they
+  downloaded the same flat at once, some failed, and the cube was built from
+  the rest. The references are now downloaded once beforehand
+  (`common/crds_prefetch.py`, which takes the list from `Spec2Pipeline`
+  itself), and `stage2` stops with an error naming any exposure that fails,
+  after calibrating the others; running it again retries only those. Stage 3
+  logs the rate files that have no calibrated frame.
+
 - **One route into the mosaic drizzle: NIRCam and MIRI mosaics change at
   rounding level.** The drizzle read JWST files as datamodels and mapped them
   through a `gwcs` of the tile, and Roman files through the exposure adapter
