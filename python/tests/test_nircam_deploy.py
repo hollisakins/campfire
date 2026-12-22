@@ -172,13 +172,13 @@ def test_wcs_hash_none_without_wcs_cards(tmp_path):
 
 
 def test_exposure_identity_matches_the_separate_digests(tmp_path):
-    # exposure_identity() reads both from one open; it must agree exactly with
-    # the two standalone readers.
+    # exposure_identity() reads all from one open; it must agree exactly with
+    # the standalone readers.
     from campfire.storage.hashing import exposure_identity, wcs_hash
     sci = np.arange(16, dtype="float32").reshape(4, 4)
     dq = np.zeros((4, 4), dtype="int32")
     p = _make_wcs_exposure(tmp_path / "a.fits", sci, dq, _wcs_cards())
-    assert exposure_identity(p) == (nc._sci_dq_hash(p), wcs_hash(p))
+    assert exposure_identity(p)[:2] == (nc._sci_dq_hash(p), wcs_hash(p))
 
 
 def test_exposure_identity_matches_pipeline_recipe(tmp_path):
@@ -192,7 +192,7 @@ def test_exposure_identity_matches_pipeline_recipe(tmp_path):
     sci = np.arange(16, dtype="float32").reshape(4, 4)
     dq = np.zeros((4, 4), dtype="int32")
     p = _make_wcs_exposure(tmp_path / "a.fits", sci, dq, _wcs_cards())
-    assert exposure_identity(str(p)) == (
+    assert exposure_identity(str(p))[:2] == (
         pipeline_manifest.compute_file_hash(str(p)),
         pipeline_manifest.compute_wcs_hash(str(p)),
     )
@@ -392,7 +392,7 @@ def test_row_for_nircam_exposure_identity_and_sci_dq():
         EXP_KEY, backend="osn", content_hash="sha256:" + "a" * 64,
         size_bytes=100, content_type="application/fits",
         deployment_id=42, sci_dq_hash="sha256:" + "b" * 64,
-        wcs_hash="sha256:" + "d" * 64)
+        wcs_hash="sha256:" + "d" * 64, err_hash="sha256:" + "e" * 64)
     assert row["product_type"] == "nircam_exposure"
     assert row["instrument"] == "nircam"
     assert row["field"] == "cosmos"
@@ -403,6 +403,7 @@ def test_row_for_nircam_exposure_identity_and_sci_dq():
     assert row["exposure_ref"] == ROOT       # one active row per exposure
     assert row["sci_dq_hash"] == "sha256:" + "b" * 64
     assert row["wcs_hash"] == "sha256:" + "d" * 64
+    assert row["err_hash"] == "sha256:" + "e" * 64
 
 
 def test_row_sci_dq_hash_none_by_default():
@@ -417,6 +418,7 @@ def test_row_sci_dq_hash_none_by_default():
     assert row["filter"] == "f444w"
     assert row["sci_dq_hash"] is None
     assert row["wcs_hash"] is None
+    assert row["err_hash"] is None
 
 
 def test_build_registry_rows_threads_sci_dq_hashes(tmp_path):
@@ -426,14 +428,15 @@ def test_build_registry_rows_threads_sci_dq_hashes(tmp_path):
     rows = reg.build_registry_rows(
         tasks, backend="osn", succeeded_keys={EXP_KEY},
         sci_dq_hashes={EXP_KEY: "sha256:" + "c" * 64},
-        wcs_hashes={EXP_KEY: "sha256:" + "d" * 64})
+        wcs_hashes={EXP_KEY: "sha256:" + "d" * 64},
+        err_hashes={EXP_KEY: "sha256:" + "e" * 64})
     assert len(rows) == 1
     assert rows[0]["content_hash"].startswith("sha256:")   # whole-file digest
     assert rows[0]["content_hash"] != "sha256:" + "c" * 64  # not the sci_dq one
     assert rows[0]["sci_dq_hash"] == "sha256:" + "c" * 64
-    # Both identity components ride the same row; a row registered without the
-    # astrometric one would dedup as unchanged after a re-alignment.
+    # Every identity component rides the same row.
     assert rows[0]["wcs_hash"] == "sha256:" + "d" * 64
+    assert rows[0]["err_hash"] == "sha256:" + "e" * 64
 
 
 # --- mosaic deploy (N2) -----------------------------------------------------

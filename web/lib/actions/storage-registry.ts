@@ -195,6 +195,7 @@ export interface StorageObjectDetail {
   content_hash: string;
   sci_dq_hash: string | null;
   wcs_hash: string | null;
+  err_hash: string | null;
   content_type: string;
   backend: string;
   bucket: string;
@@ -248,7 +249,7 @@ export async function getStorageObjectDetail(
     const { data: objectRaw, error } = await supabase
       .from('storage_objects')
       .select(
-        'id, storage_key, product_type, instrument, observation, field, exposure_ref, size_bytes, content_hash, sci_dq_hash, wcs_hash, content_type, backend, bucket, status, cfpipe_version, deployment_id, uploaded_by, created_at, updated_at',
+        'id, storage_key, product_type, instrument, observation, field, exposure_ref, size_bytes, content_hash, sci_dq_hash, wcs_hash, err_hash, content_type, backend, bucket, status, cfpipe_version, deployment_id, uploaded_by, created_at, updated_at',
       )
       .eq('id', id)
       .single();

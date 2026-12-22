@@ -355,7 +355,7 @@ def _deploy_intermediates_only(
               f"({len(exposure_files)} spectrum-exposures + {len(rate_files)} rate files) to OSN...")
         success, failed, failed_msgs = upload_files_parallel(
             config, plan.to_upload, desc="OSN uploads", succeeded_out=uploaded_keys,
-            backend='osn', on_success=flusher.add)
+            backend='osn', on_success=flusher.add, guard=plan.sending)
         flusher.flush()
         print(f"Uploaded {success}"
               + (f", failed {failed}" if failed else "")
@@ -585,7 +585,7 @@ def _check_plan_remote(sb, plan: NirspecDeployPlan, store, config: dict, *,
     visibility (published ones a --draft takes back to draft; revoked or draft
     ones any other deploy publishes).
 
-    ``plan_remote_push`` runs without its wcs_hash backfill here, so a dry run
+    ``plan_remote_push`` runs without its digest backfill here, so a dry run
     writes nothing to the server (it refreshes the local mirror's cache only,
     as ``campfire push --dry-run`` does).
 
@@ -829,7 +829,7 @@ def _execute_nirspec_plan(
     # re-run it under the lease so the upload set (and the expected hashes the
     # retain gate checks) is what the cloud holds now. Cheap: files the first
     # pass confirmed take the local mirror's stat fast path. This pass also
-    # writes the legacy wcs_hash backfill a dry run must not.
+    # writes the legacy digest backfill a dry run must not.
     push_plan = None
     if not plan.supabase_only:
         from campfire.deploy.push import plan_remote_push
@@ -889,7 +889,7 @@ def _execute_nirspec_plan(
                   f"{format_bytes(up_bytes)} → OSN")
             success, failed, failed_msgs = upload_files_parallel(
                 config, push_plan.to_upload, desc="OSN upload",
-                backend='osn', on_success=flusher.add,
+                backend='osn', on_success=flusher.add, guard=push_plan.sending,
             )
             flusher.flush()
             if failed_msgs:

@@ -117,10 +117,7 @@ def test_field_scope_selects_nircam_rows(tmp_path):
 
 
 def test_exposure_with_only_its_variance_changed_is_kept(tmp_path):
-    # Push dedups exposures on SCI+DQ+WCS and calls this file unchanged, so the
-    # new variance is nowhere in the cloud.
-    from campfire.storage.hashing import exposure_identity
-
+    # Not pushed yet, so the new variance is nowhere in the cloud.
     def exposure(var):
         sci = fits.ImageHDU(np.ones((4, 4), dtype='f4'), name='SCI')
         sci.header['CRVAL1'] = 150.0
@@ -131,15 +128,12 @@ def test_exposure_with_only_its_variance_changed_is_kept(tmp_path):
 
     local = _make_local(tmp_path, NIRCAM_KEY, b"")
     exposure(1.0).writeto(local, overwrite=True)
-    deployed = exposure_identity(local)
-    sci_dq, wcs = deployed
     rows = [{
         "storage_key": NIRCAM_KEY, "content_hash": reg.hash_file(local)[0],
-        "sci_dq_hash": sci_dq, "wcs_hash": wcs, "size_bytes": local.stat().st_size,
+        "size_bytes": local.stat().st_size,
         "observation": None, "field": "cosmos", "bucket": "data", "status": "active",
     }]
     exposure(2.0).writeto(local, overwrite=True)
-    assert exposure_identity(local) == deployed
 
     plan = reg.plan_delete_local(_client(rows), None, tmp_path, field="cosmos")
     assert not plan.deletable

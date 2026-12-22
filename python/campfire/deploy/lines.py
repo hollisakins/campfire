@@ -33,6 +33,7 @@ from campfire.deploy.generate import generate_lines_json, new_deploy_temp_dir
 from campfire.deploy.r2 import UploadTask, upload_files_parallel
 from campfire.deploy.summary import filter_by_source_ids, get_program_slug, load_summary
 from campfire.deploy.supabase import batch_upsert_line_fits, fetch_spectrum_ids, get_supabase_client
+from campfire.storage.plan import PushPlan
 
 _LINES_SUFFIX = '_lines.fits'
 
@@ -320,16 +321,19 @@ def deploy_lines(obs_name: str, config: dict, *, dry_run: bool = False,
         try:
             tasks = lines_upload_tasks(obs_name, lines_paths, temp_dir, allow_auto_z=allow_auto_z)
             uploaded: set[str] = set()
+            sent = PushPlan()       # nothing planned: only the hashes of what went out
             success, failed, failed_msgs = upload_files_parallel(
-                config, tasks, desc="Line fits", succeeded_out=uploaded, backend='osn')
+                config, tasks, desc="Line fits", succeeded_out=uploaded, backend='osn',
+                guard=sent.sending)
             for msg in failed_msgs[:5]:
                 print(f"    - {msg}")
             print(f"Uploaded {success}/{len(tasks)} line-fit files ({len(tasks) // 2} FITS + JSON sidecars)")
-            # Register before the temp dir goes: build_registry_rows hashes the
-            # sidecar bytes from disk.
+            # Register before the temp dir goes: build_registry_rows skips a
+            # file that is no longer on disk.
             if uploaded:
                 from campfire.deploy.registry import build_registry_rows, upsert_storage_objects
-                reg_rows = build_registry_rows(tasks, backend='osn', succeeded_keys=uploaded)
+                reg_rows = build_registry_rows(tasks, backend='osn', succeeded_keys=uploaded,
+                                               precomputed=sent.whole_file)
                 n_reg = upsert_storage_objects(sb, reg_rows)
                 print(f"Registered {n_reg} storage objects")
         finally:

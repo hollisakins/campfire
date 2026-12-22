@@ -1006,7 +1006,7 @@ def delete_local(ctx, config_path, obs, fields, verify, yes, local):
         print(f"\nKept {differing} file(s) that differ from their cloud copy: "
               f"deploy them first.")
         if fields:
-            print("A deploy skips an exposure when only its error arrays or header changed, "
+            print("A deploy skips an exposure when only its header changed, "
                   "and a manifest rebuilt for the same mosaic: delete those by hand if you "
                   "do not need them.")
     if yes:

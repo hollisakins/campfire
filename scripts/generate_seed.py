@@ -1210,7 +1210,7 @@ VALUES ({spec['spectrum_id']}, {sql_escape(spec['target_name'])}, {sql_escape(sp
 
 
 STORAGE_COLUMNS = ['backend', 'bucket', 'storage_key', 'content_hash', 'sci_dq_hash', 'wcs_hash',
-                   'size_bytes', 'stored_size_bytes', 'content_type', 'product_type', 'instrument',
+                   'err_hash', 'size_bytes', 'stored_size_bytes', 'content_type', 'product_type', 'instrument',
                    'status', 'observation', 'field', 'filter', 'spectrum_name', 'exposure_ref',
                    'deployment_id', 'cfpipe_version', 'uploaded_by', 'created_at', 'updated_at']
 
