@@ -7,6 +7,7 @@ import numpy as np
 from collections import defaultdict
 from copy import copy, deepcopy
 from dataclasses import dataclass
+from itertools import combinations
 from astropy.io import fits
 from astropy.table import Table
 
@@ -15,6 +16,9 @@ from astropy.table import Table
 # same physical source.  The gap between the largest known duplicate
 # (0.095") and the smallest real multi-object pair (0.158") is wide.
 DUPLICATE_SEPARATION_ARCSEC = 0.1
+
+# Open area of an MSA shutter, across and along the slit.
+SHUTTER_OPEN_ARCSEC = (0.20, 0.46)
 
 
 def _source_rows(shutter_table, source_id=None):
@@ -44,6 +48,14 @@ def _source_in_shutter(shutter_table):
         shutter_table['estimated_source_in_shutter_x'], dtype=float), np.nan)
     with np.errstate(invalid='ignore'):
         return np.asarray(np.isfinite(x) & (x >= 0), dtype=bool)
+
+
+def _fixed_slit_rows(shutter_table):
+    """Mask of SHUTTER_INFO rows of a fixed slit (older metafiles have none)."""
+    if 'fixed_slit' not in shutter_table.colnames:
+        return np.zeros(len(shutter_table), dtype=bool)
+    return ~np.isin([str(v).strip().upper() for v in shutter_table['fixed_slit']],
+                    ['', 'NONE'])
 
 
 def remove_stuck_shutters(shutter_table, stuck_shutters):
@@ -159,58 +171,117 @@ class MetaFile:
         if self.source_table is None:
             self.source_table = Table(self.hdul[3].data)
 
-    def _duplicate_source_ids(self):
-        """Identify duplicate source IDs that share a slitlet with a
-        positionally coincident partner (< DUPLICATE_SEPARATION_ARCSEC).
+    def _same_source_ids(self):
+        """``{dropped: kept}`` for catalog entries that are one source under
+        two IDs: they share a slitlet and lie within DUPLICATE_SEPARATION_ARCSEC.
 
-        Scans ALL msa_metadata_id values (grating configs) and returns the
-        union of higher-valued source IDs from each duplicate pair, ensuring
-        the same ID is dropped regardless of which config is processed.
-
-        The result is cached on the instance.
+        Scans every msa_metadata_id (grating config) and keeps the lowest ID,
+        so that a source keeps one ID in all configs and all visits.
         """
-        if hasattr(self, '_cached_dup_ids'):
-            return self._cached_dup_ids
-
-        # Build source_id -> (ra, dec) lookup from SOURCE_INFO table
         src_pos = {}
         for row in self.source_table:
             sid = int(row['source_id'])
             if sid >= 0:
                 src_pos[sid] = (float(row['ra']), float(row['dec']))
 
-        drop_ids = set()
-        threshold = DUPLICATE_SEPARATION_ARCSEC
-
+        kept_for = {}
         for meta_id in np.unique(self.shutter_table['msa_metadata_id']):
             meta_rows = self.shutter_table[
                 self.shutter_table['msa_metadata_id'] == meta_id
             ]
-
-            # Group source_ids by slitlet
             slitlet_sources = defaultdict(set)
             for row in meta_rows[_source_rows(meta_rows)]:
                 slitlet_sources[int(row['slitlet_id'])].add(int(row['source_id']))
 
             for sids in slitlet_sources.values():
-                if len(sids) < 2:
-                    continue
-                sids_sorted = sorted(sids)
-                for i in range(len(sids_sorted)):
-                    for j in range(i + 1, len(sids_sorted)):
-                        s1, s2 = sids_sorted[i], sids_sorted[j]
-                        if s1 not in src_pos or s2 not in src_pos:
-                            continue
-                        ra1, dec1 = src_pos[s1]
-                        ra2, dec2 = src_pos[s2]
-                        cos_dec = np.cos(np.deg2rad((dec1 + dec2) / 2))
-                        dra = (ra1 - ra2) * cos_dec * 3600
-                        ddec = (dec1 - dec2) * 3600
-                        if np.sqrt(dra**2 + ddec**2) < threshold:
-                            drop_ids.add(s2)  # keep lowest ID
+                for s1, s2 in combinations(sorted(sids & src_pos.keys()), 2):
+                    ra1, dec1 = src_pos[s1]
+                    ra2, dec2 = src_pos[s2]
+                    cos_dec = np.cos(np.deg2rad((dec1 + dec2) / 2))
+                    dra = (ra1 - ra2) * cos_dec * 3600
+                    ddec = (dec1 - dec2) * 3600
+                    if np.hypot(dra, ddec) < DUPLICATE_SEPARATION_ARCSEC:
+                        kept_for[s2] = min(s1, kept_for.get(s2, s1))
 
-        self._cached_dup_ids = drop_ids
-        return self._cached_dup_ids
+        for sid in sorted(kept_for):    # a chain ends at its lowest ID
+            kept_for[sid] = kept_for.get(kept_for[sid], kept_for[sid])
+        return kept_for
+
+    def _shared_shutter_ids(self, same_source):
+        """``{dropped: kept}`` for sources of this config that share an MSA
+        shutter with a source that is extracted, at any dither.
+
+        One shutter gives one spectrum: extracting it once per source
+        calibrates the same light for several places in the shutter. Kept is
+        the APT primary, else the source nearer the shutter's center, else the
+        lowest ID. APT can make one source the primary for the prism and the
+        other for a grating, in the same shutters; so that both spectra get one
+        ID, the primary is the source that is it in more of the configs where
+        it shares a shutter, and a tie goes to the center.
+
+        Sources in different shutters of a slitlet are all extracted, and so
+        are those in one fixed slit, which is long enough to separate them.
+        *same_source* (:meth:`_same_source_ids`) makes the IDs of one source
+        count as one.
+        """
+        table = self.shutter_table
+        table = table[_source_rows(table) & _source_in_shutter(table)
+                      & ~_fixed_slit_rows(table)]
+
+        shutters = defaultdict(lambda: defaultdict(set))    # config -> shutter -> sources
+        placed = defaultdict(list)                          # (config, source) -> rows
+        for row in table:
+            config, sid = int(row['msa_metadata_id']), int(row['source_id'])
+            sid = same_source.get(sid, sid)
+            shutters[config][tuple(int(row[c]) for c in (
+                'dither_point_index', 'shutter_quadrant',
+                'shutter_row', 'shutter_column'))].add(sid)
+            placed[config, sid].append((
+                str(row['primary_source']).strip() == 'Y',
+                np.hypot(
+                    (row['estimated_source_in_shutter_x'] - 0.5) * SHUTTER_OPEN_ARCSEC[0],
+                    (row['estimated_source_in_shutter_y'] - 0.5) * SHUTTER_OPEN_ARCSEC[1])))
+
+        n_primary, offsets = defaultdict(int), defaultdict(list)
+        for config, cells in shutters.items():
+            for sid in set().union(*(s for s in cells.values() if len(s) > 1)):
+                n_primary[sid] += any(primary for primary, _ in placed[config, sid])
+                offsets[sid] += [offset for _, offset in placed[config, sid]]
+
+        shares_with = defaultdict(set)
+        for sids in shutters[int(self.msametid)].values():
+            for sid in sids if len(sids) > 1 else ():
+                shares_with[sid] |= sids - {sid}
+
+        # Rounded, so that float noise between configs does not decide.
+        ranked = sorted(shares_with, key=lambda sid: (
+            -n_primary[sid], round(float(np.mean(offsets[sid])), 3), sid))
+        kept, kept_for = set(), {}
+        for sid in ranked:
+            partner = next((k for k in ranked if k in kept & shares_with[sid]), None)
+            if partner is None:
+                kept.add(sid)
+            else:
+                kept_for[sid] = partner
+        return kept_for
+
+    @property
+    def duplicate_sources(self):
+        """``{dropped: kept}``: the sources of this config that are not
+        extracted because another one is, in the same shutter or as the same
+        source (:meth:`_shared_shutter_ids`, :meth:`_same_source_ids`)."""
+        if not hasattr(self, '_cached_duplicates'):
+            same = self._same_source_ids()
+            shared = self._shared_shutter_ids(same)
+            rows = self.shutter_table[
+                self.shutter_table['msa_metadata_id'] == self.msametid]
+            here = {int(s) for s in rows['source_id'][_source_rows(rows)]}
+            found = {**same, **shared}
+            for sid, kept in same.items():
+                found[sid] = shared.get(kept, kept)
+            self._cached_duplicates = {
+                sid: found[sid] for sid in sorted(found.keys() & here)}
+        return self._cached_duplicates
 
     @classmethod
     def load_for_rate_file(cls, rate_file):
@@ -229,15 +300,12 @@ class MetaFile:
         rows = self.shutter_table[self.shutter_table['msa_metadata_id'] == self.msametid]
         ids = np.unique(rows['source_id'][_source_rows(rows)])
 
-        drop = self._duplicate_source_ids()
-        if drop:
-            mask = ~np.isin(ids, list(drop))
-            if mask.sum() < len(ids):
-                from campfire_pipeline.common.io import log
-                skipped = sorted(int(s) for s in ids[~mask])
-                log(f'Skipping {len(skipped)} duplicate source(s) '
-                    f'for msametid={self.msametid}: {skipped}')
-                ids = ids[mask]
+        dropped = self.duplicate_sources
+        if dropped:
+            from campfire_pipeline.common.io import log
+            log(f'Skipping {len(dropped)} duplicate source(s) for msametid={self.msametid}: '
+                + ', '.join(f'{sid} (kept {kept})' for sid, kept in dropped.items()))
+            ids = ids[~np.isin(ids, list(dropped))]
 
         return ids
 

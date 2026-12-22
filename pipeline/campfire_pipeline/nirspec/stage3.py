@@ -71,13 +71,15 @@ def run_stage3(obs, stage_config, config, source_ids='all', n_processes=1,
     # A requested source x grating whose exposures are now all nodata never
     # enters the work list below, so its final (built from data now masked)
     # would survive --overwrite and be deployed again. Only on an explicit,
-    # overwriting request, and only with nodata markers behind it.
-    if overwrite and source_ids != 'all':
+    # overwriting request, and only with nodata markers behind it. A run on all
+    # sources removes only the finals of duplicate sources.
+    if overwrite:
         from campfire_pipeline.nirspec.nodata import (
-            find_orphaned_finals, remove_orphaned_finals,
+            duplicate_source_ids, find_orphaned_finals, remove_orphaned_finals,
         )
+        ids = duplicate_source_ids(obs.workspace_dir) if source_ids == 'all' else source_ids
         remove_orphaned_finals(find_orphaned_finals(
-            obs.workspace_dir, obs.name, source_ids, mode_matches=obs.mode_matches))
+            obs.workspace_dir, obs.name, ids, mode_matches=obs.mode_matches))
 
     if len(files) == 0:
         log(f"No canonical files found for {obs.name}")
