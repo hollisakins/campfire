@@ -37,6 +37,8 @@ export interface IfuPayload {
   slit: { pa: number; half_width: number; bin: number };
   /** the target's aperture: centre, semi-axes (arcsec), PA of `a` */
   target: { ra: number; dec: number; a: number; b: number; pa: number };
+  /** whether the spectrum includes the point-source aperture correction */
+  aperture_corrected?: boolean;
 }
 
 /** The full spectrum JSON (`<stem>_spec.json`): the 1-D payload plus the

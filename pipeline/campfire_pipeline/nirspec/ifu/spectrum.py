@@ -16,8 +16,10 @@ is the cube, not a 2D slit spectrum. Readers tell the two apart by
                    the slices' position angle (``CFSLCPA``)
  1    SPEC1D       wave (um), fnu, fnu_err (uJy), flam, flam_err
                    (erg/s/cm2/A), coverage (``extract.py``); apcorr, the
-                   point-source aperture correction, not applied: multiply
-                   fluxes and errors by it (``apcorr.py``)
+                   point-source aperture correction (``apcorr.py``). The
+                   fluxes and errors include it if ``CFAPCORR`` is true (a
+                   target with ``point_source = true``); if not, multiply
+                   by it for a point source
  2    SCI          the cube (nwave, ny, nx), MJy/sr, background-subtracted,
                    with its 3D WCS
  3    ERR          its error
@@ -45,7 +47,7 @@ aperture spectrum (``extract.pseudo_slit_spectrum``); it is absent from a
 file whose cube has no ``CFSLCPA``.
 
 ``SPEC1D`` stays at index 1, where zfit and the client read it. Other HDUs
-are found by name.
+are found by name. The cube and the pseudo-slit are never corrected.
 """
 
 import os
@@ -115,6 +117,12 @@ def write_target_spectrum(cube_file, target, settings, out_path=None):
         spec = extract.extract_spectrum(sci, err, wave, weights, spaxel_sr,
                                         min_coverage=settings['min_coverage'])
         spec['apcorr'] = apcorr.aperture_correction(wave, a, b)
+        point_source = bool(target.get('point_source', False))
+        if point_source:
+            if not apcorr.supported(a, b):
+                raise ValueError(f"target {target['id']}: point_source needs {apcorr.SUPPORTED}")
+            for c in ('fnu', 'fnu_err', 'flam', 'flam_err'):
+                spec[c] = spec[c] * spec['apcorr']
         primary = cube[0].header.copy()
         primary['FILENAME'] = (os.path.basename(out_path), 'Name of the file')
         primary['EFFEXPTM'] = (exposure_time(cube['HDRTAB'].data),
@@ -127,7 +135,7 @@ def write_target_spectrum(cube_file, target, settings, out_path=None):
         primary['CFAPA'] = (a, '[arcsec] aperture semi-axis a')
         primary['CFAPB'] = (b, '[arcsec] aperture semi-axis b')
         primary['CFAPPA'] = (pa, '[deg] position angle of a, east of north')
-        primary['CFAPCORR'] = (False, 'aperture correction (apcorr) applied to fluxes')
+        primary['CFAPCORR'] = (point_source, 'aperture correction (apcorr) applied to fluxes')
         primary['CFAPCREF'] = (apcorr.REFERENCE_RADIUS, '[arcsec] radius apcorr corrects to')
         primary['CFCUBE'] = (os.path.basename(cube_file), 'cube the spectrum was extracted from')
 

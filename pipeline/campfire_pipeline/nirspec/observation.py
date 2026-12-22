@@ -208,6 +208,18 @@ def _check_aperture(obs_name, target):
             raise ValueError(f"{where}: {k} must be positive (arcsec)")
 
 
+def _check_point_source(obs_name, target):
+    """``point_source = true`` needs an aperture that has a correction."""
+    from campfire_pipeline.nirspec.ifu import apcorr, extract
+    where = f"Observation '{obs_name}', target {target['id']}"
+    if not isinstance(target.get('point_source', False), bool):
+        raise ValueError(f"{where}: point_source must be true or false")
+    if target.get('point_source'):
+        a, b, _ = extract.aperture(target, 0.25)
+        if not apcorr.supported(a, b):
+            raise ValueError(f"{where}: point_source needs {apcorr.SUPPORTED}")
+
+
 def _parse_targets(obs_name, entries):
     """Validate an observation's ``[[<obs>.targets]]`` tables."""
     targets, seen = [], set()
@@ -224,6 +236,7 @@ def _parse_targets(obs_name, entries):
         seen.add(target['id'])
         target['ra'], target['dec'] = float(target['ra']), float(target['dec'])
         _check_aperture(obs_name, target)
+        _check_point_source(obs_name, target)
         targets.append(target)
     return targets
 
@@ -243,8 +256,9 @@ class Observation:
     mode: str = 'msa'
     # IFU targets: prior positions written by hand, each a dict with an
     # integer ``id`` unique in the observation, ``ra``, ``dec`` (deg) and
-    # optional keys (``name``, ``catalog_id``, ``mask_radius``, and the
-    # extraction aperture: ``radius`` or ``a``, ``b``, ``pa``).
+    # optional keys (``name``, ``catalog_id``, ``mask_radius``,
+    # ``point_source``, and the extraction aperture: ``radius`` or ``a``,
+    # ``b``, ``pa``).
     targets: List[dict] = field(default_factory=list)
 
     directories_setup: bool = False

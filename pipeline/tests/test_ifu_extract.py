@@ -195,6 +195,29 @@ def test_spectrum_file_is_the_spectrum_and_its_cube(tmp_path, table):
     assert meta['exposure_time'] == 1000.0
 
 
+def test_point_source_fluxes_are_corrected(tmp_path):
+    from astropy.io import fits
+    from campfire_pipeline.nirspec.ifu import spectrum
+
+    cube = str(tmp_path / 'obs_prism_clear_s3d.fits')
+    _cube_file(cube, slice_pa=0.0)
+    settings = dict(radius=0.25, oversample=4, min_coverage=0.8)
+    target = dict(id=1, ra=53.0, dec=-27.0)
+    with fits.open(spectrum.write_target_spectrum(cube, target, settings)[0]) as h:
+        plain, p2d = h['SPEC1D'].data.copy(), h['P2D_SCI'].data.copy()
+    path, _ = spectrum.write_target_spectrum(cube, {**target, 'point_source': True}, settings)
+    with fits.open(path) as h:
+        assert h[0].header['CFAPCORR'] is True
+        s = h['SPEC1D'].data
+        for c in ('fnu', 'fnu_err', 'flam', 'flam_err'):
+            assert np.allclose(s[c], plain[c] * plain['apcorr'])
+        assert np.array_equal(s['apcorr'], plain['apcorr'])
+        assert np.array_equal(h['P2D_SCI'].data, p2d)
+    with pytest.raises(ValueError, match='circular'):
+        spectrum.write_target_spectrum(cube, {**target, 'point_source': True},
+                                       {**settings, 'radius': 0.8})
+
+
 def test_exposure_time_counts_each_exposure_once():
     from campfire_pipeline.nirspec.ifu.spectrum import exposure_time
     rows = {'FILENAME': np.array(['jw1_nrs1_cal.fits', 'jw1_nrs2_cal.fits', 'jw2_nrs1_cal.fits',

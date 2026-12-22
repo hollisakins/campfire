@@ -86,6 +86,6 @@ An IFU spectrum's plot has its cube beside the 2D panel: the white-light image, 
 - **Click the spectrum** to move there; **←** / **→** step one channel (**Shift**: ten), and **Space** or **▶** plays
 - **Hover a spaxel** to plot its spectrum
 - **Zoom**, **Pan** and the mouse wheel work on the image too; **Home**, or a double-click, resets it
-- Three toolbar tools work on the image: **Spaxel** pins up to five spaxels' spectra, **Aperture** sums a drawn circle into a spectrum (downloadable as CSV with its DS9 region), and **Slit** lays a pseudo-slit at any angle, shown in the 2D panel in place of the published one; **Esc** returns to Zoom
+- Three toolbar tools work on the image: **Spaxel** pins up to five spaxels' spectra, **Aperture** sums a drawn circle into a spectrum (downloadable as CSV with its DS9 region; the target button applies the point-source aperture correction, for a radius of 0.10″ to 0.50″), and **Slit** lays a pseudo-slit at any angle, shown in the 2D panel in place of the published one; **Esc** returns to Zoom
 
 Spectra summed in the viewer are for display: the published spectrum is the extraction.
