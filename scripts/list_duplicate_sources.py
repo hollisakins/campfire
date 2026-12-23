@@ -2,8 +2,8 @@
 """List deployed NIRSpec targets that the pipeline no longer extracts because
 another source has their light. Read-only: it changes no file and no row.
 
-Two catalog sources in one MSA shutter give one spectrum, and one source can be
-in the catalog under two IDs. ``cfpipe`` extracts one of each
+Two catalog sources close together in one MSA shutter give one spectrum, and one
+source can be in the catalog under two IDs. ``cfpipe`` extracts one of each
 (``MetaFile.duplicate_sources``); observations reduced before that rule still
 have both. This script applies the rule to the MSA metafiles in
 ``$CAMPFIRE_ROOT/products/nirspec/<obs>/`` and looks up what is deployed.
@@ -12,8 +12,8 @@ What to check before removing a target:
 
 * ``object goes``: its object has no other target and goes with it. An
   inspected redshift on such an object is lost; it is marked ``INSPECTED``.
-* ``along``: how far apart the two sources are along the slit. The farther, the
-  more the second spectrum was of different light.
+* ``along``: how far apart the two sources are along the slit. Beyond 0.2" both
+  are extracted, so a larger value is of one source under two IDs.
 
 A target listed as ``partly`` was in a shutter of its own in another mask and
 keeps those spectra.
@@ -44,7 +44,7 @@ COLUMNS = ('observation', 'dropped', 'kept', 'separation', 'along', 'partly', 'g
 def separations(metafile, dropped, kept):
     """Arcsec between two sources on the sky and along the slit (NaN when they
     are never in one shutter)."""
-    from campfire_pipeline.nirspec.metafile import SHUTTER_OPEN_ARCSEC
+    from campfire_pipeline.nirspec.metafile import SHUTTER_PITCH_ARCSEC
 
     pos = {int(r['source_id']): (float(r['ra']), float(r['dec'])) for r in metafile.source_table}
     if dropped in pos and kept in pos:
@@ -61,7 +61,7 @@ def separations(metafile, dropped, kept):
                   for r in table[table['source_id'] == sid]}
     along = [abs(y[dropped][k] - y[kept][k]) for k in y[dropped].keys() & y[kept].keys()]
     along = [a for a in along if np.isfinite(a)]
-    return sky, max(along) * SHUTTER_OPEN_ARCSEC[1] if along else np.nan
+    return sky, max(along) * SHUTTER_PITCH_ARCSEC[1] if along else np.nan
 
 
 def find_duplicates(obs_dir):

@@ -111,19 +111,22 @@ published to PyPI when that PR merges.
 
 ### Algorithm
 
-- **NIRSpec: one spectrum per MSA shutter.** Two catalog sources in the same
-  shutter were both extracted, so the same light was published twice, calibrated
-  for two places in the shutter and often with two redshifts (#835). Now only
-  one of them is: the APT primary, else the source nearer the shutter's center,
-  else the lowest ID. Where APT makes one the primary for the prism and the
-  other for a grating, both spectra go to the one nearer the center. Sources in
-  different shutters of a slitlet, or in one fixed slit, are all extracted as
-  before, and so is a source that has a shutter of its own in another mask. One
-  source listed under two IDs (< 0.1") still keeps the lowest ID. In 17 public
-  visits of 5 programs this drops 0 to 5 sources per visit. A rerun of stages 2a
-  and 3 with `--overwrite` removes the dropped sources' earlier products;
-  without it stage 2a names them in a warning.
-  `scripts/list_duplicate_sources.py` lists the ones already deployed.
+- **NIRSpec: two sources with the same light in one MSA shutter give one
+  spectrum.** Two catalog sources less than 0.2" apart along the slit in the
+  same shutter were both extracted, so the same light was published twice,
+  calibrated for two places in the shutter and often with two redshifts (#835).
+  Now only one of them is: the APT primary, else the source nearer the
+  shutter's center, else the lowest ID. Where APT makes one the primary for the
+  prism and the other for a grating, both spectra go to the one nearer the
+  center. Sources farther apart along the slit are both extracted as before:
+  their extraction windows share less than half their pixels, and some are two
+  galaxies with their own lines. So are sources in one fixed slit, and a source
+  that has a shutter of its own in another mask. One source listed under two IDs
+  (< 0.1") still keeps the lowest ID. In 17 public visits of 5 programs this
+  drops 0 to 3 sources per visit. A rerun of stages 2a and 3 with `--overwrite`
+  removes the dropped sources' earlier products; without it stage 2a names them
+  in a warning. `scripts/list_duplicate_sources.py` lists the ones already
+  deployed.
 
 - **Align counts a saturated star once.** The matcher's offset histogram
   counted detections, and a saturated star is detected in many pieces: against

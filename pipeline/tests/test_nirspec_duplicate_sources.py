@@ -1,4 +1,4 @@
-"""One spectrum per MSA shutter: which of two sources is extracted (#835).
+"""Two sources with the same light in one MSA shutter: which is extracted (#835).
 
 ``MetaFile.duplicate_sources`` names the ones that are not, stages 2a / 3 retire
 what an earlier version made of them, and ``scripts/list_duplicate_sources.py``
@@ -64,6 +64,13 @@ def test_sources_in_different_shutters_of_a_slitlet_are_all_extracted():
     mf = _metafile([_row(7, primary='Y'), _row(8, col=49)], s7=0, s8=0.5)
     assert mf.duplicate_sources == {}
     assert _extracted(mf) == [7, 8]
+
+
+@pytest.mark.parametrize('y, dropped', [(0.86, {8: 7}), (0.90, {})])
+def test_sources_farther_apart_along_the_slit_are_both_extracted(y, dropped):
+    # 0.19" and 0.21", in units of the 0.529" shutter pitch; 0.24" across changes nothing
+    mf = _metafile([_row(7, 0.05, 0.5, 'Y'), _row(8, 0.95, y)], s7=0, s8=0.3)
+    assert mf.duplicate_sources == dropped
 
 
 def test_one_shared_dither_is_enough():
@@ -212,14 +219,14 @@ class _Client:
 
 def test_the_listing(script, tmp_path):
     # 8 shares with 7 in both masks; 9 only in the first
-    rows = [_row(7, primary='Y', y=0.2), _row(8, y=0.7), _row(9, primary='Y', col=60),
+    rows = [_row(7, primary='Y', y=0.4), _row(8, y=0.7), _row(9, primary='Y', col=60),
             _row(10, col=60)]
-    _hdul(rows, {7: 0, 8: 0.23, 9: 3, 10: 3.2}).writeto(tmp_path / 'jw00001001001_01_msa.fits')
+    _hdul(rows, {7: 0, 8: 0.16, 9: 3, 10: 3.2}).writeto(tmp_path / 'jw00001001001_01_msa.fits')
     _hdul([_row(10, primary='Y')], {10: 3.2}).writeto(tmp_path / 'jw00001002001_01_msa.fits')
     found = script.find_duplicates(tmp_path)
     assert {s: (r['kept'], r['partly']) for s, r in found.items()} == {8: (7, False), 10: (9, True)}
-    assert found[8]['separation'] == pytest.approx(0.23, abs=1e-3)
-    assert found[8]['along'] == pytest.approx(0.23, abs=1e-6)
+    assert found[8]['separation'] == pytest.approx(0.16, abs=1e-3)
+    assert found[8]['along'] == pytest.approx(0.3 * 0.529, abs=1e-6)
 
     client = _Client({
         'targets': [dict(target_name='obs_8', object_id=1), dict(target_name='obs_10', object_id=2)],

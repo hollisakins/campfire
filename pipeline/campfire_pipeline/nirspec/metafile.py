@@ -17,8 +17,16 @@ from astropy.table import Table
 # (0.095") and the smallest real multi-object pair (0.158") is wide.
 DUPLICATE_SEPARATION_ARCSEC = 0.1
 
-# Open area of an MSA shutter, across and along the slit.
-SHUTTER_OPEN_ARCSEC = (0.20, 0.46)
+# Shutter pitch, across and along the slit: the unit of
+# ``estimated_source_in_shutter_x/y`` (not the 0.20" x 0.46" open area).
+SHUTTER_PITCH_ARCSEC = (0.268, 0.529)
+
+# Two sources in one shutter that are closer than this along the slit give the
+# same spectrum. It is half the usual 4-pixel extraction window, so their
+# windows share more than half their pixels. Of the archive's pairs in one
+# shutter, 78 have two inspected redshifts: they agree in all 14 closer than
+# this, and differ in 9 of the 64 beyond, the nearest 0.25" apart (#835).
+SAME_SPECTRUM_ARCSEC = 0.2
 
 
 def _source_rows(shutter_table, source_id=None):
@@ -209,12 +217,16 @@ class MetaFile:
 
     def _shared_shutter_ids(self, same_source):
         """``{dropped: kept}`` for sources of this config that share an MSA
-        shutter with a source that is extracted, at any dither.
+        shutter with a source that is extracted, at any dither, less than
+        SAME_SPECTRUM_ARCSEC from it along the slit.
 
-        One shutter gives one spectrum: extracting it once per source
-        calibrates the same light for several places in the shutter. Kept is
-        the APT primary, else the source nearer the shutter's center, else the
-        lowest ID. APT can make one source the primary for the prism and the
+        Extracting both would calibrate the same light for two places in the
+        shutter. The distance across the slit does not matter: it is not
+        resolved. Farther apart along the slit, two galaxies have spectra of
+        their own, and both are extracted.
+
+        Kept is the APT primary, else the source nearer the shutter's center,
+        else the lowest ID. APT can make one source the primary for the prism and the
         other for a grating, in the same shutters; so that both spectra get one
         ID, the primary is the source that is it in more of the configs where
         it shares a shutter, and a tie goes to the center.
@@ -228,30 +240,32 @@ class MetaFile:
         table = table[_source_rows(table) & _source_in_shutter(table)
                       & ~_fixed_slit_rows(table)]
 
-        shutters = defaultdict(lambda: defaultdict(set))    # config -> shutter -> sources
-        placed = defaultdict(list)                          # (config, source) -> rows
+        shutters = defaultdict(list)    # (config, dither, shutter) -> (source, y)
+        placed = defaultdict(list)      # (config, source) -> (primary, offset)
         for row in table:
             config, sid = int(row['msa_metadata_id']), int(row['source_id'])
             sid = same_source.get(sid, sid)
-            shutters[config][tuple(int(row[c]) for c in (
+            x = (row['estimated_source_in_shutter_x'] - 0.5) * SHUTTER_PITCH_ARCSEC[0]
+            y = (row['estimated_source_in_shutter_y'] - 0.5) * SHUTTER_PITCH_ARCSEC[1]
+            shutters[(config, *(int(row[c]) for c in (
                 'dither_point_index', 'shutter_quadrant',
-                'shutter_row', 'shutter_column'))].add(sid)
-            placed[config, sid].append((
-                str(row['primary_source']).strip() == 'Y',
-                np.hypot(
-                    (row['estimated_source_in_shutter_x'] - 0.5) * SHUTTER_OPEN_ARCSEC[0],
-                    (row['estimated_source_in_shutter_y'] - 0.5) * SHUTTER_OPEN_ARCSEC[1])))
+                'shutter_row', 'shutter_column')))].append((sid, y))
+            placed[config, sid].append(
+                (str(row['primary_source']).strip() == 'Y', np.hypot(x, y)))
+
+        sharing = defaultdict(set)      # (config, source) -> sources with its light
+        for (config, *_), sources in shutters.items():
+            for (s1, y1), (s2, y2) in combinations(sources, 2):
+                if s1 != s2 and abs(y1 - y2) < SAME_SPECTRUM_ARCSEC:
+                    sharing[config, s1].add(s2)
+                    sharing[config, s2].add(s1)
 
         n_primary, offsets = defaultdict(int), defaultdict(list)
-        for config, cells in shutters.items():
-            for sid in set().union(*(s for s in cells.values() if len(s) > 1)):
-                n_primary[sid] += any(primary for primary, _ in placed[config, sid])
-                offsets[sid] += [offset for _, offset in placed[config, sid]]
-
-        shares_with = defaultdict(set)
-        for sids in shutters[int(self.msametid)].values():
-            for sid in sids if len(sids) > 1 else ():
-                shares_with[sid] |= sids - {sid}
+        for config, sid in sharing:
+            n_primary[sid] += any(primary for primary, _ in placed[config, sid])
+            offsets[sid] += [offset for _, offset in placed[config, sid]]
+        shares_with = {sid: others for (config, sid), others in sharing.items()
+                       if config == int(self.msametid)}
 
         # Rounded, so that float noise between configs does not decide.
         ranked = sorted(shares_with, key=lambda sid: (
