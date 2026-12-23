@@ -41,6 +41,12 @@ class APIError(CampfireError):
     pass
 
 
+class IndexBusy(CampfireError):
+    """Raised when another process keeps the local index (``campfire.db``)
+    locked for too long (``campfire.db.lock``)."""
+    pass
+
+
 class DRModeError(CampfireError):
     """Raised when a client opened on a data release (``Campfire(dr=...)``) is
     asked for something only the live service answers: a remote query, a

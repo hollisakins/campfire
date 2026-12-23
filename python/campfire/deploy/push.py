@@ -250,12 +250,12 @@ def plan_remote_push(
         # and record identity-confirmed unchanged files so the next run takes
         # the stat fast path. Best-effort, as every mirror write (#575).
         try:
-            if server_rows:
-                store.upsert_storage_objects(list(server_rows.values()))
-            for key, identity, mtime, size in plan.confirmed:
-                store.mark_object_pushed(key, identity, mtime, size, commit=False)
-            store.commit()
-            _record_unchanged(store, plan, server_rows, local_rows)
+            with store.writing():
+                if server_rows:
+                    store.upsert_storage_objects(list(server_rows.values()))
+                for key, identity, mtime, size in plan.confirmed:
+                    store.mark_object_pushed(key, identity, mtime, size)
+                _record_unchanged(store, plan, server_rows, local_rows)
         except Exception as e:  # noqa: BLE001 - the mirror must not sink a push
             print(f"  Note: local storage mirror write failed ({type(e).__name__}: {e}); "
                   f"planning continues from the cloud registry.")
@@ -324,11 +324,12 @@ def registration_flusher(
         # The local mirror is best-effort (see open_reducer_store): it only
         # supplies the next run's stat fast path. The server registry write above
         # is what makes this batch durable, so a mirror failure (a corrupted
-        # meta/campfire.db, e.g. two hosts writing it over NFS, #575) is reported
+        # meta/campfire.db, or another process keeping it locked, #575) is reported
         # once and the mirror is dropped for the rest of the run, never the push.
         if mirror['store'] is not None:
             try:
-                _mirror_batch(mirror['store'], batch, rows, prod_dir, plan.stats)
+                with mirror['store'].writing():
+                    _mirror_batch(mirror['store'], batch, rows, prod_dir, plan.stats)
             except Exception as e:  # noqa: BLE001 - the mirror must not sink a push
                 mirror['store'] = None
                 print(f"\n  Note: local storage mirror write failed ({type(e).__name__}: {e}); "
@@ -391,7 +392,7 @@ def _mirror_batch(store, batch: list[UploadTask], rows: list[dict], prod_dir: Pa
             if kind == 'sci_dq' else row.get('content_hash')
         )
         store.mark_object_pushed(t.r2_key, pushed_record(identity, row.get('content_hash'), kind),
-                                 mtime, size, commit=False)
+                                 mtime, size)
         # Pull-side write-through: the file as it was sent IS byte-identical to
         # the cloud copy — record it so `status`/`pull` see it without a verify
         # pass.
@@ -405,7 +406,6 @@ def _mirror_batch(store, batch: list[UploadTask], rows: list[dict], prod_dir: Pa
             local_file_size=size,
             local_file_mtime=mtime,
         )
-    store.commit()
 
 
 # ---------------------------------------------------------------------------

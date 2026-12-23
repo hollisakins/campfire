@@ -28,16 +28,29 @@ not opened (:class:`SchemaMismatchError`). :func:`rebuild_store` rebuilds it,
 carrying across what only this machine knows (``storage_objects``' ``local_*``
 and ``pushed_*`` bookkeeping); the sync cursors start over, so the next sync is
 a full one.
+
+Several processes may use one database, on several hosts when it is on a network
+drive (#575):
+
+- It is never in WAL mode, which works on one host only. One that an older
+  client left in WAL mode is converted when it is opened.
+- It is opened read-only, which can never damage it.
+- Everything written goes through :meth:`LocalStore.writing`: one transaction,
+  on a second connection, under the lock of :mod:`campfire.db.lock`.
 """
 
+import functools
 import math
 import os
 import sqlite3
+from contextlib import contextmanager
 from datetime import datetime, timezone
 from pathlib import Path
-from typing import Dict, Iterable, List, Optional, Tuple
+from typing import Dict, Iterable, Iterator, List, Optional, Tuple
 
 from campfire import model as _model
+from campfire.db.lock import write_lock
+from campfire.exceptions import IndexBusy
 from campfire.modality import client_product_types
 
 
@@ -56,6 +69,9 @@ SCHEMA_VERSION = 15  # 15: storage_objects.synced_hash; 14: the six catalog tabl
 
 #: ``_meta`` key holding the catalog model version the six model tables were built from.
 MODEL_VERSION_META = "mirror_model_version"
+
+#: How long SQLite waits for another process on this host to finish a commit.
+BUSY_TIMEOUT_MS = 30_000
 
 
 def _model_version() -> str:
@@ -428,51 +444,163 @@ def rebuild_store(db_path: Path) -> int:
     new database is built beside the old one and swapped in. Returns the
     number of rows carried."""
     db_path = Path(db_path)
-    carried = _carried_storage_rows(db_path)
     tmp = db_path.with_name(db_path.name + ".rebuild")
-    for suffix in ("", "-wal", "-shm"):
-        Path(str(tmp) + suffix).unlink(missing_ok=True)
-    fresh = LocalStore(tmp)
-    try:
-        cols = [r[1] for r in fresh._conn.execute("PRAGMA table_info(storage_objects)")]
-        for r in carried:
-            names = [c for c in cols if c in r]
-            fresh._conn.execute(
-                f"INSERT OR REPLACE INTO storage_objects ({', '.join(names)}) VALUES ({_in(names)})",
-                [r[c] for c in names],
-            )
-        fresh._conn.commit()
-        fresh._conn.execute("PRAGMA wal_checkpoint(TRUNCATE)")
-    finally:
-        fresh.close()
-    for suffix in ("-wal", "-shm"):
-        Path(str(db_path) + suffix).unlink(missing_ok=True)
-        Path(str(tmp) + suffix).unlink(missing_ok=True)
-    os.replace(tmp, db_path)
+    with write_lock(db_path):
+        carried = _carried_storage_rows(db_path)
+        tmp.unlink(missing_ok=True)
+        remove_side_files(tmp)
+        fresh = LocalStore(tmp)
+        try:
+            cols = [r[1] for r in fresh._conn.execute("PRAGMA table_info(storage_objects)")]
+            with fresh.writing():
+                for r in carried:
+                    names = [c for c in cols if c in r]
+                    fresh._conn.execute(
+                        f"INSERT OR REPLACE INTO storage_objects ({', '.join(names)}) VALUES ({_in(names)})",
+                        [r[c] for c in names],
+                    )
+        finally:
+            fresh.close()
+        remove_side_files(db_path)
+        os.replace(tmp, db_path)
     return len(carried)
+
+
+def remove_side_files(db_path: Path) -> None:
+    """Delete SQLite's files beside a database about to be replaced or deleted:
+    one left behind would be applied to the next database of that name."""
+    for suffix in ("-wal", "-shm", "-journal"):
+        Path(f"{db_path}{suffix}").unlink(missing_ok=True)
+
+
+def _open(db_path: Path, mode: str) -> sqlite3.Connection:
+    return sqlite3.connect(f"{db_path.absolute().as_uri()}?mode={mode}", uri=True, timeout=0)
+
+
+def _connect(db_path: Path, *, write: bool) -> sqlite3.Connection:
+    conn = _open(db_path, "rwc" if write else "ro")
+    if write:
+        try:
+            # keeps its journal file between transactions: the fastest mode but WAL
+            conn.execute("PRAGMA journal_mode=PERSIST")
+            conn.execute("PRAGMA journal_size_limit=1000000")
+        except sqlite3.OperationalError:
+            pass    # in WAL mode and open in another process: the next writer converts it
+    conn.execute(f"PRAGMA busy_timeout={BUSY_TIMEOUT_MS}")
+    conn.row_factory = sqlite3.Row
+    conn.create_function("COS", 1, math.cos)
+    conn.create_function("SQRT", 1, math.sqrt)
+    conn.create_function("RADIANS", 1, math.radians)
+    conn.create_function("POWER", 2, math.pow)
+    return conn
+
+
+def writes(method):
+    """A method that writes: runs inside :meth:`LocalStore.writing`."""
+    @functools.wraps(method)
+    def locked(self, *args, **kwargs):
+        with self.writing():
+            return method(self, *args, **kwargs)
+    return locked
 
 
 class LocalStore:
     """SQLite database manager for local CAMPFIRE metadata and sync state."""
 
     def __init__(self, db_path: Path):
-        self.db_path = db_path
+        self.db_path = Path(db_path)
         self.db_path.parent.mkdir(parents=True, exist_ok=True)
-
-        self._conn = sqlite3.connect(str(db_path))
-        self._conn.row_factory = sqlite3.Row
-        self._conn.execute("PRAGMA journal_mode=WAL")
-        self._conn.execute("PRAGMA foreign_keys=OFF")
-
-        self._conn.create_function("COS", 1, math.cos)
-        self._conn.create_function("SQRT", 1, math.sqrt)
-        self._conn.create_function("RADIANS", 1, math.radians)
-        self._conn.create_function("POWER", 2, math.pow)
-
         self._cols = {t: table_columns(t) for t in MODEL_TABLES}
         self._types = {t: dict(cols) for t, cols in self._cols.items()}
+        self._in_write = False
+        self._reader: Optional[sqlite3.Connection] = None
+        self._writer: Optional[sqlite3.Connection] = None
+        self._inode: Optional[int] = None           # of the file they have open
+        try:
+            if not self._open_as_it_is():
+                self._open_locked()
+        except BaseException:
+            self.close()
+            raise
 
-        self._init_schema()
+    def _open_as_it_is(self) -> bool:
+        """Open the database for reading. False when that takes a writer: there
+        is none yet, it is in WAL mode, a writer was killed in the middle of a
+        transaction, or (on a drive that does not pass locks on) another host
+        is in the middle of one."""
+        if not self.db_path.exists():
+            return False
+        self._open_reader()
+        try:
+            if self._reader.execute("PRAGMA journal_mode").fetchone()[0] == "wal":
+                return False
+            self._init_schema()
+        except sqlite3.DatabaseError:
+            return False
+        return True
+
+    def _open_locked(self) -> None:
+        self.close()                # an open reader would keep it in WAL mode
+        try:
+            with self.writing():
+                self._init_schema()
+        except (OSError, IndexBusy, sqlite3.OperationalError):
+            if not self.db_path.exists():
+                raise
+            self._open_reader()     # not ours to write, or in use: read it as it is
+            self._init_schema()
+
+    @property
+    def _conn(self) -> Optional[sqlite3.Connection]:
+        return self._writer if self._in_write else self._reader
+
+    def _open_reader(self) -> None:
+        self._reader = _connect(self.db_path, write=False)
+        self._inode = os.stat(self.db_path).st_ino
+
+    @contextmanager
+    def writing(self) -> Iterator["LocalStore"]:
+        """One write transaction: ``self._conn`` can write inside it, and what
+        was written is committed at the end, or not at all if an error leaves
+        it. Waits while another process writes
+        (:class:`~campfire.exceptions.IndexBusy` when that takes too long).
+
+        Every method that writes opens one itself; open one around several
+        calls to commit them together. Keep slow work (reading files, the
+        network) outside: other processes wait."""
+        if self._in_write:
+            yield self
+            return
+        with write_lock(self.db_path):
+            self._refresh()
+            self._in_write = True
+            try:
+                yield self
+                self._writer.commit()
+            except BaseException:
+                self._writer.rollback()
+                raise
+            finally:
+                self._in_write = False
+            if self._reader is None:
+                self._open_reader()
+
+    def _refresh(self) -> None:
+        """Make the writer see what other hosts wrote. Opening the file is what
+        makes an NFS client ask the server whether it changed; the connection
+        then finds that out for itself. A file that was replaced
+        (:func:`rebuild_store`) is opened again."""
+        if self._writer is not None:
+            _open(self.db_path, "rw").close()
+            if os.stat(self.db_path).st_ino != self._inode:
+                self.close()
+        if self._writer is None:
+            self._writer = _connect(self.db_path, write=True)
+            inode = os.stat(self.db_path).st_ino
+            if self._reader is not None and inode != self._inode:
+                self._reader.close()
+                self._reader = None
+            self._inode = inode
 
     @classmethod
     def open_or_rebuild(cls, db_path: Path) -> "LocalStore":
@@ -484,36 +612,32 @@ class LocalStore:
             rebuild_store(db_path)
             return cls(db_path)
 
-    def _init_schema(self) -> None:
-        has_meta = self._conn.execute(
+    def _has_meta(self) -> bool:
+        return self._conn is not None and self._conn.execute(
             "SELECT name FROM sqlite_master WHERE type='table' AND name='_meta'"
         ).fetchone() is not None
 
-        if not has_meta:
-            self._conn.executescript(schema_sql())
-            self._conn.executemany(
-                "INSERT OR REPLACE INTO _meta (key, value) VALUES (?, ?)",
-                [("schema_version", str(SCHEMA_VERSION)), (MODEL_VERSION_META, _model_version())],
-            )
-            self._conn.commit()
-        else:
-            version = self._get_schema_version()
-            if version != SCHEMA_VERSION:
-                self._conn.close()
-                raise SchemaMismatchError(self.db_path, version, SCHEMA_VERSION)
-            built = self.get_meta(MODEL_VERSION_META)
-            if built != _model_version():
-                self._conn.close()
-                raise SchemaMismatchError(self.db_path, f"{version} (catalog model {built})",
-                                          f"{SCHEMA_VERSION} (catalog model {_model_version()})")
+    def _init_schema(self) -> None:
+        if not self._has_meta():
+            with self.writing():
+                if not self._has_meta():        # another process may have just made it
+                    self._conn.executescript(schema_sql())
+                    self._conn.executemany(
+                        "INSERT OR REPLACE INTO _meta (key, value) VALUES (?, ?)",
+                        [("schema_version", str(SCHEMA_VERSION)), (MODEL_VERSION_META, _model_version())],
+                    )
+        version = self._get_schema_version()
+        if version != SCHEMA_VERSION:
+            raise SchemaMismatchError(self.db_path, version, SCHEMA_VERSION)
+        built = self.get_meta(MODEL_VERSION_META)
+        if built != _model_version():
+            raise SchemaMismatchError(self.db_path, f"{version} (catalog model {built})",
+                                      f"{SCHEMA_VERSION} (catalog model {_model_version()})")
 
     def _get_schema_version(self) -> int:
         try:
-            row = self._conn.execute(
-                "SELECT value FROM _meta WHERE key = 'schema_version'"
-            ).fetchone()
-            return int(row[0]) if row else 0
-        except Exception:
+            return int(self.get_meta("schema_version") or 0)
+        except ValueError:
             return 0
 
     def get_meta(self, key: str) -> Optional[str]:
@@ -523,16 +647,17 @@ class LocalStore:
         ).fetchone()
         return row[0] if row else None
 
+    @writes
     def set_meta(self, key: str, value: str) -> None:
         """Upsert a value into the ``_meta`` key/value table."""
         self._conn.execute(
             "INSERT OR REPLACE INTO _meta (key, value) VALUES (?, ?)", (key, str(value))
         )
-        self._conn.commit()
 
     # -------------------------------------------------------------------------
     # Model tables: writing and reading rows
     # -------------------------------------------------------------------------
+    @writes
     def _write(self, table: str, records: Iterable[dict]) -> int:
         """INSERT OR REPLACE *records* (dicts keyed by column) into *table*,
         each value stored as its column's type stores it."""
@@ -582,13 +707,14 @@ class LocalStore:
             out.append(rec)
         return out
 
+    @writes
     def resolve_object_ids(self) -> None:
         """Fill ``object_id`` where a row has none from the object's name: on
         spectra (``object_name``), cross-matches (``object_name``), lines (their
         fit's ``current_object_name``, the spectrum's object now) and long
         photometry (their match's). A wire row that carries ``object_id`` keeps
         it. Rows whose object is not mirrored stay empty."""
-        self._conn.executescript("""
+        for sql in ("""
             UPDATE spectra SET object_id =
                 (SELECT o.object_id FROM objects o WHERE o.object_name = spectra.object_name)
              WHERE object_id IS NULL AND object_name IS NOT NULL;
@@ -602,11 +728,13 @@ class LocalStore:
             UPDATE photometry SET object_id =
                 (SELECT m.object_id FROM catalog_matches m WHERE m.match_id = photometry.match_id)
              WHERE object_id IS NULL;
-        """)
+        """).split(";"):
+            self._conn.execute(sql)
 
     # -------------------------------------------------------------------------
     # Objects
     # -------------------------------------------------------------------------
+    @writes
     def upsert_objects(self, objects_data: List[dict]) -> int:
         """Insert or update objects from the /sync/objects endpoint.
 
@@ -633,7 +761,6 @@ class LocalStore:
                     [(name, slug) for slug in lists],
                 )
         self.resolve_object_ids()
-        self._conn.commit()
         return count
 
     def query_objects(
@@ -887,18 +1014,19 @@ class LocalStore:
         ).fetchone()
         return row[0] if row and row[0] else None
 
+    @writes
     def purge_stale_objects(self, sync_timestamp: str) -> int:
         cursor = self._conn.execute(
             "DELETE FROM objects WHERE _synced_at < ?",
             (sync_timestamp,),
         )
         purged = cursor.rowcount
-        self._conn.commit()
         return purged
 
     # -------------------------------------------------------------------------
     # Spectra
     # -------------------------------------------------------------------------
+    @writes
     def upsert_spectra(self, spectra_data: List[dict]) -> int:
         """Insert or update spectra (science metadata) from /sync/spectra.
 
@@ -910,7 +1038,6 @@ class LocalStore:
         """
         count = self._write("spectra", self._records("spectra", list(spectra_data), {"_synced_at": _now()}))
         self.resolve_object_ids()
-        self._conn.commit()
         return count
 
     def _spectra_select(self) -> str:
@@ -1167,6 +1294,7 @@ class LocalStore:
         ).fetchone()
         return row[0] if row and row[0] else None
 
+    @writes
     def purge_stale_spectra(self, sync_timestamp: str) -> dict:
         """Delete spectra (science rows) not seen in the latest full sync.
 
@@ -1178,7 +1306,6 @@ class LocalStore:
             (sync_timestamp,),
         )
         purged = cursor.rowcount
-        self._conn.commit()
         return {"purged_spectra": purged, "orphaned_files": []}
 
     # -------------------------------------------------------------------------
@@ -1236,6 +1363,7 @@ class LocalStore:
     # -------------------------------------------------------------------------
     # storage_objects mirror — the single download/availability layer
     # -------------------------------------------------------------------------
+    @writes
     def upsert_storage_objects(self, rows: List[dict]) -> int:
         """Insert/update the local storage_objects mirror from /sync/storage.
 
@@ -1303,7 +1431,6 @@ class LocalStore:
                 ),
             )
             count += 1
-        self._conn.commit()
         return count
 
     # ------------------------------------------------------------------
@@ -1331,14 +1458,13 @@ class LocalStore:
                 out[d["storage_key"]] = d
         return out
 
+    @writes
     def mark_object_pushed(
         self,
         storage_key: str,
         identity: Optional[str],
         mtime: Optional[float],
         size: Optional[int],
-        *,
-        commit: bool = True,
     ) -> None:
         """Record that the local file for ``storage_key`` is confirmed in-cloud.
 
@@ -1355,12 +1481,6 @@ class LocalStore:
                pushed_size = ?, pushed_at = ? WHERE storage_key = ?""",
             (identity, mtime, size, now, storage_key),
         )
-        if commit:
-            self._conn.commit()
-
-    def commit(self) -> None:
-        """Flush pending writes (for callers batching mark_object_* calls)."""
-        self._conn.commit()
 
     def get_storage_sync_cursor(self) -> Optional[str]:
         """The incremental cursor for the catalog sync's storage walk: the
@@ -1381,6 +1501,7 @@ class LocalStore:
         """Record the storage walk's cursor (see :meth:`get_storage_sync_cursor`)."""
         self.set_meta(STORAGE_SYNC_CURSOR_META, updated_at or "")
 
+    @writes
     def purge_stale_storage_objects(
         self,
         sync_timestamp: str,
@@ -1431,9 +1552,9 @@ class LocalStore:
             f"DELETE FROM storage_objects WHERE {where_sql}", params,
         )
         purged = cursor.rowcount
-        self._conn.commit()
         return {"purged": purged, "orphaned_files": orphaned_files}
 
+    @writes
     def drop_unmirrored_storage_rows(self, keep_types) -> int:
         """Delete mirror rows of product kinds the client never downloads.
 
@@ -1457,7 +1578,6 @@ class LocalStore:
                   AND local_path IS NULL""",
             keep,
         )
-        self._conn.commit()
         return cursor.rowcount
 
     # ------------------------------------------------------------------
@@ -1469,6 +1589,7 @@ class LocalStore:
         for i in range(0, len(ids), size):
             yield ids[i:i + size]
 
+    @writes
     def delete_objects_by_ids(self, ids) -> int:
         """Drop objects the server tombstoned (soft-deleted / un-published).
 
@@ -1494,9 +1615,9 @@ class LocalStore:
             n += self._conn.execute(
                 f"DELETE FROM objects WHERE object_id IN ({ph})", chunk,
             ).rowcount
-        self._conn.commit()
         return n
 
+    @writes
     def delete_spectra_by_ids(self, ids) -> int:
         """Drop spectra the server tombstoned (revoked, or under a deleted object).
 
@@ -1513,9 +1634,9 @@ class LocalStore:
             n += self._conn.execute(
                 f"DELETE FROM spectra WHERE spectrum_id IN ({ph})", chunk,
             ).rowcount
-        self._conn.commit()
         return n
 
+    @writes
     def delete_photometry_by_ids(self, ids) -> int:
         """Drop photometry cross-match rows the server hard-deleted (e.g. a
         catalog superseded by ``deploy photometry --supersede``), with their
@@ -1529,9 +1650,9 @@ class LocalStore:
             n += self._conn.execute(
                 f"DELETE FROM catalog_matches WHERE match_id IN ({ph})", chunk,
             ).rowcount
-        self._conn.commit()
         return n
 
+    @writes
     def delete_line_fits_by_spectrum_ids(self, spectrum_ids) -> int:
         """Drop emission-line fits the server hard-deleted, with their lines
         (keyed on the spectrum's integer id, the line-fit table's PK)."""
@@ -1542,9 +1663,9 @@ class LocalStore:
             n += self._conn.execute(
                 f"DELETE FROM line_fits WHERE spectrum_id IN ({ph})", chunk,
             ).rowcount
-        self._conn.commit()
         return n
 
+    @writes
     def delete_storage_objects_by_ids(self, ids) -> dict:
         """Drop mirror rows the server tombstoned (superseded / revoked / their
         spectrum un-published). Keyed on the registry id column, so a key that
@@ -1564,7 +1685,6 @@ class LocalStore:
             purged += self._conn.execute(
                 f"DELETE FROM storage_objects WHERE id IN ({ph})", chunk,
             ).rowcount
-        self._conn.commit()
         return {"purged": purged, "orphaned_files": orphaned}
 
     def get_pending_objects(
@@ -1686,6 +1806,7 @@ class LocalStore:
             "storage_key": storage_key, "local_path": local_path, "local_file_hash": local_file_hash,
             "local_file_size": local_file_size, "local_file_mtime": local_file_mtime}])
 
+    @writes
     def mark_objects_synced(self, rows) -> None:
         """:meth:`mark_object_synced` for many rows (dicts with ``storage_key``,
         ``local_path`` and the ``local_file_*`` values) in one transaction."""
@@ -1697,8 +1818,8 @@ class LocalStore:
             [(r["local_path"], r.get("local_file_hash"), r.get("local_file_hash"),
               r.get("local_file_mtime"), r.get("local_file_size"), now, r["storage_key"]) for r in rows],
         )
-        self._conn.commit()
 
+    @writes
     def mark_objects_changed(self, rows) -> None:
         """Record files that are not the archive's bytes (same dicts as
         :meth:`mark_objects_synced`). The base stays what it was;
@@ -1709,7 +1830,6 @@ class LocalStore:
             [(r["local_path"], r.get("local_file_hash"), r.get("local_file_mtime"),
               r.get("local_file_size"), r["storage_key"]) for r in rows],
         )
-        self._conn.commit()
 
     _LOCAL_STATE_SELECT = """
         SELECT storage_key, observation, field, product_type, spectrum_name,
@@ -1870,8 +1990,10 @@ class LocalStore:
             if pbar:
                 pbar.close()
 
-        # --- In-memory classification. Every SQLite write stays on this thread.
-        cleared = rehashed = discovered = 0
+        # --- In-memory classification; written together at the end.
+        rehashed = discovered = 0
+        cleared: list = []  # (storage_key,)
+        matched: list = []  # the server's bytes: rows for the UPDATE below
         changed: list = []
         to_hash: list = []  # deep mode: (row, rel, size, mtime, is_discovery)
 
@@ -1887,14 +2009,7 @@ class LocalStore:
             if stat is None:
                 if tracked:
                     # File vanished — clear the pull-side bookkeeping.
-                    self._conn.execute(
-                        """UPDATE storage_objects SET local_path = NULL,
-                           local_file_hash = NULL, local_file_mtime = NULL,
-                           local_file_size = NULL, synced_hash = NULL, synced_at = NULL
-                           WHERE storage_key = ?""",
-                        (row["storage_key"],),
-                    )
-                    cleared += 1
+                    cleared.append((row["storage_key"],))
                 continue
 
             size, mtime = stat
@@ -1914,12 +2029,8 @@ class LocalStore:
                 continue
 
             if not tracked and _adoptable(row, size):
-                self._conn.execute(
-                    """UPDATE storage_objects SET local_path = ?, local_file_hash = ?,
-                       synced_hash = ?, local_file_mtime = ?, local_file_size = ?, synced_at = NULL
-                       WHERE storage_key = ?""",
-                    (rel, row["content_hash"], row["content_hash"], mtime, size, row["storage_key"]),
-                )
+                matched.append((rel, row["content_hash"], row["content_hash"], mtime, size, None,
+                                row["storage_key"]))
                 discovered += 1
             else:
                 changed.append({"storage_key": row["storage_key"], "local_path": rel,
@@ -1935,12 +2046,7 @@ class LocalStore:
             for row, rel, size, mtime, is_discovery in to_hash:
                 actual_hash = hashes[Path(products_dir / rel)][0]
                 if actual_hash == row["content_hash"]:
-                    self._conn.execute(
-                        """UPDATE storage_objects SET local_path = ?, local_file_hash = ?,
-                           synced_hash = ?, local_file_mtime = ?, local_file_size = ?, synced_at = ?
-                           WHERE storage_key = ?""",
-                        (rel, actual_hash, actual_hash, mtime, size, now, row["storage_key"]),
-                    )
+                    matched.append((rel, actual_hash, actual_hash, mtime, size, now, row["storage_key"]))
                 else:
                     changed.append({"storage_key": row["storage_key"], "local_path": rel,
                                     "local_file_hash": actual_hash,
@@ -1950,10 +2056,22 @@ class LocalStore:
                 else:
                     rehashed += 1
 
-        self.mark_objects_changed(changed)   # commits the updates above with it
-        return {"cleared": cleared, "rehashed": rehashed,
+        if cleared or matched or changed:
+            with self.writing():
+                self._conn.executemany(
+                    """UPDATE storage_objects SET local_path = NULL,
+                       local_file_hash = NULL, local_file_mtime = NULL,
+                       local_file_size = NULL, synced_hash = NULL, synced_at = NULL
+                       WHERE storage_key = ?""", cleared)
+                self._conn.executemany(
+                    """UPDATE storage_objects SET local_path = ?, local_file_hash = ?,
+                       synced_hash = ?, local_file_mtime = ?, local_file_size = ?, synced_at = ?
+                       WHERE storage_key = ?""", matched)
+                self.mark_objects_changed(changed)
+        return {"cleared": len(cleared), "rehashed": rehashed,
                 "discovered": discovered, "changed": len(changed)}
 
+    @writes
     def remove_observation_objects(self, observation: str) -> int:
         """Clear local-download state for all storage objects in an observation."""
         cursor = self._conn.execute(
@@ -1965,7 +2083,6 @@ class LocalStore:
             (observation,),
         )
         count = cursor.rowcount
-        self._conn.commit()
         return count
 
     def get_object_stats(
@@ -2020,14 +2137,15 @@ class LocalStore:
         ).fetchone()
         return row["completed_at"] if row else None
 
+    @writes
     def log_sync_start(self, observation: str) -> int:
         cursor = self._conn.execute(
             "INSERT INTO sync_log (observation, started_at) VALUES (?, ?)",
             (observation, datetime.now(timezone.utc).isoformat()),
         )
-        self._conn.commit()
         return cursor.lastrowid
 
+    @writes
     def log_sync_complete(
         self, log_id: int, files_downloaded: int, files_skipped: int, bytes_downloaded: int
     ) -> None:
@@ -2043,7 +2161,6 @@ class LocalStore:
                 log_id,
             ),
         )
-        self._conn.commit()
 
     def find_local_path(self, spectrum_name: str) -> Optional[str]:
         """Return the relative local_path for a spectrum's final FITS if downloaded."""
@@ -2058,6 +2175,7 @@ class LocalStore:
     # -------------------------------------------------------------------------
     # Tags
     # -------------------------------------------------------------------------
+    @writes
     def upsert_tags(self, tags_data: list) -> int:
         count = 0
         for lst in tags_data:
@@ -2088,7 +2206,6 @@ class LocalStore:
                 ),
             )
             count += 1
-        self._conn.commit()
         return count
 
     def get_tags(self) -> List[dict]:
@@ -2097,6 +2214,7 @@ class LocalStore:
         ).fetchall()
         return [dict(r) for r in rows]
 
+    @writes
     def apply_tag_edit(self, slug: str, action: str, object_names: Iterable[str],
                        n_changed: int = 0) -> None:
         """Mirror a tag edit the server just accepted (``cf.tag_objects`` /
@@ -2128,11 +2246,11 @@ class LocalStore:
                 "WHERE slug = ?",
                 (delta, slug),
             )
-        self._conn.commit()
 
     # -------------------------------------------------------------------------
     # Photometry (/sync/photometry): catalog_matches + long photometry
     # -------------------------------------------------------------------------
+    @writes
     def upsert_photometry(self, records: List[dict]) -> int:
         """Insert or update cross-matches from /sync/photometry. Each wire row
         carries its bands nested (``photometry.bands``); they become the
@@ -2147,7 +2265,6 @@ class LocalStore:
             self._conn.execute(f"DELETE FROM photometry WHERE match_id IN ({_in(chunk)})", chunk)
         self._write("photometry", self._records("photometry", rows))
         self.resolve_object_ids()
-        self._conn.commit()
         return count
 
     def get_max_photometry_updated_at(self) -> Optional[str]:
@@ -2156,6 +2273,7 @@ class LocalStore:
         ).fetchone()
         return row[0] if row and row[0] else None
 
+    @writes
     def purge_stale_photometry(self, sync_timestamp: str) -> int:
         cursor = self._conn.execute(
             "DELETE FROM catalog_matches WHERE _synced_at < ?",
@@ -2164,7 +2282,6 @@ class LocalStore:
         purged = cursor.rowcount
         self._conn.execute(
             "DELETE FROM photometry WHERE match_id NOT IN (SELECT match_id FROM catalog_matches)")
-        self._conn.commit()
         return purged
 
     def query_photometry(self) -> List[dict]:
@@ -2181,6 +2298,7 @@ class LocalStore:
     # -------------------------------------------------------------------------
     # Emission-line fits (/sync/lines): line_fits + lines
     # -------------------------------------------------------------------------
+    @writes
     def upsert_line_fits(self, records: List[dict]) -> int:
         """Insert or update line fits from /sync/lines. Each wire row carries
         its lines nested (``{line: record}``); they become the fit's ``lines``
@@ -2199,7 +2317,6 @@ class LocalStore:
                 rec["object_id"] = fit_object.get(rec.get("spectrum_id"))
         self._write("lines", line_rows)
         self.resolve_object_ids()
-        self._conn.commit()
         return count
 
     def get_max_line_fits_updated_at(self) -> Optional[str]:
@@ -2208,6 +2325,7 @@ class LocalStore:
         ).fetchone()
         return row[0] if row and row[0] else None
 
+    @writes
     def purge_stale_line_fits(self, sync_timestamp: str) -> int:
         cursor = self._conn.execute(
             "DELETE FROM line_fits WHERE _synced_at < ?",
@@ -2216,7 +2334,6 @@ class LocalStore:
         purged = cursor.rowcount
         self._conn.execute(
             "DELETE FROM lines WHERE spectrum_id NOT IN (SELECT spectrum_id FROM line_fits)")
-        self._conn.commit()
         return purged
 
     def query_line_fits(
@@ -2275,7 +2392,10 @@ class LocalStore:
     # Lifecycle
     # -------------------------------------------------------------------------
     def close(self) -> None:
-        self._conn.close()
+        for conn in (self._reader, self._writer):
+            if conn is not None:
+                conn.close()
+        self._reader = self._writer = None
 
     def __enter__(self):
         return self

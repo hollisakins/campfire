@@ -62,7 +62,8 @@ from typing import Callable, Optional
 
 from .api.session import APISession
 from .db.store import (_HAND_SCHEMA_SQL, _INDEXES, MIRROR_ONLY, MODEL_TABLES, LocalStore, SchemaMismatchError,
-                       table_columns)
+                       remove_side_files, table_columns, writes)
+from .db.lock import write_lock
 from . import model as _model
 from .exceptions import DRLoadError
 
@@ -325,17 +326,15 @@ class ReleaseStore(LocalStore):
         super().__init__(Path(db_path))
 
     def _init_schema(self) -> None:
-        has_meta = self._conn.execute(
-            "SELECT name FROM sqlite_master WHERE type='table' AND name='_meta'").fetchone() is not None
+        has_meta = self._has_meta()
         if self._building is not None:
             if has_meta:
-                self._conn.close()
                 raise DRLoadError(f"{self.db_path} exists: a release store is built into a new file")
-            self._create(self._building)
+            with self.writing():
+                self._create(self._building)
         else:
             layout = self.get_meta(_LAYOUT_META) if has_meta else None
             if layout != str(STORE_LAYOUT):
-                self._conn.close()
                 raise ReleaseStoreOutdated(self.db_path, f"release store layout {layout}",
                                            f"release store layout {STORE_LAYOUT}")
             self._cols = {t: [tuple(c) for c in cols]
@@ -372,8 +371,8 @@ class ReleaseStore(LocalStore):
         self._conn.executemany("INSERT OR REPLACE INTO _meta (key, value) VALUES (?, ?)",
                                [(_LAYOUT_META, str(STORE_LAYOUT)),
                                 (_COLUMNS_META, json.dumps({t: [list(x) for x in c] for t, c in cols.items()}))])
-        self._conn.commit()
 
+    @writes
     def _write(self, table: str, records, *, replace: bool = True) -> int:
         """``LocalStore._write`` with the column names quoted: a release's
         tables are named by its data model, a wide table's columns by its bands.
@@ -412,20 +411,20 @@ class ReleaseStore(LocalStore):
         store = cls(db_path, _tables=tables)
         try:
             counts = {}
-            for t in tables:
-                floats = [c['name'] for c in t['columns'] if c['type'] == 'float64']
-                rows = t['records']
-                for r in rows:
-                    for c in floats:      # the index loader spells a non-finite float as text
-                        if isinstance(r.get(c), str):
-                            r[c] = float(r[c])
-                counts[t['name']] = store._write(t['name'], rows)
-            store._derive(record)
-            store.set_meta('release_tag', tag)
-            store.set_meta('release_bundle', bundle_sha256)
-            store.set_meta('release_data_model', data_model)
-            store.set_meta('release_loaded_at', datetime.now(timezone.utc).isoformat())
-            store.commit()
+            with store.writing():
+                for t in tables:
+                    floats = [c['name'] for c in t['columns'] if c['type'] == 'float64']
+                    rows = t['records']
+                    for r in rows:
+                        for c in floats:      # the index loader spells a non-finite float as text
+                            if isinstance(r.get(c), str):
+                                r[c] = float(r[c])
+                    counts[t['name']] = store._write(t['name'], rows)
+                store._derive(record)
+                store.set_meta('release_tag', tag)
+                store.set_meta('release_bundle', bundle_sha256)
+                store.set_meta('release_data_model', data_model)
+                store.set_meta('release_loaded_at', datetime.now(timezone.utc).isoformat())
         except BaseException:
             store.close()
             raise
@@ -496,6 +495,7 @@ class ReleaseStore(LocalStore):
                 science_hash, size_bytes, archive_key, byte_state, stamped_hash, url)
                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)""", manifest)
 
+    @writes
     def add_part(self, rows: dict[str, list[dict]], record: dict, fetched: dict) -> dict:
         """Add a member's proprietary part (``dr_member.part_rows``) to the
         store: each table that receives rows gains a ``release_part`` column,
@@ -520,7 +520,6 @@ class ReleaseStore(LocalStore):
         self.set_meta(_COLUMNS_META, json.dumps({t: [list(x) for x in c] for t, c in self._cols.items()}))
         self.set_meta('release_part_fetched_at', fetched.get('fetched_at') or '')
         self.set_meta('release_part_programs', json.dumps(fetched.get('programs') or []))
-        self.commit()
         return counts
 
     def get_photometry_for_object(self, object_name: str) -> Optional[dict]:
@@ -613,9 +612,15 @@ def _rebuild(root: Path, tag: str, members: dict[str, bytes], bundle_sha256: str
     store of the release with that proprietary part (``meta/{FULL_DB}``).
     Returns the row counts (the part's under ``proprietary``)."""
     db_path = root / 'meta' / ('campfire.db' if part is None else FULL_DB)
+    (root / 'meta').mkdir(parents=True, exist_ok=True)
+    with write_lock(db_path):
+        return _rebuild_locked(root, db_path, tag, members, bundle_sha256, part)
+
+
+def _rebuild_locked(root: Path, db_path: Path, tag: str, members: dict[str, bytes], bundle_sha256: str,
+                    part: Optional[tuple[dict, dict]]) -> dict:
     # what is on disk: the two stores share the products/ tree
     local_state = _carry_local_state(root / 'meta' / 'campfire.db') + _carry_local_state(root / 'meta' / FULL_DB)
-    (root / 'meta').mkdir(parents=True, exist_ok=True)
     tmpdir = Path(tempfile.mkdtemp(prefix='campfire-db-', dir=root / 'meta'))
     try:
         fresh, counts = ReleaseStore.build(tmpdir / 'campfire.db', members, tag=tag, bundle_sha256=bundle_sha256)
@@ -627,11 +632,9 @@ def _rebuild(root: Path, tag: str, members: dict[str, bytes], bundle_sha256: str
                                                                   fetched)}
             # one row per key (the two stores share most keys), one transaction
             fresh.mark_objects_synced({r['storage_key']: r for r in local_state}.values())
-            fresh._conn.execute("PRAGMA wal_checkpoint(TRUNCATE)")
         finally:
             fresh.close()
-        for suffix in ('', '-wal', '-shm'):
-            (db_path.parent / (db_path.name + suffix)).unlink(missing_ok=True)
+        remove_side_files(db_path)
         os.replace(tmpdir / 'campfire.db', db_path)
     finally:
         shutil.rmtree(tmpdir, ignore_errors=True)
@@ -854,8 +857,8 @@ def load_release(session, tag: str, *, data_dir: Optional[Path] = None,
         from .dr_member import fetch_part, read_part
         fetched = fetch_part(session, tag, root, meta['held_programs'], frozen_at=meta.get('frozen_at'), log=log)
         if fetched is None:
-            for suffix in ('', '-wal', '-shm'):
-                (root / 'meta' / (FULL_DB + suffix)).unlink(missing_ok=True)
+            (root / 'meta' / FULL_DB).unlink(missing_ok=True)
+            remove_side_files(root / 'meta' / FULL_DB)
         else:
             counts = _rebuild(root, tag, members, bundle_sha256, part=read_part(root))
             report.part = {'programs': fetched['programs'], 'counts': counts.get('proprietary') or {},

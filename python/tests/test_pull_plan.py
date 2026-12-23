@@ -215,7 +215,8 @@ def test_a_forced_download_that_fails_leaves_the_file_where_it_is(pulled):
 def test_a_copy_with_no_base_on_record_is_kept(pulled):
     """A ledger of an older client: the copy was out of date already, and
     nothing says whether it is an old download."""
-    pulled.store._conn.execute("UPDATE storage_objects SET synced_hash = NULL")
+    with pulled.store.writing():
+        pulled.store._conn.execute("UPDATE storage_objects SET synced_hash = NULL")
     pulled.server(V2)
     assert pulled.store.get_stale_objects() == []
     assert pulled.pull(stale_only=True)["kept"] == 1
@@ -314,7 +315,8 @@ def test_drift_is_reported_by_the_side_that_changed(pulled, capsys):
 
 
 def test_a_copy_with_no_base_is_not_called_a_change(pulled, cli):
-    pulled.store._conn.execute("UPDATE storage_objects SET synced_hash = NULL")
+    with pulled.store.writing():
+        pulled.store._conn.execute("UPDATE storage_objects SET synced_hash = NULL")
     pulled.server(V2)
     out = cli("--stale", "--yes").output
     assert "1 with no pull or deploy on record." in out and "changed on this machine" not in out

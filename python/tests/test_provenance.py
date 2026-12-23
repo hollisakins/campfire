@@ -50,11 +50,11 @@ def mirror(tmp_path, monkeypatch):
     store.close()
     # a pulled release holding t1's science under a stamped copy
     rel = _release_store(tmp_path / 'dr' / 'DR-t' / 'meta' / 'campfire.db')
-    rel._conn.execute(
-        "INSERT INTO release_manifest (storage_key, product_type, spectrum_name, content_hash, science_hash, "
-        "archive_key, byte_state, stamped_hash) VALUES ('spectra/obs_a/obs_a_prism_t1_spec.fits', 'nirspec_spec', "
-        "'obs_a_prism_t1', 'sha256:old', 'sha256:sciA', 'archive/x', 'stamped', 'sha256:stampedA')")
-    rel.commit()
+    with rel.writing():
+        rel._conn.execute(
+            "INSERT INTO release_manifest (storage_key, product_type, spectrum_name, content_hash, science_hash, "
+            "archive_key, byte_state, stamped_hash) VALUES ('spectra/obs_a/obs_a_prism_t1_spec.fits', 'nirspec_spec', "
+            "'obs_a_prism_t1', 'sha256:old', 'sha256:sciA', 'archive/x', 'stamped', 'sha256:stampedA')")
     rel.close()
     return tmp_path
 
