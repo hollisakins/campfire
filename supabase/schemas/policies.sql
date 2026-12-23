@@ -862,6 +862,7 @@ CREATE POLICY "select_comments_by_access"
   ON comments FOR SELECT TO authenticated
   USING (
     (SELECT NOT public.is_link_account())
+    AND (is_deleted IS NOT TRUE OR (SELECT public.is_admin()))
     AND (
       -- Target-level comments
       (target_id IS NOT NULL AND EXISTS (
@@ -882,7 +883,9 @@ CREATE POLICY "select_comments_by_access"
     )
   );
 
--- Users with can_comment permission can insert comments on accessible targets or objects.
+-- Users with can_comment permission can insert comments on accessible targets or
+-- objects, in their own name only: the author is who may delete a comment
+-- (set_comment_deleted).
 DROP POLICY IF EXISTS "insert_comments_by_access" ON comments;
 CREATE POLICY "insert_comments_by_access"
   ON comments FOR INSERT TO authenticated
@@ -903,6 +906,8 @@ CREATE POLICY "insert_comments_by_access"
       ))
     )
     AND (SELECT public.can_comment())
+    AND user_id = (SELECT auth.uid())
+    AND is_deleted IS NOT TRUE
   );
 
 

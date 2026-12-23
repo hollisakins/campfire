@@ -111,6 +111,8 @@ CREATE TABLE IF NOT EXISTS "public"."comments" (
     "created_at" timestamp without time zone DEFAULT "now"(),
     "edited_at" timestamp without time zone,
     "is_deleted" boolean DEFAULT false,
+    "deleted_at" timestamp with time zone,
+    "deleted_by" "uuid",
     CONSTRAINT "comments_at_most_one_parent" CHECK (num_nonnulls(target_id, object_id) <= 1)
 );
 
@@ -3390,6 +3392,10 @@ ALTER TABLE ONLY "public"."comments"
 
 ALTER TABLE ONLY "public"."comments"
     ADD CONSTRAINT "comments_user_id_fkey" FOREIGN KEY ("user_id") REFERENCES "auth"."users"("id");
+
+
+ALTER TABLE ONLY "public"."comments"
+    ADD CONSTRAINT "comments_deleted_by_fkey" FOREIGN KEY ("deleted_by") REFERENCES "auth"."users"("id") ON DELETE SET NULL;
 
 
 

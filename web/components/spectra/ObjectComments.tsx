@@ -10,6 +10,7 @@ import { useInView } from '@/lib/hooks/useInView';
 import { useReadOnly } from '@/lib/sources/client';
 import type { CommentWithUser } from '@/lib/types';
 import { MessageSquare, Send } from 'lucide-react';
+import { DeleteCommentButton, DeletedComment } from './CommentDeletion';
 
 interface MemberTarget {
   target_id: number;
@@ -68,8 +69,9 @@ export const ObjectComments: React.FC<ObjectCommentsProps> = ({ objectDbId, memb
   // carries no viewer id: AuthContext clears the QueryClient whenever the
   // signed-in user changes (#506), so one user's comments cannot replay to
   // the next on the same tab.
+  const queryKey = ['object-comments', objectDbId, memberDbIds];
   const commentsQuery = useQuery<AggregatedComment[]>({
-    queryKey: ['object-comments', objectDbId, memberDbIds],
+    queryKey,
     enabled: !!user && inView,
     queryFn: async () => {
       const scope = memberDbIds.length > 0
@@ -108,6 +110,8 @@ export const ObjectComments: React.FC<ObjectCommentsProps> = ({ objectDbId, memb
   // (accurate) empty state.
   const loading = authLoading || (!!user && inView && commentsQuery.isPending);
   const loadError = commentsQuery.isError ? 'Failed to load comments' : null;
+  const onDeletion = (id: number, deleted: boolean) => queryClient.setQueryData<AggregatedComment[]>(
+    queryKey, (rows) => rows?.map((c) => (c.id === id ? { ...c, is_deleted: deleted } : c)));
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -154,7 +158,7 @@ export const ObjectComments: React.FC<ObjectCommentsProps> = ({ objectDbId, memb
       <div ref={containerRef} className="flex items-center gap-2 mb-4">
         <MessageSquare className="w-5 h-5 text-primary" />
         <h4 className="font-medium text-text-primary">
-          Discussion ({comments.length})
+          Discussion ({comments.filter(c => !c.is_deleted).length})
         </h4>
       </div>
 
@@ -219,7 +223,9 @@ export const ObjectComments: React.FC<ObjectCommentsProps> = ({ objectDbId, memb
         </div>
       ) : (
         <div className="space-y-3">
-          {comments.map(comment => (
+          {comments.map(comment => comment.is_deleted ? (
+            <DeletedComment key={comment.id} comment={comment} onChange={onDeletion} />
+          ) : (
             <div
               key={comment.id}
               className="p-3 bg-card border border-border rounded-lg"
@@ -235,9 +241,12 @@ export const ObjectComments: React.FC<ObjectCommentsProps> = ({ objectDbId, memb
                     </span>
                   )}
                 </div>
-                <span className="text-xs text-text-secondary dark:text-text-tertiary">
-                  {formatDate(comment.created_at)}
-                </span>
+                <div className="flex shrink-0 items-center gap-1">
+                  <span className="text-xs text-text-secondary dark:text-text-tertiary">
+                    {formatDate(comment.created_at)}
+                  </span>
+                  <DeleteCommentButton comment={comment} onChange={onDeletion} />
+                </div>
               </div>
               <p className="text-sm text-text-primary whitespace-pre-wrap">
                 {comment.content}
