@@ -147,8 +147,8 @@ def test_source_ids_narrow_exposures_but_never_rate_files(fake_obs, tmp_path):
     assert counts['Detector rate files'] == 2
 
 
-def test_exposures_of_excluded_sources_stay_on_disk(fake_obs, tmp_path):
-    fake_obs.summary.meta['excluded_source_ids'] = [2]
+def test_exposures_of_excluded_sources_stay_on_disk(fake_obs, tmp_path, monkeypatch):
+    monkeypatch.setattr(dmod, 'observation_sources', lambda obs: {1})
     plan = _build(fake_obs, tmp_path)
     assert {p.stem.rsplit('_', 1)[-1] for p in plan.exposure_files} == {'1'}
     assert plan.n_grid_rows == 3 and plan.n_rate_rows == 2

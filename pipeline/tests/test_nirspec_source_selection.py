@@ -139,6 +139,10 @@ def root(tmp_path, monkeypatch):
     return tmp_path
 
 
+def _ids(table):
+    return sorted(int(s) for s in table['source_id'])
+
+
 def _load(root):
     obs = Observation.load('o')
     obs.setup_workspace_directory(str(root / 'raw'), str(root / 'products'))
@@ -199,14 +203,80 @@ def test_zfit_needs_no_template_grid_for_excluded_sources(root, monkeypatch):
     assert calls == ['prism']
 
 
-def test_the_summary_leaves_excluded_sources_out_and_names_them(root):
+def test_the_summary_leaves_excluded_sources_out(root):
     workspace = root / 'products/nirspec/o'
     summary = generate_observation_summary('o', workspace, sources=_load(root).sources)
-    assert sorted(int(s) for s in summary['source_id']) == [5, 7]
-    summary.write(root / 'summary.ecsv')
-    assert Table.read(root / 'summary.ecsv').meta['excluded_source_ids'] == [99001]
-    everything = generate_observation_summary('o', workspace)
-    assert len(everything) == 3 and 'excluded_source_ids' not in everything.meta
+    assert _ids(summary) == [5, 7]
+    assert _ids(generate_observation_summary('o', workspace)) == [5, 7, 99001]
+
+
+# --- publishing (the campfire client) -----------------------------------------------
+
+@pytest.fixture
+def published(root):
+    """`root` with a summary, shutters and line fits from before the exclusion,
+    and the client's readers of them."""
+    pytest.importorskip('supabase.client')
+    pytest.importorskip('campfire')
+    from campfire.deploy import deploy, discover, lines, push, summary
+    workspace = root / 'products/nirspec/o'
+    generate_observation_summary('o', workspace).write(workspace / 'o_summary.ecsv')
+    Table(rows=[dict(
+        object_id=f'o_{sid}', source_id=sid, observation='o', field='egs', grating='PRISM',
+        center_ra=34.0 + sid / 100, center_dec=-5.0, position_angle=0.0, shutter_idx=0,
+        shutter_state='source', v3pa=0.0) for sid in (5, 7, 99001)
+    ]).write(workspace / 'o_shutters.ecsv')
+    for sid in (5, 7, 99001):
+        (workspace / f'o_prism_clear_{sid}_lines.fits').touch()
+    (root / 'config/programs.toml').write_text("[p]\nprogram_name = 'P'\n")
+    return SimpleNamespace(workspace=workspace, deploy=deploy, discover=discover, lines=lines,
+                           push=push, summary=summary)
+
+
+def _sources_in(paths, field):
+    return sorted(int(str(p).removesuffix('.fits').split('_')[field]) for p in paths)
+
+
+def test_the_client_leaves_excluded_sources_out_whatever_is_on_disk(published, capsys):
+    ws = published.workspace
+    assert _ids(published.summary.load_summary(ws, 'o')) == [5, 7]
+    assert 'Leaving out 1 spectra in o_summary.ecsv' in capsys.readouterr().out
+    assert _ids(Table(published.discover.load_shutters_ecsv(ws / 'o_shutters.ecsv'))) == [5, 7]
+    assert _sources_in(published.lines.find_lines_paths(ws, 'o'), -2) == [5, 7]
+    assert published.lines.find_lines_paths(ws, 'o', [99001]) == []
+    exposures = published.discover.discover_spectrum_exposures(ws)
+    assert _sources_in(exposures, -1) == [5, 7, 99001]
+    assert _sources_in(published.deploy.select_exposures(exposures, 'o'), -1) == [5, 7]
+    assert _sources_in(published.deploy.select_exposures(exposures, 'o', [7, 99001]), -1) == [7]
+
+
+def test_a_summary_with_only_excluded_sources_is_empty(published, root):
+    (root / 'config/observations.toml').write_text(OBS + 'source_ids = [6]\n')
+    assert len(published.summary.load_summary(published.workspace, 'o')) == 0
+
+
+def test_the_client_publishes_every_source_without_the_keys(published, root):
+    (root / 'config/observations.toml').write_text(OBS)
+    assert _ids(published.summary.load_summary(published.workspace, 'o')) == [5, 7, 99001]
+
+
+def test_a_deploy_before_stage3_and_a_push_leave_excluded_sources_out(published, capsys, monkeypatch):
+    planned = []
+
+    def plan(client, store, tasks, **kw):
+        planned.extend(t.local_path for t in tasks)
+        raise RuntimeError('stop here')
+    monkeypatch.setattr(published.push, 'plan_remote_push', plan)
+    monkeypatch.setattr(published.push, 'open_reducer_store', lambda config: None)
+    monkeypatch.setattr('campfire.deploy.supabase.get_supabase_client', lambda config: None)
+    with pytest.raises(RuntimeError, match='stop here'):
+        published.push.push_observation('o', {}, dry_run=True)
+    assert _sources_in([p for p in planned if '_spec' in str(p)], -2) == [5, 7]
+    assert _sources_in([p for p in planned if '_nrs1_' in str(p) and '_rate' not in str(p)], -1) == [5, 7]
+
+    (published.workspace / 'o_summary.ecsv').unlink()
+    published.deploy.deploy_observation('o', {}, dry_run=True)
+    assert 'Would upload 2 canonical spectrum-exposures' in capsys.readouterr().out
 
 
 # --- the CLI -----------------------------------------------------------------------
@@ -237,7 +307,7 @@ def test_zfit_and_summary_get_the_selection_from_the_command_line(root, monkeypa
     assert [str(s) for s in fitted] == ['not 99000 and up'] * 2
     assert set(drawn) == {'5', '7'}
     summary = Table.read(root / 'products/nirspec/o/o_summary.ecsv')
-    assert sorted(int(s) for s in summary['source_id']) == [5, 7]
+    assert _ids(summary) == [5, 7]
 
 
 def test_an_ifu_observation_has_no_such_keys(root):

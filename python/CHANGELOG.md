@@ -17,10 +17,10 @@ pip install campfire-jwst==X.Y.Z
 
 ## Unreleased
 
-- **`deploy` leaves out the exposures of excluded sources.** An observation can
-  now exclude sources from its reduction (`exclude_source_ids` and `source_ids`
-  in `observations.toml`). Exposure spectra an earlier run made of them are not
-  uploaded, even if they are still on disk.
+- **`push` and `deploy` leave out excluded sources.** An observation can now
+  exclude sources from its reduction (`exclude_source_ids` and `source_ids` in
+  `observations.toml`). Files an earlier run made of them are not published,
+  even if they are still on disk and in the summary.
 - **A FitsGL dataset with no RGB view opens north up.** `campfire fitsgl
   build` switched north-up off for a field with fewer than three RGB bands;
   it now leaves the orientation to the viewer, as for every other field

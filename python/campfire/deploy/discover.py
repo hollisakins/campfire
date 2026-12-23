@@ -9,6 +9,8 @@ by globbing the observation products directory.
 import re
 from pathlib import Path
 
+from campfire.deploy.config import observation_sources
+
 # A canonical spectrum-exposure's name, as campfire_layout parses it.
 _EXPOSURE_NAME = re.compile(r'_nrs[12]_\d+\.fits$')
 
@@ -76,6 +78,13 @@ def load_shutters_ecsv(ecsv_path: Path) -> list[dict]:
     for old, new in (('object_id', 'target_name'), ('center_ra', 'ra'), ('center_dec', 'dec')):
         if old in table.colnames and new not in table.colnames:
             table.rename_column(old, new)
+
+    # The file may predate an exclusion in observations.toml.
+    for obs_name in set(table['observation']):
+        sources = observation_sources(str(obs_name))
+        if sources:
+            table = table[[o != obs_name or int(s) in sources
+                           for o, s in zip(table['observation'], table['source_id'])]]
 
     # Deduplicate: same physical shutter at same sky position from different
     # gratings or repeated exposures. Uses tolerance-based merging (0.05")

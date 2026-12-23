@@ -509,6 +509,24 @@ def load_observations() -> dict:
     return {}
 
 
+def observation_sources(obs_name: str):
+    """The sources an observation reduces, as the pipeline's ``SourceSelection``
+    (``source_ids`` / ``exclude_source_ids`` in observations.toml), or ``None``
+    when it does not limit them.
+
+    Every reader of a reduction applies it (the summary, the shutters, the
+    exposures and line fits on disk): files of an excluded source can be left
+    from an earlier run, and the summary can predate the exclusion or be missing.
+    """
+    section = load_observations().get(obs_name, {})
+    if 'source_ids' not in section and 'exclude_source_ids' not in section:
+        return None
+    from campfire.deploy import require_pipeline
+    require_pipeline("Reading which sources an observation reduces")
+    from campfire_pipeline.nirspec.source_selection import SourceSelection
+    return SourceSelection.from_config(obs_name, section) or None
+
+
 def resolve_program_slug(obs_name: str) -> str:
     """Get CAMPFIRE program slug for an observation from observations.toml."""
     obs = load_observations()

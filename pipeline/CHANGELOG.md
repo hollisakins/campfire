@@ -149,8 +149,8 @@ published to PyPI when that PR merges.
   the sources they allow, and fails if it names only excluded ones. A target
   that shares its light with an excluded source is extracted, not dropped as its
   duplicate; if an earlier run dropped it, stage 2a needs `--overwrite`. Files
-  already made of an excluded source stay on disk, out of the summary and of the
-  next deploy. Observations without the keys are reduced as before.
+  already made of an excluded source stay on disk, but are left out of the summary
+  and not published by `campfire push` or `deploy`. Observations without the keys are reduced as before.
 
 - **Align counts a saturated star once.** The matcher's offset histogram
   counted detections, and a saturated star is detected in many pieces: against

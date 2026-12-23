@@ -17,7 +17,7 @@ from pathlib import Path
 
 from tqdm import tqdm
 
-from campfire.deploy.config import load_observations, load_programs, resolve_field, resolve_imaging_config, resolve_obs_dir, resolve_reference_obs_dir, validate_program_slug
+from campfire.deploy.config import load_observations, load_programs, observation_sources, resolve_field, resolve_imaging_config, resolve_obs_dir, resolve_reference_obs_dir, validate_program_slug
 from campfire.deploy.discover import (
     discover_pointings_ecsv,
     discover_rate_files,
@@ -166,16 +166,26 @@ def _count_published_spectra(sb, spectra: list[dict]) -> int:
     return published
 
 
-def _filter_exposures_by_source_ids(files: list, source_ids: list[int], *, drop: bool = False) -> list:
-    """Keep only canonical exposures whose trailing ``_<source_id>.fits`` is
-    selected (``drop``: is not)."""
-    named = {str(s) for s in source_ids}
+def _filter_exposures_by_source_ids(files: list, source_ids: list[int]) -> list:
+    """Keep only canonical exposures whose trailing ``_<source_id>.fits`` is selected."""
+    allowed = {str(s) for s in source_ids}
     out = []
     for p in files:
         stem = p.name[:-len('.fits')] if p.name.endswith('.fits') else p.name
-        if (stem.rsplit('_', 1)[-1] in named) != drop:
+        if stem.rsplit('_', 1)[-1] in allowed:
             out.append(p)
     return out
+
+
+def select_exposures(files: list, obs_name: str, source_ids: list[int] | None = None) -> list:
+    """The canonical exposures to publish: those of ``--source-ids`` when given,
+    and none of a source that observations.toml excludes."""
+    if source_ids:
+        files = _filter_exposures_by_source_ids(files, source_ids)
+    sources = observation_sources(obs_name)
+    if sources:
+        files = [p for p in files if int(p.stem.rsplit('_', 1)[-1]) in sources]
+    return files
 
 
 def _jwst_pid_from_obs_cfg(obs_cfg: dict) -> int:
@@ -226,12 +236,11 @@ def _deploy_intermediates_only(
     publishes it. Scope (field/program/pid) comes from observations.toml since there
     is no summary to read it from.
     """
-    exposure_files = discover_spectrum_exposures(obs_dir)
-    if source_ids:
-        total = len(exposure_files)
-        exposure_files = _filter_exposures_by_source_ids(exposure_files, source_ids)
-        print(f"Filtered {total} spectrum-exposures to {len(exposure_files)} "
-              f"matching {len(source_ids)} source IDs")
+    on_disk = discover_spectrum_exposures(obs_dir)
+    exposure_files = select_exposures(on_disk, obs_name, source_ids)
+    if len(exposure_files) < len(on_disk):
+        print(f"Filtered {len(on_disk)} spectrum-exposures to {len(exposure_files)} "
+              f"of the selected sources")
     # Detector rate files (P1, design §3.1) — source-INDEPENDENT, never source-filtered.
     # The rate deploy runs after stage 1 / before stage 2, precisely when no
     # spectrum-exposures exist yet, so this path must handle rate-only deploys (see
@@ -491,14 +500,8 @@ def _build_nirspec_plan(
         # Canonical spectrum-exposures (epic #210, B5) go up on every deploy,
         # narrowed to --source-ids. Detector rate files (P1) are per detector,
         # not per source, so they are never narrowed.
-        exposure_files = discover_spectrum_exposures(obs_dir)
-        if source_ids:
-            exposure_files = _filter_exposures_by_source_ids(exposure_files, source_ids)
-        # Sources the observation excludes, reduced before it did (the pipeline's
-        # metadata/summary.py): their exposures are still on disk, unpublished.
-        excluded = summary.meta.get('excluded_source_ids')
-        if excluded:
-            exposure_files = _filter_exposures_by_source_ids(exposure_files, excluded, drop=True)
+        exposure_files = select_exposures(
+            discover_spectrum_exposures(obs_dir), obs_name, source_ids)
         rate_files = discover_rate_files(obs_dir)
         file_groups = [
             FileGroup('Final spectra (FITS)', finals),

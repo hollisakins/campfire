@@ -17,8 +17,8 @@ excluded source back.
 An excluded source is treated as if the mask did not hold it: a target that
 shares its light with one is extracted rather than dropped as its duplicate
 (``MetaFile.duplicate_sources``). Files an earlier run made of an excluded source
-stay on disk; the summary leaves them out and names their sources, so that a
-deploy leaves them out too.
+stay on disk; the summary leaves them out, and so does the ``campfire`` client
+when it publishes, which reads the same keys (``campfire.deploy.config``).
 """
 
 from dataclasses import dataclass

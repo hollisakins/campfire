@@ -28,7 +28,7 @@ from pathlib import Path
 
 from campfire_layout import KeyScheme, Scope, storage_key
 
-from campfire.deploy.config import resolve_obs_dir
+from campfire.deploy.config import observation_sources, resolve_obs_dir
 from campfire.deploy.generate import generate_lines_json, new_deploy_temp_dir
 from campfire.deploy.r2 import UploadTask, upload_files_parallel
 from campfire.deploy.summary import filter_by_source_ids, get_program_slug, load_summary
@@ -63,10 +63,16 @@ def find_lines_paths(obs_dir: Path, obs_name: str,
     """The ``<obs>_<grating>_<filter>_<source>_lines.fits`` products on disk,
     for an observation without a summary (its spectra were pulled, not reduced
     here)."""
+    def source(path):
+        return path.name[:-len(_LINES_SUFFIX)].rsplit('_', 1)[-1]
+
     paths = sorted(obs_dir.glob(f'{obs_name}_*{_LINES_SUFFIX}'))
     if source_ids:
         wanted = {str(s) for s in source_ids}
-        paths = [p for p in paths if p.name[:-len(_LINES_SUFFIX)].rsplit('_', 1)[-1] in wanted]
+        paths = [p for p in paths if source(p) in wanted]
+    sources = observation_sources(obs_name)
+    if sources:
+        paths = [p for p in paths if source(p) in sources]
     return paths
 
 
