@@ -33,6 +33,9 @@ pip install campfire-jwst==X.Y.Z
   even if they are still on disk and in the summary.
 - **`campfire deploy objects rebuild` keeps deleted comments with their object**,
   so they can still be restored (#923).
+- **`campfire deploy objects rebuild` keeps every comment of a large field.**
+  In a field with more objects than the server returns in one response (5,000),
+  the comments on the others lost their object and disappeared.
 - **A FitsGL dataset with no RGB view opens north up.** `campfire fitsgl
   build` switched north-up off for a field with fewer than three RGB bands;
   it now leaves the orientation to the viewer, as for every other field
@@ -59,6 +62,9 @@ pip install campfire-jwst==X.Y.Z
   re-saved since its deploy is kept even when its pixels and WCS are the same,
   since its variance arrays may differ. `--verify` is still accepted and has no
   effect. The restore hint shows the current `campfire pull` syntax.
+- **`drop-local` clears large fields and observations completely.** It read
+  only as many registered files as the server returns in one response (5,000),
+  and left the rest on disk without a word (#929).
 - **`campfire pull` keeps files changed on this machine.** A pull replaced any
   file that differed from the server's, so a new local reduction was
   overwritten by the older deployed one, with no copy kept: by `pull --stale`,

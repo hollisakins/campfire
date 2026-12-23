@@ -889,18 +889,12 @@ def plan_delete_local(
     """
     from campfire.config import products_relpath
 
-    q = (
-        client.table('storage_objects')
-        .select('storage_key, content_hash')
-        .eq('bucket', bucket)
-        .eq('status', 'active')
-    )
-    q = q.eq('field', field) if field is not None else q.eq('observation', observation)
-    resp = q.execute()
-    rows = resp.data or []
+    scope = {'field': field} if field is not None else {'observation': observation}
     plan = DeleteLocalPlan()
     candidates: list[tuple] = []   # (local_path, key, registry sha256)
-    for r in rows:
+    # Paged: one request for a large scope stops at the server's row cap.
+    for r in _iter_rows(client, 'storage_objects', 'storage_key, content_hash',
+                        filters={'bucket': bucket, 'status': 'active', **scope}):
         key = r.get('storage_key')
         if not key:
             continue

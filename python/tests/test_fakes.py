@@ -76,6 +76,12 @@ def test_exact_count_is_the_total_not_the_page(client):
     assert client.table("t").select("*").limit(1).execute().count is None
 
 
+def test_max_rows_caps_a_select_silently():
+    client = FakePostgrest(tables={"t": [{"id": i} for i in range(5)]}, max_rows=2)
+    resp = client.table("t").select("id", count="exact").limit(4).execute()
+    assert [r["id"] for r in resp.data] == [0, 1] and resp.count == 5
+
+
 def test_response_override_is_served_verbatim(client):
     client.responses["t"] = [{"id": 99}]
     assert client.table("t").select("*").eq("id", 1).execute().data == [{"id": 99}]

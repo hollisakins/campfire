@@ -343,7 +343,7 @@ class FakeQuery:
             rows = rows[lo:hi + 1]
         if self._limit is not None:
             rows = rows[:self._limit]
-        return rows
+        return rows[:self._client.max_rows]
 
     def _select_rows(self, rows: list[dict]) -> list[dict]:
         return self._page(self._matching_rows(rows))
@@ -471,6 +471,9 @@ class FakePostgrest:
         First auto-assigned ``id`` for inserted rows that carry none. The
         default (``None``) continues from the table's largest integer ``id``
         (1 for an empty table), like a sequence seeded with the data.
+    max_rows : int, optional
+        The most rows one select returns, like PostgREST's ``db-max-rows``:
+        the rest are left out without an error. ``None`` is no cap.
     """
 
     def __init__(
@@ -482,6 +485,7 @@ class FakePostgrest:
         responses: Optional[dict[str, Any]] = None,
         apply_writes: bool = True,
         next_id: Optional[int] = None,
+        max_rows: Optional[int] = None,
     ):
         self.tables: dict[str, list[dict]] = dict(tables or {})
         self.rpc_handlers: dict[str, Any] = dict(rpc_handlers or {})
@@ -489,6 +493,7 @@ class FakePostgrest:
         self.responses: dict[str, Any] = dict(responses or {})
         self.apply_writes = apply_writes
         self.next_id = next_id
+        self.max_rows = max_rows
 
         self.calls: list[QueryCall] = []
         self.upserts: list[UpsertRecord] = []
