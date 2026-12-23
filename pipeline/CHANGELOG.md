@@ -122,7 +122,7 @@ published to PyPI when that PR merges.
   in the exposures are made again the next time align solves them (Roman:
   the next `process`). A reference catalog changes when it is built again.
   Measured on NEP: 10,120 of the catalog's 69,073 extracted rows shared a
-  position, now none; in 56 visits (F444W, F200W) every exposure stays
+  position, now none; in 40 F444W and 16 F200W visits every exposure stays
   aligned, and with the same catalog no pixel moves by more than 2.2 mas.
 - **NIRSpec: two sources with the same light in one MSA shutter give one
   spectrum.** Two catalog sources less than 0.2" apart along the slit in the
