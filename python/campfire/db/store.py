@@ -35,9 +35,8 @@ drive (#575):
 - It is never in WAL mode, which works on one host only. One that an older
   client left in WAL mode is converted when it is opened.
 - It is opened read-only, which can never damage it.
-- Everything written goes through :meth:`LocalStore.writing`, which holds the
-  lock of :mod:`campfire.db.lock` for one transaction on a new connection: a new
-  connection reads what another host just wrote, where an open one may not.
+- Everything written goes through :meth:`LocalStore.writing`: one transaction,
+  on a second connection, under the lock of :mod:`campfire.db.lock`.
 """
 
 import functools
@@ -474,12 +473,17 @@ def remove_side_files(db_path: Path) -> None:
         Path(f"{db_path}{suffix}").unlink(missing_ok=True)
 
 
+def _open(db_path: Path, mode: str) -> sqlite3.Connection:
+    return sqlite3.connect(f"{db_path.absolute().as_uri()}?mode={mode}", uri=True, timeout=0)
+
+
 def _connect(db_path: Path, *, write: bool) -> sqlite3.Connection:
-    uri = f"{Path(db_path).absolute().as_uri()}?mode={'rwc' if write else 'ro'}"
-    conn = sqlite3.connect(uri, uri=True, timeout=0)
+    conn = _open(db_path, "rwc" if write else "ro")
     if write:
         try:
-            conn.execute("PRAGMA journal_mode=DELETE")
+            # keeps its journal file between transactions: the fastest mode but WAL
+            conn.execute("PRAGMA journal_mode=PERSIST")
+            conn.execute("PRAGMA journal_size_limit=1000000")
         except sqlite3.OperationalError:
             pass    # in WAL mode and open in another process: the next writer converts it
     conn.execute(f"PRAGMA busy_timeout={BUSY_TIMEOUT_MS}")
@@ -489,18 +493,6 @@ def _connect(db_path: Path, *, write: bool) -> sqlite3.Connection:
     conn.create_function("RADIANS", 1, math.radians)
     conn.create_function("POWER", 2, math.pow)
     return conn
-
-
-def _needs_writer(db_path: Path) -> bool:
-    """Whether the database must be opened for writing before it can be read:
-    it is in WAL mode (bytes 18 and 19 of its header), or a writer was killed in
-    the middle of a transaction, which only a writer can undo."""
-    try:
-        with open(db_path, "rb") as f:
-            wal = f.read(20)[18:] == b"\x02\x02"
-    except FileNotFoundError:
-        return False
-    return wal or Path(f"{db_path}-journal").exists()
 
 
 def writes(method):
@@ -521,16 +513,50 @@ class LocalStore:
         self._cols = {t: table_columns(t) for t in MODEL_TABLES}
         self._types = {t: dict(cols) for t, cols in self._cols.items()}
         self._in_write = False
-        self._conn: Optional[sqlite3.Connection] = None
-        if _needs_writer(self.db_path):
-            try:
-                with self.writing():
-                    self._has_meta()
-            except (OSError, sqlite3.OperationalError, IndexBusy):
-                pass        # not ours to write, or in use: read it as it is
-        if self._conn is None and self.db_path.exists():
-            self._conn = _connect(self.db_path, write=False)
-        self._init_schema()
+        self._reader: Optional[sqlite3.Connection] = None
+        self._writer: Optional[sqlite3.Connection] = None
+        self._inode: Optional[int] = None           # of the file they have open
+        try:
+            if not self._open_as_it_is():
+                self._open_locked()
+        except BaseException:
+            self.close()
+            raise
+
+    def _open_as_it_is(self) -> bool:
+        """Open the database for reading. False when that takes a writer: there
+        is none yet, it is in WAL mode, a writer was killed in the middle of a
+        transaction, or (on a drive that does not pass locks on) another host
+        is in the middle of one."""
+        if not self.db_path.exists():
+            return False
+        self._open_reader()
+        try:
+            if self._reader.execute("PRAGMA journal_mode").fetchone()[0] == "wal":
+                return False
+            self._init_schema()
+        except sqlite3.DatabaseError:
+            return False
+        return True
+
+    def _open_locked(self) -> None:
+        self.close()                # an open reader would keep it in WAL mode
+        try:
+            with self.writing():
+                self._init_schema()
+        except (OSError, IndexBusy, sqlite3.OperationalError):
+            if not self.db_path.exists():
+                raise
+            self._open_reader()     # not ours to write, or in use: read it as it is
+            self._init_schema()
+
+    @property
+    def _conn(self) -> Optional[sqlite3.Connection]:
+        return self._writer if self._in_write else self._reader
+
+    def _open_reader(self) -> None:
+        self._reader = _connect(self.db_path, write=False)
+        self._inode = os.stat(self.db_path).st_ino
 
     @contextmanager
     def writing(self) -> Iterator["LocalStore"]:
@@ -546,16 +572,35 @@ class LocalStore:
             yield self
             return
         with write_lock(self.db_path):
-            conn = _connect(self.db_path, write=True)
-            self.close()
-            self._conn, self._in_write = conn, True
+            self._refresh()
+            self._in_write = True
             try:
                 yield self
-                conn.commit()
+                self._writer.commit()
+            except BaseException:
+                self._writer.rollback()
+                raise
             finally:
                 self._in_write = False
-                conn.close()
-                self._conn = _connect(self.db_path, write=False)
+            if self._reader is None:
+                self._open_reader()
+
+    def _refresh(self) -> None:
+        """Make the writer see what other hosts wrote. Opening the file is what
+        makes an NFS client ask the server whether it changed; the connection
+        then finds that out for itself. A file that was replaced
+        (:func:`rebuild_store`) is opened again."""
+        if self._writer is not None:
+            _open(self.db_path, "rw").close()
+            if os.stat(self.db_path).st_ino != self._inode:
+                self.close()
+        if self._writer is None:
+            self._writer = _connect(self.db_path, write=True)
+            inode = os.stat(self.db_path).st_ino
+            if self._reader is not None and inode != self._inode:
+                self._reader.close()
+                self._reader = None
+            self._inode = inode
 
     @classmethod
     def open_or_rebuild(cls, db_path: Path) -> "LocalStore":
@@ -583,21 +628,16 @@ class LocalStore:
                     )
         version = self._get_schema_version()
         if version != SCHEMA_VERSION:
-            self.close()
             raise SchemaMismatchError(self.db_path, version, SCHEMA_VERSION)
         built = self.get_meta(MODEL_VERSION_META)
         if built != _model_version():
-            self.close()
             raise SchemaMismatchError(self.db_path, f"{version} (catalog model {built})",
                                       f"{SCHEMA_VERSION} (catalog model {_model_version()})")
 
     def _get_schema_version(self) -> int:
         try:
-            row = self._conn.execute(
-                "SELECT value FROM _meta WHERE key = 'schema_version'"
-            ).fetchone()
-            return int(row[0]) if row else 0
-        except Exception:
+            return int(self.get_meta("schema_version") or 0)
+        except ValueError:
             return 0
 
     def get_meta(self, key: str) -> Optional[str]:
@@ -2352,8 +2392,10 @@ class LocalStore:
     # Lifecycle
     # -------------------------------------------------------------------------
     def close(self) -> None:
-        if self._conn is not None:
-            self._conn.close()
+        for conn in (self._reader, self._writer):
+            if conn is not None:
+                conn.close()
+        self._reader = self._writer = None
 
     def __enter__(self):
         return self

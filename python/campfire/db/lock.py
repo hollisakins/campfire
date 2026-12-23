@@ -42,14 +42,15 @@ def write_lock(db_path: Path) -> Iterator[None]:
     path = Path(f"{db_path}.lock")
     me = f"pid {os.getpid()} on {socket.gethostname()}\n{uuid.uuid4().hex}\n"
     _acquire(path, me, db_path)
-    done = threading.Event()
-    threading.Thread(target=_renew, args=(path, done), daemon=True).start()
+    since = time.time()
+    _held.add(path)
+    _start_renewing()
     try:
         yield
     finally:
-        done.set()
-        held = _read(path)
-        if held and held[0] == me:
+        _held.discard(path)
+        # held this long, it may have been taken over (a laptop that slept)
+        if time.time() - since < STALE_S or (_read(path) or ("",))[0] == me:
             path.unlink(missing_ok=True)
 
 
@@ -113,9 +114,23 @@ def _clear_stale(path: Path, text: str) -> None:
         aside.unlink(missing_ok=True)
 
 
-def _renew(path: Path, done: threading.Event) -> None:
-    while not done.wait(RENEW_S):
-        try:
-            os.utime(path)
-        except OSError:
-            pass
+#: The locks this process holds, and the one thread that renews them.
+_held: set[Path] = set()
+_never = threading.Event()
+_renewer: Optional[threading.Thread] = None
+
+
+def _start_renewing() -> None:
+    global _renewer
+    if _renewer is None or not _renewer.is_alive():     # not alive: in a forked process
+        _renewer = threading.Thread(target=_renew, name="campfire-index-lock", daemon=True)
+        _renewer.start()
+
+
+def _renew() -> None:
+    while not _never.wait(RENEW_S):
+        for path in list(_held):
+            try:
+                os.utime(path)
+            except OSError:
+                pass

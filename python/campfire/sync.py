@@ -627,19 +627,21 @@ def sync_metadata(
     # 1. Fetch all four catalogs concurrently (network only).
     fetched = _fetch_all_concurrent(api, cursors, use_bars, show_progress)
 
-    # 2. Apply to the local store serially (single-threaded SQLite connection).
+    # 2. Apply to the local store serially (single-threaded SQLite connection),
+    #    in few transactions: each costs several round trips on a network drive.
     #    Deletions first: the objects step ends by comparing counts with the
     #    server.
-    dropped = _apply_deletions(store, deleted)
-    obj_count, obj_purged, incremental, needs_full_sync = _apply_objects(
-        store, fetched["objects"], cursors["objects"], sync_ts
-    )
-    spec_count, spec_purge, spec_incremental = _apply_spectra(
-        store, fetched["spectra"], cursors["spectra"], sync_ts
-    )
-    storage_count, storage_purged, storage_orphaned = _apply_storage(
-        store, fetched["storage"], cursors["storage"], sync_ts
-    )
+    with store.writing():
+        dropped = _apply_deletions(store, deleted)
+        obj_count, obj_purged, incremental, needs_full_sync = _apply_objects(
+            store, fetched["objects"], cursors["objects"], sync_ts
+        )
+        spec_count, spec_purge, spec_incremental = _apply_spectra(
+            store, fetched["spectra"], cursors["spectra"], sync_ts
+        )
+        storage_count, storage_purged, storage_orphaned = _apply_storage(
+            store, fetched["storage"], cursors["storage"], sync_ts
+        )
     # An incremental walk never returns the older rows of a kind this client
     # has only now begun to mirror: fetch those kinds whole, once. (A full walk
     # or a snapshot bootstrap with its catch-up already covers every kind.)
@@ -649,12 +651,13 @@ def sync_metadata(
             new_rows, _total, _deleted = api.fetch_all_storage(
                 updated_since=None, product_types=new_kinds)
             storage_count += store.upsert_storage_objects(new_rows)
-    phot_count, phot_purged = _apply_photometry(
-        store, fetched["photometry"], cursors["photometry"], sync_ts
-    )
-    lines_count, lines_purged = _apply_line_fits(
-        store, fetched["line_fits"], cursors["line_fits"], sync_ts
-    )
+    with store.writing():
+        phot_count, phot_purged = _apply_photometry(
+            store, fetched["photometry"], cursors["photometry"], sync_ts
+        )
+        lines_count, lines_purged = _apply_line_fits(
+            store, fetched["line_fits"], cursors["line_fits"], sync_ts
+        )
 
     # 2b. A snapshot bootstrap finishes only now, after its catch-up: first the
     #     rows hard-deleted since the snapshot's watermark (the catch-up cannot
@@ -691,12 +694,14 @@ def sync_metadata(
         spec_purge["purged_spectra"] = spec_purge.get("purged_spectra", 0) + dropped["spectra"]
     storage_orphaned = list(storage_orphaned) + dropped["orphaned_files"]
     # Every walk that got here completed: nothing left to recover.
-    _set_bootstrap_state(store, None)
-    store.set_meta(_DELETIONS_META,
-                   (datetime.fromisoformat(sync_ts) - _DELETIONS_OVERLAP).isoformat())
-    store.set_storage_sync_cursor(
-        _next_storage_cursor(cursors["storage"], fetched["storage"][0]))
-    store.set_meta(_MIRRORED_META, json.dumps(sorted(MIRRORED_PRODUCT_TYPES)))
+    with store.writing():
+        _set_bootstrap_state(store, None)
+        store.set_meta(_DELETIONS_META,
+                       (datetime.fromisoformat(sync_ts) - _DELETIONS_OVERLAP).isoformat())
+        store.set_storage_sync_cursor(
+            _next_storage_cursor(cursors["storage"], fetched["storage"][0]))
+        store.set_meta(_MIRRORED_META, json.dumps(sorted(MIRRORED_PRODUCT_TYPES)))
+        _record_catalog_model(store, catalog_model)
 
     # 3. Sync tag metadata (single request), then export CSVs.
     tags_count = _sync_tags(api, store, show_progress)
@@ -707,8 +712,6 @@ def sync_metadata(
     stale = store.get_stale_objects()
 
     obs_set = set(store.get_synced_observations())
-
-    _record_catalog_model(store, catalog_model)
 
     result = {
         "observations": len(obs_set),

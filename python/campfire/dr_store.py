@@ -329,14 +329,12 @@ class ReleaseStore(LocalStore):
         has_meta = self._has_meta()
         if self._building is not None:
             if has_meta:
-                self.close()
                 raise DRLoadError(f"{self.db_path} exists: a release store is built into a new file")
             with self.writing():
                 self._create(self._building)
         else:
             layout = self.get_meta(_LAYOUT_META) if has_meta else None
             if layout != str(STORE_LAYOUT):
-                self.close()
                 raise ReleaseStoreOutdated(self.db_path, f"release store layout {layout}",
                                            f"release store layout {STORE_LAYOUT}")
             self._cols = {t: [tuple(c) for c in cols]
