@@ -15,6 +15,8 @@ from astropy.table import Table
 
 from campfire_layout import Scope, storage_key
 
+from campfire.deploy.config import observation_sources
+
 
 def _finite_or_none(value) -> float | None:
     """Coerce a scalar to a JSON-safe float, mapping non-finite to None.
@@ -127,6 +129,9 @@ def load_summary(obs_dir: Path, obs_name: str, required: bool = True) -> Table |
     ``required=False`` (epic #210, B5), a missing summary returns None instead —
     the caller then treats the deploy as intermediates-only (no stage3 finals yet),
     which is automatically a draft.
+
+    Rows of sources that observations.toml excludes are dropped: the summary may
+    have been written before it did.
     """
     ecsv_path = obs_dir / f"{obs_name}_summary.ecsv"
     if not ecsv_path.exists():
@@ -136,8 +141,15 @@ def load_summary(obs_dir: Path, obs_name: str, required: bool = True) -> Table |
         print(f"Run `cfpipe nirspec summary --obs {obs_name}` first.")
         sys.exit(1)
 
-    summary = Table.read(ecsv_path, format='ascii.ecsv')
-    return summary_from_pipeline(summary)
+    summary = summary_from_pipeline(Table.read(ecsv_path, format='ascii.ecsv'))
+    sources = observation_sources(obs_name)
+    if sources and len(summary):
+        keep = [int(s) in sources for s in summary['source_id']]
+        if not all(keep):
+            print(f"Leaving out {len(keep) - sum(keep)} spectra in {ecsv_path.name} of sources "
+                  f"that observations.toml excludes")
+            summary = summary[keep]
+    return summary
 
 
 def stale_summary_rows(summary: Table, obs_dir: Path) -> list[dict]:

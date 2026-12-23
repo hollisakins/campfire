@@ -21,6 +21,7 @@ from campfire_layout import (
     reference_dir as layout_reference_dir,
 )
 from campfire_pipeline.common.io import log
+from campfire_pipeline.nirspec.source_selection import KEYS as SOURCE_KEYS, SourceSelection
 
 # Default slitlet assumed when a file is missing the NOD_TYPE keyword.
 # Some Cycle 1 programs do not write NOD_TYPE; the canonical format is
@@ -260,6 +261,8 @@ class Observation:
     # ``point_source``, and the extraction aperture: ``radius`` or ``a``,
     # ``b``, ``pa``).
     targets: List[dict] = field(default_factory=list)
+    # MSA sources to reduce (source_ids / exclude_source_ids)
+    sources: SourceSelection = SourceSelection()
 
     directories_setup: bool = False
 
@@ -292,6 +295,10 @@ class Observation:
             raise ValueError(
                 f"Observation '{name}': mode '{mode}' is not one of {sorted(MODE_EXP_TYPES)}")
         targets = _parse_targets(name, obs.get('targets', []))
+        sources = SourceSelection.from_config(name, obs)
+        if sources and mode != 'msa':
+            raise ValueError(f"Observation '{name}': {' and '.join(SOURCE_KEYS)} are for MSA "
+                             f"observations; an {mode.upper()} observation reduces its targets")
 
         files = obs['files']
         if isinstance(files, str):
@@ -342,6 +349,7 @@ class Observation:
             config_groups=config_groups,
             mode=mode,
             targets=targets,
+            sources=sources,
         )
 
     def setup_workspace_directory(self, data_dir, product_dir, overwrite=False):
@@ -725,7 +733,8 @@ class Observation:
             suffix modes (``'cal'``, ``'cal_bkgsub'``) still work for back-compat.
         source_ids : list or 'all'
             Source IDs to filter by, or 'all' for no filtering. The grating /
-            filter selection (:meth:`select_modes`) applies on top.
+            filter selection (:meth:`select_modes`) and the sources of
+            ``observations.toml`` (:attr:`sources`) apply on top.
 
         Returns
         -------
@@ -756,6 +765,8 @@ class Observation:
                     new_paths += [p for p in paths if f'_{source_id}_' in p]
                 paths = new_paths
             _source_id = lambda name: int(name.replace(f'_{ext}.fits', '').split('_')[-1])
+        if self.sources:
+            paths = [p for p in paths if _source_id(os.path.basename(p)) in self.sources]
 
         filt, grat = [], []
         PATTTYPE, PRIDTPTS, PATT_NUM, NUMDTHPT, NOD_TYPE, SUBPXPTS = [], [], [], [], [], []

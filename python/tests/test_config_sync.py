@@ -60,7 +60,8 @@ def test_program_config_row_defaults_name_to_slug():
 def test_observation_config_row_lifts_and_is_lossless():
     section = {"program": "capers", "field": "egs", "data_subdir": "capers_egs",
                "files": ["jw06368*"], "gratings": ["prism"],
-               "config_groups": [["a", "b"]], "stage2": {"skip_nsclean": True}}
+               "config_groups": [["a", "b"]], "stage2": {"skip_nsclean": True},
+               "exclude_source_ids": {"min": 99000}}
     row = cs.observation_config_row("capers-egs-p1", section)
     assert row["program_slug"] == "capers"
     assert row["field"] == "egs"
@@ -71,6 +72,7 @@ def test_observation_config_row_lifts_and_is_lossless():
     # THE point of #303: stage overrides + config_groups survive in config.
     assert row["config"]["stage2"] == {"skip_nsclean": True}
     assert row["config"]["config_groups"] == [["a", "b"]]
+    assert row["config"]["exclude_source_ids"] == {"min": 99000}
     assert row["config_hash"] == cs.config_hash(section)
 
 

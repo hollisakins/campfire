@@ -96,6 +96,7 @@ class ReductionEngine:
             overwrite=overwrite,
             workspace_dir=obs.workspace_dir,
             n_processes=n_processes,
+            sources=obs.sources,
         )
 
     def run_linefit(self, obs, source_ids=None, n_processes=1, overwrite=False, allow_auto=False):
@@ -120,7 +121,8 @@ class ReductionEngine:
         obs_dir = Path(obs.workspace_dir)
         summary = generate_observation_summary(obs.name, obs_dir,
                                                 cfpipe_version=version,
-                                                consensus_config=consensus_config)
+                                                consensus_config=consensus_config,
+                                                sources=obs.sources)
         if len(summary) > 0:
             write_summary_ecsv(summary, obs_dir, obs.name)
         else:

@@ -464,6 +464,10 @@ must have been planned using the same MSA catalog, or else mismatched IDs may be
 defined as an entry in `observations.toml` with a glob pattern pointing to raw data and any observation-specific 
 reduction configuration. A single JWST program may produce multiple observations (e.g., different pointings).
 
+Every source of the mask is reduced unless the observation says otherwise: `source_ids` names the only ones to
+reduce, `exclude_source_ids` the ones to leave out, e.g. `exclude_source_ids = { min = 99000 }`. Both hold for
+every stage and for the summary that `campfire deploy` publishes; `--source-ids` picks among the sources they allow.
+
 NIRCam uses **fields** as the analogous, though somewhat less compilcated, concept — a defined region with 
 associated filters and tile geometry, defined in `fields.toml`. MIRI imaging of the same region is part of the
 same field: its filters and files go in a `[<field>.miri]` table, and the tangent point and tiles are shared.

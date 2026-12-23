@@ -11,12 +11,16 @@ from campfire_pipeline.imaging.refcat.extract import sep_extract_sources
 
 
 def _image(sources, size=500, seed=0):
-    """Gaussian ``(x, y, flux, sigma)`` sources on unit noise."""
-    yy, xx = np.mgrid[0:size, 0:size].astype(float)
+    """Gaussian ``(x, y, flux, sigma)`` sources on unit noise, each drawn on a
+    stamp of +-6 sigma."""
     img = np.random.default_rng(seed).normal(0, 1, (size, size))
     for x, y, flux, s in sources:
-        img += (flux / (2 * np.pi * s ** 2)
-                * np.exp(-0.5 * ((xx - x) ** 2 + (yy - y) ** 2) / s ** 2))
+        r = int(np.ceil(6 * s))
+        x0, y0 = max(int(x) - r, 0), max(int(y) - r, 0)
+        yy, xx = np.ogrid[y0:min(int(y) + r + 1, size), x0:min(int(x) + r + 1, size)]
+        img[y0:y0 + len(yy), x0:x0 + xx.shape[1]] += (
+            flux / (2 * np.pi * s ** 2)
+            * np.exp(-0.5 * ((xx - x) ** 2 + (yy - y) ** 2) / s ** 2))
     return img
 
 

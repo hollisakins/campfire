@@ -309,7 +309,8 @@ def generate_observation_summary(obs_name: str, obs_dir: Path,
                                   cfpipe_version: str = 'unknown',
                                   field: str = '',
                                   program_slug: str = '',
-                                  consensus_config: dict | None = None) -> Table:
+                                  consensus_config: dict | None = None,
+                                  sources=None) -> Table:
     """
     Discover all spec/zfit files for an observation, read their metadata,
     apply chi2-informed redshift consensus, and return an astropy Table.
@@ -331,6 +332,8 @@ def generate_observation_summary(obs_name: str, obs_dir: Path,
     consensus_config : dict, optional
         Redshift consensus parameters (delta_chi2_peak, dv_tolerance).
         Uses defaults if not provided.
+    sources : SourceSelection, optional
+        The observation's sources (``Observation.sources``); others get no row.
 
     Returns
     -------
@@ -342,6 +345,13 @@ def generate_observation_summary(obs_name: str, obs_dir: Path,
     if not spec_files:
         log(f"No spec files found in {obs_dir}")
         return Table()
+
+    if sources:
+        found = len(spec_files)
+        spec_files = [p for p in spec_files if int(p.name.split('_')[-2]) in sources]
+        if len(spec_files) < found:
+            log(f"Leaving out {found - len(spec_files)} spectra in {obs_dir} of sources "
+                f"that observations.toml excludes")
 
     zfit_map = discover_zfit_files(obs_dir)
 

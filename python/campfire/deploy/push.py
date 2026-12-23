@@ -432,7 +432,7 @@ def push_observation(
     publication step.
     """
     want = set(products) if products is not None else {'spectra', 'exposures', 'rates'}
-    from campfire.deploy.deploy import resolve_obs_dir, _filter_exposures_by_source_ids
+    from campfire.deploy.deploy import resolve_obs_dir, select_exposures
     from campfire.deploy.discover import discover_rate_files, discover_spectrum_exposures
     from campfire.deploy.summary import filter_by_source_ids, get_spec_paths, load_summary
     from campfire.deploy.supabase import get_supabase_client, get_user_id_from_token
@@ -454,9 +454,7 @@ def push_observation(
                 'application/fits'))
 
     exposure_files = discover_spectrum_exposures(obs_dir) if 'exposures' in want else []
-    if source_ids:
-        exposure_files = _filter_exposures_by_source_ids(exposure_files, source_ids)
-    for p in exposure_files:
+    for p in select_exposures(exposure_files, obs_name, source_ids):
         tasks.append(UploadTask(
             p, storage_key('nirspec_spectrum_exposure', scope, p.name,
                            scheme=KeyScheme.CANONICAL),

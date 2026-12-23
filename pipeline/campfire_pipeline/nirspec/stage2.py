@@ -516,6 +516,11 @@ def fixedslit_source_type(set_stellarity):
     return 'EXTENDED'
 
 
+# jwst hard-wires source_id=1 to the primary fixed slit; reused as the product
+# key so that the {..._source_id} naming carries through.
+FIXED_SLIT_SOURCE_ID = 1
+
+
 def _run_stage2a_fixedslit(
         rate_file,
         obs: Observation,
@@ -559,9 +564,7 @@ def _run_stage2a_fixedslit(
                 f'{os.path.basename(rate_file)}, skipping')
             return []
 
-        # jwst hard-wires source_id=1 to the primary fixed slit; reuse that as
-        # the product key so the existing {..._source_id} naming carries through.
-        source_id = 1
+        source_id = FIXED_SLIT_SOURCE_ID
         prod_name = os.path.basename(rate_file).replace('_rate.fits', f'_{source_id}')
 
         nodata_marker = f'{prod_name}_nodata'
@@ -688,6 +691,10 @@ def run_stage2a_single_rate(
     # whole MSAMETFL/per-source-metafile machinery below does not apply —
     # dispatch to the dedicated fixed-slit path. The MSA branch is unchanged.
     if str(fits.getheader(rate_file).get('EXP_TYPE', '')).upper() == 'NRS_FIXEDSLIT':
+        if FIXED_SLIT_SOURCE_ID not in obs.sources:
+            log(f'Source {FIXED_SLIT_SOURCE_ID} (the fixed slit) is not among the sources to '
+                f'reduce, skipping {os.path.basename(rate_file)}')
+            return []
         return _run_stage2a_fixedslit(
             rate_file, obs, overwrite=overwrite,
             wavecorr_override=wavecorr_override, extended_refs=extended_refs,
@@ -715,7 +722,7 @@ def run_stage2a_single_rate(
             hdul.flush()
 
     # figure out list of source ids to extract from this rate file (using meta file)
-    main_metafile = MetaFile.load_for_rate_file(rate_file)
+    main_metafile = MetaFile.load_for_rate_file(rate_file, sources=obs.sources)
     # Save original metafile path as backup — only on first run, never overwrite
     # (if a previous run crashed, MSAMETFL may already be corrupted; overwriting
     # OGMETFL with that value would destroy the only recovery path)
