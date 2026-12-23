@@ -203,6 +203,8 @@ const scenarios = {
     if (!(binned.n > native.n / 4 && binned.n < native.n / 4 + 10)) fail(`${native.n} samples became ${binned.n}`);
     if (binned.first !== native.first || binned.last !== native.last) fail(`the spectrum now runs ${binned.first}–${binned.last} µm`);
     await bin(16); await expectSame('16 px', zoomed, XY);
+    const wide = await flux(); // the gap is 5 samples
+    if (native.gaps !== 1 || binned.gaps !== 1 || wide.gaps !== 1) fail(`gaps: ${native.gaps} native, ${binned.gaps} at 4 px, ${wide.gaps} at 16 px`);
     await dblclick(); await expectSame('double-click', homeFlam, X);
     await bin('Off'); await expectSame('off', homeFlam, XY);
     if (JSON.stringify(await flux()) !== JSON.stringify(native)) fail('Off is not the native spectrum');

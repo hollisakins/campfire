@@ -4,9 +4,12 @@
  *
  * Bins are fixed groups of `size` samples of the spectrum's own grid, so two
  * spectra on one grid bin alike. Each is the inverse-variance weighted mean of
- * its valid samples in fν, with that mean's error; samples without an error
- * count only in a bin that has no errors at all (a plain mean, no error). A
- * bin with no valid sample is a gap.
+ * its samples in fν, with that mean's error; samples without an error count
+ * only in a bin that has no errors at all (a plain mean, no error).
+ *
+ * Missing samples stay a gap at every bin size, however few they are: a bin
+ * ends at one and another starts after it, so flux is never averaged or drawn
+ * across a gap the unbinned plot shows.
  */
 
 export const BIN_SIZES = [1, 2, 4, 8, 16] as const;
@@ -31,29 +34,28 @@ export function binSpectrum(wave: number[], fnu: (number | null)[], err: (number
   // first bin's center to the last one's, which would cut half a bin off.
   const close = () => { if (open) push(open.end, open.f, open.e); open = null; };
 
-  for (let start = 0; start < wave.length; start += size) {
-    const used: number[] = [];
-    let weighted = false;
-    for (let i = start; i < Math.min(start + size, wave.length); i++) {
-      if (!valid(fnu[i])) continue;
-      const e = err?.[i];
-      const hasError = valid(e) && e > 0;
-      if (hasError && !weighted) { weighted = true; used.length = 0; }
-      if (hasError || !weighted) used.push(i);
-    }
-    if (used.length === 0) {
+  let i = 0;
+  while (i < wave.length) {
+    if (!valid(fnu[i])) {
       close();
-      push(wave[start], null, null);
+      push(wave[i], null, null);
+      while (i < wave.length && !valid(fnu[i])) i++;
       continue;
     }
+    const samples: number[] = [];
+    const end = (Math.floor(i / size) + 1) * size;
+    for (; i < Math.min(end, wave.length) && valid(fnu[i]); i++) samples.push(i);
+    const withError = samples.filter((j) => { const e = err?.[j]; return valid(e) && e > 0; });
+    const weighted = withError.length > 0;
+    const used = weighted ? withError : samples;
     let sumW = 0;
     let sumWF = 0;
     let sumWave = 0;
-    for (const i of used) {
-      const w = weighted ? 1 / err![i]! ** 2 : 1;
+    for (const j of used) {
+      const w = weighted ? 1 / err![j]! ** 2 : 1;
       sumW += w;
-      sumWF += w * fnu[i]!;
-      sumWave += wave[i];
+      sumWF += w * fnu[j]!;
+      sumWave += wave[j];
     }
     const f = sumWF / sumW;
     const e = weighted ? 1 / Math.sqrt(sumW) : null;

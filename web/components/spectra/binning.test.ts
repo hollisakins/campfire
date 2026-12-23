@@ -45,6 +45,19 @@ describe('binSpectrum', () => {
     expect(s.wave[s.fnu.indexOf(null) - 1]).toBe(1);
   });
 
+  it('keeps a gap narrower than a bin, and averages nothing across it', () => {
+    const one = binSpectrum([1, 2, 3, 4], [1, null, null, 9], [1, null, null, 1], 4);
+    expect(one.fnu).toEqual([1, 1, 1, null, 9, 9, 9]);
+    expect(one.wave).toEqual([1, 1, 1, 2, 4, 4, 4]);
+
+    // a gap across the edge of two bins, filling neither
+    const fnu = [1, 1, 1, null, null, 9, 9, 9];
+    const two = binSpectrum(fnu.map((_, i) => i), fnu, fnu.map((f) => (f === null ? null : 1)), 4);
+    expect(two.fnu.filter((f) => f === null)).toHaveLength(1);
+    expect(new Set(two.fnu)).toEqual(new Set([1, null, 9]));
+    expect(two.err[0]).toBeCloseTo(1 / Math.sqrt(3), 12);
+  });
+
   it('ignores a sample without an error beside samples that have one', () => {
     const s = binSpectrum([1, 2, 3, 4], [100, 2, 2, NaN], [null, 1, 1, 1], 4);
     expect(s.fnu[1]).toBe(2);
