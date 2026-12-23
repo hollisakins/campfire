@@ -15,7 +15,8 @@ from campfire_pipeline.nirspec.metafile import (
     MetaFile, has_primary_source, remove_stuck_shutters,
 )
 from campfire_pipeline.nirspec.nodata import (
-    REASON_NO_DATA_ON_DETECTOR, mark_all_shutters_stuck, mark_nodata,
+    REASON_DUPLICATE_SOURCE, REASON_NO_DATA_ON_DETECTOR,
+    mark_all_shutters_stuck, mark_nodata,
 )
 from campfire_pipeline.nirspec.observation import Observation
 
@@ -652,6 +653,23 @@ def _run_stage2a_fixedslit(
     return source_ids_processed
 
 
+def _retire_duplicates(metafile, rate_file, source_ids, overwrite):
+    """Mark this rate file's duplicate sources nodata, so that products an
+    earlier version extracted for them are not taken as current. Without
+    *overwrite* they stay, and are only named in the log.
+    """
+    for source_id, kept in metafile.duplicate_sources.items():
+        if source_ids != 'all' and source_id not in source_ids:
+            continue
+        prod_name = os.path.basename(rate_file).replace('_rate.fits', f'_{source_id}')
+        if overwrite:
+            if mark_nodata(prod_name, REASON_DUPLICATE_SOURCE):
+                log(f'Removed {prod_name}: duplicate of source {kept}')
+        elif os.path.exists(f'{prod_name}.fits'):
+            log(f'WARNING: {prod_name} is from an earlier run and a duplicate of '
+                f'source {kept}; --overwrite removes it')
+
+
 def run_stage2a_single_rate(
         rate_file,
         obs: Observation,
@@ -726,6 +744,7 @@ def run_stage2a_single_rate(
     source_ids_processed = []
     try:
         source_ids_to_process = main_metafile.unique_source_ids
+        _retire_duplicates(main_metafile, rate_file, source_ids, overwrite)
         if source_ids != 'all':
             source_ids_to_process = source_ids_to_process[np.isin(source_ids_to_process, source_ids)]
 

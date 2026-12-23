@@ -7,6 +7,8 @@ reader keys on the marker's *existence* only; the reason is for humans:
 - ``NoDataOnDetectorError``: jwst found nothing on the detector.
 - ``AllShuttersStuck``: every shutter of the source is listed as stuck closed,
   so nothing is left to extract.
+- ``DuplicateSource``: another source in the same shutter, or the same source
+  under another ID, is extracted instead (``MetaFile.duplicate_sources``).
 
 Kept free of jwst imports so it is unit-testable without the JWST stack.
 """
@@ -22,6 +24,7 @@ from campfire_pipeline.common.io import log
 NODATA_SUFFIX = '_nodata'
 REASON_NO_DATA_ON_DETECTOR = 'NoDataOnDetectorError'
 REASON_ALL_SHUTTERS_STUCK = 'AllShuttersStuck'
+REASON_DUPLICATE_SOURCE = 'DuplicateSource'
 
 # Stage-2a outputs of one product besides the canonical: Spec2's un-promoted
 # cal, the legacy pre-#212 quartet, and the per-product ASN.
@@ -69,6 +72,18 @@ def mark_all_shutters_stuck(prod_name, directory='.'):
     """:func:`mark_nodata` with ``AllShuttersStuck``: every shutter of the
     source is listed as stuck closed, so nothing is left to extract."""
     return mark_nodata(prod_name, REASON_ALL_SHUTTERS_STUCK, directory)
+
+
+def duplicate_source_ids(workspace_dir):
+    """IDs of the sources with a ``DuplicateSource`` marker in the workspace."""
+    ids = set()
+    for name in os.listdir(workspace_dir):
+        m = _MARKER_RE.match(name)
+        if m:
+            with open(os.path.join(workspace_dir, name)) as f:
+                if f.read().strip() == REASON_DUPLICATE_SOURCE:
+                    ids.add(int(m['sid']))
+    return sorted(ids)
 
 
 def _header_filter_grating(path):
