@@ -17,6 +17,8 @@ import astropy.units as u
 import numpy as np
 from supabase import Client
 
+from campfire.deploy.registry import _iter_rows
+
 
 MATCH_RADIUS_ARCSEC = 0.2
 BATCH_SIZE = 500
@@ -424,17 +426,13 @@ def _save_comment_coords(client: Client, field: str) -> list[dict]:
     the objects they're attached to before those objects are deleted.
     Deleted comments are included: one can be restored, to its object.
     """
-    # 1. Fetch objects in this field
-    resp = (
-        client.table('objects')
-        .select('object_id, ra, dec')
-        .eq('field', field)
-        .execute()
-    )
-    if not resp.data:
-        return []
-
-    obj_coords = {row['object_id']: (row['ra'], row['dec']) for row in resp.data}
+    # 1. Fetch objects in this field. Paged: one request stops at the server's
+    # row cap, and a comment past it would lose its object for good.
+    obj_coords = {
+        row['object_id']: (row['ra'], row['dec'])
+        for row in _iter_rows(client, 'objects', 'object_id, ra, dec',
+                              order_by='object_id', filters={'field': field})
+    }
     obj_ids = list(obj_coords.keys())
 
     # 2. Fetch object-level comments on those objects
