@@ -90,14 +90,14 @@ isOneToOne: false
                   ]
                 },"comments": {
                   Row: {
-                    "content": string,"created_at": string | null,"edited_at": string | null,"id": number,"is_deleted": boolean | null,"object_id": number | null,"target_id": number | null,"user_id": string
+                    "content": string,"created_at": string | null,"deleted_at": string | null,"deleted_by": string | null,"edited_at": string | null,"id": number,"is_deleted": boolean | null,"object_id": number | null,"target_id": number | null,"user_id": string
                   }
                   ComputedFields: never
                   Insert: {
-                    "content": string,"created_at"?: string | null,"edited_at"?: string | null,"id"?: number,"is_deleted"?: boolean | null,"object_id"?: number | null,"target_id"?: number | null,"user_id": string
+                    "content": string,"created_at"?: string | null,"deleted_at"?: string | null,"deleted_by"?: string | null,"edited_at"?: string | null,"id"?: number,"is_deleted"?: boolean | null,"object_id"?: number | null,"target_id"?: number | null,"user_id": string
                   }
                   Update: {
-                    "content"?: string,"created_at"?: string | null,"edited_at"?: string | null,"id"?: number,"is_deleted"?: boolean | null,"object_id"?: number | null,"target_id"?: number | null,"user_id"?: string
+                    "content"?: string,"created_at"?: string | null,"deleted_at"?: string | null,"deleted_by"?: string | null,"edited_at"?: string | null,"id"?: number,"is_deleted"?: boolean | null,"object_id"?: number | null,"target_id"?: number | null,"user_id"?: string
                   }
                   Relationships: [
                     {
@@ -2216,6 +2216,9 @@ isOneToOne: false
                            },
 "seed_reviewed_spectra":
 { Args: { "p_after_id"?: number,"p_dry_run"?: boolean,"p_limit"?: number,"p_object_ids"?: (number)[] }; Returns: Json
+                           },
+"set_comment_deleted":
+{ Args: { "p_comment_id": number,"p_deleted": boolean }; Returns: undefined
                            },
 "set_deployment_status":
 { Args: { "p_actor"?: string,"p_deployment_id": number,"p_host"?: string,"p_to": string }; Returns: Json

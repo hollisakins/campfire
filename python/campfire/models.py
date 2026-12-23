@@ -27,7 +27,7 @@ class SpectrumData:
     Attributes
     ----------
     wavelength : np.ndarray
-        Wavelength array in microns.
+        Observed wavelength in microns: in vacuum, not corrected for redshift.
     fnu : np.ndarray
         Flux density f_ν in microjansky (μJy).
     fnu_err : np.ndarray
@@ -143,7 +143,8 @@ class SpectrumData:
         ----------
         flux_unit : str
             ``'fnu'`` for f_ν in μJy (default), ``'flam'`` or
-            ``'flambda'`` for f_λ in erg/s/cm²/Å.
+            ``'flambda'`` for f_λ in erg/s/cm²/Å (what the portal shows by
+            default).
         show_errors : bool
             Show shaded 1-sigma error band (default True).
         ax : matplotlib.axes.Axes, optional

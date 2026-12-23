@@ -69,7 +69,7 @@ The primary header carries keywords copied from the `jwst` products, where prese
 
 | Column | Unit | Meaning |
 |---|---|---|
-| `wave` | µm | Wavelength (vacuum) |
+| `wave` | µm | Observed wavelength (vacuum), not corrected for redshift |
 | `fnu` | µJy | Optimally extracted flux density (or the fallback recorded in `CMPFROPT`) |
 | `fnu_err` | µJy | Uncertainty of `fnu` |
 | `flam` | erg s⁻¹ cm⁻² Å⁻¹ | `fnu` as f_λ |
@@ -92,7 +92,7 @@ The four 2D extensions have the same shape: spatial position along the rows, wav
 |---|---|---|
 | `SCI` | MJy per pixel | Combined, background-subtracted 2D spectrum, as written by `jwst` |
 | `ERR` | MJy per pixel | Its uncertainty |
-| `WAVELENGTH` | µm | Wavelength of each pixel |
+| `WAVELENGTH` | µm | Observed wavelength (vacuum) of each pixel |
 | `WHT` | | Resampling weight; 0 where no exposure contributes |
 
 `SCI` and `ERR` carry no `BUNIT` keyword. Their values are in MJy per pixel; multiplying by 10¹² gives µJy, the unit of the 1D columns. The extensions carry no WCS: the wavelength of each pixel is in `WAVELENGTH`.
@@ -176,7 +176,7 @@ One row per line of the line list that the spectrum covers, per accepted broad c
 | `name` | | Line name, for example `OIII5007`; a doublet total has the doublet's name, for example `OII3727` |
 | `component` | | `narrow`, `broad` or `doublet` (a doublet total) |
 | `wave_rest` | Å | Rest wavelength (vacuum) |
-| `wave_obs` | µm | Observed wavelength of the fitted line |
+| `wave_obs` | µm | Observed wavelength (vacuum) of the fitted line |
 | `flux`, `flux_err` | erg s⁻¹ cm⁻² | Line flux and its uncertainty; may be negative |
 | `snr` | | `flux / flux_err` |
 | `ew_rest`, `ew_rest_err` | Å | Rest-frame equivalent width; NaN when the continuum is not detected |

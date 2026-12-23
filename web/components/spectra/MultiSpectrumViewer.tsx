@@ -11,6 +11,7 @@ import {
   getPlotColors,
   convertToFlambda,
   computeYRange,
+  EDGE_TRIM,
   flambdaExponent,
   fluxAxisLabel,
   axisTicks,
@@ -24,7 +25,8 @@ import {
 } from './plotting-utils';
 import type { FluxUnit } from './plotting-utils';
 import { RedshiftSliderControl } from './PlottingControls';
-import { AXIS_BUTTON, FluxAxisMenu, inToolbar, TICK_GAP, ToggleChip, ToolButton, useTickWidths } from './SpectrumChrome';
+import { AXIS_BUTTON, BinMenu, FluxAxisMenu, inToolbar, TICK_GAP, ToggleChip, ToolButton, useTickWidths } from './SpectrumChrome';
+import { binSpectrum, type BinSize, type Samples } from './binning';
 import { FullscreenPlot, ResizablePlot as Plot } from '@/components/plot/FullscreenPlot';
 import { usePlotView } from '@/components/plot/usePlotView';
 
@@ -125,6 +127,14 @@ export const MultiSpectrumViewer: React.FC<MultiSpectrumViewerProps> = ({
   }, [loadedData]);
   const fluxScale = fluxUnit === 'flambda' ? 10 ** -fluxExponent : 1;
 
+  // What is drawn: every loaded spectrum at the chosen binning.
+  const [bin, setBin] = useState<BinSize>(1);
+  const drawn = useMemo(() => {
+    const map = new Map<string, Samples>();
+    for (const [path, d] of loadedData) map.set(path, binSpectrum(d.wave, d.fnu, d.fnu_err, bin));
+    return map;
+  }, [loadedData, bin]);
+
   // Redshift-INDEPENDENT traces — the error bands and flux lines of every
   // visible source, plus the merged x/y ranges. Dragging the redshift slider
   // (or zooming, or switching theme) must not rebuild these: they keep their
@@ -144,7 +154,7 @@ export const MultiSpectrumViewer: React.FC<MultiSpectrumViewerProps> = ({
     let yRange: [number, number] | undefined;
     let yLogRange: [number, number] | undefined;
     for (const source of sources) {
-      const data = loadedData.get(source.fitsPath);
+      const data = drawn.get(source.fitsPath);
       if (!data) continue;
       const srcFlux: number[] = [];
       const srcFluxErr: (number | null)[] = [];
@@ -152,10 +162,10 @@ export const MultiSpectrumViewer: React.FC<MultiSpectrumViewerProps> = ({
         const v = data.fnu[i];
         if (v == null || !isFinite(v)) continue;
         srcFlux.push(fluxUnit === 'flambda' ? convertToFlambda(v, data.wave[i]) * fluxScale : v);
-        const e = data.fnu_err[i];
+        const e = data.err[i];
         srcFluxErr.push(e == null ? null : (fluxUnit === 'flambda' ? convertToFlambda(e, data.wave[i]) * fluxScale : e));
       }
-      const r = computeYRange(srcFlux, srcFluxErr);
+      const r = computeYRange(srcFlux, srcFluxErr, { edgeTrim: Math.ceil(EDGE_TRIM / bin) });
       if (!r) continue;
       yRange = yRange ? [Math.min(yRange[0], r[0]), Math.max(yRange[1], r[1])] : r;
       const lr = logRange(r, srcFlux);
@@ -163,7 +173,7 @@ export const MultiSpectrumViewer: React.FC<MultiSpectrumViewerProps> = ({
     }
 
     for (const source of visibleSources) {
-      const data = loadedData.get(source.fitsPath);
+      const data = drawn.get(source.fitsPath);
       if (!data) continue;
 
       const wave = data.wave;
@@ -173,7 +183,7 @@ export const MultiSpectrumViewer: React.FC<MultiSpectrumViewerProps> = ({
         return fluxUnit === 'flambda' ? convertToFlambda(v, w) * fluxScale : v;
       });
       const fluxErr = wave.map((w, i) => {
-        const e = data.fnu_err[i];
+        const e = data.err[i];
         if (e == null) return null;
         return fluxUnit === 'flambda' ? convertToFlambda(e, w) * fluxScale : e;
       });
@@ -244,7 +254,7 @@ export const MultiSpectrumViewer: React.FC<MultiSpectrumViewerProps> = ({
       xWaveMin < xWaveMax ? [xWaveMin, xWaveMax] : undefined;
 
     return { traces: allTraces, xRange, yRange, yLogRange };
-  }, [sources, loadedData, fluxUnit, fluxScale, logY]);
+  }, [sources, loadedData, drawn, bin, fluxUnit, fluxScale, logY]);
 
   const visibleCount = sources.filter(s => s.visible).length;
   const hasPlot = visibleCount > 0;
@@ -296,7 +306,7 @@ export const MultiSpectrumViewer: React.FC<MultiSpectrumViewerProps> = ({
       hovermode: 'x unified',
       legend: { uirevision: 'constant' },
       xaxis: {
-        title: { text: 'Observed Wavelength (μm)', standoff: 10 },
+        title: { text: 'Observed wavelength (μm)', standoff: 10 },
         gridcolor: plotColors.grid,
         zerolinecolor: plotColors.grid,
         ...axisTicks(plotColors),
@@ -353,6 +363,7 @@ export const MultiSpectrumViewer: React.FC<MultiSpectrumViewerProps> = ({
       {/* Controls bar */}
       <div className="relative flex shrink-0 flex-wrap items-center gap-2 pl-4 pr-2 py-1.5 border-b border-border bg-surface-2">
         <ToggleChip label="Line markers" pressed={showEmissionLines} onChange={setShowEmissionLines} />
+        <BinMenu value={bin} onChange={setBin} />
         {showEmissionLines && <RedshiftSliderControl redshift={redshift} onChange={setRedshift} />}
         <div className="ml-auto flex items-center gap-0.5">
           <ToolButton title="Zoom" active={view.dragmode !== 'pan'} onClick={() => view.setDragmode('zoom')}><ZoomIn size={15} /></ToolButton>

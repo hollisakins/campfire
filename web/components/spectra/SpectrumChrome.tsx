@@ -5,8 +5,8 @@
  * than in its toolbar: the 1-D flux axis's label, which opens the axis's
  * settings (unit, linear/log, auto/full range), and the S/N scale bar at the
  * 2-D panel's edge, which sets the 2-D image's (and an IFU cube image's)
- * range and colormap. Plus the toolbar's pieces: icon buttons and the fits
- * menu. Positions come from SpectrumPlot, in pixels over the plot.
+ * range and colormap. Plus the toolbar's pieces: icon buttons, the fits menu
+ * and the binning. Positions come from SpectrumPlot, in pixels over the plot.
  */
 
 import React, { useEffect, useRef, useState } from 'react';
@@ -14,6 +14,7 @@ import { ChevronDown } from 'lucide-react';
 import type { Colorscale2D, FluxUnit } from '@/lib/types';
 import { COLORSCALE_2D_OPTIONS } from '@/lib/types';
 import { COLORSCALE_STOPS } from '@/lib/utils/colorscale2d';
+import { BIN_SIZES, type BinSize } from './binning';
 
 /** Tick marks plus their labels' pad, px (axisTicks in plotting-utils). */
 export const TICK_GAP = 5 + 3;
@@ -341,6 +342,44 @@ export function ToggleChip({ label, pressed, onChange, title }: {
   );
 }
 
+/** The 1-D spectrum's binning: a chip that reads the bin size while one is on. */
+export function BinMenu({ value, onChange }: { value: BinSize; onChange: (size: BinSize) => void }) {
+  const [open, setOpen] = useState(false);
+  const ref = useRef<HTMLDivElement>(null);
+  useDismiss(open, () => setOpen(false), ref);
+  return (
+    <div ref={ref} className="relative flex" style={{ position: 'relative' }}>
+      <button
+        type="button"
+        aria-expanded={open}
+        aria-haspopup="dialog"
+        onClick={() => setOpen((o) => !o)}
+        className={`inline-flex items-center gap-1 rounded-full border px-2.5 py-0.5 text-xs transition-colors ${value > 1
+          ? 'border-primary bg-primary/10 text-primary'
+          : 'border-border text-text-secondary hover:bg-card-hover hover:text-text-primary dark:border-border-strong'}`}
+      >
+        Bin{value > 1 ? ` · ${value} px` : ''}
+        <ChevronDown size={12} />
+      </button>
+      {open && (
+        <div
+          role="dialog"
+          aria-label="Binning"
+          style={{ position: 'absolute', zIndex: 30, left: 0, top: '100%' }}
+          className="absolute left-0 top-full z-30 mt-1 w-52 rounded-md border border-border bg-card p-2 shadow-md"
+        >
+          <Segmented
+            label="Pixels per bin"
+            value={String(value)}
+            onChange={(v) => onChange(Number(v) as BinSize)}
+            options={BIN_SIZES.map((n) => [String(n), n === 1 ? 'Off' : String(n)])}
+          />
+        </div>
+      )}
+    </div>
+  );
+}
+
 export interface FitItem {
   label: string;
   on: boolean;
@@ -359,7 +398,7 @@ export function FitsMenu({ items }: { items: FitItem[] }) {
   const count = items.filter((i) => i.on && !i.unavailable).length;
   const stale = items.some((i) => i.on && i.note === 'stale');
   return (
-    <div ref={ref} className="relative" style={{ position: 'relative' }}>
+    <div ref={ref} className="relative flex" style={{ position: 'relative' }}>
       <button
         type="button"
         aria-expanded={open}

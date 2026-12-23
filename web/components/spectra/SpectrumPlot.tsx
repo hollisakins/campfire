@@ -22,13 +22,15 @@ import {
   flambdaExponent,
   fluxAxisLabel,
   computeYRange,
+  EDGE_TRIM,
   buildRestFrameAxis,
   buildRestFrameAxisActivationTrace,
   buildEmissionLineTraces,
   buildEmissionLineOverlayAxis,
 } from './plotting-utils';
 import { RedshiftSliderControl } from './PlottingControls';
-import { AXIS_BUTTON, FitsMenu, FluxAxisMenu, inToolbar, ScaleBar, SlitIcon, TICK_GAP, ToggleChip, ToolButton, useTickWidths } from './SpectrumChrome';
+import { AXIS_BUTTON, BinMenu, FitsMenu, FluxAxisMenu, inToolbar, ScaleBar, SlitIcon, TICK_GAP, ToggleChip, ToolButton, useTickWidths } from './SpectrumChrome';
+import { binSpectrum, type BinSize } from './binning';
 import { FullscreenPlot, ResizablePlot as Plot } from '@/components/plot/FullscreenPlot';
 import { usePlotView } from '@/components/plot/usePlotView';
 import { CUBE_LAYOUT, EMPTY_OVERLAY, type CubeOverlay, type PlotTool } from './cube/overlay';
@@ -173,6 +175,9 @@ export const SpectrumPlot: React.FC<SpectrumPlotProps> = ({
   // inspection mode (issue #245).
   const [autoStretch, setAutoStretch] = useState(true);
   const [logY, setLogY] = useState(false);
+  // Pixels per bin of the drawn 1-D spectrum. Kept from one spectrum to the
+  // next, like the axis settings; a zoom survives a change of it.
+  const [bin, setBin] = useState<BinSize>(1);
   // An IFU spectrum: what its cube panel draws over the plot, and the last
   // wavelength clicked on the spectrum (the panel moves its channel there).
   const isIfu = data?.mode === 'ifu';
@@ -269,15 +274,16 @@ export const SpectrumPlot: React.FC<SpectrumPlotProps> = ({
     // Each run of missing samples (a detector gap, masked pixels) becomes one
     // NaN, which Plotly draws as a break; dropping the run would draw a step
     // straight across it.
+    const drawn = binSpectrum(data.wave, data.fnu, data.fnu_err, bin);
     const kept: number[] = [];
-    data.fnu.forEach((v, i) => {
-      if (v !== null || (kept.length > 0 && data.fnu[kept[kept.length - 1]] !== null)) kept.push(i);
+    drawn.fnu.forEach((v, i) => {
+      if (v !== null || (kept.length > 0 && drawn.fnu[kept[kept.length - 1]] !== null)) kept.push(i);
     });
-    while (kept.length > 0 && data.fnu[kept[kept.length - 1]] === null) kept.pop();
+    while (kept.length > 0 && drawn.fnu[kept[kept.length - 1]] === null) kept.pop();
 
-    const wave = kept.map(i => data.wave[i]);
-    const fnuValues = kept.map(i => data.fnu[i] ?? NaN);
-    const fnuErr = kept.map(i => (data.fnu[i] === null ? null : data.fnu_err[i]));
+    const wave = kept.map(i => drawn.wave[i]);
+    const fnuValues = kept.map(i => drawn.fnu[i] ?? NaN);
+    const fnuErr = kept.map(i => (drawn.fnu[i] === null ? null : drawn.err[i]));
 
     // Calculate f_lambda values
     const flambda = fnuValues.map((f, i) => convertToFlambda(f, wave[i]));
@@ -325,11 +331,15 @@ export const SpectrumPlot: React.FC<SpectrumPlotProps> = ({
       wave, fnu: fnuValues, fnuErr, flambda, flambdaErr, modelWave, modelFnu, modelFlambda,
       linesWave, linesModelFnu, linesModelFlambda, linesContFnu, linesContFlambda,
     };
-  }, [data, fitData, lineFitData]);
+  }, [data, fitData, lineFitData, bin]);
 
   // fλ is drawn in units of a power of ten, named in the axis label, so its
-  // ticks read 2, 4, 6 rather than 2e-19, 4e-19, 6e-19; fν (μJy) as is.
-  const fluxExponent = useMemo(() => (processedData ? flambdaExponent(processedData.flambda) : -20), [processedData]);
+  // ticks read 2, 4, 6 rather than 2e-19, 4e-19, 6e-19; fν (μJy) as is. From
+  // the native samples: binning must not change the unit under a y-zoom.
+  const fluxExponent = useMemo(
+    () => (data ? flambdaExponent(data.fnu.map((f, i) => (f === null ? null : convertToFlambda(f, data.wave[i])))) : -20),
+    [data],
+  );
   const fluxScale = fluxUnit === 'flambda' ? 10 ** -fluxExponent : 1;
   const yFormat = fluxUnit === 'flambda' ? '.3f' : '.3e';
 
@@ -446,7 +456,7 @@ export const SpectrumPlot: React.FC<SpectrumPlotProps> = ({
         y: flux,
         type: 'scatter' as const,
         mode: 'lines' as const,
-        name: 'Flux',
+        name: 'Flux', // not the bin size: a wider legend would shift the panels
         uid: 'flux',
         line: {
           color: accentColorHex,
@@ -590,6 +600,7 @@ export const SpectrumPlot: React.FC<SpectrumPlotProps> = ({
       modelFlux: rangeModel?.flux ?? null,
       modelWave: rangeModel?.wave ?? null,
       dataWave: wave,
+      edgeTrim: Math.ceil(EDGE_TRIM / bin),
     });
 
     // Layout configuration with profile panel (xaxis3, the rest-frame
@@ -601,7 +612,7 @@ export const SpectrumPlot: React.FC<SpectrumPlotProps> = ({
       font: { family: 'Inter, system-ui, sans-serif', color: plotColors.text },
       // X-axis: Shared wavelength axis for both 2D and 1D spectra (linked zoom/pan)
       xaxis: {
-        title: { text: 'Wavelength (μm)' },
+        title: { text: 'Observed wavelength (μm)' },
         gridcolor: plotColors.grid,
         zerolinecolor: plotColors.grid,
         ...axisTicks(plotColors),
@@ -673,7 +684,7 @@ export const SpectrumPlot: React.FC<SpectrumPlotProps> = ({
     };
 
     return { traces, layout, waveMin, waveMax };
-  }, [data, heat, processedData, fluxUnit, fluxScale, yFormat, logY, colorscale, colorMin, colorMax, accentColorHex, plotColors, showModel, showLines, lineFitData, lineFitStale, autoStretch, cubeOverlay.slit, isIfu]);
+  }, [data, heat, processedData, fluxUnit, fluxScale, yFormat, logY, colorscale, colorMin, colorMax, accentColorHex, plotColors, showModel, showLines, lineFitData, lineFitStale, autoStretch, cubeOverlay.slit, isIfu, bin]);
 
   // Emission line markers (drawn on the hidden overlay yaxis4 so they never
   // affect autoscaling or double-click reset) — the only traces that move
@@ -706,7 +717,7 @@ export const SpectrumPlot: React.FC<SpectrumPlotProps> = ({
   // unit, and its channel / band as shapes on the 1-D and 2-D panels.
   const cubeTraces = useMemo(() => {
     const hover = getHoverLabel(fluxUnit);
-    return cubeOverlay.spectra.map((s) => ({
+    return cubeOverlay.spectra.map((s) => ({ ...s, ...binSpectrum(s.wave, s.fnu, null, bin) })).map((s) => ({
       x: s.wave,
       y: fluxUnit === 'fnu' ? s.fnu : s.fnu.map((f, i) => (f === null ? null : convertToFlambda(f, s.wave[i]!) * fluxScale)),
       type: 'scatter' as const,
@@ -718,7 +729,7 @@ export const SpectrumPlot: React.FC<SpectrumPlotProps> = ({
       xaxis: 'x',
       yaxis: 'y',
     }));
-  }, [cubeOverlay.spectra, fluxUnit, fluxScale, yFormat]);
+  }, [cubeOverlay.spectra, fluxUnit, fluxScale, yFormat, bin]);
   const cubeShapes = useMemo(() => {
     const shapes: object[] = [];
     const panels = ['y domain', 'y2 domain'];
@@ -981,6 +992,7 @@ export const SpectrumPlot: React.FC<SpectrumPlotProps> = ({
             },
           ]}
         />
+        <BinMenu value={bin} onChange={setBin} />
         {showEmissionLines && (
           <RedshiftSliderControl
             redshift={redshift}

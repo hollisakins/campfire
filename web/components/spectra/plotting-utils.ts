@@ -292,6 +292,9 @@ export function getVisibleEmissionLines(
     .filter(line => line.observedWave >= waveMin && line.observedWave <= waveMax);
 }
 
+/** Samples left out at each end by computeYRange; divide by the bin size of a binned spectrum. */
+export const EDGE_TRIM = 20;
+
 /**
  * Compute a smart y-axis range for spectrum plots.
  *
@@ -310,7 +313,7 @@ export function computeYRange(
     edgeTrim?: number;
   }
 ): [number, number] | undefined {
-  const edgeTrim = options?.edgeTrim ?? 20;
+  const edgeTrim = options?.edgeTrim ?? EDGE_TRIM;
 
   // Edge trimming
   const start = edgeTrim;

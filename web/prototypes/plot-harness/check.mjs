@@ -1,6 +1,7 @@
 // Drives the plot harness in headless Chrome and asserts the zoom behavior of
 // the spectrum plots. Usage (from web/): `npm run plot-check [-- <filter>]`.
-// PW_CHANNEL picks the browser (default 'chrome'; 'msedge' also works);
+// PW_CHANNEL picks the browser (default 'chrome'; 'msedge' also works),
+// PW_EXECUTABLE=<path> one that is not an installed Chrome;
 // SHOTS=<dir> saves a screenshot at the end of each scenario.
 import { createServer } from 'vite';
 import { chromium } from 'playwright-core';
@@ -14,7 +15,10 @@ const server = await createServer({
 });
 await server.listen();
 const base = server.resolvedUrls.local[0];
-const browser = await chromium.launch({ channel: process.env.PW_CHANNEL ?? 'chrome', headless: true });
+const browser = await chromium.launch({
+  headless: true,
+  ...(process.env.PW_EXECUTABLE ? { executablePath: process.env.PW_EXECUTABLE } : { channel: process.env.PW_CHANNEL ?? 'chrome' }),
+});
 
 let page;
 let failures = 0;
@@ -97,6 +101,11 @@ const unit = async u => {
   if (await button.count()) { await button.first().click(); await settle(); return; }
   await axisMenu(d => d.getByRole('radio', { name: u }).click());
 };
+const bin = async size => {
+  await page.getByRole('button', { name: /^Bin/ }).first().click();
+  await page.getByRole('radio', { name: String(size), exact: true }).click();
+  await page.keyboard.press('Escape'); await settle();
+};
 const tool = async title => { await page.getByRole('button', { name: title, exact: true }).first().click(); await settle(); };
 const fill = async (selector, v) => { await page.locator(selector).first().fill(String(v)); await settle(); };
 const snrMin = async v => {
@@ -175,6 +184,30 @@ const scenarios = {
     const reset = await expectSame('double-click, auto-y off', home, X);
     if (!same(reset.yaxis, full.yaxis)) fail('double-click, auto-y off: y left the full autorange');
     await toggle('Auto-y'); await expectSame('auto-y on', home, XY);
+  }],
+  'binning keeps the zoom': ['', async () => {
+    const flux = () => page.evaluate(() => {
+      const t = document.querySelector('.js-plotly-plot')._fullData.find(d => d.name === 'Flux');
+      return { n: t.x.length, first: t.x[0], last: t.x[t.x.length - 1], gaps: Array.from(t.y).filter(v => !Number.isFinite(v)).length };
+    });
+    const native = await flux();
+    await unit('fλ'); await dblclick();
+    const homeFlam = await ranges();
+    await boxZoom();
+    const zoomed = await ranges();
+    const area = () => page.evaluate(() => { const { l, w } = document.querySelector('.js-plotly-plot')._fullLayout._size; return `${l}+${w}`; });
+    const before = await area();
+    await bin(4); await expectSame('4 px', zoomed, XY);
+    const binned = await flux();
+    if (await area() !== before) fail(`the plot area moved from ${before} to ${await area()} px`);
+    if (!(binned.n > native.n / 4 && binned.n < native.n / 4 + 10)) fail(`${native.n} samples became ${binned.n}`);
+    if (binned.first !== native.first || binned.last !== native.last) fail(`the spectrum now runs ${binned.first}–${binned.last} µm`);
+    await bin(16); await expectSame('16 px', zoomed, XY);
+    const wide = await flux(); // the gap is 5 samples
+    if (native.gaps !== 1 || binned.gaps !== 1 || wide.gaps !== 1) fail(`gaps: ${native.gaps} native, ${binned.gaps} at 4 px, ${wide.gaps} at 16 px`);
+    await dblclick(); await expectSame('double-click', homeFlam, X);
+    await bin('Off'); await expectSame('off', homeFlam, XY);
+    if (JSON.stringify(await flux()) !== JSON.stringify(native)) fail('Off is not the native spectrum');
   }],
   'pan mode sticks': ['', async () => {
     await boxZoom(); await tool('Pan');
@@ -359,6 +392,7 @@ const scenarios = {
     const zoomed = await expectChanged('box zoom', home, [...MX, 'yaxis']);
     await page.click('#toggle-source'); await settle(); await expectSame('hide a source', zoomed, [...MX, 'yaxis']);
     await toggle('Emission lines'); await expectSame('emission lines off', zoomed, [...MX, 'yaxis']);
+    await bin(8); await expectSame('8 px', zoomed, [...MX, 'yaxis']); await bin('Off');
     await unit('fλ');
     const flam = await expectSame('fλ keeps x', zoomed, MX);
     await boxZoom(); await dblclick();

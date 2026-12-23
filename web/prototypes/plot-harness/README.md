@@ -12,8 +12,9 @@ SHOTS=/tmp/shots npm run plot-check   # also save a screenshot per scenario
 npm run plot-harness            # dev server on http://localhost:5199 to poke at by hand
 ```
 
-`plot-check` needs Chrome installed (`PW_CHANNEL=msedge` uses Edge). It is not
-part of CI.
+`plot-check` needs Chrome installed (`PW_CHANNEL=msedge` uses Edge;
+`PW_EXECUTABLE=<path>` any Chromium, `/opt/pw-browsers/chromium` in a Claude Code
+cloud session). It is not part of CI.
 
 Page options: `?view=single` (default), `?view=inspect` (inspection mode:
 model and emission lines on, `f` / `y` shortcuts), `?view=multi` (comparison

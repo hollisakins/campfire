@@ -38,6 +38,40 @@ $$;
 
 GRANT EXECUTE ON FUNCTION public.can_comment() TO authenticated;
 
+-- Delete a comment, or put a deleted one back. The row is kept with who
+-- deleted it and when. Its author or an admin may delete it; who deleted it or
+-- an admin may restore it, so an author cannot undo an admin's deletion.
+-- The one way to change a comment: the table has no UPDATE or DELETE policy.
+CREATE OR REPLACE FUNCTION public.set_comment_deleted(p_comment_id integer, p_deleted boolean)
+RETURNS void
+LANGUAGE plpgsql SECURITY DEFINER
+SET search_path = public
+AS $$
+DECLARE
+  v_uid uuid := auth.uid();
+  v_admin boolean := public.is_admin();
+BEGIN
+  IF p_deleted THEN
+    UPDATE comments
+    SET is_deleted = true, deleted_at = now(), deleted_by = v_uid
+    WHERE id = p_comment_id AND is_deleted IS NOT TRUE
+      AND (user_id = v_uid OR v_admin);
+  ELSE
+    UPDATE comments
+    SET is_deleted = false, deleted_at = NULL, deleted_by = NULL
+    WHERE id = p_comment_id AND is_deleted
+      AND (deleted_by = v_uid OR v_admin);
+  END IF;
+  IF NOT FOUND THEN
+    -- one answer for "no such comment" and "not yours": an id tells nothing
+    RAISE EXCEPTION 'comment % cannot be changed', p_comment_id USING ERRCODE = '42501';
+  END IF;
+END;
+$$;
+
+REVOKE ALL ON FUNCTION public.set_comment_deleted(integer, boolean) FROM PUBLIC, anon;
+GRANT EXECUTE ON FUNCTION public.set_comment_deleted(integer, boolean) TO authenticated;
+
 -- Gates write access to inspection state (object redshift/quality,
 -- per-spectrum DQ flags). Distinct from can_comment, which
 -- gates comments and tag/list editing. Self-registered users default to

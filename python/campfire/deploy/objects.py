@@ -422,6 +422,7 @@ def _save_comment_coords(client: Client, field: str) -> list[dict]:
 
     Comments don't carry their own coordinates, so we capture them from
     the objects they're attached to before those objects are deleted.
+    Deleted comments are included: one can be restored, to its object.
     """
     # 1. Fetch objects in this field
     resp = (
@@ -445,7 +446,6 @@ def _save_comment_coords(client: Client, field: str) -> list[dict]:
             .select('id, object_id')
             .in_('object_id', batch)
             .is_('target_id', 'null')
-            .eq('is_deleted', False)
             .execute()
         )
         all_comments.extend(resp.data or [])
