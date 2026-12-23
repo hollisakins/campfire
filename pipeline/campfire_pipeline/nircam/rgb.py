@@ -9,7 +9,7 @@ optional ``[<field>.nircam.rgb]`` block in fields.toml; reused trilogy stretch
 core lives in ``campfire_pipeline.nircam.trilogy``.
 
 This step does not produce a tile pyramid — that's the deploy layer's
-job (`campfire deploy tiles`). It also does not stitch tiles into a
+job (`campfire fitsgl build`). It also does not stitch tiles into a
 field-wide composite; each tile gets its own pair of PNGs sharing the
 mosaic's native WCS.
 """

@@ -9,7 +9,7 @@
 //   cutouts/<field>/v<version>/r<render version>/<size>/<fov>/<ra>_<dec>.png
 //
 // `version` is the field's imaging asset version (lib/asset-version.ts): a
-// hash over every map_layers.tile_version and the FitsGL dataset's backing
+// hash over the FitsGL dataset's backing
 // mosaic hashes, deploy time and publish state, so a field re-deploy (or a
 // publish / unpublish) moves every cutout to a new prefix and
 // the old one is orphaned for the bucket's lifecycle rule to expire (30 days
@@ -19,9 +19,9 @@
 // @fitsgl/core upgrade, a different encoder), since no field deploy would
 // otherwise move the keys and the old renders would serve for 30 days.
 //
-// A route stores only what it would serve again under the same key: a FitsGL
-// field whose FitsGL render failed and fell back to the legacy composite does
-// not store that fallback (it would pin the lower-quality image).
+// A route stores only what it would serve again under the same key: a render
+// from a dataset deployed between the version lookup and the render is sent
+// but not stored.
 //
 // Program-scoped access is the route's job BEFORE it consults the store; the
 // stored object is keyed by its inputs, not by a viewer. Only renders from

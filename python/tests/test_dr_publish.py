@@ -338,7 +338,7 @@ def test_remove_keeps_the_bucket_when_the_lease_is_lost_after_the_rows(monkeypat
 
 def test_remove_rechecks_the_lease_before_every_bucket_page(monkeypatch):
     # Codex on #602: one prefix can span many delete_objects pages
-    from campfire.deploy import tiles
+    from campfire.deploy import r2
 
     class Paged:
         def __init__(self):
@@ -356,11 +356,11 @@ def test_remove_rechecks_the_lease_before_every_bucket_page(monkeypatch):
         def guard(n):
             if not next(beats):
                 raise RuntimeError('lease lost')
-        tiles.delete_r2_prefix(store, 'b', 'p/', before_page=guard)
+        r2.delete_r2_prefix(store, 'b', 'p/', before_page=guard)
     assert store.deleted == ['k1']
     # and without a callback it still deletes every page
     store2 = Paged()
-    assert tiles.delete_r2_prefix(store2, 'b', 'p/') == 2 and store2.deleted == ['k1', 'k2']
+    assert r2.delete_r2_prefix(store2, 'b', 'p/') == 2 and store2.deleted == ['k1', 'k2']
 
 
 def test_remove_reports_a_claim_conflict(monkeypatch):

@@ -18,7 +18,7 @@ describe('sourceMatchesDatasetVersion', () => {
   it('rejects a render source from a different asset-version snapshot', () => {
     expect(sourceMatchesDatasetVersion({ datasetVersion: 'new' }, 'new')).toBe(true);
     expect(sourceMatchesDatasetVersion({ datasetVersion: 'old' }, 'new')).toBe(false);
-    expect(sourceMatchesDatasetVersion(null, 'new')).toBe(true);
+    expect(sourceMatchesDatasetVersion({ datasetVersion: 'new' }, undefined)).toBe(false);
   });
 });
 

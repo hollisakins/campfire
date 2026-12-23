@@ -177,8 +177,7 @@ def test_rgb_channels_from_fields_toml_missing(tmp_path, monkeypatch):
     assert _rgb_config_from_fields_toml("egs") == (None, None)
 
 
-def test_load_rgb_channels_prefers_fields_toml(tmp_path, monkeypatch):
-    """fields.toml wins without ever touching the legacy imaging.toml path."""
+def test_load_rgb_channels_from_fields_toml(tmp_path, monkeypatch):
     _write_fields_toml(tmp_path, monkeypatch, """
 config_version = 2
 
@@ -188,23 +187,16 @@ f277w = [0.0, 1.0, 0.0]
 f444w = [1.0, 0.0, 0.0]
 """)
 
-    def boom(field):
-        raise AssertionError("legacy imaging.toml path must not be consulted")
-
-    monkeypatch.setattr("campfire.fitsgl.build._rgb_config_from_imaging_toml", boom)
     ch, _knobs = _load_rgb_config("egs")
     assert set(ch) == {"f115w", "f277w", "f444w"}
 
 
 def test_load_rgb_channels_none_when_no_config(tmp_path, monkeypatch, capsys):
-    """No fields.toml block and no imaging.toml → None, but never silent."""
+    """No fields.toml block → None, but never silent."""
     _write_fields_toml(tmp_path, monkeypatch, "config_version = 2\n[egs.nircam]\n")
-    monkeypatch.setattr(
-        "campfire.fitsgl.build._rgb_config_from_imaging_toml", lambda field: (None, None)
-    )
     assert _load_rgb_config("egs") == (None, None)
     out = capsys.readouterr().out
-    assert "no RGB config" in out and "[egs.rgb.channels]" in out
+    assert "no RGB config" in out and "[egs.nircam.rgb.channels]" in out
 
 
 # --- select_mosaics / group_bands (real discover_mosaics on a fake tree) -----

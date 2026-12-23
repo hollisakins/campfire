@@ -2,15 +2,13 @@
 //
 // Cutout URLs (`/api/tile-thumbnail`, `/api/og-image`) are keyed by object or
 // target id, and their responses are cached for a week. Neither the browser
-// cache nor the edge has any invalidation path when a field's tiles or FitsGL
-// pyramid are re-deployed, so the URL itself must change: callers append
-// `&v=<version>` from this module, exactly as `MapViewer` already does for
-// leaflet tiles (`?v=${tile_version}`).
+// cache nor the edge has any invalidation path when a field's FitsGL
+// pyramid is re-deployed, so the URL itself must change: callers append
+// `&v=<version>` from this module.
 //
 // The version is an opaque short hash over everything that can change what a
-// cutout of that field renders: every `map_layers.tile_version` for the field
-// and the default FitsGL field dataset's prefix, deploy time, backing mosaic
-// hashes and publish state. The global
+// cutout of that field renders: the default FitsGL field dataset's prefix,
+// deploy time, backing mosaic hashes and publish state. The global
 // token additionally folds in the latest NIRSpec deployment time, because
 // `/api/shutters` (the cutout's shutter overlay, browser-cached for a day
 // under the same token — #506) changes only when an observation is deployed.
@@ -67,8 +65,7 @@ const lastFieldVersion = new Map<string, string>();
 
 async function computeAssetVersions(): Promise<AssetVersions> {
   const supabase = createServiceClient();
-  const [layersRes, datasetsRes, deployRes] = await Promise.all([
-    supabase.from('map_layers').select('field, filter, tile_version'),
+  const [datasetsRes, deployRes] = await Promise.all([
     supabase
       .from('fitsgl_datasets')
       .select('field, prefix, deployed_at, source_hashes, is_default, tiles, bands, pixel_scale, band_scales')
@@ -85,21 +82,12 @@ async function computeAssetVersions(): Promise<AssetVersions> {
   // would mint a version that collides with a genuinely different state (and
   // the cutout store would persist renders under it). Throw instead — the
   // caller answers with no versions and the next request retries.
-  for (const [what, res] of [['map_layers', layersRes], ['fitsgl_datasets', datasetsRes], ['deployments', deployRes]] as const) {
+  for (const [what, res] of [['fitsgl_datasets', datasetsRes], ['deployments', deployRes]] as const) {
     if (res.error) throw new Error(`asset versions: ${what} query failed: ${res.error.message}`);
   }
-  const { data: layers } = layersRes;
   const { data: datasets } = datasetsRes;
   const { data: latestDeploy } = deployRes;
 
-  // field → sorted list of version inputs
-  const inputs = new Map<string, string[]>();
-  const push = (field: string, s: string) => {
-    const list = inputs.get(field);
-    if (list) list.push(s);
-    else inputs.set(field, [s]);
-  };
-  for (const l of layers ?? []) push(l.field, `layer:${l.filter}:${l.tile_version}`);
   // Mirror lib/cutout/source.ts: the default field dataset, else the first.
   const byField = new Map<string, typeof datasets>();
   for (const d of datasets ?? []) {
@@ -107,8 +95,7 @@ async function computeAssetVersions(): Promise<AssetVersions> {
     list.push(d);
     byField.set(d.field, list);
   }
-  // Fields whose version cannot be computed this time (see lastPublicity).
-  const unavailable = new Set<string>();
+  const versions: Record<string, string> = {};
   const fitsglDatasetVersions: Record<string, string> = {};
   for (const [field, rows] of byField) {
     const ds = rows!.find((r) => r.is_default) ?? rows![0];
@@ -132,7 +119,9 @@ async function computeAssetVersions(): Promise<AssetVersions> {
       console.error(`fitsgl_dataset_is_public failed for field ${field}:`, pubErr);
       const last = lastPublicity.get(ds.prefix);
       if (last === undefined) {
-        unavailable.add(field);
+        // This field's version cannot be computed this time (see lastPublicity).
+        const lastVersion = lastFieldVersion.get(field);
+        if (lastVersion !== undefined) versions[field] = lastVersion;
         continue;
       }
       publicity = last;
@@ -140,17 +129,7 @@ async function computeAssetVersions(): Promise<AssetVersions> {
       publicity = String(Boolean(isPublic));
       lastPublicity.set(ds.prefix, publicity);
     }
-    push(field, `fitsgl:${ds.prefix}:${ds.deployed_at}:${JSON.stringify(ds.source_hashes ?? null)}:public=${publicity}`);
-  }
-
-  const versions: Record<string, string> = {};
-  for (const field of [...inputs.keys()].sort()) {
-    if (unavailable.has(field)) {
-      const last = lastFieldVersion.get(field);
-      if (last !== undefined) versions[field] = last;
-      continue;
-    }
-    versions[field] = shortHash(inputs.get(field)!.sort().join('|'));
+    versions[field] = shortHash(`fitsgl:${ds.prefix}:${ds.deployed_at}:${JSON.stringify(ds.source_hashes ?? null)}:public=${publicity}`);
     lastFieldVersion.set(field, versions[field]);
   }
   const fields = Object.keys(versions).sort();

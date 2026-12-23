@@ -2,14 +2,13 @@
 
 /**
  * FitsGL map surface (epic #337, Phase 4.5). Renders a deployed FitsGL tile-pyramid
- * dataset in `<FitsViewer>` as the map for a field that has one, replacing the
- * Leaflet + PNG-tile path (`MapViewer` dispatches to it per field). The full CAMPFIRE
+ * dataset in `<FitsViewer>` as the map of its field (`MapViewer` picks the
+ * dataset). The full CAMPFIRE
  * "cloud DS9" control surface: the map is the hero,
  * full-bleed, with glass/blur chrome floating over it — a top-center band rail
  * (field + band/RGB) and a collapsible right dock (Display panel). Object markers go
- * through the viewer's ref handle (FitsGL owns culling/hit-test), and the shared
- * `CoordinateOverlay` / `MapContextMenu` are fed via callbacks. Shutters + the Layers
- * panel + tool rail + status pill land in later chunks; the NIRSpec Filters slide-over
+ * through the viewer's ref handle (FitsGL owns culling/hit-test), and
+ * `MapContextMenu` is fed via a callback. The NIRSpec Filters slide-over
  * reuses the existing `FiltersModal`.
  *
  * `onCursor`/`onFrame` are fixed at viewer construction, so everything they touch is
@@ -95,7 +94,7 @@ interface FitsGLMapSurfaceProps {
   /** Pinned go-to crosshair from `/map?target=<ra>,<dec>` — independent of
    *  `initialCenter`, so a shared link can centre and pin separately. */
   initialTarget?: MapTarget | null;
-  /** Field switcher (shared across the Leaflet + FitsGL surfaces). */
+  /** Field switcher. */
   fields: string[];
   selectedField: string;
   onFieldChange: (field: string) => void;
@@ -110,9 +109,7 @@ interface FitsGLMapSurfaceProps {
   /** Sky box of the current view after each (debounced) pan/zoom — scopes
    *  the shutter query to what is on screen (perf T1-6 / #502). */
   onViewBounds?: (bbox: SkyBbox | null) => void;
-  /** Live RA/Dec under the cursor → shared CoordinateOverlay (null on leave). */
-  onCursorCoords: (coords: { ra: number; dec: number } | null) => void;
-  /** Right-click at a sky position → shared MapContextMenu. */
+  /** Right-click at a sky position → MapContextMenu. */
   onContextMenu: (data: { coords: { ra: number; dec: number }; position: { x: number; y: number } }) => void;
   /** Opens the shared NIRSpec filters modal (page-level FiltersModal). */
   onOpenFilters?: () => void;
@@ -145,7 +142,7 @@ function updateMapUrl(params: Record<string, string | undefined>) {
  * angular extents; we project its outline (four corners, or a polygon on an IFU
  * aperture's ellipse) to ICRS `vertices` and let FitsGL
  * place them through the mosaic WCS (a footprint that scales with zoom / rotates with
- * the display). Colour matches the Leaflet `CanvasSlitLayer`: per-observation stroke
+ * the display). Colour: per-observation stroke
  * with a faint fill, stuck-closed = red dashed. Non-matching shutters are dropped.
  *
  * Polygons (not the instanced sky-*rect* path) because `@fitsgl/core` 0.2.0's sky-rect
@@ -175,7 +172,7 @@ function shuttersToRegions(
         s.shape,
       ),
       stroke: color,
-      // ~13%, the faint footprint tint (CanvasSlitLayer uses 0.08 alpha); an IFU field is an outline
+      // ~13%, the faint footprint tint; an IFU field is an outline
       fill: s.shutter_state === 'field' ? undefined : `${color}22`,
       strokeWidth: stuck ? 1.5 : 1,
       dash: stuck ? ([3, 2] as const) : undefined,
@@ -208,7 +205,6 @@ export function FitsGLMapSurface({
   onToggleShutters,
   shutterFilter,
   onViewBounds,
-  onCursorCoords,
   onContextMenu,
   onOpenFilters,
   hasActiveFilters,
@@ -243,14 +239,12 @@ export function FitsGLMapSurface({
   // Go-to: the pinned crosshair (sky), whether it landed on the mosaic (read back
   // from the engine, which owns the native bounds), and the box's open state.
   //
-  // Seeded from the LIVE url, not from `initialTarget` alone. The engine dispatch in
-  // `MapViewer` unmounts this surface when the user switches to a Leaflet-only field,
-  // and `initialTarget` is server-derived at page load — the map syncs its url with
-  // `history.replaceState`, which never re-runs the server component — so on the way
-  // back that prop is stale and would revert (or, once the effect below fires, erase)
-  // a pin made in between. The url is authoritative instead: this surface writes it on
-  // every change, and both engines' url sync only sets/deletes its own keys, so
-  // `target` survives the round trip. On first load the param is exactly what the
+  // Seeded from the LIVE url, not from `initialTarget` alone: that prop is
+  // server-derived at page load, and the map syncs its url with
+  // `history.replaceState`, which never re-runs the server component, so on a
+  // remount it is stale and would revert (or, once the effect below fires, erase)
+  // a pin made since. The url is authoritative instead: this surface writes it on
+  // every change. On first load the param is exactly what the
   // server parsed, so hydration matches; a cleared pin reads back as no pin.
   const [target, setTarget] = useState<MapTarget | null>(() =>
     typeof window === 'undefined'
@@ -301,11 +295,9 @@ export function FitsGLMapSurface({
 
   // Latest prop/hook callbacks read through refs (onCursor/onFrame are fixed at
   // construction, so their closures must never capture stale props).
-  const onCursorCoordsRef = useRef(onCursorCoords);
   const onContextMenuRef = useRef(onContextMenu);
   const onViewBoundsRef = useRef(onViewBounds);
   const seedFromFrameRef = useRef(display.seedFromFrame);
-  useEffect(() => { onCursorCoordsRef.current = onCursorCoords; }, [onCursorCoords]);
   useEffect(() => { onViewBoundsRef.current = onViewBounds; }, [onViewBounds]);
   useEffect(() => { onContextMenuRef.current = onContextMenu; }, [onContextMenu]);
   useEffect(() => { seedFromFrameRef.current = display.seedFromFrame; }, [display.seedFromFrame]);
@@ -353,8 +345,8 @@ export function FitsGLMapSurface({
   // Marker inputs (sky-positioned; FitsGL projects via the manifest WCS). Hollow
   // circles — an unfilled ring keeps the object itself visible — with the border
   // colored by redshift quality. A filter dims non-matching objects rather than
-  // hiding them; the highlighted object gets a larger white ring, matching the
-  // Leaflet layer's emphasis. FitsGL draws (and hit-tests topmost) in input order,
+  // hiding them; the highlighted object gets a larger white ring.
+  // FitsGL draws (and hit-tests topmost) in input order,
   // so sort dimmed non-matches to the bottom, then ascending quality (secure on
   // top), with the highlighted object above everything.
   const markerInputs = useMemo<MarkerInput[]>(() => {
@@ -451,7 +443,6 @@ export function FitsGLMapSurface({
   const onCursor = useCallback((info: CursorInfo | null) => {
     const sky = info && info.ra !== null && info.dec !== null ? { ra: info.ra, dec: info.dec } : null;
     lastCursorSky.current = sky;
-    onCursorCoordsRef.current(sky);
     setCursor(info ? { ra: info.ra, dec: info.dec, values: info.values, native: info.native } : null);
   }, []);
 
@@ -557,7 +548,7 @@ export function FitsGLMapSurface({
 
   // Right-click → context menu at the cursor's sky position. Passes ABSOLUTE
   // client coords; the parent (MapViewer.handleContextMenu) subtracts the map
-  // wrapper rect itself, exactly as the Leaflet MapEvents path does.
+  // wrapper rect itself.
   const handleContextMenu = useCallback((ev: React.MouseEvent<HTMLDivElement>) => {
     const coords = lastCursorSky.current;
     if (!coords) return;
@@ -891,7 +882,7 @@ export function FitsGLMapSurface({
         />
       )}
 
-      {/* Clicked-marker popup (custom; FitsGL has no Leaflet Popup). */}
+      {/* Clicked-marker popup. */}
       {popup && (() => {
         const q = QUALITY_LABELS.find((l) => l.value === popup.marker.redshift_quality);
         return (

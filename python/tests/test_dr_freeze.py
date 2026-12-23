@@ -260,7 +260,7 @@ class _EmptyBucket(str):
 
 
 def _purge_env(monkeypatch, c, *, osn=True):
-    import campfire.deploy.tiles as tiles
+    import campfire.deploy.r2 as r2
     swept = []
     _patch(monkeypatch, c)
     monkeypatch.setattr(main_cli, '_dr_osn_s3',
@@ -269,7 +269,7 @@ def _purge_env(monkeypatch, c, *, osn=True):
     def fake_delete(client, bucket, prefix):
         swept.append((client, bucket, prefix, len(c.rpc_calls)))
         return 4
-    monkeypatch.setattr(tiles, 'delete_r2_prefix', fake_delete)
+    monkeypatch.setattr(r2, 'delete_r2_prefix', fake_delete)
     return swept
 
 

@@ -1,9 +1,5 @@
 import { NextRequest } from 'next/server';
 import { createServiceClient } from '@/lib/supabase/server';
-import {
-  compositeTileThumbnail,
-  type MapLayerInfo,
-} from '@/lib/utils/tile-compositing';
 import { resolveFieldCutoutSourceResult, sourceMatchesDatasetVersion } from '@/lib/cutout/source';
 import { renderDisplayCutoutPng } from '@/lib/cutout/display';
 import { getAssetVersions } from '@/lib/asset-version';
@@ -17,7 +13,7 @@ type Kind = 'object' | 'target';
 /**
  * GET /api/og-image/[id]?kind=object|target[&v=<asset version>]
  *
- * Serves tile-composited RGB images publicly for social media crawlers.
+ * Serves RGB cutouts publicly for social media crawlers.
  * - No authentication required (unlike /api/tile-thumbnail)
  * - Returns image bytes directly
  * - Aggressive caching (1 week) since tiles rarely change; the `v` token
@@ -38,6 +34,11 @@ type Kind = 'object' | 'target';
 const OG_SIZE = 300;
 const OG_FOV = 5;
 const PUBLIC_WEEK = 'public, max-age=604800';
+
+/** The image may exist, but could not be rendered now: nothing may keep this answer. */
+function unavailable(): Response {
+  return new Response('Image unavailable', { status: 503, headers: { 'Cache-Control': 'no-store' } });
+}
 
 export async function GET(
   request: NextRequest,
@@ -98,18 +99,18 @@ export async function GET(
       return new Response('Image not found', { status: 404 });
     }
 
-    // FitsGL path (epic #337, Phase 5). Service-role client bypasses RLS, so
+    // The field's FitsGL pyramid. The service-role client bypasses RLS, so
     // requirePublic mirrors the fitsgl_datasets policy — an unpublished-backed
     // pyramid never serves this public route.
-    const [{ source: fitsglSrc, failed: fitsglUnresolved }, versions] = await Promise.all([
+    const [{ source, failed }, versions] = await Promise.all([
       resolveFieldCutoutSourceResult(supabase, obj.field, { requirePublic: true }),
       getAssetVersions(),
     ]);
+    if (!source && !failed) {
+      return new Response('Image not found', { status: 404 });
+    }
 
     const fieldVersion = versions.byField[obj.field];
-    const sourceMatchesVersion = sourceMatchesDatasetVersion(
-      fitsglSrc, versions.fitsglDatasetVersions[obj.field],
-    );
     const store = fieldVersion
       ? cutoutStoreFor({ field: obj.field, version: fieldVersion, size: OG_SIZE, fov: OG_FOV, ra: obj.ra, dec: obj.dec })
       : null;
@@ -123,60 +124,17 @@ export async function GET(
       }
     }
 
-    // A legacy composite rendered because the FitsGL source could not be
-    // resolved or its render failed is not stored under the FitsGL key (see
-    // /api/tile-thumbnail).
-    let fitsglFailed = fitsglUnresolved;
+    if (!source) return unavailable();
 
-    if (fitsglSrc) {
-      try {
-        const png = await renderDisplayCutoutPng(fitsglSrc, {
-          ra: obj.ra,
-          dec: obj.dec,
-          fovArcsec: OG_FOV,
-          outputSize: OG_SIZE,
-        });
-        if (store && sourceMatchesVersion) storeCutoutInBackground(store.key, png);
-        return new Response(new Uint8Array(png), {
-          status: 200,
-          headers: {
-            'Content-Type': 'image/png',
-            'Cache-Control': PUBLIC_WEEK, // 1 week
-          },
-        });
-      } catch (err) {
-        console.error('FitsGL OG-image render failed; falling back to PNG tiles:', err);
-        fitsglFailed = true;
-      }
-    }
-
-    // Get RGB map layer for this field
-    const { data: layers, error: layerErr } = await supabase
-      .from('map_layers')
-      .select('tile_base_url, min_zoom, max_zoom, tile_size, wcs_params, tile_version, is_default, filter')
-      .eq('field', obj.field)
-      .order('filter');
-
-    if (layerErr || !layers || layers.length === 0) {
-      return new Response('Image not found', { status: 404 });
-    }
-
-    const layer: MapLayerInfo = (
-      layers.find(l => l.filter === 'rgb')
-      || layers.find(l => l.is_default)
-      || layers[0]
-    ) as unknown as MapLayerInfo;
-
-    // Composite thumbnail (no shutters for OG images)
-    const png = await compositeTileThumbnail({
+    const png = await renderDisplayCutoutPng(source, {
       ra: obj.ra,
       dec: obj.dec,
-      layer,
-      outputSize: OG_SIZE,
       fovArcsec: OG_FOV,
+      outputSize: OG_SIZE,
     });
-    if (store && !fitsglFailed) storeCutoutInBackground(store.key, png);
-
+    if (store && sourceMatchesDatasetVersion(source, versions.fitsglDatasetVersions[obj.field])) {
+      storeCutoutInBackground(store.key, png);
+    }
     return new Response(new Uint8Array(png), {
       status: 200,
       headers: {
@@ -186,6 +144,6 @@ export async function GET(
     });
   } catch (error) {
     console.error('Error generating OG image:', error);
-    return new Response('Image not found', { status: 404 });
+    return unavailable();
   }
 }

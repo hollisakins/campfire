@@ -1,5 +1,5 @@
 // Per-observation color palette for map shutters and filter chips.
-// Extracted to a standalone file so it can be imported without pulling in Leaflet.
+// Extracted to a standalone file so it can be imported without pulling in the map viewer.
 
 export const OBSERVATION_COLORS = [
   '#00ff00', // lime green

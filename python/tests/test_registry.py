@@ -120,7 +120,7 @@ def test_row_for_photometry_pz_instrument_null():
 
 
 def test_tiles_are_not_registered():
-    # Decision F1-B: tiles are aggregated in map_layers, never per-object rows.
+    # Decision F1-B: map tiles never get per-object rows.
     assert reg.row_for_key(TILE_KEY, backend="r2", content_hash="etag:x",
                            size_bytes=1, content_type="image/png", bucket="tiles") is None
 

@@ -562,6 +562,8 @@ published to PyPI when that PR merges.
   chains and `run_process` / `run_combine` / `run_step` / `run_align` stay
   with each instrument; MIRI and Roman still call NIRCam's `run_combine`
   and `run_step`.
+- **The RGB modules' documentation no longer refers to the retired PNG map
+  tiles** (`nircam/rgb.py`, `nircam/trilogy.py`). No code changes.
 - **`cfpipe download --msa-only` fetches just the NIRSpec MSA metadata
   files, leaving the uncal files on MAST.** Useful when a reduction already
   has its rate products and the raw tree is missing a metafile: the MAST

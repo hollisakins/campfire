@@ -6,8 +6,14 @@ vi.mock('next/cache', () => ({ unstable_cache: (fn: () => unknown) => fn }));
 
 const db = vi.hoisted(() => ({
   publicity: { data: true as boolean | null, error: null as null | { message: string } },
-  layersError: null as null | { message: string },
+  datasetsError: null as null | { message: string },
 }));
+
+const dataset = (field: string) => ({
+  field, prefix: `fitsgl/${field}`, deployed_at: '2026-09-04T00:00:00+00:00',
+  source_hashes: { ne: { f444w: 'sha256:aa' } }, is_default: true,
+  tiles: ['ne'], bands: ['f444w'], pixel_scale: '30mas',
+});
 
 /** A thenable that also answers every builder method with itself. */
 function chain<T>(result: T) {
@@ -20,41 +26,31 @@ function chain<T>(result: T) {
 vi.mock('@/lib/supabase/server', () => ({
   createServiceClient: () => ({
     from: (table: string) => {
-      if (table === 'map_layers') {
-        return chain({
-          data: db.layersError ? null : [
-            { field: 'egs', filter: 'f444w', tile_version: 3 },
-            { field: 'cosmos', filter: 'f444w', tile_version: 7 },
-          ],
-          error: db.layersError,
-        });
-      }
       if (table === 'fitsgl_datasets') {
         return chain({
-          data: [{
-            field: 'egs', prefix: 'fitsgl/egs', deployed_at: '2026-09-04T00:00:00+00:00',
-            source_hashes: { ne: { f444w: 'sha256:aa' } }, is_default: true,
-            tiles: ['ne'], bands: ['f444w'], pixel_scale: '30mas',
-          }],
+          data: db.datasetsError ? null : [dataset('egs'), dataset('cosmos')],
+          error: db.datasetsError,
         });
       }
       return chain({ data: { deployed_at: '2026-09-01T00:00:00+00:00' } });
     },
-    rpc: async () => db.publicity,
+    // `db.publicity` is egs's; cosmos is always known to be public
+    rpc: async (_fn: string, params: { p_field: string }) =>
+      params.p_field === 'egs' ? db.publicity : { data: true, error: null },
   }),
 }));
 
 import { getAssetVersions } from './asset-version';
 
 beforeEach(() => {
-  db.layersError = null;
+  db.datasetsError = null;
   vi.spyOn(console, 'error').mockImplementation(() => {});
 });
 
 describe('getAssetVersions — input queries', () => {
   it('yields no versions at all when an input query fails (a truncated input list is not a version)', async () => {
     db.publicity = { data: true, error: null };
-    db.layersError = { message: 'db down' };
+    db.datasetsError = { message: 'db down' };
     const v = await getAssetVersions();
     expect(v.byField).toEqual({});
     expect(v.fitsglDatasetVersions).toEqual({});
@@ -97,6 +93,7 @@ describe('getAssetVersions — publish state', () => {
     const versions = await getAssetVersions();
     expect(versions.fitsglDatasetVersions).toEqual({
       egs: '2026-09-04T00:00:00+00:00',
+      cosmos: '2026-09-04T00:00:00+00:00',
     });
   });
 });

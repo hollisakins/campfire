@@ -32,10 +32,10 @@ from pathlib import Path
 
 import click
 
-# The tiles-bucket key namespace for FitsGL datasets. Disjoint from the PNG tile
-# keyspace (``<field>/<filter>/<z>/<x>/<y>.png`` — campfire-layout's ``tile`` product)
-# because everything here lives under a ``fitsgl/`` root that no field name collides
-# with, so FitsGL's prefix-scoped ledger diff/delete never touches the PNG pyramid.
+# The tiles-bucket key namespace for FitsGL datasets. Everything here lives under a
+# ``fitsgl/`` root that no field name collides with, so FitsGL's prefix-scoped ledger
+# diff/delete never touches the bucket's other keys: the stored cutouts
+# (``cutouts/<field>/…``) and the retired PNG map tiles (``<field>/<filter>/…``).
 # Composite and per-tile datasets are sibling prefixes (neither an ancestor of the
 # other), so a per-tile ledger delete can't reach the composite's objects.
 _FITSGL_ROOT = 'fitsgl'
@@ -137,7 +137,7 @@ def purge_cutout_store(creds, field: str) -> int:
     re-deployed pyramid orphans every stored cutout of the field. Returns the
     number of objects deleted.
     """
-    from campfire.deploy.tiles import delete_r2_prefix
+    from campfire.deploy.r2 import delete_r2_prefix
     return delete_r2_prefix(_tiles_client(creds), creds['bucket'], f"cutouts/{field}/")
 
 

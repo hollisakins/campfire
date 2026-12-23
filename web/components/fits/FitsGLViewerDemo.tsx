@@ -11,7 +11,7 @@
  * (`fitsgl serve`) or, later, a deployed `campfire-tiles` prefix.
  *
  * Loaded via `next/dynamic` with `ssr: false` (see the page) — the viewer needs
- * WebGL2 + a real DOM, exactly like the Leaflet map's `MapViewerWrapper`.
+ * WebGL2 + a real DOM, exactly like the map's `MapViewerWrapper`.
  */
 
 import { useMemo, useState } from 'react';

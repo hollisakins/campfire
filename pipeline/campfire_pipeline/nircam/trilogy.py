@@ -1,19 +1,9 @@
 """
 Trilogy-style RGB stretch for NIRCam mosaics.
 
-This is intentionally a small, dependency-light copy of the core RGB
-algorithm in ``python/campfire/deploy/tiles_engine.py`` (the
-``RGBConfig`` / ``RGBStretchParams`` dataclasses plus
-``compute_rgb_stretch_params`` and ``apply_rgb_stretch``). The deploy-
-side version is wrapped in tile-pyramid machinery (reprojection onto a
-unified output grid, supertile splitting, PNG pyramid build) that we
-don't need here — per-tile NIRCam mosaics for different filters already
-share a WCS, so the stretch can be applied to the pixel-aligned arrays
-directly.
-
-The eventual plan is to consolidate so ``tiles_engine`` imports from
-this module; until then the core compute / apply functions are kept in
-sync by hand. Edits to either side should be mirrored.
+Per-tile NIRCam mosaics of different filters share a WCS, so the stretch is
+applied to the pixel-aligned arrays directly. The web map has its own version
+of the algorithm, in FitsGL.
 """
 
 from __future__ import annotations
@@ -52,10 +42,7 @@ def compute_rgb_stretch_params(
     Precompute global blackpoint/whitepoint by sampling pixels from
     each filter's data.
 
-    Mirrors ``tiles_engine.compute_rgb_stretch_params`` but takes
-    already-loaded arrays (NaN where coverage is bad) instead of file
-    paths — the per-tile NIRCam workflow has these in hand once the i2d
-    cube has been opened.
+    The arrays are NaN where coverage is bad.
 
     Steps:
       1. ``rgb_lum_sum`` = sum of color weights across all filters
@@ -123,8 +110,7 @@ def apply_rgb_stretch(
     """
     Apply the trilogy log stretch to per-filter SCI data.
 
-    Verbatim port of ``tiles_engine.apply_rgb_stretch``. Per-pixel
-    ``lum_sum_2d`` handles the case where one filter is NaN at a pixel
+    The per-pixel ``lum_sum_2d`` handles the case where one filter is NaN at a pixel
     but others contribute, so the channel weighting renormalises rather
     than dropping the pixel.
 

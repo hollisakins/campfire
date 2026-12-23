@@ -2598,7 +2598,7 @@ def _purge_release_files(s3, bucket, tag, *, say):
     """Delete every file a purged release left under ``dr/<tag>/`` and check
     that none is left (a bulk delete answers per key and may refuse some).
     Returns None, or ``(area, error)`` for the first area not emptied."""
-    from campfire.deploy.tiles import delete_r2_prefix
+    from campfire.deploy.r2 import delete_r2_prefix
 
     def left(prefix):
         resp = s3.list_objects_v2(Bucket=bucket, Prefix=prefix, MaxKeys=1)
