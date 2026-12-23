@@ -11,6 +11,10 @@
 #   gratings    = list of gratings used in this observation
 #   program     = CAMPFIRE program slug (required, e.g. 'ember', 'jades')
 #   program_id  = (optional) JWST program ID; auto-detected from filename if omitted
+#   source_ids  = (optional, MSA) the only sources to reduce; default: every source of
+#                 the mask. A list of IDs, a range { min = 1, max = 99 } (either end can
+#                 be left out), or a list of ranges
+#   exclude_source_ids = (optional, MSA) sources not to reduce, in the same forms
 #
 # Per-observation stage overrides can be nested:
 #   [obs_name.stage1]
@@ -41,6 +45,7 @@
     files = ['jw05678001001*', 'jw05678002001*']
     gratings = ['G235M', 'G395M']
     program_id = 5678
+    exclude_source_ids = { min = 99000 }
 
     [example_uds_medium.stage1]
         subtract_2d = true

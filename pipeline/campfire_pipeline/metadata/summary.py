@@ -6,6 +6,7 @@ the pipeline and the deploy script.  Deploy reads the ECSV instead of
 re-scanning individual FITS files.
 """
 
+import re
 from collections import defaultdict
 from datetime import datetime, timezone
 from pathlib import Path
@@ -25,6 +26,16 @@ from campfire_pipeline.metadata.reader import (
 
 # Speed of light in km/s
 _C_KMS = 299792.458
+
+# The source of an exposure's spectrum or of a final one
+_SOURCE_FILE_RE = re.compile(r'(?:_nrs[12]_(\d+)|_(\d+)_spec)\.fits$')
+
+
+def _excluded_on_disk(obs_dir, sources):
+    """IDs of the sources outside *sources* that an earlier run made files of."""
+    found = {int(m[1] or m[2]) for p in obs_dir.glob('*.fits')
+             if (m := _SOURCE_FILE_RE.search(p.name))}
+    return sorted(s for s in found if s not in sources)
 
 
 def _earliest_reduced_at(values) -> str | None:
@@ -309,7 +320,8 @@ def generate_observation_summary(obs_name: str, obs_dir: Path,
                                   cfpipe_version: str = 'unknown',
                                   field: str = '',
                                   program_slug: str = '',
-                                  consensus_config: dict | None = None) -> Table:
+                                  consensus_config: dict | None = None,
+                                  sources=None) -> Table:
     """
     Discover all spec/zfit files for an observation, read their metadata,
     apply chi2-informed redshift consensus, and return an astropy Table.
@@ -331,6 +343,10 @@ def generate_observation_summary(obs_name: str, obs_dir: Path,
     consensus_config : dict, optional
         Redshift consensus parameters (delta_chi2_peak, dv_tolerance).
         Uses defaults if not provided.
+    sources : SourceSelection, optional
+        The observation's sources (``Observation.sources``). Files of any other
+        source get no row; ``meta['excluded_source_ids']`` lists the sources
+        they are of, and a deploy does not publish them.
 
     Returns
     -------
@@ -342,6 +358,13 @@ def generate_observation_summary(obs_name: str, obs_dir: Path,
     if not spec_files:
         log(f"No spec files found in {obs_dir}")
         return Table()
+
+    excluded = _excluded_on_disk(obs_dir, sources) if sources else []
+    if excluded:
+        log(f"Leaving out {len(excluded)} source(s) with files in {obs_dir} that "
+            f"observations.toml excludes")
+        spec_files = [p for p in spec_files
+                      if int(_SOURCE_FILE_RE.search(p.name)[2]) not in excluded]
 
     zfit_map = discover_zfit_files(obs_dir)
 
@@ -462,6 +485,8 @@ def generate_observation_summary(obs_name: str, obs_dir: Path,
     summary.meta['generated_at'] = datetime.now(timezone.utc).isoformat()
     summary.meta['n_sources'] = len(set(summary['source_id']))
     summary.meta['n_spectra'] = len(summary)
+    if excluded:
+        summary.meta['excluded_source_ids'] = excluded
 
     # Provenance is read ONCE from the FITS primary headers (authoritative) and
     # carried verbatim into the observation-level metadata — never recomputed

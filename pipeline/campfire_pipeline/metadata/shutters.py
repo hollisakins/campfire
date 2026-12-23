@@ -45,7 +45,7 @@ def _is_ifu(spec_file):
         return False
 
 
-def generate_shutters_table(obs_name, obs_dir, field):
+def generate_shutters_table(obs_name, obs_dir, field, sources=None):
     """Generate a shutters table for all sources in an observation.
 
     Processes each spec file individually to preserve grating information.
@@ -59,6 +59,8 @@ def generate_shutters_table(obs_name, obs_dir, field):
         Path to the observation products directory.
     field : str
         Field name (e.g. 'uds').
+    sources : SourceSelection, optional
+        The observation's sources (``Observation.sources``); others get no row.
 
     Returns
     -------
@@ -84,6 +86,8 @@ def generate_shutters_table(obs_name, obs_dir, field):
             source_id = int(parts[-1])
         except (ValueError, IndexError):
             log(f"Warning: cannot extract source_id from {spec_path.name}, skipping")
+            continue
+        if sources and source_id not in sources:
             continue
         source_files[source_id].append(str(spec_path))
 

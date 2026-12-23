@@ -65,7 +65,8 @@ def processing_options(f):
     """Decorator that adds --source-ids, --processes, --overwrite."""
     f = click.option('--source-ids', multiple=True, type=str, default=None,
                      cls=_VariadicOption, callback=_parse_source_ids,
-                     help='Source IDs to process (default: all).')(f)
+                     help='Source IDs to process, among those observations.toml '
+                          'allows (default: all of them).')(f)
     f = click.option('--processes', '-p', default=1, type=int,
                      help='Number of parallel processes.')(f)
     f = click.option('--overwrite', is_flag=True,
@@ -157,11 +158,21 @@ def _as_list(names):
     return list(names) if names else None
 
 
-def _resolve_source_ids(source_ids):
-    """Convert Click tuple to list or 'all'."""
-    if source_ids:
-        return list(source_ids)
-    return 'all'
+def _resolve_source_ids(source_ids, obs):
+    """--source-ids as a list, without the sources that observations.toml
+    excludes (`Observation.sources`), or 'all'. Fails if none is left."""
+    if obs.sources:
+        log(f"{obs.name}: observations.toml limits the sources to reduce ({obs.sources})")
+    if not source_ids:
+        return 'all'
+    excluded = [s for s in source_ids if s not in obs.sources]
+    if excluded:
+        message = (f"{obs.name}: observations.toml excludes source(s) "
+                   f"{', '.join(str(s) for s in excluded)}")
+        if len(excluded) == len(source_ids):
+            raise click.UsageError(f"{message}; no --source-ids left.")
+        log(f"WARNING: {message}; skipping them")
+    return [s for s in source_ids if s not in excluded]
 
 
 # ---------------------------------------------------------------------------
@@ -222,7 +233,7 @@ def stage2a(config, obs, source_ids, processes, overwrite, gratings, filters):
         _require_mode(obs_obj, 'msa', 'stage2a')
         _apply_modes(obs_obj, gratings, filters)
         stage_config = get_stage_config('stage2', cfg, obs_obj)
-        sids = _resolve_source_ids(source_ids)
+        sids = _resolve_source_ids(source_ids, obs_obj)
         _run_stage2a(obs_obj, stage_config, source_ids=sids, n_processes=processes, overwrite=overwrite, cfg=cfg)
 
 
@@ -239,7 +250,7 @@ def stage2b(config, obs, source_ids, processes, overwrite, gratings, filters):
         _require_mode(obs_obj, 'msa', 'stage2b')
         _apply_modes(obs_obj, gratings, filters)
         stage_config = get_stage_config('stage2', cfg, obs_obj)
-        sids = _resolve_source_ids(source_ids)
+        sids = _resolve_source_ids(source_ids, obs_obj)
         _run_stage2b(obs_obj, stage_config, source_ids=sids, n_processes=processes, overwrite=overwrite)
 
 
@@ -258,7 +269,7 @@ def stage3(config, obs, source_ids, processes, overwrite, gratings, filters):
             _run_ifu_stage3(cfg, obs_obj, processes, overwrite)
             continue
         stage_config = get_stage_config('stage3', cfg, obs_obj)
-        sids = _resolve_source_ids(source_ids)
+        sids = _resolve_source_ids(source_ids, obs_obj)
         run_stage3(obs_obj, stage_config, cfg, source_ids=sids, n_processes=processes, overwrite=overwrite)
 
 
@@ -304,7 +315,7 @@ def zfit(config, obs, source_ids, processes, overwrite, gratings, filters):
     for obs_name in obs:
         cfg, obs_obj, paths = _setup(config, obs_name)
         _apply_modes(obs_obj, gratings, filters)
-        sids = _resolve_source_ids(source_ids)
+        sids = _resolve_source_ids(source_ids, obs_obj)
         sids_list = sids if sids != 'all' else None
         _fit_redshifts(
             obs_name=obs_obj.name,
@@ -315,6 +326,7 @@ def zfit(config, obs, source_ids, processes, overwrite, gratings, filters):
             n_processes=processes,
             gratings=_as_list(gratings),
             filters=_as_list(filters),
+            sources=obs_obj.sources,
         )
 
 
@@ -349,7 +361,7 @@ def linefit(config, obs, source_ids, processes, overwrite, allow_auto, gratings,
         cfg = load_config(config)
         setup_environment(cfg)
         obs_obj = resolve_linefit_observation(obs_name, cfg)
-        sids = _resolve_source_ids(source_ids)
+        sids = _resolve_source_ids(source_ids, obs_obj)
         sids_list = sids if sids != 'all' else None
         counts = run_linefit(
             obs_obj, cfg,
@@ -417,7 +429,7 @@ def detect_stuck(config, obs, processes, source_ids, overwrite, gratings, filter
         # Force detection enabled (the user explicitly asked for it)
         stage_config['detect_stuck_shutters'] = True
 
-        sids = _resolve_source_ids(source_ids)
+        sids = _resolve_source_ids(source_ids, obs_obj)
         files = obs_obj.discover_files(ext='canonical', source_ids=sids)
         files = Observation.group_files(files)
         log(f'Found {len(files)} canonical files for {obs_name}')
@@ -655,7 +667,8 @@ def _run_summary(cfg, obs_obj):
                                                   cfpipe_version=version,
                                                   field=obs_obj.field,
                                                   program_slug=obs_obj.program,
-                                                  consensus_config=consensus_config)
+                                                  consensus_config=consensus_config,
+                                                  sources=obs_obj.sources)
     if len(summary_table) > 0:
         write_summary_ecsv(summary_table, obs_dir, obs_obj.name)
     else:
@@ -666,7 +679,8 @@ def _run_summary(cfg, obs_obj):
                            obs_stage_overrides=obs_obj.stage_overrides)
 
     # Generate shutters ECSV (for IFU: each target's aperture and the cube's field)
-    shutters_table = generate_shutters_table(obs_obj.name, obs_dir, obs_obj.field)
+    shutters_table = generate_shutters_table(obs_obj.name, obs_dir, obs_obj.field,
+                                             sources=obs_obj.sources)
     if len(shutters_table) > 0:
         write_shutters_ecsv(shutters_table, obs_dir, obs_obj.name)
     else:
@@ -750,7 +764,9 @@ def run(config, obs, source_ids, processes, overwrite,
     """Run multiple pipeline stages in sequence.
 
     --grating / --filter confine every stage to those settings; the summary
-    still covers every product on disk, since deploy reads it whole.
+    still covers every product on disk, since deploy reads it whole. The
+    sources that observations.toml excludes are left out of every stage and
+    of the summary.
     """
     from campfire_pipeline.nirspec.stage1 import run_stage1 as _run_stage1
     from campfire_pipeline.nirspec.stage2 import run_stage2a, run_stage2b
@@ -766,7 +782,7 @@ def run(config, obs, source_ids, processes, overwrite,
     for obs_name in obs:
         cfg, obs_obj, paths = _setup(config, obs_name)
         _apply_modes(obs_obj, gratings, filters)
-        sids = _resolve_source_ids(source_ids)
+        sids = _resolve_source_ids(source_ids, obs_obj)
 
         do_zfit, do_summary = (do_all or requested[k] for k in ('do_zfit', 'do_summary'))
         if obs_obj.mode == 'ifu':
@@ -811,6 +827,7 @@ def run(config, obs, source_ids, processes, overwrite,
                 n_processes=processes,
                 gratings=_as_list(gratings),
                 filters=_as_list(filters),
+                sources=obs_obj.sources,
             )
             # Re-generate summary with redshift results
             if do_summary:

@@ -11,6 +11,8 @@ from itertools import combinations
 from astropy.io import fits
 from astropy.table import Table
 
+from campfire_pipeline.nirspec.source_selection import SourceSelection
+
 
 # Two catalog entries within this separation sharing a slitlet are the
 # same physical source.  The gap between the largest known duplicate
@@ -171,6 +173,7 @@ class MetaFile:
     msametid: int
     shutter_table: Table = None
     source_table: Table = None
+    sources: SourceSelection = SourceSelection()    # the others are ignored
 
     def __post_init__(self):
         """Initialize Tables from HDUList if not already provided."""
@@ -178,6 +181,10 @@ class MetaFile:
             self.shutter_table = Table(self.hdul[2].data)
         if self.source_table is None:
             self.source_table = Table(self.hdul[3].data)
+
+    def _selected_rows(self, shutter_table):
+        """Mask of the rows that hold a source to reduce (:attr:`sources`)."""
+        return _source_rows(shutter_table) & self.sources.mask(shutter_table['source_id'])
 
     def _same_source_ids(self):
         """``{dropped: kept}`` for catalog entries that are one source under
@@ -198,7 +205,7 @@ class MetaFile:
                 self.shutter_table['msa_metadata_id'] == meta_id
             ]
             slitlet_sources = defaultdict(set)
-            for row in meta_rows[_source_rows(meta_rows)]:
+            for row in meta_rows[self._selected_rows(meta_rows)]:
                 slitlet_sources[int(row['slitlet_id'])].add(int(row['source_id']))
 
             for sids in slitlet_sources.values():
@@ -237,7 +244,7 @@ class MetaFile:
         count as one.
         """
         table = self.shutter_table
-        table = table[_source_rows(table) & _source_in_shutter(table)
+        table = table[self._selected_rows(table) & _source_in_shutter(table)
                       & ~_fixed_slit_rows(table)]
 
         shutters = defaultdict(list)    # (config, dither, shutter) -> (source, y)
@@ -283,13 +290,14 @@ class MetaFile:
     def duplicate_sources(self):
         """``{dropped: kept}``: the sources of this config that are not
         extracted because another one is, in the same shutter or as the same
-        source (:meth:`_shared_shutter_ids`, :meth:`_same_source_ids`)."""
+        source (:meth:`_shared_shutter_ids`, :meth:`_same_source_ids`). A
+        source that is not in :attr:`sources` is neither."""
         if not hasattr(self, '_cached_duplicates'):
             same = self._same_source_ids()
             shared = self._shared_shutter_ids(same)
             rows = self.shutter_table[
                 self.shutter_table['msa_metadata_id'] == self.msametid]
-            here = {int(s) for s in rows['source_id'][_source_rows(rows)]}
+            here = {int(s) for s in rows['source_id'][self._selected_rows(rows)]}
             found = {**same, **shared}
             for sid, kept in same.items():
                 found[sid] = shared.get(kept, kept)
@@ -298,7 +306,7 @@ class MetaFile:
         return self._cached_duplicates
 
     @classmethod
-    def load_for_rate_file(cls, rate_file):
+    def load_for_rate_file(cls, rate_file, sources=SourceSelection()):
 
         with fits.open(rate_file) as rf:
             MSAMETFL = rf[0].header['MSAMETFL']
@@ -307,12 +315,12 @@ class MetaFile:
         with fits.open(MSAMETFL) as mf:
             hdul = deepcopy(mf)
 
-        return cls(hdul, MSAMETFL, MSAMETID)
+        return cls(hdul, MSAMETFL, MSAMETID, sources=sources)
 
     @property
     def unique_source_ids(self):
         rows = self.shutter_table[self.shutter_table['msa_metadata_id'] == self.msametid]
-        ids = np.unique(rows['source_id'][_source_rows(rows)])
+        ids = np.unique(rows['source_id'][self._selected_rows(rows)])
 
         dropped = self.duplicate_sources
         if dropped:

@@ -87,6 +87,7 @@ def test_filter_exposures_by_source_ids(tmp_path):
         "jw07076020001_04101_00001_nrs1_117757.fits",
         "jw07076020001_04101_00001_nrs2_117757.fits",
     ]
+    assert _filter_exposures_by_source_ids(files, [117757], drop=True) == files[2:]
 
 
 def test_exposure_ref_is_stem_for_intermediates_else_none():

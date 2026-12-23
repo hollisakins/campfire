@@ -497,7 +497,8 @@ def _discover_gratings(workspace_dir):
 
 
 def fit_redshifts(obs_name, config, source_ids=None, overwrite=False,
-                    workspace_dir=None, gratings=None, n_processes=1, filters=None):
+                    workspace_dir=None, gratings=None, n_processes=1, filters=None,
+                    sources=None):
     """
     Run redshift fitting for all spectra in an observation.
 
@@ -520,6 +521,8 @@ def fit_redshifts(obs_name, config, source_ids=None, overwrite=False,
         always the gratings with *_spec.fits on disk, intersected with this.
     filters : list of str, optional
         Restrict fitting to spectra of these filters (case-insensitive, #446).
+    sources : SourceSelection, optional
+        The observation's sources (``Observation.sources``); others are not fitted.
     n_processes : int
         Number of parallel workers (default: 1).
     """
@@ -564,11 +567,13 @@ def fit_redshifts(obs_name, config, source_ids=None, overwrite=False,
         files = sorted(glob.glob(file_paths['input_path'] + f'/*{grating.lower()}*_spec.fits'))
         if wanted_filters is not None:
             files = [sf for sf in files if _spec_filter(sf) in wanted_filters]
+        if sources:
+            files = [sf for sf in files if int(sf.split('_')[-2]) in sources]
         if files:
             spec_files_by_grating[grating] = files
     if not spec_files_by_grating:
         logging.getLogger('nirspec_fitting').warning(
-            f"No *_spec.fits files of filter(s) {sorted(wanted_filters or [])} "
+            f"No *_spec.fits files of the selected filters and sources "
             f"in {workspace_dir} — nothing to fit")
         return 0
     gratings = [g for g in gratings if g in spec_files_by_grating]

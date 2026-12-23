@@ -81,6 +81,7 @@ from campfire_pipeline.nirspec.linelist import DOUBLETS_BY_NAME
 from campfire_pipeline.nirspec.redshift_reference import (
     RedshiftEntry, load_redshifts, redshifts_path,
 )
+from campfire_pipeline.nirspec.source_selection import SourceSelection
 from campfire_pipeline.metadata.science_hash import science_hash
 
 log = logging.getLogger('nirspec_linefit')
@@ -117,13 +118,14 @@ class LinefitObservation:
     (that file is the config plane's, pulled by ``campfire config pull`` and
     needed by the reduction stages, not by a post-inspection fit on already
     reduced products). ``stage_overrides`` is empty on this fallback:
-    per-observation ``[<obs>.line_fitting]`` overrides only apply when the
-    TOML is present.
+    per-observation ``[<obs>.line_fitting]`` overrides, and its selection of
+    sources, only apply when the TOML is present.
     """
     name: str
     workspace_dir: str
     reference_dir: str
     stage_overrides: dict = field(default_factory=dict)
+    sources: SourceSelection = SourceSelection()
 
 
 def resolve_linefit_observation(obs_name: str, config: dict | None = None):
@@ -539,7 +541,7 @@ def run_linefit(obs, config, source_ids=None, overwrite=False, n_processes=1,
                     f"first{' (falling back to zfit redshifts)' if allow_auto else ''}")
 
     spec_files = sorted(glob.glob(os.path.join(workspace, '*_spec.fits')))
-    wanted_sids = {str(s) for s in source_ids} if source_ids else None
+    wanted_sids = {str(s) for s in source_ids} if source_ids is not None else None
     wanted_gr = {g.lower() for g in gratings} if gratings else None
     wanted_filt = {f.lower() for f in filters} if filters else None
 
@@ -551,6 +553,8 @@ def run_linefit(obs, config, source_ids=None, overwrite=False, n_processes=1,
         grating = parsed['grating'].lower()
         source_id = parsed['source_id']
         if wanted_sids is not None and source_id not in wanted_sids:
+            continue
+        if obs.sources and source_id not in obs.sources:
             continue
         if wanted_gr is not None and grating not in wanted_gr:
             continue

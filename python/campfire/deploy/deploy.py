@@ -166,13 +166,14 @@ def _count_published_spectra(sb, spectra: list[dict]) -> int:
     return published
 
 
-def _filter_exposures_by_source_ids(files: list, source_ids: list[int]) -> list:
-    """Keep only canonical exposures whose trailing ``_<source_id>.fits`` is selected."""
-    allowed = {str(s) for s in source_ids}
+def _filter_exposures_by_source_ids(files: list, source_ids: list[int], *, drop: bool = False) -> list:
+    """Keep only canonical exposures whose trailing ``_<source_id>.fits`` is
+    selected (``drop``: is not)."""
+    named = {str(s) for s in source_ids}
     out = []
     for p in files:
         stem = p.name[:-len('.fits')] if p.name.endswith('.fits') else p.name
-        if stem.rsplit('_', 1)[-1] in allowed:
+        if (stem.rsplit('_', 1)[-1] in named) != drop:
             out.append(p)
     return out
 
@@ -493,6 +494,11 @@ def _build_nirspec_plan(
         exposure_files = discover_spectrum_exposures(obs_dir)
         if source_ids:
             exposure_files = _filter_exposures_by_source_ids(exposure_files, source_ids)
+        # Sources the observation excludes, reduced before it did (the pipeline's
+        # metadata/summary.py): their exposures are still on disk, unpublished.
+        excluded = summary.meta.get('excluded_source_ids')
+        if excluded:
+            exposure_files = _filter_exposures_by_source_ids(exposure_files, excluded, drop=True)
         rate_files = discover_rate_files(obs_dir)
         file_groups = [
             FileGroup('Final spectra (FITS)', finals),

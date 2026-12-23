@@ -412,14 +412,6 @@ def _write_spec_fits(path, wave, fnu, fnu_err):
     fits.HDUList([fits.PrimaryHDU(), hdu]).writeto(path, overwrite=True)
 
 
-class _Obs:
-    def __init__(self, name, workspace_dir, reference_dir):
-        self.name = name
-        self.workspace_dir = str(workspace_dir)
-        self.reference_dir = str(reference_dir)
-        self.stage_overrides = {}
-
-
 @pytest.fixture
 def workspace(tmp_path, monkeypatch):
     """A fake observation with two spectra and a synthetic R-curve."""
@@ -441,7 +433,7 @@ def workspace(tmp_path, monkeypatch):
     monkeypatch.setattr(spectral, 'load_r_curve',
                         lambda p: (np.array([2.87, 5.2]), np.array([700.0, 1300.0])))
     monkeypatch.setattr(config, 'get_r_curve_path', lambda g: f'/fake/{g}.fits')
-    return _Obs('obs1', ws, ref), ref, z
+    return st.LinefitObservation('obs1', str(ws), str(ref)), ref, z
 
 
 @pytest.mark.slow

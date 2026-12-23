@@ -11,6 +11,7 @@ import pytest
 from astropy.io import fits
 
 from campfire_pipeline.nirspec import stage2
+from campfire_pipeline.nirspec.source_selection import SourceSelection
 
 
 @pytest.mark.parametrize('stellarity, expected', [
@@ -42,7 +43,7 @@ def _run(tmp_path, monkeypatch, **kwargs):
     import jwst.pipeline
     monkeypatch.setattr(jwst.pipeline, 'Spec2Pipeline', FakeSpec2)
     monkeypatch.setattr(stage2, '_finalize_canonical', lambda *a, **k: None)
-    obs = types.SimpleNamespace(workspace_dir=str(tmp_path))
+    obs = types.SimpleNamespace(workspace_dir=str(tmp_path), sources=SourceSelection())
 
     assert stage2.run_stage2a_single_rate(str(rate), obs, **kwargs) == [1]
     assert len(calls) == 1

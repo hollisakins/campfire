@@ -141,6 +141,17 @@ published to PyPI when that PR merges.
   in a warning. `scripts/list_duplicate_sources.py` lists the ones already
   deployed.
 
+- **An MSA observation can name the sources to reduce.** Two optional keys in
+  `observations.toml`: `source_ids`, the only ones to reduce, and
+  `exclude_source_ids`, those to leave out. Each is a list of IDs, a range such
+  as `{ min = 99000 }`, or a list of ranges (#806). They hold for stages 2a, 2b
+  and 3, zfit, linefit, detect-stuck and the summary; `--source-ids` picks among
+  the sources they allow, and fails if it names only excluded ones. A target
+  that shares its light with an excluded source is extracted, not dropped as its
+  duplicate; if an earlier run dropped it, stage 2a needs `--overwrite`. Files
+  already made of an excluded source stay on disk, out of the summary and of the
+  next deploy. Observations without the keys are reduced as before.
+
 - **Align counts a saturated star once.** The matcher's offset histogram
   counted detections, and a saturated star is detected in many pieces: against
   a sparse star catalog two of them could outvote every real match, and the
