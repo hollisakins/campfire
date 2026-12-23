@@ -194,10 +194,7 @@ class TestSchema:
     def test_schema_mismatch_raises(self, tmp_path):
         db_path = tmp_path / "meta" / "campfire.db"
         s = LocalStore(db_path)
-        s._conn.execute(
-            "INSERT OR REPLACE INTO _meta (key, value) VALUES ('schema_version', '1')"
-        )
-        s._conn.commit()
+        s.set_meta("schema_version", "1")
         s.close()
 
         with pytest.raises(SchemaMismatchError):
@@ -615,7 +612,8 @@ class TestLineFits:
                                 _line_fit(11, "s11", "CAMPFIRE-J0001+0001", self.LINES)])
         store.delete_line_fits_by_spectrum_ids([10])
         assert {r[0] for r in store._conn.execute("SELECT spectrum_id FROM lines")} == {11}
-        store._conn.execute("UPDATE line_fits SET _synced_at = '2000-01-01'")
+        with store.writing():
+            store._conn.execute("UPDATE line_fits SET _synced_at = '2000-01-01'")
         store.purge_stale_line_fits("2001-01-01")
         assert store._conn.execute("SELECT COUNT(*) FROM lines").fetchone()[0] == 0
 
@@ -666,7 +664,8 @@ class TestPhotometry:
     def test_purge_takes_the_bands(self, store, sample_objects):
         store.upsert_objects(sample_objects)
         store.upsert_photometry([_match(7, "CAMPFIRE-J0001+0001", self.BANDS)])
-        store._conn.execute("UPDATE catalog_matches SET _synced_at = '2000-01-01'")
+        with store.writing():
+            store._conn.execute("UPDATE catalog_matches SET _synced_at = '2000-01-01'")
         assert store.purge_stale_photometry("2001-01-01") == 1
         assert store._conn.execute("SELECT COUNT(*) FROM photometry").fetchone()[0] == 0
 
@@ -811,20 +810,20 @@ class TestPurge:
     def test_purge_stale_objects(self, store, sample_objects):
         store.upsert_objects(sample_objects)
         # Force one object to appear stale
-        store._conn.execute(
-            "UPDATE objects SET _synced_at = '2026-01-01T00:00:00Z' WHERE object_name = 'CAMPFIRE-J0002+0002'"
-        )
-        store._conn.commit()
+        with store.writing():
+            store._conn.execute(
+                "UPDATE objects SET _synced_at = '2026-01-01T00:00:00Z' WHERE object_name = 'CAMPFIRE-J0002+0002'"
+            )
         purged = store.purge_stale_objects("2026-01-02T00:00:00Z")
         assert purged >= 1
 
     def test_purge_stale_spectra(self, store, sample_objects, sample_spectra):
         store.upsert_objects(sample_objects)
         store.upsert_spectra(sample_spectra)
-        store._conn.execute(
-            "UPDATE spectra SET _synced_at = '2026-01-01T00:00:00Z' WHERE spectrum_name = 'ember_cosmos_p1_prism_clear_200'"
-        )
-        store._conn.commit()
+        with store.writing():
+            store._conn.execute(
+                "UPDATE spectra SET _synced_at = '2026-01-01T00:00:00Z' WHERE spectrum_name = 'ember_cosmos_p1_prism_clear_200'"
+            )
         result = store.purge_stale_spectra("2026-01-02T00:00:00Z")
         assert result["purged_spectra"] >= 1
 

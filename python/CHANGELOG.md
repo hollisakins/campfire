@@ -17,6 +17,16 @@ pip install campfire-jwst==X.Y.Z
 
 ## Unreleased
 
+- **Several machines can use one `$CAMPFIRE_ROOT` at the same time.** Two
+  `campfire` commands on different hosts of a shared network drive could corrupt
+  the local index (`meta/campfire.db`), or lose what one of them recorded. The
+  index no longer uses SQLite's WAL mode, which works on one host only, and
+  processes take turns writing with a lock file (`campfire.db.lock`), held for
+  one transaction (#575). An existing index is converted the first time it is
+  opened. Update the client on every machine that shares it: an older one
+  switches it back.
+- **`Campfire()` opens an index you may only read.** The client no longer needs
+  write permission on `$CAMPFIRE_ROOT/meta` to answer queries.
 - **`push` and `deploy` leave out excluded sources.** An observation can now
   exclude sources from its reduction (`exclude_source_ids` and `source_ids` in
   `observations.toml`). Files an earlier run made of them are not published,

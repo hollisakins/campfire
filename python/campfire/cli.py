@@ -24,7 +24,7 @@ from .auth.credentials import CredentialManager
 from .auth.device_flow import run_device_flow
 from .auth.tokens import TokenManager
 from .catalog_model import CatalogModelMismatch, check_catalog_model
-from .exceptions import AuthenticationError, ClientTooOld
+from .exceptions import AuthenticationError, ClientTooOld, IndexBusy
 from ._version import __version__
 from .modality import (
     IMAGING,
@@ -253,14 +253,14 @@ def _sync_tail(api, store, *, full: bool, say=click.echo) -> None:
 
 class _CampfireGroup(click.Group):
     """The ``campfire`` group: a refusal that only an upgrade fixes (the API
-    refusing this release, a catalog model of another major) prints as one
-    message and exits 1, whichever command it surfaces from, never as a
-    traceback."""
+    refusing this release, a catalog model of another major), or a local index
+    another process keeps locked, prints as one message and exits 1, whichever
+    command it surfaces from, never as a traceback."""
 
     def invoke(self, ctx):
         try:
             return super().invoke(ctx)
-        except (ClientTooOld, CatalogModelMismatch) as e:
+        except (ClientTooOld, CatalogModelMismatch, IndexBusy) as e:
             click.echo(f"✗ {e}", err=True)
             sys.exit(1)
 

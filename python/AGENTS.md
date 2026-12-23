@@ -75,6 +75,12 @@ resend after a lost answer would be refused as another run's.
   anywhere else. Rows of `exposures`, `mosaics` and field `deployments` carry
   the instrument, and it is part of their identity.
 
+**The local index may be shared by several hosts** over a network drive.
+`LocalStore` is open read-only; whatever writes is a method marked `@writes` or runs
+inside `with store.writing():`, one transaction under a lock file. Never open
+`campfire.db` for writing any other way, never set WAL mode, and keep slow work
+(hashing, the network) outside `writing()`.
+
 **The local mirror schema is versioned.** Bumping `SCHEMA_VERSION` in
 `db/store.py` forces every user into a full resync, so batch shape changes into one bump.
 

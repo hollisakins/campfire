@@ -1,11 +1,11 @@
 """The local storage mirror never sinks a push (#575).
 
 `meta/campfire.db` is best-effort: it only supplies the next run's stat fast path.
-A mirror write that raises (on CANDIDE, two hosts wrote the SQLite file over NFS and
-left it "not a database") must leave the server registration in place, warn once,
+A mirror write that raises (a corrupted file, or one another process keeps locked) must leave the server registration in place, warn once,
 and let the remaining batches register.
 """
 import sqlite3
+from contextlib import contextmanager
 
 from campfire.deploy import push, registry
 from campfire.deploy.r2 import UploadTask
@@ -15,6 +15,10 @@ from campfire.storage.plan import PushPlan
 class BrokenStore:
     def __init__(self):
         self.calls = 0
+
+    @contextmanager
+    def writing(self):
+        yield self
 
     def upsert_storage_objects(self, rows):
         self.calls += 1

@@ -7,6 +7,7 @@ Session creation and manifest fetching are delegated to the ``api`` subpackage.
 import hashlib
 import json
 import sys
+import time
 import zlib
 from concurrent.futures import ThreadPoolExecutor, as_completed
 from datetime import datetime, timedelta, timezone
@@ -877,6 +878,10 @@ def _download_and_verify_key(
         raise DownloadError(f"Failed to download {key}: {e}")
 
 
+#: How often a download records the files it finished.
+RECORD_EVERY_S = 5.0
+
+
 def download_objects(
     api_client,
     observations: List[str],
@@ -951,33 +956,38 @@ def download_objects(
     dl_session = download_session or create_download_session(max_workers)
 
     # Shared transfer harness: workers only touch the network/disk; the
-    # mark_object_synced bookkeeping runs on this thread per completed file
-    # (the SQLite store is single-threaded), so an interrupted run resumes at
-    # file granularity on the next invocation.
+    # bookkeeping runs on this thread (the SQLite store is single-threaded),
+    # every few seconds: a write costs many round trips on a network drive.
     from .storage.transfer import run_transfers
 
+    done: List[dict] = []
+    recorded_at = time.monotonic()
+
     def _record(obj: dict, result: dict) -> None:
-        store.mark_object_synced(
-            storage_key=result["storage_key"],
-            local_path=result["local_path"],
-            local_file_hash=result["local_file_hash"],
-            local_file_size=result["local_file_size"],
-            local_file_mtime=result["local_file_mtime"],
-        )
+        nonlocal recorded_at
+        done.append(result)
+        if time.monotonic() - recorded_at > RECORD_EVERY_S:
+            store.mark_objects_synced(done)
+            done.clear()
+            recorded_at = time.monotonic()
 
     def _report(obj: dict, e: Exception) -> None:
         tqdm.write(f"  Failed: {obj['storage_key']}: {e}")
 
-    result = run_transfers(
-        fetchable,
-        lambda r: _download_and_verify_key(
-            r, urls[r["storage_key"]], products_dir, dl_session),
-        max_workers=max_workers,
-        desc="Downloading",
-        label=lambda r: r["storage_key"],
-        on_success=_record,
-        on_failure=_report,
-    )
+    try:
+        result = run_transfers(
+            fetchable,
+            lambda r: _download_and_verify_key(
+                r, urls[r["storage_key"]], products_dir, dl_session),
+            max_workers=max_workers,
+            desc="Downloading",
+            label=lambda r: r["storage_key"],
+            on_success=_record,
+            on_failure=_report,
+        )
+    finally:                        # an interrupted run resumes after its last file
+        if done:
+            store.mark_objects_synced(done)
     stats["downloaded"] = result.succeeded
     stats["failed"] = result.failed
 
