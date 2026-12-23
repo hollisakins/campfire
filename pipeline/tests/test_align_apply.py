@@ -541,3 +541,12 @@ def test_detection_fingerprint_follows_diagonal_striping():
     fp = apply_mod._detect_fingerprint(base, cfg)
     assert fp == apply_mod._detect_fingerprint(dict(base), cfg)
     assert fp != apply_mod._detect_fingerprint({**base, 'CFP_DIAG': 'c'}, cfg)
+
+
+def test_detection_fingerprint_follows_the_positions_version(monkeypatch):
+    """Detections stored before the centering changed are made again."""
+    from campfire_pipeline.imaging.refcat import extract
+    from campfire_pipeline.nircam.align import apply as apply_mod
+    fp = apply_mod._detect_fingerprint({}, {})
+    monkeypatch.setattr(extract, 'POSITIONS_VERSION', extract.POSITIONS_VERSION - 1)
+    assert fp != apply_mod._detect_fingerprint({}, {})

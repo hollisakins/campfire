@@ -592,8 +592,9 @@ def _build_fingerprint(paths, absolute_hash, tie_cfg, build_cfg,
                        centroid_arcsec, tiles):
     """What a reference-catalog build's extracted tiles depend on: the
     exposures (name, size and modification time, so a re-processed or
-    re-aligned exposure counts as changed), the absolute catalog, and the tie
-    and build settings."""
+    re-aligned exposure counts as changed), the absolute catalog, the tie and
+    build settings, and the version of the code that measures positions."""
+    from campfire_pipeline.imaging.refcat.extract import POSITIONS_VERSION
     def _stat(p):
         st = os.stat(p)
         return [os.path.basename(p), st.st_size, st.st_mtime_ns]
@@ -602,7 +603,8 @@ def _build_fingerprint(paths, absolute_hash, tie_cfg, build_cfg,
          'absolute': absolute_hash,
          'tie': {k: tie_cfg[k] for k in sorted(tie_cfg)},
          'build': {k: build_cfg[k] for k in sorted(build_cfg)},
-         'centroid': centroid_arcsec, 'tiles': list(tiles)},
+         'centroid': centroid_arcsec, 'tiles': list(tiles),
+         'positions': POSITIONS_VERSION},
         sort_keys=True, default=str)
     return hashlib.sha256(token.encode()).hexdigest()[:16]
 

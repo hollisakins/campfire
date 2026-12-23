@@ -111,6 +111,16 @@ published to PyPI when that PR merges.
 
 ### Algorithm
 
+- **A faint source beside a brighter one keeps its own position.** The two
+  centering passes of source detection (`refcat/extract.py`) could walk a
+  deblended source up its neighbor's profile, so both got the neighbor's
+  position: 14% of the rows extracted for a NEP reference catalog. A pass
+  is now undone for a source it leaves less than twice as near its own
+  detection as any other. Only such sources move; the rows, their fluxes and
+  every other position are unchanged. Applies to `refcat build` and to the
+  detections align makes on every instrument's exposures. Detections stored
+  in the exposures are made again the next time align solves them (Roman:
+  the next `process`). A reference catalog changes when it is built again.
 - **NIRSpec: two sources with the same light in one MSA shutter give one
   spectrum.** Two catalog sources less than 0.2" apart along the slit in the
   same shutter were both extracted, so the same light was published twice,

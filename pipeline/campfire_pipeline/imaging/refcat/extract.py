@@ -124,6 +124,38 @@ def _find_sibling_err(mosaic_path):
 _SEP_THETA_MAX = float(np.nextafter(np.float32(np.pi / 2), np.float32(0)))
 
 
+#: Bump when :func:`sep_extract_sources` gives other positions for the same
+#: pixels and settings: detections stored by an earlier version are made again
+#: (2: a source is no longer centered on its neighbor).
+POSITIONS_VERSION = 2
+
+
+def _own_positions(x, y, x_before, y_before, detections, limit=np.inf):
+    """The positions ``(x, y)`` a centering pass gave, except for the sources
+    it took away from their own peak, which keep ``(x_before, y_before)``.
+
+    A window centered on a faint source beside a brighter one climbs the
+    brighter one's profile and ends on its peak, so both get one position
+    (14% of the rows of a NEP reference catalog). A source counts as taken
+    away unless it is at least twice as near its own detection as any other of
+    the *detections* (``(n, 2)`` pixel positions, row-aligned). So no two
+    sources share a position, while an isolated one may move as far as its
+    shape asks for: a plain limit on the distance, short enough to hold the
+    neighbors, also keeps lopsided galaxies from being centered on their
+    cores. A move of *limit* pixels or more is undone too.
+    """
+    from scipy.spatial import cKDTree
+    ok = (np.isfinite(x) & np.isfinite(y)
+          & (np.hypot(x - x_before, y - y_before) < limit))
+    x, y = np.where(ok, x, x_before), np.where(ok, y, y_before)
+    distance, index = cKDTree(detections).query(np.column_stack([x, y]), k=2)
+    own = np.hypot(x - detections[:, 0], y - detections[:, 1])
+    first_is_own = index[:, 0] == np.arange(len(x))
+    other = np.where(first_is_own, distance[:, 1], distance[:, 0])
+    keep = own < 0.5 * other            # inf where there is no other
+    return np.where(keep, x, x_before), np.where(keep, y, y_before)
+
+
 def sep_extract_sources(sci, err, *, mask=None, snr_thresh=3.0, minarea=15,
                         deblend_nthresh=32, deblend_cont=0.001,
                         filter_fwhm=1.5, centroid_sigma=None,
@@ -223,7 +255,10 @@ def sep_extract_sources(sci, err, *, mask=None, snr_thresh=3.0, minarea=15,
         seg_id=ids, segmap=segmap, mask=snr_mask, normflux=flux_snr, subpix=5,
     )
     sigma = 2.0 / 2.35 * rhalf
-    xwin, ywin, _ = sep.winpos(snr, objs["x"], objs["y"], sigma, mask=snr_mask)
+    x0, y0 = np.asarray(objs["x"], float), np.asarray(objs["y"], float)
+    detections = np.column_stack([x0, y0])
+    xwin, ywin, _ = sep.winpos(snr, x0, y0, sigma, mask=snr_mask)
+    xwin, ywin = _own_positions(xwin, ywin, x0, y0, detections)
     if centroid_sigma:
         # Fixed narrow window on the science image, started from the adaptive
         # positions: the centroid of the core. The adaptive window follows each
@@ -235,10 +270,7 @@ def sep_extract_sources(sci, err, *, mask=None, snr_thresh=3.0, minarea=15,
         xn, yn, _ = sep.winpos(sci0, xwin, ywin,
                                np.full(len(objs), float(centroid_sigma)),
                                mask=snr_mask)
-        ok = (np.isfinite(xn) & np.isfinite(yn)
-              & (np.hypot(xn - xwin, yn - ywin) < 5.0))
-        xwin = np.where(ok, xn, xwin)
-        ywin = np.where(ok, yn, ywin)
+        xwin, ywin = _own_positions(xn, yn, xwin, ywin, detections, limit=5.0)
 
     # Photometry on the SCI map (Kron + small-source circle fallback)
     flux, fluxerr, _, _ = _kron_with_circle_fallback(

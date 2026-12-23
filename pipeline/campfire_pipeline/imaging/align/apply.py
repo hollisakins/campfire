@@ -397,14 +397,18 @@ _OPTIONAL_PIXEL_STEPS = ('CFP_DIAG', 'CFP_SBKG')
 
 def _detect_fingerprint(header, detect_cfg):
     """What a detection list depends on: the exposure's pixels (through the
-    stamps of the steps that made them) and the detection settings."""
+    stamps of the steps that made them), the detection settings, and the
+    version of the code that measures the positions."""
     import hashlib
     import json
+
+    from campfire_pipeline.imaging.refcat.extract import POSITIONS_VERSION
     steps = {k: str(header.get(k, '')) for k in _PIXEL_STEPS}
     steps.update({k: str(header[k]) for k in _OPTIONAL_PIXEL_STEPS
                   if k in header})
     parts = {'steps': steps,
-             'detect': {k: detect_cfg[k] for k in sorted(detect_cfg)}}
+             'detect': {k: detect_cfg[k] for k in sorted(detect_cfg)},
+             'positions': POSITIONS_VERSION}
     # The masked DQ bits enter only when they differ from the default, so the
     # lists stored before they were recorded (NIRCam, MIRI) stay valid.
     dq_bits = detect_dq_bits(header)
