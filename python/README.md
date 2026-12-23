@@ -124,6 +124,18 @@ cfpipe nirspec linefit --obs ember_uds_p4   # pipeline: fits at the inspected re
 campfire deploy lines --obs ember_uds_p4    # line_fits rows (+ _lines.fits on OSN)
 ```
 
+A NIRSpec deploy moves the MSA shutter positions into the frame of the field's NIRCam mosaics, so
+that they sit right on the map. It needs two files:
+
+- the catalog NIRCam is aligned to, named in `[<field>.nircam.align]` of `fields.toml`. A field
+  without one keeps the raw positions.
+- the catalog the MSA was planned with, `products/nirspec/<obs>/<obs>_msacat.csv`. Export it by
+  hand from APT, as a CSV with `RA` and `DEC` columns in degrees.
+
+If the field has an align catalog but the correction fails (a file is missing, too few matches),
+the deploy says why and keeps the positions that are already in the database.
+`--skip-astrometry` writes the raw ones.
+
 ### 2c. Pull a data release
 
 ```bash

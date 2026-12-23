@@ -529,6 +529,36 @@ def _refcat_hash(path):
     return h.hexdigest()[:8]
 
 
+def _align_table(field, profile):
+    """The ``align`` table of an instrument's settings of *field* in
+    fields.toml, ``{}`` without one."""
+    from campfire.deploy.fields import load_fields_toml
+    align = profile.field_config(load_fields_toml().get(field)).get('align')
+    return align if isinstance(align, dict) else {}
+
+
+def _align_catalog_name(align):
+    """The catalog an ``align`` table names: ``reference``, else ``absolute``
+    (older name ``refcat``); None when it names none."""
+    reference = align.get('reference')
+    return (reference if isinstance(reference, str) and reference
+            else align.get('absolute') or align.get('refcat') or None)
+
+
+def _astrom_cats_dir(field, profile):
+    return _resolve_imaging_dirs(
+        profile.catalog_instrument or profile.instrument, field)['reference'] / 'astrom_cats'
+
+
+def align_catalog(field, profile=None):
+    """Path of the catalog *field*'s mosaics are aligned to (``profile``'s,
+    NIRCam's when omitted), whether or not the file is on this machine; None
+    when fields.toml names none for the field."""
+    profile = profile or imaging_profile(None)
+    name = _align_catalog_name(_align_table(field, profile))
+    return _astrom_cats_dir(field, profile) / name if name else None
+
+
 def check_alignment(field, exposures, profile=None):
     """Alignment guard: a deployed exposure of an align-enabled field is
     aligned to the catalog the field's config names.
@@ -564,23 +594,18 @@ def check_alignment(field, exposures, profile=None):
     """
     profile = profile or imaging_profile(None)
     try:
-        from campfire.deploy.fields import load_fields_toml
-        section = profile.field_config(load_fields_toml().get(field))
+        align = _align_table(field, profile)
     except RuntimeError:                      # no $CAMPFIRE_ROOT: nothing to check
         return
-    align = section.get('align') or {}
-    if not isinstance(align, dict) or not align.get('enabled'):
+    if not align.get('enabled'):
         return
-    reference = align.get('reference')
-    name = (reference if isinstance(reference, str) and reference
-            else align.get('absolute') or align.get('refcat'))
+    name = _align_catalog_name(align)
     if not name:
         raise RuntimeError(
             f"Refusing to deploy exposures of '{field}': align is enabled but "
             f"[{field}.align] names no catalog (absolute / reference).")
     reference_dir = _resolve_imaging_dirs(profile.instrument, field)['reference']
-    catalog_dir = _resolve_imaging_dirs(
-        profile.catalog_instrument or profile.instrument, field)['reference'] / 'astrom_cats'
+    catalog_dir = _astrom_cats_dir(field, profile)
     by_filter = {str(k).lower(): v for k, v in
                  (align.get('reference_by_filter') or {}).items()}
     hashes = {}
