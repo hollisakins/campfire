@@ -40,7 +40,7 @@ NOTICE_S = 3.0
 def write_lock(db_path: Path) -> Iterator[None]:
     """Hold the write lock of the index at *db_path*, waiting for its turn."""
     path = Path(f"{db_path}.lock")
-    me = f"pid {os.getpid()} on {socket.gethostname()}\n{uuid.uuid4().hex}\n"
+    me = _name()
     _acquire(path, me, db_path)
     since = time.time()
     _held.add(path)
@@ -49,9 +49,15 @@ def write_lock(db_path: Path) -> Iterator[None]:
         yield
     finally:
         _held.discard(path)
-        # held this long, it may have been taken over (a laptop that slept)
-        if time.time() - since < STALE_S or (_read(path) or ("",))[0] == me:
+        if time.time() - since < STALE_S:
             path.unlink(missing_ok=True)
+        else:                       # it may have been taken over (a laptop that slept)
+            _remove(path, me, if_stale=False)
+
+
+def _name() -> str:
+    """What a lock says: who holds it, and an id of its own."""
+    return f"pid {os.getpid()} on {socket.gethostname()}\n{uuid.uuid4().hex}\n"
 
 
 def _acquire(path: Path, me: str, db_path: Path) -> None:
@@ -59,8 +65,7 @@ def _acquire(path: Path, me: str, db_path: Path) -> None:
     told, pause = False, 0.01
     while not _create(path, me):
         held = _read(path)
-        if held and time.time() - held[1] > STALE_S:
-            _clear_stale(path, held[0])
+        if held and _stale(held) and _remove(path, held[0], if_stale=True):
             continue
         waited = time.monotonic() - start
         who = (held[0].partition("\n")[0] if held else "") or "another process"
@@ -98,20 +103,31 @@ def _read(path: Path) -> Optional[tuple[str, float]]:
         return None
 
 
-def _clear_stale(path: Path, text: str) -> None:
-    """Remove the stale lock that says *text*. Moved aside first, which one
-    waiting process alone can do; if what it moved is a newer lock (another one
-    cleared the stale lock and took its turn), it goes back."""
-    aside = path.with_name(f"{path.name}.{uuid.uuid4().hex}")
+def _stale(held: tuple[str, float]) -> bool:
+    return time.time() - held[1] > STALE_S
+
+
+def _remove(path: Path, text: str, *, if_stale: bool) -> bool:
+    """Remove the lock that says *text*, and never one that followed it. Each
+    lock has its own id, and whoever creates the file named after that id is the
+    one process that may remove it. False when that is another process.
+
+    One that was killed here leaves that file, a lock like any other: it is
+    removed in the same way once it is stale."""
+    lock_id = text.partition("\n")[2].strip() or "unnamed"
+    claim = path.with_name(f"{path.name}.{lock_id}")
+    if not _create(claim, _name()):
+        other = _read(claim)
+        if other and _stale(other):
+            _remove(claim, other[0], if_stale=True)
+        return False
     try:
-        os.rename(path, aside)
-    except FileNotFoundError:
-        return
-    held = _read(aside)
-    if held and held[0] != text:
-        os.rename(aside, path)
-    else:
-        aside.unlink(missing_ok=True)
+        held = _read(path)
+        if held and held[0] == text and (_stale(held) or not if_stale):
+            path.unlink(missing_ok=True)
+    finally:
+        claim.unlink(missing_ok=True)
+    return True
 
 
 #: The locks this process holds, and the one thread that renews them.

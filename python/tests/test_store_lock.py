@@ -247,10 +247,32 @@ def test_a_stale_lock_is_taken_over(db, held):
     assert _files(db) == ["campfire.db"]
 
 
-def test_a_lock_taken_over_by_another_process_first_is_given_back(held):
-    lock._clear_stale(held, "the stale lock this process saw\n")
+@pytest.mark.parametrize("seen", ["pid 7 on n21\ndef\n", ""])
+def test_a_lock_that_followed_the_stale_one_is_never_moved(held, monkeypatch, seen):
+    """Another process cleared the stale lock this one saw, and took its turn."""
+    read = lock._read
+
+    def watched(path):
+        assert held.exists()                        # not gone even for a moment: a third would take it
+        return read(path)
+    monkeypatch.setattr(lock, "_read", watched)
+    assert lock._remove(held, seen, if_stale=True)
     assert held.read_text() == "pid 123 on n31\nabc\n"
-    assert not list(held.parent.glob("campfire.db.lock.*"))
+    assert _files(held.with_suffix("")) == ["campfire.db", "campfire.db.lock"]
+
+
+def test_one_process_alone_removes_a_stale_lock(held):
+    old = time.time() - lock.STALE_S - 5
+    os.utime(held, (old, old))
+    claim = Path(f"{held}.abc")
+    claim.write_text("pid 7 on n21\ndef\n")         # another process is about to
+    assert not lock._remove(held, "pid 123 on n31\nabc\n", if_stale=True)
+    assert held.exists() and claim.exists()
+    os.utime(claim, (old, old))                     # it was killed before it did
+    assert not lock._remove(held, "pid 123 on n31\nabc\n", if_stale=True)
+    assert held.exists() and not claim.exists()
+    assert lock._remove(held, "pid 123 on n31\nabc\n", if_stale=True)
+    assert _files(held.with_suffix("")) == ["campfire.db"]
 
 
 def test_a_live_lock_is_renewed_and_only_its_owner_removes_it(tmp_path, monkeypatch):
