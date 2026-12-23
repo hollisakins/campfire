@@ -73,6 +73,7 @@ A spectrum's header holds its data-quality flags, file details (ⓘ) and downloa
 
 - **Line markers** draws emission lines at the redshift of the **z** box and slider
 - **Fits** overlays the redshift fit and the line fit; a dot marks a line fit made before the redshift changed or the spectrum was re-reduced
+- **Bin** averages the drawn 1D spectrum over 2 to 16 pixels, weighted by inverse variance; the 2D panel, the fits and the downloads are not binned
 - **Zoom** (the default) and **Pan** set what a drag does; **Home**, or a double-click, resets the view
 - The last button opens the plot full screen
 
