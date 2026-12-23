@@ -116,6 +116,24 @@ def test_field_scope_selects_nircam_rows(tmp_path):
     assert not plan_obs.deletable
 
 
+@pytest.mark.parametrize('scope', ['observation', 'field'])
+def test_scope_larger_than_one_server_response_is_read_whole(tmp_path, scope):
+    # The server cuts a response at its row cap without saying so (#929).
+    def key(i):
+        return (SPEC_KEY.replace('12345', str(i)) if scope == 'observation'
+                else NIRCAM_KEY.replace('jw1', f'jw{i}'))
+    rows = [{"id": i, "storage_key": key(i), "content_hash": _sha256(b"deployed"),
+             "observation": None, "field": None, scope: "x",
+             "bucket": "data", "status": "active"} for i in range(1200)]
+    _make_local(tmp_path, key(1199), b"deployed")
+
+    plan = reg.plan_delete_local(FakePostgrest(tables={'storage_objects': rows}, max_rows=1000),
+                                 "x" if scope == 'observation' else None, tmp_path,
+                                 field="x" if scope == 'field' else None)
+    assert [k for _, k, _ in plan.deletable] == [key(1199)]
+    assert plan.absent == [key(i) for i in range(1199)]
+
+
 def test_exposure_with_only_its_variance_changed_is_kept(tmp_path):
     # Not pushed yet, so the new variance is nowhere in the cloud.
     def exposure(var):
