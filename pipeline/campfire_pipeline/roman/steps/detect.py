@@ -38,8 +38,9 @@ DETECT_KEYS = ('fwhm', 'snr_thresh', 'minarea', 'deblend_nthresh',
 #: Primary card: the fingerprint of the settings the detections were made with.
 FINGERPRINT_CARD = 'SRCFP'
 EXTNAME = 'ALGNCAT'
-#: Bump when the table changes for the same settings (2: the ``sat`` column).
-_CATALOG_VERSION = 2
+#: Bump when the table changes for the same settings (2: the ``sat`` column;
+#: 3: a source is no longer centered on its neighbor).
+_CATALOG_VERSION = 3
 _SATURATED, _DO_NOT_USE = 2, 1
 
 
