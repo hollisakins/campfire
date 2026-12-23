@@ -162,7 +162,7 @@ Fixed-slit exposures go through the same steps. Only the primary slit of the exp
 
 | Quantity | Unit |
 |---|---|
-| Wavelength | µm (vacuum) |
+| Wavelength | µm (vacuum, observed frame) |
 | 1D flux density, `fnu` columns | µJy |
 | 1D flux density, `flam` columns | erg s⁻¹ cm⁻² Å⁻¹ |
 | 2D spectrum and its uncertainty (`SCI`, `ERR`) | MJy per pixel |

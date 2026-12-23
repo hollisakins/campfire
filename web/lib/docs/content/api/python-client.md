@@ -406,7 +406,7 @@ Opens a spectrum as a `SpectrumData`. A downloaded file is read from disk; other
 
 | Attribute | Type | Description |
 |---|---|---|
-| `wavelength` | numpy array | Wavelength, µm |
+| `wavelength` | numpy array | Observed wavelength (vacuum), µm |
 | `fnu`, `fnu_err` | numpy array | Flux density f_ν and its uncertainty, µJy |
 | `flam`, `flam_err` | numpy array | Flux density f_λ and its uncertainty, erg s⁻¹ cm⁻² Å⁻¹ (computed from f_ν when the file has none) |
 | `valid` | numpy array | True where the flux is finite and the uncertainty positive |
@@ -421,7 +421,8 @@ spec = cf.open_spectrum('capers_egs_p3_prism_clear_11585')
 print(spec)
 # SpectrumData(capers_egs_p3_prism_clear_11585, PRISM, 419 pixels, 0.55-5.37 μm)
 
-spec.plot(flux_unit='fnu')      # or flux_unit='flam'
+spec.plot()                     # f_ν
+spec.plot(flux_unit='flam')     # f_λ, as the portal shows by default
 
 import matplotlib.pyplot as plt
 plt.step(spec.wavelength, spec.fnu, where='mid')

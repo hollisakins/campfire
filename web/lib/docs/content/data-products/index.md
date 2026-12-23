@@ -54,6 +54,18 @@ The imaging tables are `mosaics` (one row per filter of one instrument on one ti
 
 `campfire sync` copies the catalog to your machine. A [data release](/docs/releases) holds the same tables as they were on the date it was frozen, without the photometry, and adds a `files` table listing every data file with its checksum.
 
+### Tables exported from the portal
+
+The catalog page exports a filtered selection as a CSV file, with one row per object or per spectrum. A CSV file does not carry units. The columns that have one are:
+
+| Column | Unit |
+|--------|------|
+| `ra`, `dec`, `distance_degrees` | degrees (ICRS) |
+| `exposure_time`, `max_exposure_time` | s |
+| `f_<band>`, `e_<band>` (flux density and its uncertainty) | µJy |
+| `mag_<band>` | AB magnitude |
+| `flux_<line>` | erg s⁻¹ cm⁻² |
+
 ## Versions
 
 Each product records the software it was made with. For a spectrum, the `spectra` table gives the version of `campfire-pipeline` (`cfpipe_version`), the version of the JWST calibration pipeline (`cal_version`) and the CRDS context of its reference files (`crds_context`); the same version of `campfire-pipeline` is in the FITS header as `CMPFRVER`. For a mosaic, the manifest gives the `campfire-pipeline` version that built it and, for each input exposure, the calibration software version and the CRDS context. These change when data are reduced again.

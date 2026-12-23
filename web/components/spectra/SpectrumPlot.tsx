@@ -601,7 +601,7 @@ export const SpectrumPlot: React.FC<SpectrumPlotProps> = ({
       font: { family: 'Inter, system-ui, sans-serif', color: plotColors.text },
       // X-axis: Shared wavelength axis for both 2D and 1D spectra (linked zoom/pan)
       xaxis: {
-        title: { text: 'Wavelength (μm)' },
+        title: { text: 'Observed wavelength (μm)' },
         gridcolor: plotColors.grid,
         zerolinecolor: plotColors.grid,
         ...axisTicks(plotColors),

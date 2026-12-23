@@ -296,7 +296,7 @@ export const MultiSpectrumViewer: React.FC<MultiSpectrumViewerProps> = ({
       hovermode: 'x unified',
       legend: { uirevision: 'constant' },
       xaxis: {
-        title: { text: 'Observed Wavelength (μm)', standoff: 10 },
+        title: { text: 'Observed wavelength (μm)', standoff: 10 },
         gridcolor: plotColors.grid,
         zerolinecolor: plotColors.grid,
         ...axisTicks(plotColors),
