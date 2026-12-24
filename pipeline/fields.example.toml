@@ -61,6 +61,8 @@
 #                 (uncal selection, per-exposure stages, mosaic resample).
 #                 Same brace syntax as `files`. Per-step `files_to_skip`
 #                 (e.g. under `[field.nircam.resample]`) stacks on top.
+#       shutter_catalog = [field.nircam] only: the catalog NIRSpec shutters are
+#                 aligned to on deploy (in the field's astrom_cats/).
 #
 # Epochs: named exposure subsets, built into their own mosaics at combine time
 # (cfpipe nircam combine/resample --epoch <name>). An epoch selects a subset of

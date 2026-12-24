@@ -13,7 +13,7 @@
 import dynamic from 'next/dynamic';
 import { useState } from 'react';
 
-// WebGL2 + real DOM only — mirror the Leaflet map's dynamic ssr:false import.
+// WebGL2 + real DOM only — mirror the map's dynamic ssr:false import.
 const FitsGLViewerDemo = dynamic(
   () => import('@/components/fits/FitsGLViewerDemo').then((m) => m.FitsGLViewerDemo),
   {

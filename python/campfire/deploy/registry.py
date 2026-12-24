@@ -15,9 +15,9 @@ local file we just uploaded); ``etag:<hex>`` is provisional, taken from an S3
 ``LIST``/``HEAD`` (no GET) by the retired migration-era backfill — the A1
 copy+verify pass (#215) upgraded ``etag:`` → ``sha256:`` as it read the bytes.
 
-Tiles are intentionally **not** registered per-object (decision F1-B): they stay
-on R2, number in the tens of thousands per field/filter, and are already
-byte-aggregated in ``map_layers.total_size_bytes`` (the budget RPC unions both).
+Map tiles are intentionally **not** registered per-object (decision F1-B): they
+stay on R2, number in the tens of thousands per dataset, and each FitsGL dataset
+keeps its own ledger of them (``campfire.fitsgl.deploy``).
 """
 
 from __future__ import annotations

@@ -41,7 +41,6 @@ EXEMPT = {
     'sync-programs': 'one atomic upsert per program row; a frozen row is whole',
     'sync-fields': 'one atomic upsert per field row; a frozen row is whole',
     'fetch-config': 'retired (answers with its replacement)',
-    'tiles': 'map tiles (R2) are not release members',
     'objects': 'group (defaults to reconcile)',
     'nircam': 'group', 'nirspec': 'group',
     'nircam pull': 'retired (answers with its replacement)',

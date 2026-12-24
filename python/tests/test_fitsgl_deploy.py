@@ -260,6 +260,30 @@ def test_fetch_tiles_credentials_requires_login(monkeypatch):
     assert "campfire login" in exc.value.message
 
 
+# --- purge_cutout_store -----------------------------------------------------
+
+def test_a_deploy_purges_the_stored_cutouts_of_its_field_only(monkeypatch):
+    import campfire.fitsgl.deploy as fitsgl_deploy
+
+    deleted = []
+
+    class Client:
+        def get_paginator(self, name):
+            return self
+
+        def paginate(self, Bucket, Prefix):
+            assert (Bucket, Prefix) == ("campfire-tiles", "cutouts/egs/")
+            yield {"Contents": [{"Key": "cutouts/egs/vaaa/64/1_+1.png"}]}
+            yield {"Contents": [{"Key": "cutouts/egs/vbbb/600/1_+1.png"}]}
+
+        def delete_objects(self, Bucket, Delete):
+            deleted.extend(o["Key"] for o in Delete["Objects"])
+
+    monkeypatch.setattr(fitsgl_deploy, "_tiles_client", lambda creds: Client())
+    assert fitsgl_deploy.purge_cutout_store({"bucket": "campfire-tiles"}, "egs") == 2
+    assert deleted == ["cutouts/egs/vaaa/64/1_+1.png", "cutouts/egs/vbbb/600/1_+1.png"]
+
+
 # --- --skip-cors ------------------------------------------------------------
 
 def test_skip_cors_reaches_the_deploy(monkeypatch):

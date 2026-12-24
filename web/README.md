@@ -57,7 +57,7 @@ See `scripts/localdev/README.md`.
 - **Spectra catalog** — Filterable, sortable table of spectroscopic objects with server-side pagination
 - **Spectrum viewer** — Interactive 1D/2D spectrum display with emission line overlays
 - **Inspection mode** — Keyboard-driven workflow for rapid redshift quality assessment
-- **NIRCam imaging** — Leaflet-based tile viewer for deep field mosaics
+- **NIRCam imaging** — FitsGL map of the deep field mosaics, rendered in the browser from FITS tiles
 - **Cone search** — Coordinate-based spatial queries (decimal degrees or HMS/DMS)
 - **Bulk download** — Batch FITS file downloads via presigned R2 URLs
 - **Auth + access control** — Supabase Auth with program-level access codes for proprietary data

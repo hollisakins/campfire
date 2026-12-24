@@ -316,9 +316,10 @@ INSTRUMENT_TABLES = frozenset({'nircam', 'miri', 'romanwfi', 'acswfc',
                                'wfc3ir'})
 FIELD_KEYS = frozenset({'tiling', 'display_name', 'regions'}) | INSTRUMENT_TABLES
 
-# Keys of an instrument's table that are not step overrides.
+# Keys of an instrument's table that are not step overrides
+# (`shutter_catalog` is read by `campfire deploy`, for NIRSpec shutters).
 RESERVED_KEYS = frozenset({
-    'filters', 'files', 'skip', 'rgb', 'epochs',
+    'filters', 'files', 'skip', 'rgb', 'epochs', 'shutter_catalog',
 }) | KNOWN_STEPS
 
 

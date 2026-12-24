@@ -16,6 +16,7 @@ from types import SimpleNamespace
 import pytest
 
 from campfire.deploy import deploy as dmod
+from campfire.deploy.astrometry import ShutterPositions
 from campfire.deploy.deploy_plan import format_bytes, render_nirspec_plan as render_plan
 from campfire.deploy.r2 import UploadTask
 from campfire.storage.plan import PushPlan
@@ -95,7 +96,7 @@ def fake_obs(tmp_path, monkeypatch):
         'load_pointings_ecsv': lambda p: [{'msametid': 1}, {'msametid': 2}],
         'discover_shutters_ecsv': lambda d, o: d / 'shutters.ecsv',
         'load_shutters_ecsv': lambda p: [{'target_name': f'{obs}_1'}] * 5,
-        'resolve_imaging_config': lambda: None,
+        'settle_shutter_positions': lambda *a, **k: ShutterPositions('raw MSA positions (test)'),
     }
     for name, fn in stubs.items():
         monkeypatch.setattr(dmod, name, fn)
@@ -194,7 +195,7 @@ def test_render_names_what_each_count_is(fake_obs, tmp_path):
     assert 'Spectra (target × grating)' in text
     assert 'MSA pointings' in text and 'stored on the observation row' in text
     assert 'MSA shutters' in text and "replace this observation's rows" in text
-    assert 'raw MSA positions (no imaging.toml)' in text
+    assert 'raw MSA positions (test)' in text
     assert 'Review rows' in text and '2 rate-mask triage, 6 exposure grid' in text
     assert 'Photometry: skipped (no photometry.toml)' in text
     # per-group upload / already-in-cloud split; total row

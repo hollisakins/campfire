@@ -480,6 +480,27 @@ def download_to_path(client, bucket: str, key: str, dest_path: Path) -> None:
     client.download_file(bucket, key, str(dest_path))
 
 
+def delete_r2_prefix(r2_client, bucket: str, prefix: str, before_page=None) -> int:
+    """Delete all objects under a prefix. Returns number deleted.
+
+    *before_page(n)*, when given, runs before each page's ``delete_objects``
+    request and may raise to stop the delete (``deploy remove`` re-checks its
+    deploy lease there).
+    """
+    deleted = 0
+    paginator = r2_client.get_paginator('list_objects_v2')
+    for n, page in enumerate(paginator.paginate(Bucket=bucket, Prefix=prefix), start=1):
+        objects = page.get('Contents', [])
+        if not objects:
+            continue
+        if before_page is not None:
+            before_page(n)
+        keys = [{'Key': obj['Key']} for obj in objects]
+        r2_client.delete_objects(Bucket=bucket, Delete={'Objects': keys})
+        deleted += len(keys)
+    return deleted
+
+
 def upload_to_r2(
     client,
     bucket: str,

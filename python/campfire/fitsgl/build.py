@@ -240,13 +240,13 @@ def derive_viewer(rgb_channels, band_filters, trilogy=None, instruments=None):
     """Derive the fitsgl.toml ``[viewer]`` default from CAMPFIRE's RGB config.
 
     ``rgb_channels`` maps filter → (r, g, b) color weights (from fields.toml
-    ``[<field>.rgb.channels]`` or legacy imaging.toml), or ``None`` when no RGB
+    ``[<field>.nircam.rgb.channels]``), or ``None`` when no RGB
     config is available. ``band_filters`` is the list of filters that became
     bands. When ≥3 of the RGB config's filters are present, the default is an RGB
     view with ``stretch = "trilogy"``, r/g/b roles assigned to the filter carrying
     the most weight in each channel, and the FULL per-filter weight table emitted
-    as ``[viewer.weights]`` — so the viewer opens on the faithful weighted
-    composite that mirrors the old PNG tiles, not just a 3-band triple. Weights
+    as ``[viewer.weights]`` — so the viewer opens on the weighted
+    composite of every filter, not just a 3-band triple. Weights
     are rescaled by the global max so they land in the knob UI's [0, 1] range
     (only channel ratios matter — the composite normalizes by the weight sum).
     ``trilogy`` (optional dict of noiselum/satpercent/noisesig/noisesig0) passes
@@ -417,8 +417,8 @@ def _fiducial_tiles_from_toml(field):
 
 
 # fields.toml [<field>.nircam.rgb] stretch keys → fitsgl [viewer.trilogy] knobs. Same
-# names pass through; campfire's legacy `noisesig` (black-point multiplier in the
-# old PNG stretch) maps onto fitsgl's `noisesig` — the algorithms are cousins,
+# names pass through; `noisesig` (the black-point multiplier of `cfpipe nircam
+# rgb`) maps onto fitsgl's `noisesig` — the algorithms are cousins,
 # not twins, so treat the value as a starting point and tune in fields.toml.
 _TRILOGY_KNOBS = ('noiselum', 'satpercent', 'noisesig', 'noisesig0')
 
@@ -457,7 +457,7 @@ def _rgb_config_from_fields_toml(field):
             r, g, b = (float(x) for x in weights)
         except (TypeError, ValueError):
             click.echo(
-                f"Warning: [{field}.rgb.channels.{filt}] is not a 3-element "
+                f"Warning: [{field}.nircam.rgb.channels.{filt}] is not a 3-element "
                 f"[r,g,b] list — skipping that filter."
             )
             continue
@@ -467,43 +467,10 @@ def _rgb_config_from_fields_toml(field):
     return out, _knobs_from_block(block)
 
 
-def _rgb_config_from_imaging_toml(field):
-    """Legacy: ``(channels, knobs)`` via imaging.toml, or ``(None, None)``.
-
-    PNG-tile-era path kept for fields not yet migrated to fields.toml. Note
-    ``get_rgb_configs`` resolves mosaic file globs on the local filesystem and
-    drops filters whose files are missing — prefer ``[<field>.nircam.rgb]`` in
-    fields.toml, which has no filesystem dependency.
-    """
-    try:
-        from campfire.deploy.config import resolve_imaging_config
-        from campfire.deploy.tiles_engine import get_rgb_configs, load_imaging_config
-
-        path = resolve_imaging_config()
-        if path is None:
-            return None, None
-        rgbs = get_rgb_configs(load_imaging_config(path), fields=[field])
-        if not rgbs:
-            return None, None
-        channels = {
-            filt: tuple(float(x) for x in info['color'])
-            for filt, info in rgbs[0].filter_channels.items()
-        }
-        knobs = _knobs_from_block({
-            'noiselum': rgbs[0].noiselum,
-            'satpercent': rgbs[0].satpercent,
-            'noisesig': rgbs[0].noisesig,
-        })
-        return channels, knobs
-    except Exception:
-        return None, None
-
-
 def _load_rgb_config(field):
     """``(channels, knobs)`` for the default view, or ``(None, None)``.
 
-    Sources, in order: fields.toml ``[<field>.nircam.rgb]`` (preferred), then the legacy
-    imaging.toml. Always says which source won — or why none did — so a
+    From fields.toml ``[<field>.nircam.rgb]``. Says so when there is none, so a
     single-band fallback is never silent (the failure mode that shipped EGS
     with a single-band default).
     """
@@ -514,17 +481,9 @@ def _load_rgb_config(field):
             f"{len(channels)} filter(s)."
         )
         return channels, knobs
-    channels, knobs = _rgb_config_from_imaging_toml(field)
-    if channels:
-        click.echo(
-            f"RGB default view from legacy imaging.toml [{field}.nircam.rgb]: "
-            f"{len(channels)} filter(s). Consider moving this block to "
-            f"fields.toml [{field}.nircam.rgb]."
-        )
-        return channels, knobs
     click.echo(
         f"Note: no RGB config for '{field}' — the dataset will open in a "
-        f"single-band view. Add [{field}.rgb.channels] (filter → [r,g,b] "
+        f"single-band view. Add [{field}.nircam.rgb.channels] (filter → [r,g,b] "
         f"weights) to $CAMPFIRE_ROOT/config/fields.toml to set an RGB default."
     )
     return None, None

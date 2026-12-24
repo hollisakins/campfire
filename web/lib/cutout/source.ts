@@ -1,8 +1,7 @@
 // Per-field cutout dispatch (epic #337, Phase 5): resolve a field's deployed
 // FitsGL tile pyramid into the `BandSource[]` the cutout engine consumes. A field
 // with a `kind='field'` row in `fitsgl_datasets` renders display cutouts from the
-// FITS pyramid; a `null` return means "no (visible) pyramid" and the caller falls
-// back to the legacy PNG-tile compositing (retired per-field in the follow-up PR).
+// FITS pyramid; a `null` return means "no (visible) pyramid": the field has no cutouts.
 //
 // Kept free of `sharp`/route coupling so the science-FITS route can share it;
 // PNG-flattening display helpers live in `./display`.
@@ -58,13 +57,12 @@ export interface FieldCutoutSource {
 }
 
 /** Whether a resolved source belongs to the FitsGL snapshot folded into the
- * store key. A null source takes the legacy path, whose failure guard decides
- * whether that render is safe to persist. */
+ * store key: only then may its render be stored under that key. */
 export function sourceMatchesDatasetVersion(
-  source: Pick<FieldCutoutSource, 'datasetVersion'> | null,
+  source: Pick<FieldCutoutSource, 'datasetVersion'>,
   expected: string | undefined,
 ): boolean {
-  return source === null || source.datasetVersion === expected;
+  return source.datasetVersion === expected;
 }
 
 /** Add the dataset deployment stamp to a descriptor URL. The public FitsGL
@@ -255,7 +253,7 @@ async function fetchFieldDataset(
   config: FitsglConfig;
   isPublic: boolean;
   sourceVersion: string;
-} | 'withheld' | null> {
+} | null> {
   const { data: rows, error } = await supabase
     .from('fitsgl_datasets')
     .select('prefix, field, kind, tiles, bands, pixel_scale, band_scales, fitsgl_json_url, is_default, deployed_at')
@@ -278,7 +276,7 @@ async function fetchFieldDataset(
   if (pubErr) {
     throw new Error(`fitsgl_dataset_is_public failed for field ${field}: ${pubErr.message}`);
   }
-  if (opts.requirePublic && !isPublic) return 'withheld';
+  if (opts.requirePublic && !isPublic) return null;
 
   const sourceVersion = String(ds.deployed_at);
   const config = await loadFitsglConfig(ds.fitsgl_json_url, cachingFetchAtVersion(sourceVersion));
@@ -294,34 +292,15 @@ async function toBandSource(band: FitsglBand, sourceVersion: string): Promise<Ba
   };
 }
 
-/**
- * Resolve a field's *display* cutout source (the PR-B PNG routes), or `null`
- * when the field has no (visible) pyramid — including on any fetch/parse
- * failure, so callers can fall back to the legacy path during the transition.
- */
-export async function resolveFieldCutoutSource(
-  supabase: SupabaseClient<Database>,
-  field: string,
-  opts: { requirePublic?: boolean } = {},
-): Promise<FieldCutoutSource | null> {
-  return (await resolveFieldCutoutSourceResult(supabase, field, opts)).source;
-}
-
 export interface FieldCutoutSourceResult {
   source: FieldCutoutSource | null;
   /** True when `source` is null because resolution FAILED (query, RPC,
-   *  manifest fetch/parse), not because the field has no visible pyramid.
-   *  The legacy fallback render is still right to serve, but not to store
-   *  under the key a FitsGL render will later want (#509). */
+   *  manifest fetch/parse), not because the field has no visible pyramid:
+   *  a temporary error for the caller to report, not a missing image. */
   failed: boolean;
-  /** True when the field has a pyramid that `requirePublic` held back (it is
-   *  backed by unpublished mosaics). A caller that may show public imagery
-   *  only must not fall back to the legacy tiles for such a field. */
-  withheld?: boolean;
 }
 
-/** `resolveFieldCutoutSource`, keeping "no pyramid" and "could not tell"
- *  apart for callers that persist what they render. */
+/** Resolve a field's *display* cutout source (the PNG routes). */
 export async function resolveFieldCutoutSourceResult(
   supabase: SupabaseClient<Database>,
   field: string,
@@ -330,7 +309,6 @@ export async function resolveFieldCutoutSourceResult(
   try {
     const ds = await fetchFieldDataset(supabase, field, opts);
     if (!ds) return { source: null, failed: false };
-    if (ds === 'withheld') return { source: null, failed: false, withheld: true };
     const chosen = chooseBands(ds.config);
     const bands = await Promise.all(chosen.map((band) => toBandSource(band, ds.sourceVersion)));
     return {
@@ -421,7 +399,7 @@ export async function resolveFieldScienceSource(
     console.error(`FitsGL science source unavailable for field ${field}:`, err);
     return null;
   });
-  if (!ds || ds === 'withheld') return null;
+  if (!ds) return null;
 
   const inventory = ds.config.dataset.bands;
   const byName = new Map(inventory.map((b) => [b.name.toLowerCase(), b]));

@@ -1,174 +1,237 @@
 """
 Astrometric correction for MSA shutter positions.
 
-Cross-matches the MSA planning catalog against a photometric reference catalog
-to derive a 2D polynomial correction field, then applies it to shutter
-ra / dec values.  This aligns the shutter overlay with the
-imaging astrometry used by the web map tiles.
+The pipeline's shutter positions are in the frame of the catalog the MSA was
+planned with. The portal draws the shutters over the field's NIRCam mosaics, so
+the deploy moves them into the mosaics' frame. It takes two catalogs:
 
-The reference catalog path is read from imaging.toml (per-field
-``reference_catalog`` key).
+* the reference, a catalog in the frame of the mosaics, which the field names in
+  fields.toml::
+
+      [uds.nircam]
+      shutter_catalog = "<file>"    # in reference/nircam/uds/astrom_cats/
+
+  ECSV or FITS, with RA and Dec in degrees. Sources extracted from the mosaics
+  themselves serve, as does the catalog the mosaics are aligned to. It is named
+  on its own because the machine that deploys spectra need not have the latter.
+
+* the planning catalog, ``<obs>_msacat.csv`` in the observation's products
+  directory. Nothing makes this file: it is exported by hand from the program's
+  MSA source catalog in APT, as a CSV with ``RA`` and ``DEC`` columns in degrees,
+  whose first row under the header is not a source. The catalog rather than the
+  observed sources, because it has many more objects to fit with.
 
 The workflow:
-  1. Load MSA catalog  (products/{obs}/{obs}_msacat.csv)
-  2. Load per-field photometric reference catalog (from imaging.toml)
-  3. Cross-match within 0.3"
-  4. Fit 2nd-order 2D polynomial to (dRA, dDec) offsets
-  5. Evaluate the polynomial at each shutter position
+  1. Keep the planning catalog's sources within 1.5' of the observed shutters
+  2. Match them to the reference within 0.3"
+  3. Fit a 2nd-order 2D polynomial to the (dRA, dDec) offsets
+  4. Evaluate the polynomial at each shutter position; for a shutter beyond the
+     area of the matches (the reference covers part of the observation), at the
+     match nearest to it, since the polynomial says nothing out there
+
+Most observations have neither catalog, and their shutters keep the raw
+positions. When one of the two is there but the correction cannot be made (the
+other is missing, too few matches), the deploy keeps the positions the database
+already has: raw ones would undo an earlier deploy's correction.
 """
 
+from dataclasses import dataclass
 from pathlib import Path
 
 import numpy as np
 from astropy.coordinates import SkyCoord
-from astropy.io import fits
 from astropy.table import Table
 import astropy.units as u
-from scipy.optimize import curve_fit
+from scipy.spatial import ConvexHull, QhullError, cKDTree
+
+MATCH_RADIUS = 0.3 * u.arcsec
+MIN_MATCHES = 6          # the terms of the polynomial
+MAX_CORRECTION = 8e-5    # degrees (0.29"); a larger one is not applied
+
+# RA / Dec column names of a reference catalog (the pipeline's
+# imaging/refcat/io.py accepts the same).
+_RADEC_COLUMNS = (('RA', 'DEC'), ('ra', 'dec'), ('RAJ2000', 'DEJ2000'),
+                  ('RAJ2000', 'DECJ2000'), ('ALPHA_J2000', 'DELTA_J2000'),
+                  ('alpha_j2000', 'delta_j2000'), ('raMean', 'decMean'))
+
+
+class NoCorrection(Exception):
+    """The observation should be corrected, but cannot be."""
+
+
+@dataclass(frozen=True)
+class ShutterPositions:
+    """How an observation's shutter positions were settled."""
+
+    note: str            # in words, for the deploy's output
+    failure: str = ''    # why a correction the observation should have was not made
+
+
+@dataclass(frozen=True)
+class Correction:
+    """What a correction did."""
+
+    n_corrected: int     # shutter records moved
+    n_matches: int       # matched sources the fit rests on
+    n_beyond: int        # records beyond the area of the matches
 
 
 # ---------------------------------------------------------------------------
 # Internals
 # ---------------------------------------------------------------------------
 
-def _poly2d(coords, a0, a1, a2, b0, b1, c0):
-    """2nd-order polynomial: a0 + a1*x + a2*y + b0*x^2 + b1*y^2 + c0*x*y."""
-    ra, dec = coords
-    return a0 + a1 * ra + a2 * dec + b0 * ra**2 + b1 * dec**2 + c0 * ra * dec
+def _terms(x, y):
+    """The terms of a 2nd-order polynomial in x and y, one row per position."""
+    return np.column_stack([np.ones_like(x), x, y, x**2, y**2, x * y])
 
 
-def _load_msa_catalog(obs_dir, obs_name):
-    """Load MSA planning catalog, returning SkyCoord or None."""
-    path = obs_dir / f'{obs_name}_msacat.csv'
+def _load_msa_catalog(path: Path) -> SkyCoord:
+    """Positions of the MSA planning catalog exported from APT."""
     if not path.exists():
-        return None
-    cat = Table.read(path)[1:]  # first row is a comment/header duplicate
-    return SkyCoord(cat['RA'], cat['DEC'], unit='deg')
+        raise NoCorrection(f"no {path.name} on this machine")
+    try:
+        cat = Table.read(path)[1:]  # the first row is not a source
+        return SkyCoord(cat['RA'], cat['DEC'], unit='deg')
+    except (KeyError, ValueError) as e:
+        raise NoCorrection(f"could not read {path.name}: {e}") from e
 
 
-def _load_reference_catalog(catalog_path):
-    """Load a photometric reference catalog FITS file, returning SkyCoord or None.
-
-    Auto-detects RA/Dec column names (tries ra/dec then RA/DEC).
-    """
-    path = Path(catalog_path)
+def _load_reference_catalog(path: Path) -> SkyCoord:
+    """Positions of the catalog a field's ``shutter_catalog`` names."""
     if not path.exists():
-        return None
-    with fits.open(path) as hdul:
-        data = hdul[1].data
-        cols = [c.name for c in hdul[1].columns]
-        if 'ra' in cols:
-            return SkyCoord(data['ra'], data['dec'], unit='deg')
-        elif 'RA' in cols:
-            return SkyCoord(data['RA'], data['DEC'], unit='deg')
-        else:
-            print(f"  Could not find RA/Dec columns in {catalog_path} (columns: {cols})")
-            return None
-
-
-def _get_reference_catalog_path(field, imaging_config):
-    """Extract reference_catalog path for *field* from imaging config dict."""
-    field_cfg = imaging_config.get(field, {})
-    return field_cfg.get('reference_catalog', '')
+        raise NoCorrection(f"{path} does not exist")
+    try:
+        cat = Table.read(path)
+    except (OSError, TypeError, ValueError) as e:   # TypeError: a format astropy cannot tell
+        raise NoCorrection(f"could not read {path.name}: {e}") from e
+    for names in _RADEC_COLUMNS:
+        if set(names) <= set(cat.colnames):
+            radec = np.array([np.ma.filled(np.ma.array(cat[n], dtype=float), np.nan)
+                              for n in names])
+            radec = radec[:, np.isfinite(radec).all(axis=0)]
+            if not radec.size:
+                raise NoCorrection(f"{path.name} is empty")
+            return SkyCoord(*radec, unit='deg')
+    raise NoCorrection(f"{path.name} has no RA/Dec columns")
 
 
 def _fit_correction(msa_coords, ref_coords):
-    """
-    Fit a 2D polynomial mapping MSA positions → reference offsets.
+    """Fit a 2D polynomial to the offsets of the matched sources.
 
-    Returns ``(ra_func, dec_func, n_matches)`` where each function maps
-    ``(ra_deg, dec_deg) → offset_arcsec``, or ``None`` if the fit cannot
-    be computed (too few matches or convergence failure).
+    Returns ``(correction, n_matches)``; ``correction(ra, dec)`` gives the
+    ``(dRA, dDec)`` of each position, in degrees of coordinate, and whether it
+    is beyond the area of the matches.
     """
     idx, d2d, _ = msa_coords.match_to_catalog_sky(ref_coords)
-    good = d2d < 0.3 * u.arcsec
+    good = d2d < MATCH_RADIUS
 
     n_matches = int(good.sum())
-    if n_matches < 6:  # 6 free parameters in poly2d
-        return None
+    if n_matches < MIN_MATCHES:
+        raise NoCorrection(f"only {n_matches} of {len(msa_coords)} planning sources "
+                           "match the shutter catalog")
 
-    dra = (ref_coords.ra[idx[good]] - msa_coords.ra[good]).to('arcsec').value
-    ddec = (ref_coords.dec[idx[good]] - msa_coords.dec[good]).to('arcsec').value
-    ra = msa_coords[good].ra.value
-    dec = msa_coords[good].dec.value
+    ra, dec = msa_coords.ra.deg[good], msa_coords.dec.deg[good]
+    offsets = np.column_stack([ref_coords.ra.deg[idx[good]] - ra,
+                               ref_coords.dec.deg[idx[good]] - dec])
+    # Coordinates from the middle of the matches: over a few arcminutes the terms
+    # of RA = 215 itself are so nearly proportional that rounding moved the
+    # solution by tens of mas.
+    ra0, dec0 = ra.mean(), dec.mean()
 
+    def plane(r, d):
+        return np.column_stack([(r - ra0) * np.cos(np.radians(dec0)), d - dec0])
+
+    matched = plane(ra, dec)
+    params, *_ = np.linalg.lstsq(_terms(*matched.T), offsets, rcond=None)
     try:
-        params_ra, _ = curve_fit(_poly2d, (ra, dec), dra)
-        params_dec, _ = curve_fit(_poly2d, (ra, dec), ddec)
-    except RuntimeError:
-        return None
+        edges = ConvexHull(matched).equations
+    except QhullError as e:
+        raise NoCorrection("the matched sources are all on one line") from e
+    tree = cKDTree(matched)
 
-    def ra_correction(r, d):
-        return _poly2d((r, d), *params_ra)
+    def correction(r, d):
+        xy = plane(r, d)
+        beyond = (xy @ edges[:, :2].T + edges[:, 2] > 0).any(axis=1)
+        xy[beyond] = matched[tree.query(xy[beyond])[1]]
+        return _terms(*xy.T) @ params, beyond
 
-    def dec_correction(r, d):
-        return _poly2d((r, d), *params_dec)
+    return correction, n_matches
 
-    return ra_correction, dec_correction, n_matches
+
+def _shutter_catalog(field: str) -> Path | None:
+    """The catalog a field's ``[<field>.nircam] shutter_catalog`` names, whether
+    or not the file is there; None when it names none."""
+    from campfire.deploy.fields import instrument_table, load_fields_toml
+    from campfire.deploy.nircam import _resolve_nircam_dirs
+    name = instrument_table(load_fields_toml().get(field)).get('shutter_catalog')
+    return _resolve_nircam_dirs(field)['reference'] / 'astrom_cats' / name if name else None
 
 
 # ---------------------------------------------------------------------------
 # Public API
 # ---------------------------------------------------------------------------
 
-def correct_shutter_positions(shutters_data, obs_dir, obs_name, field, imaging_config):
+def correct_shutter_positions(shutters_data, msacat_path, catalog_path) -> Correction:
+    """Move shutter ``ra`` / ``dec`` into the reference catalog's frame, in place.
+
+    Raises :class:`NoCorrection`, with the records untouched, when there is
+    nothing to fit.
     """
-    Apply astrometric corrections to shutter ``ra`` / ``dec``.
+    msa_coords = _load_msa_catalog(Path(msacat_path))
+    ref_coords = _load_reference_catalog(Path(catalog_path))
 
-    Reads the ``reference_catalog`` path for *field* from *imaging_config*
-    (the parsed imaging.toml dict).
-
-    Modifies *shutters_data* records **in-place**.
-
-    Returns ``(n_corrected, n_matches)`` — the number of shutter records
-    corrected and the number of cross-match pairs that anchored the fit.
-    Returns ``(0, 0)`` when corrections are skipped.
-    """
-    msa_coords = _load_msa_catalog(obs_dir, obs_name)
-    if msa_coords is None:
-        print(f"  No MSA catalog at {obs_dir / f'{obs_name}_msacat.csv'}, skipping astrometry")
-        return 0, 0
-
-    cat_path = _get_reference_catalog_path(field, imaging_config)
-    if not cat_path:
-        print(f"  No reference_catalog set for field '{field}' in imaging.toml, skipping astrometry")
-        return 0, 0
-
-    ref_coords = _load_reference_catalog(cat_path)
-    if ref_coords is None:
-        print(f"  Reference catalog not found: {cat_path}, skipping astrometry")
-        return 0, 0
-
-    # Filter MSA catalog to within 1.5' of observed shutter positions
-    # (avoids fitting to distant, unrelated MSA sources)
-    shutter_ras = [r['ra'] for r in shutters_data]
-    shutter_decs = [r['dec'] for r in shutters_data]
-    obs_coords = SkyCoord(shutter_ras, shutter_decs, unit='deg')
-    idx, d2d, _ = msa_coords.match_to_catalog_sky(obs_coords)
+    # Only the planning sources near the observed shutters: the catalog covers
+    # the whole program, and a fit to distant sources says nothing here.
+    ra = np.array([r['ra'] for r in shutters_data])
+    dec = np.array([r['dec'] for r in shutters_data])
+    _, d2d, _ = msa_coords.match_to_catalog_sky(SkyCoord(ra, dec, unit='deg'))
     msa_coords = msa_coords[d2d < 1.5 * u.arcmin]
+    if len(msa_coords) < MIN_MATCHES:
+        raise NoCorrection(f"only {len(msa_coords)} planning sources near the shutters")
 
-    if len(msa_coords) < 6:
-        print(f"  Only {len(msa_coords)} MSA sources near observed shutters, skipping astrometry")
-        return 0, 0
+    correction, n_matches = _fit_correction(msa_coords, ref_coords)
+    offsets, beyond = correction(ra, dec)
+    apply = (np.abs(offsets) <= MAX_CORRECTION).all(axis=1)
+    if not apply.any():
+        raise NoCorrection("the fitted offsets are too large to be real")
+    for i in np.flatnonzero(apply):
+        shutters_data[i]['ra'] += float(offsets[i, 0])
+        shutters_data[i]['dec'] += float(offsets[i, 1])
+    return Correction(int(apply.sum()), n_matches, int((beyond & apply).sum()))
 
-    result = _fit_correction(msa_coords, ref_coords)
-    if result is None:
-        print("  Astrometry fit failed (too few cross-matches or convergence error), skipping")
-        return 0, 0
 
-    ra_corr, dec_corr, n_matches = result
+def settle_shutter_positions(shutters_data, obs_dir, obs_name, field, *,
+                             skip=False) -> ShutterPositions:
+    """Correct an observation's shutter positions in place, if there are catalogs
+    to do it with, and say what was done.
 
-    # Apply correction to every shutter record
-    n_clipped = 0
-    for rec in shutters_data:
-        dra = ra_corr(rec['ra'], rec['dec']) / 3600   # arcsec → deg
-        ddec = dec_corr(rec['ra'], rec['dec']) / 3600
-        # Clip extreme outliers (0.29")
-        if abs(dra) > 8e-5 or abs(ddec) > 8e-5:
-            n_clipped += 1
-            continue
-        rec['ra'] += dra
-        rec['dec'] += ddec
+    ``failure`` is set when one of the two catalogs is there but the positions
+    could not be corrected: the caller then keeps what the database holds.
+    """
+    if skip:
+        return ShutterPositions('raw MSA positions (--skip-astrometry)')
+    if not any(r.get('aperture_name', 'MSA') == 'MSA' for r in shutters_data):
+        # Fixed slits and IFU apertures: planned without an MSA catalog.
+        return ShutterPositions('positions as reduced (no MSA shutters)')
 
-    n_corrected = len(shutters_data) - n_clipped
-    return n_corrected, n_matches
+    msacat = Path(obs_dir) / f'{obs_name}_msacat.csv'
+    try:
+        catalog = _shutter_catalog(field)
+    except (RuntimeError, ValueError) as e:     # no $CAMPFIRE_ROOT, or an unreadable file
+        return ShutterPositions('', failure=f"could not read fields.toml: {e}")
+    if catalog is None:
+        if msacat.exists():
+            return ShutterPositions('', failure=(
+                f"there is a {msacat.name}, but no shutter_catalog in "
+                f"[{field or '<field>'}.nircam] of fields.toml"))
+        return ShutterPositions('raw MSA positions')
+    try:
+        done = correct_shutter_positions(shutters_data, msacat, catalog)
+    except NoCorrection as e:
+        return ShutterPositions('', failure=str(e))
+    note = f"positions corrected to {catalog.name} ({done.n_matches:,} matches)"
+    if done.n_beyond:
+        note += f", {done.n_beyond:,} outside the matched area moved as the nearest match"
+    if left := len(shutters_data) - done.n_corrected:
+        note += f", {left:,} left raw"
+    return ShutterPositions(note)

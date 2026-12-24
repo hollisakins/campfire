@@ -324,8 +324,7 @@ def _delete_db_rows(sb: Client, obs_name: str, target_names: list[str], check=la
 
 def _delete_r2_prefixes(config: dict, obs_name: str, check=lambda step: None) -> dict[str, int]:
     from campfire.deploy.backend import resolve_backend
-    from campfire.deploy.r2 import get_r2_client
-    from campfire.deploy.tiles import delete_r2_prefix
+    from campfire.deploy.r2 import delete_r2_prefix, get_r2_client
 
     client = get_r2_client(config)
     bucket = resolve_backend(config, 'data').bucket

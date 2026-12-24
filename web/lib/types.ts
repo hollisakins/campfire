@@ -813,9 +813,7 @@ export const QUALITY_LABELS: FlagDefinition[] = REDSHIFT_QUALITY.map(q => ({
   description: q.description,
 }));
 
-// Map-marker fill/stroke color per redshift_quality (0–4), shared by the Leaflet
-// (CanvasMarkerLayer) and FitsGL (FitsGLMapSurface) marker renderers so both map
-// engines color objects identically.
+// Map-marker color per redshift_quality (0–4).
 export const MARKER_QUALITY_COLORS: Record<number, string> = {
   0: '#9ca3af', // Not inspected - gray
   1: '#ef4444', // Impossible - red

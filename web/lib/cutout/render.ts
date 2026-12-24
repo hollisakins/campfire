@@ -6,8 +6,7 @@
 // Row order: the input arrays are FITS bottom-up (row 0 = south — `reproject.ts`
 // keeps the standard N-up WCS with CD2_2 > 0), while RGBA consumers (`sharp`,
 // canvas) are raster top-down (row 0 = top). The renderers flip rows here so the
-// encoded image is actually North-up — the same convention boundary the legacy
-// stack handles in `tile-compositing.ts`'s `fitsToWorldPixel`.
+// encoded image is actually North-up.
 
 import {
   applyStretch,

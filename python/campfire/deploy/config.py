@@ -632,60 +632,6 @@ def resolve_reference_obs_dir(obs_name: str) -> Path:
     return reference_dir('nirspec', Scope(obs=obs_name))
 
 
-def resolve_tiles_dir(tile_dir: str | None = None) -> Path:
-    """
-    Resolve the tiles output directory.
-
-    Resolution order:
-      1. Explicit --tile-dir argument
-      2. $CAMPFIRE_ROOT/tiles/
-      3. Error
-    """
-    if tile_dir:
-        return Path(tile_dir)
-
-    root = os.environ.get('CAMPFIRE_ROOT')
-    if root:
-        return Path(root) / 'tiles'
-
-    print("Error: No tile directory found.")
-    print("  Use --tile-dir <path> or set $CAMPFIRE_ROOT")
-    sys.exit(1)
-
-
-def resolve_imaging_config(imaging_config: str | None = None) -> Path | None:
-    """
-    Resolve the imaging.toml config path.
-
-    Resolution order:
-      1. Explicit --imaging-config argument
-      2. $CAMPFIRE_ROOT/config/imaging.toml
-      3. ./pipeline/imaging.toml (repo fallback)
-
-    Returns None if no imaging config is found during auto-discovery.
-    Still exits if an explicit path is provided but does not exist.
-    """
-    if imaging_config:
-        p = Path(imaging_config)
-        if not p.exists():
-            print(f"Error: Imaging config not found: {p}")
-            sys.exit(1)
-        return p
-
-    root = os.environ.get('CAMPFIRE_ROOT')
-    if root:
-        p = Path(root) / 'config' / 'imaging.toml'
-        if p.exists():
-            return p
-
-    # Repo fallback
-    p = Path('pipeline') / 'imaging.toml'
-    if p.exists():
-        return p
-
-    return None
-
-
 def resolve_photometry_config(photometry_config: str | None = None) -> Path | None:
     """
     Resolve the photometry.toml config path.

@@ -4,7 +4,6 @@ import { createClient } from '@/lib/supabase/server';
 import { getAccessContext } from '@/lib/auth/access-context';
 import { getRequestIdentity } from '@/lib/auth/identity';
 import { paginateRpc, paginateRpcKeyset } from '@/lib/supabase/paginate';
-import type { WCSParams } from '@/lib/utils/wcs';
 import type { ApertureShape, ShutterState } from '@/lib/utils/shutter-overlay';
 import type { FilterOptions } from './filter-params';
 import { normalizeFilters } from '@/lib/catalog-query/legacy';
@@ -13,28 +12,6 @@ import { resolveSelection } from '@/lib/server/catalog-query';
 // ============================================
 // Types
 // ============================================
-
-export interface MapLayer {
-  id: number;
-  field: string;
-  filter: string;
-  tile_base_url: string;
-  min_zoom: number;
-  max_zoom: number;
-  tile_size: number;
-  ra_min: number;
-  ra_max: number;
-  dec_min: number;
-  dec_max: number;
-  wcs_params: WCSParams;
-  image_width: number;
-  image_height: number;
-  total_tiles: number | null;
-  total_size_bytes: number | null;
-  tile_version: number;
-  is_default: boolean;
-  created_at: string;
-}
 
 export interface MapObjectMarker {
   object_name: string;
@@ -47,12 +24,6 @@ export interface MapObjectMarker {
   n_spectra: number;
   programs: string[];
   member_target_names: string[];
-}
-
-export interface MapLayersResult {
-  layers: MapLayer[];
-  error?: string;
-  isAuthenticated: boolean;
 }
 
 // FitsGL tile-pyramid dataset (epic #337, Phase 4). The thin per-field/tile
@@ -116,42 +87,10 @@ export interface ShuttersResult {
 // ============================================
 
 /**
- * Fetch all map layers, optionally filtered by field.
- */
-export async function getMapLayers(
-  field?: string
-): Promise<MapLayersResult> {
-  const { user, supabase } = await getRequestIdentity();
-
-  if (!user) {
-    return { layers: [], isAuthenticated: false };
-  }
-
-  let query = supabase
-    .from('map_layers')
-    .select('*')
-    .order('field')
-    .order('filter');
-
-  if (field) {
-    query = query.eq('field', field);
-  }
-
-  const { data, error } = await query;
-
-  if (error) {
-    return { layers: [], error: error.message, isAuthenticated: true };
-  }
-
-  return { layers: (data || []) as unknown as MapLayer[], isAuthenticated: true };
-}
-
-/**
  * Fetch the FitsGL datasets the caller may see (epic #337, Phase 4). RLS on
  * `fitsgl_datasets` derives visibility from the backing mosaics' deploy_status,
  * so this returns only datasets whose mosaics are published (plus everything for
- * admins). The map picks the FitsGL surface for a field that has a `kind='field'`
- * dataset; otherwise it falls back to Leaflet PNG tiles.
+ * admins). A field has a map when it has a `kind='field'` dataset.
  */
 export async function getFitsglDatasets(field?: string): Promise<FitsglDataset[]> {
   const { user, supabase } = await getRequestIdentity();

@@ -1,11 +1,11 @@
 'use client';
 
 import dynamic from 'next/dynamic';
-import type { MapLayer, MapObjectMarker, FitsglDataset } from '@/lib/actions/map';
+import type { MapObjectMarker, FitsglDataset } from '@/lib/actions/map';
 import type { MapTarget } from '@/lib/utils/map-target';
 
-// Dynamic import to avoid SSR issues with Leaflet (requires window/document).
-// The chunk group (Leaflet + FitsGL, ~100 kB br) starts downloading at module
+// Dynamic import: the viewer needs WebGL2 and a real DOM, so no SSR.
+// The FitsGL chunk group starts downloading at module
 // evaluation rather than on first render (perf T1-6 / #502): this wrapper is
 // only in the /map route's first-load JS, so the request goes out while the
 // page is still hydrating and the marker query (kicked off in MapPageContent)
@@ -32,7 +32,6 @@ const MapViewer = dynamic(
 );
 
 interface MapViewerWrapperProps {
-  layers: MapLayer[];
   fitsglDatasets: FitsglDataset[];
   initialField?: string;
   initialFilter?: string;

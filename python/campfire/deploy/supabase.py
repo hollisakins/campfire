@@ -1382,6 +1382,36 @@ def deploy_shutters(
     return total
 
 
+def keep_deployed_shutters(
+    client: Client,
+    obs_name: str,
+    targets: set[str],
+    batch_size: int = 100,
+) -> tuple[int, int]:
+    """
+    Leave the observation's shutter rows as they are, for a deploy that could not
+    correct their positions. Only the rows of targets no longer in *targets* go.
+
+    Returns ``(rows kept, targets left without shutters)``. When no target has a
+    row yet it returns ``(0, len(targets))`` and changes nothing.
+    """
+    from collections import Counter
+
+    from campfire.deploy.registry import _iter_rows
+
+    rows = Counter(r['target_name'] for r in _iter_rows(
+        client, 'shutters', 'target_name', order_by='shutter_id',
+        filters={'observation': obs_name}))
+    kept = rows.keys() & targets
+    if not kept:
+        return 0, len(targets)
+    gone = sorted(rows.keys() - targets)
+    for i in range(0, len(gone), batch_size):
+        (client.table('shutters').delete().eq('observation', obs_name)
+         .in_('target_name', gone[i:i + batch_size]).execute())
+    return sum(rows[t] for t in kept), len(targets - kept)
+
+
 def refresh_filter_options(client: Client, *, quiet: bool = False) -> bool:
     """Refresh the filter options materialized view.
 

@@ -2,7 +2,7 @@
 
 import React, { useState, useMemo, useCallback, useEffect } from 'react';
 import { useSearchParams, usePathname } from 'next/navigation';
-import type { MapLayer, MapObjectMarker, FitsglDataset } from '@/lib/actions/map';
+import type { MapObjectMarker, FitsglDataset } from '@/lib/actions/map';
 import { MapViewerWrapper } from '@/components/map/MapViewerWrapper';
 import { FiltersModal } from '@/components/filters/FiltersModal';
 import { isDefaultFilters, type FilterOptions } from '@/lib/actions/filter-params';
@@ -12,10 +12,10 @@ import { useFilterOptionsQuery } from '@/lib/hooks/useFilterOptionsQuery';
 import { useAuth } from '@/lib/contexts/AuthContext';
 import { useFilteredObjectIds } from '@/lib/hooks/useFilteredObjectIds';
 import { useFieldObjectMarkers } from '@/lib/hooks/useFieldObjectMarkers';
+import { mapFields } from '@/lib/utils/map-fields';
 import type { MapTarget } from '@/lib/utils/map-target';
 
 interface MapPageContentProps {
-  layers: MapLayer[];
   fitsglDatasets: FitsglDataset[];
   initialField?: string;
   initialFilter?: string;
@@ -26,7 +26,6 @@ interface MapPageContentProps {
 }
 
 export function MapPageContent({
-  layers,
   fitsglDatasets,
   initialField,
   initialFilter,
@@ -56,13 +55,10 @@ export function MapPageContent({
   // chunk (perf T1-6 / #502): same TanStack key as MapViewer's own call, so
   // the two dedupe and the map finds the markers warm. The field guess
   // mirrors MapViewer's default (URL field, else the first field by name).
-  const guessedField = useMemo(() => {
-    if (currentField) return currentField;
-    const set = new Set<string>();
-    for (const l of layers) set.add(l.field);
-    for (const d of fitsglDatasets) if (d.kind === 'field') set.add(d.field);
-    return [...set].sort()[0];
-  }, [currentField, layers, fitsglDatasets]);
+  const guessedField = useMemo(
+    () => currentField || mapFields(fitsglDatasets)[0],
+    [currentField, fitsglDatasets],
+  );
   useFieldObjectMarkers(guessedField);
 
   // Fetch filter options (programs, fields) — once auth has resolved to a
@@ -144,7 +140,6 @@ export function MapPageContent({
   return (
     <div className="h-[calc(100vh-72px)] relative">
       <MapViewerWrapper
-        layers={layers}
         fitsglDatasets={fitsglDatasets}
         initialField={initialField}
         initialFilter={initialFilter}

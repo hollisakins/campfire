@@ -1,11 +1,6 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { getRequestIdentity } from '@/lib/auth/identity';
 import { createServiceClient } from '@/lib/supabase/service';
-import {
-  compositeTileThumbnail,
-  TRANSPARENT_GIF,
-  type MapLayerInfo,
-} from '@/lib/utils/tile-compositing';
 import { resolveFieldCutoutSourceResult, sourceMatchesDatasetVersion } from '@/lib/cutout/source';
 import { renderDisplayCutoutPng } from '@/lib/cutout/display';
 import { getAssetVersions } from '@/lib/asset-version';
@@ -29,15 +24,21 @@ const PRIVATE_LONG = 'private, max-age=604800, stale-while-revalidate=86400';
 // re-renders and re-stores (#509).
 const STORE_REDIRECT_CACHE = 'private, max-age=86400';
 
+/** The body of every answer without a cutout (a transparent 1x1 GIF). */
+const TRANSPARENT_GIF = Buffer.from(
+  'R0lGODlhAQABAIAAAAAAAP///yH5BAEAAAAALAAAAAABAAEAAAIBRAA7',
+  'base64',
+);
+
 type Kind = 'object' | 'target';
 
 /**
  * GET /api/tile-thumbnail?object_name=<name>|target_name=<name>&size=<px>&fov=<arcsec>[&v=<asset version>]
  *
  * Thumbnail PNG centered on the object — a clean RGB (or single-band) cutout
- * without shutter overlays. Fields with a deployed FitsGL pyramid render
- * North-up from the FITS tiles (epic #337, Phase 5); others keep the legacy
- * PNG-tile compositing until it is retired per-field.
+ * without shutter overlays, rendered North-up from the field's FitsGL pyramid
+ * (epic #337, Phase 5). A field without a visible pyramid has none: 404. A
+ * pyramid that could not be read is a 503, never cached.
  *
  * The parameter says which catalog the name is from (objects.object_name or
  * targets.target_name). Object and target names live in different tables and
@@ -157,19 +158,14 @@ export async function GET(request: NextRequest) {
       });
     }
 
-    // FitsGL path: render from the field's FITS pyramid when one is deployed
-    // (RLS scopes draft-backed datasets to admins). Falls through to the
-    // legacy PNG tiles on any render failure while both stacks coexist.
-    const [{ source: fitsglSrc, failed: fitsglUnresolved, withheld }, versions, publicSlugs] = await Promise.all([
+    // The field's FITS pyramid (RLS scopes draft-backed datasets to admins;
+    // a position shows public imagery only).
+    const [{ source, failed }, versions, publicSlugs] = await Promise.all([
       resolveFieldCutoutSourceResult(supabase, obj.field, at ? { requirePublic: true } : {}),
       getAssetVersions(),
       publicProgramSlugs(),
     ]);
-
-    // A position shows public imagery only. A field whose pyramid is held
-    // back (it is backed by unpublished mosaics) has no cutout here: the
-    // legacy tiles below are not a stand-in for it.
-    if (at && withheld) {
+    if (!source && !failed) {
       return new Response(TRANSPARENT_GIF, { status: 404, headers: { 'Content-Type': 'image/gif' } });
     }
 
@@ -178,102 +174,57 @@ export async function GET(request: NextRequest) {
     // private, uncached render for the admin who can see it; so does any
     // target of a private program — the stored object sits at an unsigned
     // public url keyed by its coordinates, which must not outlive the
-    // caller's authorization (#509).
+    // caller's authorization (#509). While the pyramid cannot be read, a
+    // cutout already stored is still served: the store holds public renders
+    // only, and the key's version includes the publish state.
     const storeSize = storeSizeFor(size);
-    const publicImagery = fitsglSrc ? fitsglSrc.isPublic : true;
+    const publicImagery = source ? source.isPublic : true;
     // a position is no one's target: the image shows only what the public map shows
     const publicTarget = at ? true : catalogIsPublic(obj.programs, publicSlugs);
     const fieldVersion = versions.byField[obj.field];
-    const sourceMatchesVersion = sourceMatchesDatasetVersion(
-      fitsglSrc, versions.fitsglDatasetVersions[obj.field],
-    );
     const store = publicImagery && publicTarget && fieldVersion
       ? cutoutStoreFor({ field: obj.field, version: fieldVersion, size: storeSize, fov, ra: obj.ra, dec: obj.dec })
       : null;
     if (store && (await cutoutStoreHas(store.key))) {
       return NextResponse.redirect(localizeUrl(store.url, request.headers.get('host')), { status: 302, headers: { 'Cache-Control': STORE_REDIRECT_CACHE } });
     }
+    if (!source) {
+      return new Response(TRANSPARENT_GIF, {
+        status: 503,
+        headers: { 'Content-Type': 'image/gif', 'Cache-Control': 'no-store' },
+      });
+    }
     // A position needs no account, so its render is stored only where a
     // public catalog object sits: otherwise anyone could fill the store with
     // one object per made-up coordinate. The key space stays the catalog's
     // (#509); any other position is rendered and not kept.
-    const keep = store !== null && (!at || (await publicObjectAt(supabase, at)));
+    const keep = store !== null
+      && sourceMatchesDatasetVersion(source, versions.fitsglDatasetVersions[obj.field])
+      && (!at || (await publicObjectAt(supabase, at)));
 
-    // Only round the render up to the store's ladder when the store is in
-    // play; otherwise the request renders at exactly the size it asked for.
-    const outputSize = store ? storeSize : size;
-    // A legacy composite rendered because the FitsGL source could not be
-    // resolved or its render *failed* must not be stored under the key a
-    // FitsGL render will later want (a transient failure would pin the
-    // lower-quality image until the field re-deploys).
-    let fitsglFailed = fitsglUnresolved;
-
-    if (fitsglSrc) {
-      try {
-        const png = await renderDisplayCutoutPng(fitsglSrc, {
-          ra: obj.ra,
-          dec: obj.dec,
-          fovArcsec: fov,
-          outputSize,
-        });
-        if (store && keep && sourceMatchesVersion) storeCutoutInBackground(store.key, png);
-        return new Response(new Uint8Array(png), {
-          status: 200,
-          headers: {
-            'Content-Type': 'image/png',
-            // A draft-backed render only an admin's RLS could see must not
-            // even sit in that admin's browser cache under this URL.
-            'Cache-Control': fitsglSrc.isPublic ? PRIVATE_LONG : 'private, no-store',
-          },
-        });
-      } catch (err) {
-        console.error('FitsGL thumbnail render failed; falling back to PNG tiles:', err);
-        fitsglFailed = true;
-      }
-    }
-
-    // Get RGB map layer for this field
-    const { data: layers, error: layerErr } = await supabase
-      .from('map_layers')
-      .select('tile_base_url, min_zoom, max_zoom, tile_size, wcs_params, tile_version, is_default, filter')
-      .eq('field', obj.field)
-      .order('filter');
-
-    if (layerErr || !layers || layers.length === 0) {
-      return new Response(TRANSPARENT_GIF, {
-        status: 404,
-        headers: { 'Content-Type': 'image/gif' },
-      });
-    }
-
-    const layer: MapLayerInfo = (
-      layers.find(l => l.filter === 'rgb')
-      || layers.find(l => l.is_default)
-      || layers[0]
-    ) as unknown as MapLayerInfo;
-
-    // Composite the thumbnail
-    const png = await compositeTileThumbnail({
+    const png = await renderDisplayCutoutPng(source, {
       ra: obj.ra,
       dec: obj.dec,
-      layer,
-      outputSize,
       fovArcsec: fov,
+      // Only round the render up to the store's ladder when the store is in
+      // play; otherwise the request renders at exactly the size it asked for.
+      outputSize: store ? storeSize : size,
     });
-    if (store && keep && !fitsglFailed) storeCutoutInBackground(store.key, png);
-
+    if (store && keep) storeCutoutInBackground(store.key, png);
     return new Response(new Uint8Array(png), {
       status: 200,
       headers: {
         'Content-Type': 'image/png',
-        'Cache-Control': PRIVATE_LONG,
+        // A draft-backed render only an admin's RLS could see must not
+        // even sit in that admin's browser cache under this URL.
+        'Cache-Control': source.isPublic ? PRIVATE_LONG : 'private, no-store',
       },
     });
   } catch (error) {
     console.error('Error generating tile thumbnail:', error);
     return new Response(TRANSPARENT_GIF, {
       status: 500,
-      headers: { 'Content-Type': 'image/gif' },
+      headers: { 'Content-Type': 'image/gif', 'Cache-Control': 'no-store' },
     });
   }
 }

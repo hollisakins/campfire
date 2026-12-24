@@ -3,11 +3,6 @@ import { rejectReleaseParam } from '@/lib/server/bearer-release';
 import { createServiceClient } from '@/lib/supabase/service';
 import { validateAuth } from '@/lib/api-auth';
 import { getAccessiblePrograms, isAdminUser } from '@/lib/api-helpers';
-import {
-  compositeTileThumbnail,
-  type MapLayerInfo,
-} from '@/lib/utils/tile-compositing';
-import type { WCSParams } from '@/lib/utils/wcs';
 import { resolveFieldCutoutSourceResult, sourceMatchesDatasetVersion } from '@/lib/cutout/source';
 import { renderDisplayCutoutPng } from '@/lib/cutout/display';
 import { getAssetVersions } from '@/lib/asset-version';
@@ -31,9 +26,9 @@ const STORE_REDIRECT_CACHE = 'private, max-age=86400';
 /**
  * GET /api/v1/cutout?object_name=<name>&size=<px>&fov=<arcsec>
  *
- * Returns a PNG cutout image centered on the object. Fields with a deployed
- * FitsGL pyramid render North-up from the FITS tiles (epic #337, Phase 5);
- * others composite from the legacy pre-generated RGB map tiles. No shutter
+ * Returns a PNG cutout image centered on the object, rendered North-up from
+ * the field's FitsGL pyramid (epic #337, Phase 5); 404 for a field without a
+ * visible one, 503 when it could not be read. No shutter
  * overlays — clients render those as vectors (SVG in browser, matplotlib
  * patches in Python).
  *
@@ -128,8 +123,8 @@ export async function GET(request: NextRequest) {
     // session never reaches it, and the cookie-capable cutout routes
     // (/cutout/fits, /cutout/figure) carry their own scope checks.
 
-    // Requested size, validated once; the default (native resolution for the
-    // FOV) depends on which tile stack serves the field, so it's applied below.
+    // Requested size; the default (native resolution for the FOV) depends on
+    // the field's pyramid, so it's applied below.
     const sizeParam = params.get('size');
     let requestedSize: number | null = null;
     if (sizeParam !== null) {
@@ -143,19 +138,24 @@ export async function GET(request: NextRequest) {
     }
     const clampSize = (px: number) => Math.min(2048, Math.max(16, px));
 
-    // FitsGL path (epic #337, Phase 5). Service-role client bypasses RLS, so
+    // The service-role client bypasses RLS, so
     // non-admins mirror the fitsgl_datasets policy via requirePublic; admins
     // may render from draft-backed pyramids (matching the map).
-    const [{ source: fitsglSrc, failed: fitsglUnresolved }, versions, publicSlugs] = await Promise.all([
+    const [{ source, failed }, versions, publicSlugs] = await Promise.all([
       resolveFieldCutoutSourceResult(supabase, obj.field, { requirePublic: !isAdmin }),
       getAssetVersions(),
       publicProgramSlugs(),
     ]);
+    if (!source) {
+      return failed
+        ? NextResponse.json(
+            { error: 'Imaging for this field is temporarily unavailable' },
+            { status: 503, headers: { 'Cache-Control': 'no-store' } },
+          )
+        : NextResponse.json({ error: 'No imaging found for this field' }, { status: 404 });
+    }
+
     const fieldVersion = versions.byField[obj.field];
-    const sourceMatchesVersion = sourceMatchesDatasetVersion(
-      fitsglSrc, versions.fitsglDatasetVersions[obj.field],
-    );
-    const publicImagery = fitsglSrc ? fitsglSrc.isPublic : true;
     // Only a public target's cutout may live at the store's unsigned public
     // url (see /api/tile-thumbnail): a private program's coordinates must
     // not outlive this caller's authorization.
@@ -163,92 +163,33 @@ export async function GET(request: NextRequest) {
     // The requested size is honored exactly; the store is used only for
     // sizes it keys on (the ladder, or the fov's native size) and for a fov
     // on the store grid, so sweeping size or fov cannot inflate the bucket.
-    const storeFor = (outputSize: number) =>
-      publicImagery && publicTarget && fieldVersion && onFovGrid(fov)
-        && (requestedSize === null || CUTOUT_STORE_SIZES.includes(outputSize))
-        ? cutoutStoreFor({ field: obj.field, version: fieldVersion, size: outputSize, fov, ra: obj.ra, dec: obj.dec })
-        : null;
-
-    // A legacy composite rendered because the FitsGL source could not be
-    // resolved or its render failed is not stored under the FitsGL key (see
-    // /api/tile-thumbnail).
-    let fitsglFailed = fitsglUnresolved;
-
-    if (fitsglSrc) {
-      try {
-        const outputSize = clampSize(
-          requestedSize ?? Math.round(fov / fitsglSrc.nativeScaleArcsec),
-        );
-        const store = storeFor(outputSize);
-        if (store && (await cutoutStoreHas(store.key))) {
-          return NextResponse.redirect(localizeUrl(store.url, request.headers.get('host')), { status: 302, headers: { 'Cache-Control': STORE_REDIRECT_CACHE } });
-        }
-        const png = await renderDisplayCutoutPng(fitsglSrc, {
-          ra: obj.ra,
-          dec: obj.dec,
-          fovArcsec: fov,
-          outputSize,
-        });
-        if (store && sourceMatchesVersion) storeCutoutInBackground(store.key, png);
-        return new Response(new Uint8Array(png), {
-          status: 200,
-          headers: {
-            'Content-Type': 'image/png',
-            // A draft-backed render (admin API key) must not sit in any
-            // cache keyed on the URL alone.
-            'Cache-Control': fitsglSrc.isPublic ? PRIVATE_LONG : 'private, no-store',
-          },
-        });
-      } catch (err) {
-        console.error('FitsGL cutout render failed; falling back to PNG tiles:', err);
-        fitsglFailed = true;
-      }
-    }
-
-    // Legacy path: composite from pre-generated RGB map tiles.
-    const { data: layers, error: layerErr } = await supabase
-      .from('map_layers')
-      .select('tile_base_url, min_zoom, max_zoom, tile_size, wcs_params, tile_version, is_default, filter')
-      .eq('field', obj.field)
-      .order('filter');
-
-    if (layerErr || !layers || layers.length === 0) {
-      return NextResponse.json(
-        { error: 'No map layers found for this field' },
-        { status: 404 }
-      );
-    }
-
-    const layer: MapLayerInfo = (
-      layers.find(l => l.filter === 'rgb')
-      || layers.find(l => l.is_default)
-      || layers[0]
-    ) as unknown as MapLayerInfo;
-
-    // Native resolution (pixels in FOV at the tile's pixel scale)
-    const wcs = layer.wcs_params as WCSParams;
-    const pixPerArcsec = 1 / (Math.abs(wcs.cd2_2) * 3600);
-    const outputSize = clampSize(requestedSize ?? Math.round(fov * pixPerArcsec));
-    const store = storeFor(outputSize);
+    const outputSize = clampSize(
+      requestedSize ?? Math.round(fov / source.nativeScaleArcsec),
+    );
+    const store = source.isPublic && publicTarget && fieldVersion && onFovGrid(fov)
+      && (requestedSize === null || CUTOUT_STORE_SIZES.includes(outputSize))
+      ? cutoutStoreFor({ field: obj.field, version: fieldVersion, size: outputSize, fov, ra: obj.ra, dec: obj.dec })
+      : null;
     if (store && (await cutoutStoreHas(store.key))) {
       return NextResponse.redirect(localizeUrl(store.url, request.headers.get('host')), { status: 302, headers: { 'Cache-Control': STORE_REDIRECT_CACHE } });
     }
 
-    // Composite the thumbnail
-    const png = await compositeTileThumbnail({
+    const png = await renderDisplayCutoutPng(source, {
       ra: obj.ra,
       dec: obj.dec,
-      layer,
-      outputSize,
       fovArcsec: fov,
+      outputSize,
     });
-    if (store && !fitsglFailed) storeCutoutInBackground(store.key, png);
-
+    if (store && sourceMatchesDatasetVersion(source, versions.fitsglDatasetVersions[obj.field])) {
+      storeCutoutInBackground(store.key, png);
+    }
     return new Response(new Uint8Array(png), {
       status: 200,
       headers: {
         'Content-Type': 'image/png',
-        'Cache-Control': PRIVATE_LONG,
+        // A draft-backed render (admin API key) must not sit in any
+        // cache keyed on the URL alone.
+        'Cache-Control': source.isPublic ? PRIVATE_LONG : 'private, no-store',
       },
     });
   } catch (error) {

@@ -17,7 +17,8 @@ from pathlib import Path
 
 from tqdm import tqdm
 
-from campfire.deploy.config import load_observations, load_programs, observation_sources, resolve_field, resolve_imaging_config, resolve_obs_dir, resolve_reference_obs_dir, validate_program_slug
+from campfire.deploy.config import load_observations, load_programs, observation_sources, resolve_field, resolve_obs_dir, resolve_reference_obs_dir, validate_program_slug
+from campfire.deploy.astrometry import ShutterPositions, settle_shutter_positions
 from campfire.deploy.discover import (
     discover_pointings_ecsv,
     discover_rate_files,
@@ -55,6 +56,7 @@ from campfire.deploy.supabase import (
     get_supabase_client,
     get_user_id_from_token,
     insert_deployment,
+    keep_deployed_shutters,
     log_deploy_event,
     mark_deployment_completed,
     publish_hidden_spectra,
@@ -519,17 +521,13 @@ def _build_nirspec_plan(
 
     pointings_path = discover_pointings_ecsv(obs_dir, obs_name)
     shutters = None
-    astrometry = ''
+    positions = ShutterPositions('')
     if include_shutters:
         shutters_path = discover_shutters_ecsv(obs_dir, obs_name)
         if shutters_path:
             shutters = load_shutters_ecsv(shutters_path)
-            if skip_astrometry:
-                astrometry = 'raw MSA positions (--skip-astrometry)'
-            elif resolve_imaging_config() is None:
-                astrometry = 'raw MSA positions (no imaging.toml)'
-            else:
-                astrometry = "positions corrected to the field's reference catalog"
+            positions = settle_shutter_positions(
+                shutters, obs_dir, obs_name, field, skip=skip_astrometry)
 
     if not include_photometry:
         photometry = 'skipped (--no-photometry)'
@@ -556,6 +554,11 @@ def _build_nirspec_plan(
             "prefer re-reducing the whole observation against one.")
     if force_overwrite:
         warnings.append("--force-overwrite: inspection data on existing targets will be RESET")
+    if positions.failure:
+        warnings.append(
+            f"Shutter positions not corrected: {positions.failure}.\n"
+            "Shutters already deployed stay as they are, and new sources get none;\n"
+            "a first deploy writes raw positions, as --skip-astrometry always does.")
 
     n_line_fits = len(split_auto_line_fits(lines_paths)[0]) if lines_paths else 0
 
@@ -571,7 +574,8 @@ def _build_nirspec_plan(
         pointings=load_pointings_ecsv(pointings_path) if pointings_path else None,
         shutters=shutters,
         shutters_skipped=not include_shutters,
-        astrometry=astrometry,
+        astrometry=positions.note,
+        astrometry_failure=positions.failure,
         n_line_fits=n_line_fits,
         n_rate_rows=len(rate_files),
         n_grid_rows=len(exposure_files),
@@ -780,8 +784,7 @@ def deploy_observation(
                 return {'field': field, 'needs_reconcile': False}
         return _execute_nirspec_plan(
             plan, sb, store, config, summary, obs_dir, programs_config,
-            source_ids=source_ids, skip_astrometry=skip_astrometry,
-            steal_lease=steal_lease)
+            source_ids=source_ids, steal_lease=steal_lease)
     finally:
         if temp_dir.exists():
             shutil.rmtree(temp_dir)
@@ -797,7 +800,6 @@ def _execute_nirspec_plan(
     programs_config: dict,
     *,
     source_ids: list[int] | None,
-    skip_astrometry: bool,
     steal_lease: bool,
 ) -> dict:
     """Carry out a confirmed plan. Output is one short block per phase:
@@ -968,21 +970,9 @@ def _execute_nirspec_plan(
         parts.append(f"{len(plan.pointings):,} MSA pointings")
     n_shutters = 0
     if plan.shutters is not None:
-        astrometry_note = plan.astrometry
-        if not skip_astrometry:
-            imaging_path = resolve_imaging_config()
-            if imaging_path is not None:
-                import tomllib
-                from campfire.deploy.astrometry import correct_shutter_positions
-                with open(imaging_path, 'rb') as f:
-                    imaging_config = tomllib.load(f)
-                n_corrected, n_matches = correct_shutter_positions(
-                    plan.shutters, obs_dir, obs_name, field, imaging_config)
-                astrometry_note = (
-                    f"{n_corrected:,} positions corrected ({n_matches:,} catalog matches)"
-                    if n_corrected else 'raw MSA positions (astrometry fit skipped)')
-        n_shutters = db_deploy_shutters(sb, obs_name, plan.shutters)
-        parts.append(f"{n_shutters:,} MSA shutters, {astrometry_note}")
+        n_shutters, done = _write_shutters(
+            sb, obs_name, plan.shutters, plan.astrometry, plan.astrometry_failure)
+        parts.append(done)
     if parts:
         print(f"  {', '.join(parts)}")
 
@@ -1285,6 +1275,27 @@ def deploy_thumbnails(
     print(f"Updated thumbnails for {updated}/{len(spec_paths)} spectra")
 
 
+def _write_shutters(sb, obs_name: str, shutters: list[dict], note: str,
+                    failure: str) -> tuple[int, str]:
+    """Write an observation's shutters. Returns the number of rows written and
+    what was done, in words.
+
+    *note* and *failure* are those of ``settle_shutter_positions``. After a
+    failure the rows the database has stay, since they may hold an earlier
+    deploy's correction; an observation without any gets the raw positions.
+    """
+    if failure:
+        n_kept, n_without = keep_deployed_shutters(
+            sb, obs_name, {r['target_name'] for r in shutters})
+        if n_kept:
+            return 0, (
+                f"{n_kept:,} MSA shutters kept as deployed (not corrected: {failure})"
+                + (f", {n_without:,} new source(s) without shutters" if n_without else ''))
+        note = f"raw MSA positions (not corrected: {failure})"
+    n = db_deploy_shutters(sb, obs_name, shutters)
+    return n, f"{n:,} MSA shutters, {note}"
+
+
 def deploy_shutters(
     obs_name: str,
     config: dict,
@@ -1305,41 +1316,25 @@ def deploy_shutters(
     n_sources = len(set(r['target_name'] for r in shutters_data))
     print(f"Found {len(shutters_data)} shutter records ({n_sources} sources)")
 
-    # Astrometric correction: align MSA coordinates to imaging reference frame
-    if skip_astrometry:
-        print("Skipping astrometry correction (--skip-astrometry)")
-    else:
-        import tomllib
-        from campfire.deploy.astrometry import correct_shutter_positions
-
-        field = resolve_field(obs_name)
-        if not field:
-            print("  Could not determine field, skipping astrometry")
-        else:
-            imaging_path = resolve_imaging_config()
-            if imaging_path is None:
-                print("  No imaging.toml found, skipping astrometry correction")
-            else:
-                with open(imaging_path, 'rb') as f:
-                    imaging_config = tomllib.load(f)
-                n_corrected, n_matches = correct_shutter_positions(
-                    shutters_data, obs_dir, obs_name, field, imaging_config,
-                )
-                if n_corrected:
-                    print(f"  Astrometry: corrected {n_corrected} shutters "
-                          f"({n_matches} catalog cross-matches)")
+    positions = settle_shutter_positions(
+        shutters_data, obs_dir, obs_name, resolve_field(obs_name), skip=skip_astrometry)
 
     if dry_run:
         print("=== DRY RUN ===")
-        print(f"Would delete existing shutters for '{obs_name}'")
-        print(f"Would insert {len(shutters_data)} rows")
+        if positions.failure:
+            print(f"Shutter positions not corrected: {positions.failure}")
+            print(f"Would keep the shutters '{obs_name}' already has "
+                  f"(or, on a first deploy, insert {len(shutters_data)} rows with raw positions)")
+        else:
+            print(f"Would delete existing shutters for '{obs_name}'")
+            print(f"Would insert {len(shutters_data)} rows, {positions.note}")
         return
 
     sb = get_supabase_client(config)
 
     print("Deploying shutters...")
-    n = db_deploy_shutters(sb, obs_name, shutters_data)
-    print(f"Deployed {n} shutter records for {obs_name}")
+    _, done = _write_shutters(sb, obs_name, shutters_data, positions.note, positions.failure)
+    print(f"{obs_name}: {done}")
 
 
 def deploy_pointings(

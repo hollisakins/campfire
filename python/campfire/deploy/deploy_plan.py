@@ -182,7 +182,8 @@ class NirspecDeployPlan:
     pointings: Optional[list[dict]] = None   # None: no pointings ECSV
     shutters: Optional[list[dict]] = None    # None: no shutters ECSV (or skipped)
     shutters_skipped: bool = False           # --no-shutters
-    astrometry: str = ''                     # how shutter positions are corrected
+    astrometry: str = ''                     # how the shutter positions were settled
+    astrometry_failure: str = ''             # why they could not be corrected
     n_line_fits: int = 0
     n_rate_rows: int = 0                     # one triage row per detector rate file
     n_grid_rows: int = 0                     # one grid row per spectrum-exposure
@@ -269,7 +270,8 @@ def render_nirspec_plan(plan: NirspecDeployPlan, *, dry_run: bool) -> str:
     if plan.shutters_skipped:
         rows.append(("MSA shutters", '-', "skipped (--no-shutters)"))
     elif plan.shutters is not None:
-        note = "replace this observation's rows"
+        note = ("kept as deployed; written only on a first deploy" if plan.astrometry_failure
+                else "replace this observation's rows")
         if plan.astrometry:
             note += f"; {plan.astrometry}"
         rows.append(("MSA shutters", f"{len(plan.shutters):,}", note))

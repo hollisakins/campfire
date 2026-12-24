@@ -40,8 +40,8 @@ def _wire(monkeypatch, *, plan, s3, purge_log):
     })
     monkeypatch.setattr(main_cli, '_dr_client', lambda local, what: ({}, client))
     monkeypatch.setattr(main_cli, '_dr_osn_s3', lambda config, **kw: (s3, 'bucket') if s3 is not None else (None, 'no creds'))
-    import campfire.deploy.tiles as tiles
-    monkeypatch.setattr(tiles, 'delete_r2_prefix', lambda s3_, bucket, prefix: 0)
+    import campfire.deploy.r2 as r2
+    monkeypatch.setattr(r2, 'delete_r2_prefix', lambda s3_, bucket, prefix: 0)
     return client, marked
 
 
@@ -109,14 +109,14 @@ def test_purge_deletes_every_file_area_of_the_tag_and_keep_exports_leaves_them(m
     """The bundle and the snapshot dump (proprietary rows) go with the tag,
     like the exports and the page figures; --keep-exports leaves all four,
     also when the archive sweep ran (and so had the bucket client)."""
-    import campfire.deploy.tiles as tiles
+    import campfire.deploy.r2 as r2
     rows = [_row(1)]
     areas = [f'dr/{TAG}/exports/', f'dr/{TAG}/page/', f'dr/{TAG}/bundle/', f'dr/{TAG}/snapshot/', f'dr/{TAG}/']
     for args, want in (([], areas), (['--keep-exports'], []), (['--keep-archive'], areas)):
         purged, prefixes = [], []
         s3 = FakeS3([r['storage_key'] for r in rows])
         _wire(monkeypatch, plan=rows, s3=s3, purge_log=purged)
-        monkeypatch.setattr(tiles, 'delete_r2_prefix', lambda s3_, bucket, prefix: prefixes.append(prefix) or 2)
+        monkeypatch.setattr(r2, 'delete_r2_prefix', lambda s3_, bucket, prefix: prefixes.append(prefix) or 2)
         res = CliRunner().invoke(main_cli.cli, ['dr', 'purge', TAG, '--yes', *args])
         assert res.exit_code == 0, res.output
         assert purged == [TAG] and prefixes == want, (args, prefixes)
@@ -128,15 +128,15 @@ def test_purge_leaves_nothing_under_the_tag_and_says_when_a_file_stays(monkeypat
     """Every file under dr/<tag>/ goes, a kind the purge does not name
     included; a bulk delete that refuses a key is a failure, not a success
     (S3 answers per key), and running again finishes."""
-    from campfire.deploy import tiles
-    real = tiles.delete_r2_prefix
+    from campfire.deploy import r2
+    real = r2.delete_r2_prefix
     keys = [f'dr/{TAG}/exports/spectra/public.jsonl.gz', f'dr/{TAG}/bundle/0123456789abcdef/{TAG}_objects.ecsv.gz',
             f'dr/{TAG}/snapshot/0123456789abcdef/objects.jsonl.gz', f'dr/{TAG}/later-kind/x.json',
             f'dr/{TAG}-other/exports/keep.jsonl.gz']
     s3 = FakeS3(keys, errors={keys[2]: 'denied'})
     purged = []
     _wire(monkeypatch, plan=[], s3=s3, purge_log=purged)
-    monkeypatch.setattr(tiles, 'delete_r2_prefix', real)
+    monkeypatch.setattr(r2, 'delete_r2_prefix', real)
     res = CliRunner().invoke(main_cli.cli, ['dr', 'purge', TAG, '--yes'])
     assert res.exit_code == 1 and f'dr/{TAG}/snapshot/' in res.output and 'still there' in res.output
     assert keys[2] in s3.objects and purged == [TAG]
