@@ -152,6 +152,17 @@ else
   VERSIONS="No new versions."
 fi
 
+# --- issues: GitHub closes them when this PR merges ----------------------------
+# Labeled by .github/workflows/on-dev-label.yml after a merge into dev. So if dev
+# has not moved once they are read, every one of them is fixed in DEV_SHA. The
+# titles lose their `#`s, so that only the `Closes` of a line can name an issue.
+
+CLOSES=$(gh issue list --state open --label "on dev" --limit 500 --json number,title \
+  -q 'sort_by(.number) | .[] | "- Closes #\(.number) \(.title | gsub("#"; ""))"')
+[[ -n "$CLOSES" ]] || CLOSES="None."
+[[ "$(git ls-remote origin refs/heads/dev)" == "$DEV_SHA"$'\t'* ]] \
+  || err "dev moved while this ran; run it again"
+
 # --- included PRs: dev's first-parent history since main --------------------
 
 INCLUDED=""
@@ -167,14 +178,6 @@ while IFS=$'\t' read -r sha subject; do
   INCLUDED+="${line}"$'\n'
 done < <(git log --first-parent --reverse --format=$'%H\t%s' "$BASE..$DEV")
 [[ -z "$COMMIT_MSG" ]] || INCLUDED+="- the release commit: \`${COMMIT_MSG}\`"$'\n'
-
-# --- issues: GitHub closes them when this PR merges ----------------------------
-# Labeled by .github/workflows/on-dev-label.yml. The titles lose their `#`s, so
-# that only the `Closes` of each line can name an issue.
-
-CLOSES=$(gh issue list --state open --label "on dev" --limit 500 --json number,title \
-  -q 'sort_by(.number) | .[] | "- Closes #\(.number) \(.title | gsub("#"; ""))"')
-[[ -n "$CLOSES" ]] || CLOSES="None."
 
 # --- migrations: files dev added or changed since it branched from main ----
 
