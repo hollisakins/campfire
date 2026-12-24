@@ -9,7 +9,7 @@ import { isDefaultFilters, type FilterOptions } from '@/lib/actions/filter-param
 import { parseFiltersFromURL, filtersToURLParams } from '@/lib/utils/url-params';
 import { useDebouncedValue } from '@/lib/hooks/useDebouncedValue';
 import { useFilterOptionsQuery } from '@/lib/hooks/useFilterOptionsQuery';
-import { useAuth } from '@/lib/contexts/AuthContext';
+import { useSourceAccess } from '@/lib/sources/client';
 import { useFilteredObjectIds } from '@/lib/hooks/useFilteredObjectIds';
 import { useFieldObjectMarkers } from '@/lib/hooks/useFieldObjectMarkers';
 import { mapFields } from '@/lib/utils/map-fields';
@@ -64,10 +64,9 @@ export function MapPageContent({
   );
   useFieldObjectMarkers(guessedField, overlays);
 
-  // Fetch filter options (programs, fields) — once auth has resolved to a
-  // user; the route answers 401 to anonymous callers.
-  const { user, loading: authLoading } = useAuth();
-  const { data: filterOptionsResult } = useFilterOptionsQuery(overlays && !authLoading && !!user);
+  // Fetch filter options (programs, fields), once the source can be read
+  const access = useSourceAccess();
+  const { data: filterOptionsResult } = useFilterOptionsQuery(overlays && access.enabled);
   const availablePrograms = filterOptionsResult?.programs ?? [];
   const availableFields = filterOptionsResult?.fields ?? [];
   const availableObservations = filterOptionsResult?.observations ?? [];
