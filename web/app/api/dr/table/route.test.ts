@@ -44,8 +44,8 @@ vi.mock('@aws-sdk/s3-request-presigner', () => ({
 }));
 const read: string[] = [];
 vi.mock('@/lib/storage', () => ({
-  getBucketNameForBackend: () => 'data',
-  getS3ClientForBackend: () => ({ send: async (cmd: { input: { Key: string } }) => { read.push(cmd.input.Key); return {}; } }),
+  getDataBucket: () => 'data',
+  getDataClient: () => ({ send: async (cmd: { input: { Key: string } }) => { read.push(cmd.input.Key); return {}; } }),
 }));
 vi.mock('@aws-sdk/client-s3', () => ({ GetObjectCommand: class { input: unknown; constructor(input: unknown) { this.input = input; } } }));
 

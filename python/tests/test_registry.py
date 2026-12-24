@@ -217,30 +217,32 @@ def test_reconcile_no_bucket_skips_dangling_orphan():
     assert rep.covered
 
 
-def test_reconcile_osn_native_key_not_dangling_when_scoped(tmp_path):
-    # #261/N1: an OSN-native NIRCam exposure has no R2 twin, so it's absent from the
-    # R2-only bucket LIST by design — not because it's dangling. With danglable_keys
-    # scoped to the R2-backed registry rows, the OSN key is NOT flagged; with the
-    # legacy default (danglable_keys=None) it WOULD be (the pre-N1 assumption).
-    osn_key = "data/products/nircam/cosmos/f444w/jw1_nrcalong.fits"
-    r2_key = SPEC_KEY
-    registry = [r2_key, osn_key]        # both registered
-    bucket = [r2_key]                    # R2 LIST — osn object never appears here
+def test_cloud_report_compares_the_data_bucket(monkeypatch):
+    registered = ["data/products/nirspec/o/o_prism_clear_1_spec.fits",
+                  "data/products/nirspec/o/o_prism_clear_2_spec.fits"]
+    monkeypatch.setattr(reg, "live_pointers",
+                        lambda c: {"spectra": registered[:1], "mosaics": [], "exposures": []})
+    monkeypatch.setattr(reg, "registry_keys", lambda c: registered)
+    monkeypatch.setattr(reg, "list_bucket_keys", lambda config: iter(registered[:1]))
+    report = reg.cloud_reconcile_report({}, None)
+    assert report["missing"] == [] and report["errors"] == {}
+    assert report["backends"]["osn"]["dangling"] == registered[1:]
+    assert report["ok"] is False
 
-    # Legacy behaviour: the OSN key looks dangling.
-    naive = reg.compute_reconcile([r2_key], registry, bucket)
-    assert osn_key in naive.dangling
 
-    # Scoped: dangling only over the R2-backed rows -> OSN key excluded, clean.
-    scoped = reg.compute_reconcile([r2_key], registry, bucket, danglable_keys=[r2_key])
-    assert scoped.dangling == set()
-    assert scoped.covered
+def test_cloud_report_without_storage_keys_still_checks_coverage(monkeypatch):
+    monkeypatch.setattr(reg, "live_pointers",
+                        lambda c: {"spectra": [SPEC_KEY], "mosaics": [], "exposures": []})
+    monkeypatch.setattr(reg, "registry_keys", lambda c: [SPEC_KEY])
+    report = reg.cloud_reconcile_report({}, None)
+    assert "CAMPFIRE_S3_OSN" in report["errors"]["osn"]
+    assert report["backends"] == {} and report["ok"] is True
 
 
 def test_reconcile_matches_legacy_pointer_to_canonical_registry_key():
-    # #249: A1 re-keyed migrated objects legacy->canonical, but the live pointer
-    # (spectra.fits_path) stays legacy. Reconcile must match them by canonical
-    # identity, else the coverage gate falsely flags every migrated final 'missing'.
+    # #249: files are stored and registered under canonical keys, but the live
+    # pointer (spectra.fits_path) holds the legacy form. Reconcile must match them
+    # by canonical identity, else the coverage gate flags every final 'missing'.
     from campfire_layout import KeyScheme, Scope, storage_key
     legacy = storage_key('nirspec_spec', Scope(obs='ember_egs_p1'),
                          'ember_egs_p1_prism_clear_1_spec.fits', scheme=KeyScheme.LEGACY)
@@ -253,8 +255,8 @@ def test_reconcile_matches_legacy_pointer_to_canonical_registry_key():
     assert rep.missing == set()
     assert rep.covered
 
-    # R2 retains the legacy copy in the bucket LIST -> no dangling/orphan.
-    rep2 = reg.compute_reconcile([legacy], [canonical], [legacy])
+    # and the bucket holds the canonical key -> no dangling/orphan.
+    rep2 = reg.compute_reconcile([legacy], [canonical], [canonical])
     assert rep2.covered
     assert rep2.dangling == set()
     assert rep2.orphans == set()

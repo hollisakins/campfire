@@ -6,7 +6,7 @@ import { getRequestPrincipal } from '@/lib/auth/identity';
 import { drPagesAccess, drPagesMode } from '@/lib/dr-pages';
 import { archivePool, parseKey, PUBLIC_ROOT } from '@/lib/layout';
 import { RELEASE_SIGN_IN_ERROR, releaseDataSignedOut } from '@/lib/server/release-data';
-import { getBucketNameForBackend, getS3ClientForBackend } from '@/lib/storage';
+import { getDataBucket, getDataClient } from '@/lib/storage';
 
 export const runtime = 'nodejs';
 
@@ -74,9 +74,9 @@ async function respond(request: NextRequest, ctx: { params: Promise<{ key: strin
     return notFound();
   }
   try {
-    const target = { Bucket: getBucketNameForBackend('osn'), Key: key };
+    const target = { Bucket: getDataBucket(), Key: key };
     const url = await getSignedUrl(
-      getS3ClientForBackend('osn'),
+      getDataClient(),
       request.method === 'HEAD' ? new HeadObjectCommand(target) : new GetObjectCommand(target),
       { expiresIn: URL_TTL_SECONDS },
     );

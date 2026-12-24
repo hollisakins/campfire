@@ -3,7 +3,7 @@ ECSV summary reader — the primary metadata source for deployment.
 
 Replaces all direct FITS metadata scanning. The pipeline writes a summary
 ECSV per observation; this module reads it and builds the records needed
-for Supabase upserts and R2 upload planning.
+for Supabase upserts and upload planning.
 """
 
 import math
@@ -270,7 +270,7 @@ def get_spectra_records(summary: Table, obs_name: str) -> list[dict]:
     Build per-spectrum records for Supabase spectra upserts.
 
     Returns list of dicts with keys:
-        target_name, grating, fits_path (R2 key), observation, program_slug,
+        target_name, grating, fits_path (storage key), observation, program_slug,
         signal_to_noise, exposure_time, file_hash, file_size,
         science_hash (when the summary carries the column; P0b),
         cfpipe_version, crds_context, cal_version, date_obs, reduced_at,

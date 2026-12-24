@@ -38,9 +38,9 @@ const KEY_EMBER = 'data/products/nirspec/ember_p1/ember_p1_prism_clear_1_spec.fi
 const KEY_PUB = 'data/products/nirspec/pub_p1/pub_p1_prism_clear_2_spec.fits';
 const manifest: Row[] = [
   { tag: 'DR-t', storage_key: KEY_EMBER, program_slug: 'ember', product_type: 'nirspec_spec', component: 'nirspec',
-    archive_key: 'archive/e/x', content_hash: 'sha256:e', stamped_hash: null, size_bytes: 1, backend: 'osn', bucket: 'data', byte_state: 'copied' },
+    archive_key: 'archive/e/x', content_hash: 'sha256:e', stamped_hash: null, size_bytes: 1, byte_state: 'copied' },
   { tag: 'DR-t', storage_key: KEY_PUB, program_slug: 'pub', product_type: 'nirspec_spec', component: 'nirspec',
-    archive_key: 'archive/p/x', content_hash: 'sha256:p', stamped_hash: null, size_bytes: 1, backend: 'osn', bucket: 'data', byte_state: 'copied' },
+    archive_key: 'archive/p/x', content_hash: 'sha256:p', stamped_hash: null, size_bytes: 1, byte_state: 'copied' },
 ];
 const asked: string[] = [];
 vi.mock('@/lib/server/caller-client', () => ({

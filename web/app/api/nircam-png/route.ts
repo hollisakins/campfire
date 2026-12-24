@@ -3,11 +3,7 @@ import { isAdminUser } from '@/lib/api-helpers';
 import { getRequestIdentity } from '@/lib/auth/identity';
 import { frontUrlFor } from '@/lib/server/cdn-front';
 import { GetObjectCommand } from '@aws-sdk/client-s3';
-import {
-  getS3ClientForBackend,
-  getBucketNameForBackend,
-  type DataBackend,
-} from '@/lib/storage';
+import { getDataBucket, getDataClient } from '@/lib/storage';
 
 export const runtime = 'nodejs';
 // Streams a multi-MB PNG from OSN through the function (#497).
@@ -71,21 +67,8 @@ export async function GET(request: NextRequest) {
   }
 
   try {
-    // Same backend resolution as presignExposurePngs: the object's home
-    // backend from the registry, defaulting OSN where canonical PNGs live.
-    const { data: soRow } = await supabase
-      .from('storage_objects')
-      .select('backend')
-      .eq('storage_key', key)
-      .eq('status', 'active')
-      .maybeSingle();
-    const backend: DataBackend = soRow?.backend === 'r2' ? 'r2' : 'osn';
-
-    const obj = await getS3ClientForBackend(backend).send(
-      new GetObjectCommand({
-        Bucket: getBucketNameForBackend(backend),
-        Key: key,
-      }),
+    const obj = await getDataClient().send(
+      new GetObjectCommand({ Bucket: getDataBucket(), Key: key }),
     );
     if (!obj.Body) return new Response('Not Found', { status: 404 });
 

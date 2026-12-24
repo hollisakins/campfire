@@ -13,7 +13,7 @@
 // So: never send an unbounded `.in()` list. Slice it, run the slices in
 // bounded waves, and surface a query error instead of returning an empty set
 // that a caller can't tell apart from "you may not download any of these".
-// `web/lib/r2.ts` (resolveObjectBackends) does the same for its registry
+// `web/lib/r2.ts` (resolveObjects) does the same for its registry
 // lookup.
 import 'server-only';
 

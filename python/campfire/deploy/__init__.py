@@ -1,4 +1,4 @@
-"""CAMPFIRE deployment — deploys pipeline products to Supabase + Cloudflare R2."""
+"""CAMPFIRE deployment — publishes pipeline products to the archive (database + object storage)."""
 
 import click
 

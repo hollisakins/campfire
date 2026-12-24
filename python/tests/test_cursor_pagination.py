@@ -185,15 +185,11 @@ def test_iter_rows_exact_multiple_makes_one_extra_empty_request():
 
 def test_registry_keys_filters_server_side():
     client = _Client([[{"storage_key": "spectra/x.fits", "id": 1}, {"storage_key": None, "id": 2}]])
-    keys = registry.registry_keys(client, bucket="data", backend="r2")
+    keys = registry.registry_keys(client)
     assert keys == ["spectra/x.fits"]
-    assert client.log[0]["eq"] == [("bucket", "data"), ("backend", "r2")]
-    # collected archive rows (bytes deleted on purpose, P4e) are not danglable
+    assert client.log[0]["eq"] == [("bucket", "data"), ("backend", "osn")]
+    # collected archive rows (bytes deleted on purpose, P4e) are not drift
     assert client.log[0]["neq"] == [("status", "collected")]
-    # no backend => only the bucket predicate
-    client2 = _Client([[]])
-    registry.registry_keys(client2, bucket="tiles")
-    assert client2.log[0]["eq"] == [("bucket", "tiles")]
 
 
 def test_query_params_send_a_predicate_tree_as_compact_json():

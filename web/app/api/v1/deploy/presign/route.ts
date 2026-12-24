@@ -5,11 +5,10 @@ import { PutObjectCommand } from '@aws-sdk/client-s3';
 import { getSignedUrl } from '@aws-sdk/s3-request-presigner';
 import { validateAuth } from '@/lib/api-auth';
 import {
-  getS3Client,
-  getBucketName,
-  getOsnWriteClient,
   getOsnWriteBucket,
-  type StoragePurpose,
+  getOsnWriteClient,
+  getTilesBucket,
+  getTilesClient,
 } from '@/lib/storage';
 import { isWritableKey } from '@/lib/layout';
 import { createServiceClient } from '@/lib/supabase/service';
@@ -26,17 +25,19 @@ const PRESIGN_EXPIRY_SECONDS = 3600; // 1 hour
 /**
  * POST /api/v1/deploy/presign
  *
- * Generate presigned PutObject URLs for batch R2 uploads.
+ * Generate presigned PutObject URLs for batch uploads.
  * Requires admin authentication.
  *
  * Request body:
  * {
  *   bucket: "data" | "tiles",
- *   backend?: "r2" | "osn",   // default "r2"; "osn" signs against the OSN data
- *                             // bucket (epic #210 / #216 — deploy → OSN). Only
- *                             // valid with bucket="data".
+ *   backend: "osn" | "r2",    // where the client expects the files to land:
+ *                             // "osn" for data, "r2" (the default) for tiles.
+ *                             // Anything else is refused, so a client that
+ *                             // names no backend for data (it predates OSN
+ *                             // uploads) never registers files it misplaced.
  *   uploads: [
- *     { key: "spectra/obs_name/file.fits", content_type: "application/fits",
+ *     { key: "data/products/nirspec/obs_name/file.fits", content_type: "application/fits",
  *       expected_old_hash?: "sha256:…",   // registry hash the client planned against
  *       new_hash?: "sha256:…" },          // hash of the bytes about to be PUT
  *     ...
@@ -44,7 +45,7 @@ const PRESIGN_EXPIRY_SECONDS = 3600; // 1 hour
  *   cache_control?: string  // optional, applied to all uploads
  * }
  *
- * Retain-on-supersede (lib/server/retain.ts): for OSN data uploads that
+ * Retain-on-supersede (lib/server/retain.ts): for data uploads that
  * overwrite a live NIRSpec final/sidecar whose bytes a data release has frozen
  * but not yet archived, the previous bytes are archived before the PUT is
  * signed; a copy that drifts or fails answers 409 and nothing in the batch is
@@ -54,7 +55,7 @@ const PRESIGN_EXPIRY_SECONDS = 3600; // 1 hour
  * Response:
  * {
  *   urls: {
- *     "spectra/obs_name/file.fits": "https://...",
+ *     "data/products/nirspec/obs_name/file.fits": "https://...",
  *     ...
  *   }
  * }
@@ -106,17 +107,10 @@ export async function POST(request: NextRequest) {
       );
     }
 
-    if (backend !== 'r2' && backend !== 'osn') {
+    const isData = bucketId === 'data';
+    if (backend !== (isData ? 'osn' : 'r2')) {
       return NextResponse.json(
-        { error: 'invalid_request', error_description: 'backend must be "r2" or "osn"' },
-        { status: 400 }
-      );
-    }
-
-    // OSN holds only data-bucket products (tiles stay on R2 permanently).
-    if (backend === 'osn' && bucketId !== 'data') {
-      return NextResponse.json(
-        { error: 'invalid_request', error_description: 'backend "osn" is only valid with bucket "data"' },
+        { error: 'invalid_request', error_description: 'backend must be "osn" for bucket "data" and "r2" for bucket "tiles"' },
         { status: 400 }
       );
     }
@@ -134,17 +128,12 @@ export async function POST(request: NextRequest) {
       );
     }
 
-    // Resolve the storage client + bucket. The key allowlist above is keyed on the
-    // logical bucket ('data'/'tiles'); the signing target is chosen by `backend`:
-    // 'osn' signs canonical data keys against the OSN bucket with write creds,
-    // 'r2' keeps today's behavior (R2 'data'/'tiles' purpose).
-    const client = backend === 'osn' ? getOsnWriteClient() : getS3Client(bucketId as StoragePurpose);
-    const bucket = backend === 'osn' ? getOsnWriteBucket() : getBucketName(bucketId as StoragePurpose);
+    const client = isData ? getOsnWriteClient() : getTilesClient();
+    const bucket = isData ? getOsnWriteBucket() : getTilesBucket();
 
     // Retain-on-supersede gate (P2, narrowed by P4e to release members). Only
-    // OSN data uploads can overwrite a live final; legacy R2 deploys are not
-    // retained (R2 is read-only legacy).
-    if (backend === 'osn' && bucketId === 'data') {
+    // data uploads can overwrite a live final.
+    if (isData) {
       const supabase = createServiceClient();
       const decisions = await planRetain(
         uploads.map((u: { key: string; expected_old_hash?: string | null; new_hash?: string | null }) => ({

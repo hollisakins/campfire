@@ -3,7 +3,7 @@ import 'server-only';
 import { QueryClient, dehydrate, type DehydratedState } from '@tanstack/react-query';
 import { deriveSibling } from '@/lib/layout';
 import { cdnFrontBase, frontUrlsForResolved } from '@/lib/server/cdn-front';
-import { resolveObjectBackends, type ResolvedObject } from '@/lib/r2';
+import { resolveObjects, type ResolvedObject } from '@/lib/r2';
 import { spectrumSidecarsKey, type SpectrumSidecarUrls } from '@/lib/spectrum-sidecars';
 
 type SidecarKeys = [json: string, json1d: string, zfit: string, lines: string];
@@ -53,7 +53,7 @@ export async function resolveSpectrumSidecars(
   try {
     // One registry resolution (memoized, chunked) serves both the front urls
     // and the presence flags.
-    resolved = await resolveObjectBackends(keys);
+    resolved = await resolveObjects(keys);
     urls = await frontUrlsForResolved(keys, resolved);
   } catch (err) {
     console.error('spectrum sidecars: resolve failed; the client falls back to the streaming routes', err);

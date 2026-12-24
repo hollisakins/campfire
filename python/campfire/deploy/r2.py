@@ -10,15 +10,13 @@ fallback (issue #250):
    drops to direct-boto3 (that silent switch was the footgun #250 removed).
 
 2. **Direct boto3** (``service_role`` / ``local`` mode): an explicit opt-in that
-   uses object-store credentials from the deploy config. Also the mechanism the
-   maintenance paths (``remove`` / ``reconcile`` / ``registry copy``) use for the
-   LIST / HEAD / DELETE / cross-bucket-COPY operations that presigned PutObject
-   URLs structurally cannot express.
+   uses object-store credentials from the deploy config. Also the mechanism of
+   what presigned PutObject URLs cannot express: LIST (``verify --cloud``),
+   DELETE (``deploy remove``) and COPY (the release commands).
 
 Destinations are explicit: **data products live on OSN** under canonical keys;
 map tiles are the sole R2 exception (CDN edge). ``backend`` is therefore a
-REQUIRED argument on the upload entry points — encoding an ``'r2'`` default
-was the "surely this deploys to R2" trap.
+REQUIRED argument on the upload entry points.
 
 Transport details shared with the download side via ``campfire.storage``:
 pooled sessions with retry (PUT is idempotent, so it retries safely),
@@ -38,7 +36,6 @@ from pathlib import Path
 from typing import Callable, Iterator, NamedTuple, Optional
 
 import requests as http_requests  # module-global: patchable seam for tests
-from urllib.parse import urlparse
 
 from tqdm import tqdm
 
@@ -47,8 +44,8 @@ from campfire.storage.session import create_transfer_session
 from campfire.storage.transfer import run_transfers
 from campfire.transient import retry_transient
 
-# A returned presigned URL on this host means the web route signed R2, not OSN.
-_R2_PRESIGN_HOST_FRAGMENT = 'r2.cloudflarestorage.com'
+# Where each logical bucket lives: the only (bucket, backend) pairs there are.
+BUCKET_BACKENDS = {'data': 'osn', 'tiles': 'r2'}
 
 # gzip level for compressed products (nircam_mosaic FITS). Level 1 matches
 # level 6's ratio on float32 FITS (the win is NaN-run collapse, not entropy
@@ -310,28 +307,6 @@ def request_presigned_urls(
     return all_urls
 
 
-def _assert_presigned_backend_osn(urls: dict[str, str]) -> None:
-    """Fail loudly if OSN was requested but the web route returned R2-host URLs.
-
-    A web deployment that predates OSN upload support ignores the ``backend``
-    field and signs the R2 'data' bucket. Uploading there would land bytes in R2
-    under canonical keys while the deploy registers ``backend='osn'`` — a silent
-    divergence between what the registry points at (OSN) and where bytes live
-    (R2). Refuse before any upload so the operator updates/redeploys the web app.
-    """
-    r2_signed = [
-        key for key, url in urls.items()
-        if _R2_PRESIGN_HOST_FRAGMENT in urlparse(url).netloc
-    ]
-    if r2_signed:
-        raise RuntimeError(
-            "Requested OSN presigned uploads but the deploy API returned R2 URLs "
-            f"(e.g. {r2_signed[0]}). The web deployment predates OSN upload support "
-            "(the /api/v1/deploy/presign route must accept backend='osn'). Update and "
-            "redeploy the web app before deploying NIRSpec products to OSN."
-        )
-
-
 def _upload_to_presigned_url(
     session, url: str, local_path: Path, content_type: str, *, compress: bool = False,
 ) -> Optional[int]:
@@ -458,45 +433,16 @@ def upload_files_presigned(
 # Direct boto3 mode (explicit service-role / local opt-in)
 # ---------------------------------------------------------------------------
 
-def get_r2_client(config: dict):
-    """Create a boto3 S3 client for the ``data`` storage backend.
-
-    Endpoint/region/addressing-style come from config via the per-purpose
-    backend factory (defaults to Cloudflare R2). Name kept for backward
-    compatibility with existing importers.
-    """
-    from campfire.deploy.backend import make_client_for
-    return make_client_for(config, 'data')
-
-
-def download_to_path(client, bucket: str, key: str, dest_path: Path) -> None:
-    """Download a single object to a local path via boto3 (managed, multipart).
-
-    The backend-agnostic GET counterpart to :func:`upload_to_r2` — used by the
-    R2->OSN copy (epic #210 / #215) to stream a source object to a temp file
-    before hashing and re-uploading. ``client``/``bucket`` are whatever the
-    caller resolved (R2 'data' source for the copy).
-    """
-    client.download_file(bucket, key, str(dest_path))
-
-
-def delete_r2_prefix(r2_client, bucket: str, prefix: str, before_page=None) -> int:
-    """Delete all objects under a prefix. Returns number deleted.
-
-    *before_page(n)*, when given, runs before each page's ``delete_objects``
-    request and may raise to stop the delete (``deploy remove`` re-checks its
-    deploy lease there).
-    """
+def delete_r2_prefix(client, bucket: str, prefix: str) -> int:
+    """Delete all objects under a prefix. Returns number deleted."""
     deleted = 0
-    paginator = r2_client.get_paginator('list_objects_v2')
-    for n, page in enumerate(paginator.paginate(Bucket=bucket, Prefix=prefix), start=1):
+    paginator = client.get_paginator('list_objects_v2')
+    for page in paginator.paginate(Bucket=bucket, Prefix=prefix):
         objects = page.get('Contents', [])
         if not objects:
             continue
-        if before_page is not None:
-            before_page(n)
         keys = [{'Key': obj['Key']} for obj in objects]
-        r2_client.delete_objects(Bucket=bucket, Delete={'Objects': keys})
+        client.delete_objects(Bucket=bucket, Delete={'Objects': keys})
         deleted += len(keys)
     return deleted
 
@@ -667,6 +613,8 @@ def upload_files_parallel(
     tuple
         (success_count, failure_count, list_of_failure_messages)
     """
+    if BUCKET_BACKENDS.get(bucket_id) != backend:
+        raise ValueError(f"no {bucket_id!r} bucket on backend {backend!r}; known: {BUCKET_BACKENDS}")
     if not tasks:
         return 0, 0, []
 
@@ -694,15 +642,9 @@ def upload_files_parallel(
                         "upload only via presigned URLs (no direct-S3 fallback — issue #250). "
                         "This usually means the login session expired or the deploy API is "
                         "unreachable. Re-run `campfire login`; or, for an unattended run, set "
-                        "CAMPFIRE_DEPLOY_MODE=service-role with CAMPFIRE_S3_* credentials to "
+                        "CAMPFIRE_DEPLOY_MODE=service-role with CAMPFIRE_S3_OSN_* credentials to "
                         "upload directly."
                     )
-                # Guard against a web deployment that predates OSN upload support: an old
-                # /deploy/presign ignores `backend` and signs R2, which would land bytes in
-                # R2 under canonical keys while the registry records backend='osn' — silent
-                # divergence. Refuse if we asked for OSN but got R2-host URLs.
-                if backend == 'osn':
-                    _assert_presigned_backend_osn(urls)
                 # Re-mint and retry this batch's stragglers. On a slow uplink the
                 # dominant failure is the presigned URL ageing out mid-batch, which
                 # surfaces as a 5xx indistinguishable from a transient fault --
@@ -719,8 +661,6 @@ def upload_files_parallel(
                         )
                         if not urls:
                             break
-                        if backend == 'osn':
-                            _assert_presigned_backend_osn(urls)
                     landed: set[str] = set()
                     s, _f, msgs = upload_files_presigned(
                         urls, pending, max_workers=max_workers,
@@ -750,10 +690,7 @@ def upload_files_parallel(
         PURPOSE_SECTIONS, make_s3_client, resolve_backend,
     )
 
-    if backend == 'osn':
-        purpose = 'osn'
-    else:
-        purpose = 'tiles' if bucket_id == 'tiles' else 'data'
+    purpose = 'osn' if bucket_id == 'data' else 'tiles'
     if PURPOSE_SECTIONS[purpose] not in config:
         raise ValueError(
             f"No storage credentials available for the '{purpose}' backend. "
@@ -770,9 +707,8 @@ def upload_files_parallel(
 
     # Retain-on-supersede (P2, narrowed to frozen release members by P4e): the
     # presign route runs this gate for login-mode deploys; direct uploads never
-    # reach it, so it runs here. Data products only — tiles and R2 are never
-    # retained.
-    if backend == 'osn' and bucket_id == 'data':
+    # reach it, so it runs here. Data products only — tiles are never retained.
+    if bucket_id == 'data':
         from campfire.deploy.retain import retain_before_direct_upload
         from campfire.deploy.supabase import get_supabase_client
         retain_before_direct_upload(

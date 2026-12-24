@@ -32,7 +32,7 @@ vi.mock('@aws-sdk/s3-request-presigner', () => ({
     return `https://osn.example/${cmd.input.Bucket}/${cmd.input.Key}?sig=${cmd.method}`;
   },
 }));
-vi.mock('@/lib/storage', () => ({ getBucketNameForBackend: () => 'data', getS3ClientForBackend: () => ({}) }));
+vi.mock('@/lib/storage', () => ({ getDataBucket: () => 'data', getDataClient: () => ({}) }));
 vi.mock('@aws-sdk/client-s3', () => {
   const command = (method: string) => class { method = method; input: unknown; constructor(input: unknown) { this.input = input; } };
   return { GetObjectCommand: command('GET'), HeadObjectCommand: command('HEAD') };

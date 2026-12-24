@@ -14,15 +14,14 @@
  * plus `/health`, the probe the external uptime monitor reads.
  *
  * `/proxy` is a credential-free, per-file CORS proxy. Vercel authorizes a download (RLS),
- * presigns each file against whichever backend homes it (dual-read: R2 or OSN),
- * signs the presigned URL with the shared secret, and hands the browser ready
- * `/proxy?url=…&sig=…` links. This Worker verifies the signature, checks the
- * target host against an allowlist, then streams the object back with CORS
- * headers so the browser can read the bytes and zip them client-side.
+ * presigns each file on the data store (OSN), signs the presigned URL with the
+ * shared secret, and hands the browser ready `/proxy?url=…&sig=…` links. This
+ * Worker verifies the signature, checks the target host against an allowlist,
+ * then streams the object back with CORS headers so the browser can read the
+ * bytes and zip them client-side.
  *
  * It holds NO object-store credentials and NO R2 binding — that's what keeps it
- * on the free Workers plan (1 subrequest, ~0 CPU per request) and lets it serve
- * OSN, which the old R2-binding proxy could not.
+ * on the free Workers plan (1 subrequest, ~0 CPU per request).
  */
 
 import { verifyUrlSignature } from './auth';

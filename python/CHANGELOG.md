@@ -17,6 +17,14 @@ pip install campfire-jwst==X.Y.Z
 
 ## Unreleased
 
+- **The old R2 data bucket is gone from the client.** Data files have lived on
+  OSN since July. The settings of the bucket before it (`CAMPFIRE_S3_*`,
+  `CAMPFIRE_R2_*` and the `[r2]` block of `deploy.toml`) are no longer read:
+  a machine with its own write keys sets `CAMPFIRE_S3_OSN_*` or `[r2_osn]`.
+  The map tiles' settings (`CAMPFIRE_S3_TILES_*`, `[r2_tiles]`) are unchanged.
+  `campfire deploy remove` no longer needs R2 keys, `campfire verify --cloud`
+  checks the OSN bucket only, and `drop-local` counts only files on OSN as
+  safe to delete (#371).
 - **Several machines can use one `$CAMPFIRE_ROOT` at the same time.** Two
   `campfire` commands on different hosts of a shared network drive could corrupt
   the local index (`meta/campfire.db`), or lose what one of them recorded. The

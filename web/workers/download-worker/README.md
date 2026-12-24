@@ -7,7 +7,7 @@ Cloudflare Worker with two credential-free endpoints:
   Cache API-backed, `Range`-aware. Perf T2-D1 (#507), decision D-D of the
   2026-09 audit. See "Delivery front" below.
 - **`/proxy`** — the per-file CORS proxy for the bulk FITS-ZIP download (#255).
-  It lets the browser read FITS bytes from R2 **or** OSN so they can be zipped
+  It lets the browser read FITS bytes from OSN so they can be zipped
   client-side.
 
 Plus **`/health`**, the probe the status page's uptime monitor reads: `200
@@ -18,7 +18,7 @@ the missing one otherwise. It never fetches upstream.
 
 ```
 Next.js route (RLS authorizes the read; lib/server/cdn-front.ts mints the url)
-    |  resolves the registry row (backend + content_hash, 60 s memo),
+    |  resolves the registry row (content_hash, 60 s memo),
     |  presigns upstream on a 6 h window (stable url), HMAC-signs the token
 Browser  ->  GET /o/<key>?h=<content_hash>&e=<exp>&r=<registered>&t=<token>&u=<presigned upstream>
     |  Worker verifies t = HMAC(JWT_SECRET, "campfire-o-v2\n<key>\n<h>\n<e>\n<u>\n<r>")
@@ -48,12 +48,11 @@ can deploy before or after the Worker. Consumers today: `/api/nircam-png` and
 
 ## Why it exists
 
-Object bytes live in a private bucket on R2 or, after the epic #210 migration, on
-OSN (Open Storage Network). The browser can't `fetch()` those bytes directly:
-neither bucket sends CORS headers (and OSN's are not ours to set). This Worker
-sits on an origin we control, fetches the presigned URL server-to-server, and
-re-serves the bytes with `Access-Control-Allow-Origin` so the browser can read
-and zip them.
+Object bytes live in a private bucket on OSN (Open Storage Network). The browser
+can't `fetch()` those bytes directly: the bucket sends no CORS headers, and they
+are not ours to set. This Worker sits on an origin we control, fetches the
+presigned URL server-to-server, and re-serves the bytes with
+`Access-Control-Allow-Origin` so the browser can read and zip them.
 
 It holds **no** object-store credentials and **no** R2 binding. All authorization
 and presigning happen in the Next.js app; the Worker only proxies URLs the app
@@ -65,10 +64,10 @@ profile that server-side zipping would need.
 
 ```
 Next.js server action (RLS authorizes the key set)
-    |  presigns each key via dual-read (R2 or OSN) + HMAC-signs the URL
+    |  presigns each key + HMAC-signs the URL
 Browser  ->  GET /proxy?url=<presigned>&sig=<hmac>   (one request per file)
     |  Worker verifies the HMAC, host-allowlists the URL, fetches it
-R2 / OSN
+OSN
     |  Worker streams the bytes back with CORS headers
 Browser zips the results client-side (fflate) -> single .zip download
 ```
@@ -88,10 +87,8 @@ The Worker:
 
 `wrangler.toml`:
 - `ALLOWED_ORIGINS` — browser origins allowed to read responses (CORS).
-- `ALLOWED_FETCH_HOSTS` — object-store hosts the proxy may fetch (SSRF guard).
-  Includes both the OSN host (migrated FITS) and the R2 account host (un-migrated
-  / NIRCam), so the proxy is storage-agnostic. Subdomains match, so R2
-  virtual-hosted URLs are covered. A host not in the list fails loudly (403).
+- `ALLOWED_FETCH_HOSTS` — object-store hosts the proxy may fetch (SSRF guard):
+  the OSN host. Subdomains match. A host not in the list fails loudly (403).
 
 Secret (via `wrangler secret put`):
 - `JWT_SECRET` — shared with the Next.js app (`WORKER_JWT_SECRET`); used to

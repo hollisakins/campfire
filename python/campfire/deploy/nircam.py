@@ -21,8 +21,7 @@ keys), derives a ``stage`` value from the highest completed CFP key, and:
   ``draft`` is admin-only for review;
 * uploads ``*_preview.png`` (grid thumbnail) / ``*_full.png`` (native-res mask
   surface) to **OSN** under canonical keys and registers them too (epic #261,
-  N5) — the admin UI serves both via short-lived presigned OSN GET URLs, so the
-  R2 legacy keys + the ``/api/nircam-preview`` proxy are retired;
+  N5) — the admin UI serves both via short-lived presigned OSN GET URLs;
 * upserts ``exposures`` (the instrument's rows) while preserving web-triage fields
   (``review_status``, ``correction``, ``notes``).
 
@@ -464,8 +463,7 @@ def build_upload_tasks(dirs, field, filters, profile=None):
     Keyed under the ``campfire-layout`` CANONICAL scheme (OSN,
     ``data/products/<instrument>/<field>/<filter>/<rootname>_{preview,full}.png``) —
     the same tier as the canonical FITS. The admin UI serves them via
-    short-lived presigned OSN GET URLs (epic #261, N5), retiring the R2 legacy
-    keys + the ``/api/nircam-preview`` proxy hop.
+    short-lived presigned OSN GET URLs (epic #261, N5).
 
     Returns list of (UploadTask, basename, filter, kind) tuples where
     ``kind`` is ``'thumb'`` or ``'full'``.
@@ -847,7 +845,7 @@ def deploy_nircam(field, config, filters=None, dry_run=False, draft=False,
     field : str
         Field name.
     config : dict
-        Deploy config (Supabase + R2/OSN credentials).
+        Deploy config (Supabase + object-store credentials).
     filters : list of str, optional
         Filters to deploy. If None, discovers every directory under
         ``products/<instrument>/{field}/``.

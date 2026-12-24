@@ -3,7 +3,7 @@
 import { getRequestIdentity, requireAdmin as requireAdminIdentity } from '@/lib/auth/identity';
 import { GetObjectCommand } from '@aws-sdk/client-s3';
 import { getSignedUrl } from '@aws-sdk/s3-request-presigner';
-import { getS3ClientForBackend, getBucketNameForBackend, type DataBackend } from '@/lib/storage';
+import { getDataBucket, getDataClient } from '@/lib/storage';
 import { filenameSearchPattern } from '@/lib/admin/exposure-search';
 import { frontUrlsFor } from '@/lib/server/cdn-front';
 import type { NircamExposure, MaskRegionsPayload } from '@/lib/types';
@@ -336,12 +336,9 @@ export interface PresignExposurePngsResult {
  * Keys are re-derived server-side from `exposures` under the admin's RLS
  * session, never trusted from the client, so this can't presign arbitrary
  * objects. Urls come from the delivery front when it is configured (perf
- * T2-D1, #507 — content-addressed, edge-cached, stable across sessions); the
- * front resolves registry rows through the `OSN_READ_ENABLED`-gated dual-read
- * helper, and any key it cannot mint for (flag off, unregistered) is presigned
- * directly here instead — home backend read from the registry, defaulting OSN
- * where canonical PNGs live, like the FITS route — so the flag being off never
- * diverts a PNG to R2.
+ * T2-D1, #507 — content-addressed, edge-cached, stable across sessions); any
+ * key it cannot mint for (front off, unregistered) is presigned directly here
+ * instead.
  *
  * Front urls live at least one 6 h presign window; direct presigns ~1h
  * (both cover a viewing session + the sibling prefetch window).
@@ -381,27 +378,13 @@ export async function presignExposurePngs(
     for (const [k, u] of fronted) if (u) urlByKey.set(k, u);
     const toPresign = keys.filter((k) => !urlByKey.has(k));
 
-    // Resolve each fallback object's home backend from the registry (admin
-    // RLS sees all rows); default OSN for anything unregistered — canonical
-    // PNGs are OSN.
-    const backendByKey = new Map<string, DataBackend>();
-    if (toPresign.length > 0) {
-      const { data: soRows } = await supabase
-        .from('storage_objects')
-        .select('storage_key, backend')
-        .eq('status', 'active')
-        .in('storage_key', toPresign);
-      for (const r of soRows ?? []) backendByKey.set(r.storage_key as string, r.backend as DataBackend);
-    }
-
     // Presign per key, resilient: one unsignable key doesn't sink the batch.
     const failedKeys = new Set<string>();
     await Promise.all(toPresign.map(async (k) => {
       try {
-        const backend: DataBackend = backendByKey.get(k) === 'r2' ? 'r2' : 'osn';
         const url = await getSignedUrl(
-          getS3ClientForBackend(backend),
-          new GetObjectCommand({ Bucket: getBucketNameForBackend(backend), Key: k }),
+          getDataClient(),
+          new GetObjectCommand({ Bucket: getDataBucket(), Key: k }),
           { expiresIn: PNG_PRESIGN_TTL_SECONDS },
         );
         urlByKey.set(k, url);
@@ -425,8 +408,7 @@ export async function presignExposurePngs(
         delete out[r.id];
         continue;
       }
-      // Per-key, not per-row: one unsignable key (e.g. a mixed-backend row
-      // whose other backend is misconfigured) must not sink a URL that DID
+      // Per-key, not per-row: one unsignable key must not sink a URL that DID
       // sign — the viewer falls back full↔preview on its own.
       out[r.id] = { preview, full };
     }

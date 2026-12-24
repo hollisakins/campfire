@@ -5,7 +5,7 @@ import { getSignedUrl } from '@aws-sdk/s3-request-presigner';
 import { createServiceClient } from '@/lib/supabase/service';
 import { validateAuth } from '@/lib/api-auth';
 import { getAccessiblePrograms, isAdminUser } from '@/lib/api-helpers';
-import { getBucketNameForBackend, getS3ClientForBackend } from '@/lib/storage';
+import { getDataBucket, getDataClient } from '@/lib/storage';
 import { latestReadySnapshot } from '@/lib/server/sync-snapshot';
 
 /**
@@ -50,8 +50,8 @@ export async function GET(request: NextRequest) {
       return unavailable('scope');
     }
 
-    const client = getS3ClientForBackend('osn');
-    const bucket = getBucketNameForBackend('osn');
+    const client = getDataClient();
+    const bucket = getDataBucket();
     const files = await Promise.all(
       snapshot.files.map(async (f) => ({
         stream: f.stream,

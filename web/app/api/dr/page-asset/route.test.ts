@@ -12,11 +12,11 @@ vi.mock('@/lib/auth/identity', () => ({
   getRequestPrincipal: async () => (signedIn ? { user: { id: 'u1' }, supabase: {}, access: { isAdmin: false, isLinkAccount: false } } : null),
 }));
 
-let members: { storageKey: string; archiveKey: string; backend: 'osn'; bucket: string }[] = [];
+let members: { storageKey: string; archiveKey: string }[] = [];
 vi.mock('@/lib/server/dr-files', () => ({
   listReleaseMembers: async (_sb: unknown, _tag: string, opts: { component: string }) => (opts.component === 'page' ? members : []),
 }));
-vi.mock('@/lib/storage', () => ({ getS3ClientForBackend: () => ({}), getBucketNameForBackend: () => 'campfire-data' }));
+vi.mock('@/lib/storage', () => ({ getDataClient: () => ({}), getDataBucket: () => 'campfire-data' }));
 vi.mock('@aws-sdk/s3-request-presigner', () => ({
   getSignedUrl: async (_c: unknown, cmd: { input: { Key: string } }) => `https://osn.example/campfire-data/${cmd.input.Key}?sig=1`,
 }));
@@ -28,7 +28,7 @@ const KEY = 'dr/DR-t/page/0123456789abcdef/nz.png';
 
 beforeEach(() => {
   signedIn = true;
-  members = [{ storageKey: KEY, archiveKey: KEY, backend: 'osn', bucket: 'data' }];
+  members = [{ storageKey: KEY, archiveKey: KEY }];
 });
 
 describe('GET /api/dr/page-asset', () => {

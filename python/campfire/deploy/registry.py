@@ -6,14 +6,11 @@ canonical storage key (from the ``campfire_layout`` contract). The registry is
 written by deploy (``build_registry_rows`` + ``upsert_storage_objects``, called
 from the deploy hooks after a successful upload) and verified against the live
 DB pointers and bucket contents by ``campfire verify --cloud``
-(``cloud_reconcile_report``). The one-time A1/A2 migration machinery (backfill /
-R2→OSN copy / prune, formerly the ``campfire deploy registry`` CLI subgroup)
-was removed after the migrations completed (issue #371).
+(``cloud_reconcile_report``).
 
 content_hash is scheme-prefixed: ``sha256:<hex>`` is authoritative (we hash the
 local file we just uploaded); ``etag:<hex>`` is provisional, taken from an S3
-``LIST``/``HEAD`` (no GET) by the retired migration-era backfill — the A1
-copy+verify pass (#215) upgraded ``etag:`` → ``sha256:`` as it read the bytes.
+``LIST``/``HEAD`` without reading the bytes.
 
 Map tiles are intentionally **not** registered per-object (decision F1-B): they
 stay on R2, number in the tens of thousands per dataset, and each FitsGL dataset
@@ -662,10 +659,10 @@ def canonical_key_for(legacy_key: str) -> str:
 
 def _canonical_identity(key: str) -> str:
     """Scheme-invariant identity for a storage key: its CANONICAL form, or the key
-    verbatim if it does not parse. A1 (#215) re-keyed migrated objects
-    legacy→canonical while the denormalized DB pointers (spectra.fits_path,
-    nircam_*) stayed legacy, so the vocabularies only line up under
-    canonicalization. Non-layout / unsafe keys raise and are compared as-is."""
+    verbatim if it does not parse. Files are stored and registered under
+    canonical keys while some DB pointers (spectra.fits_path) hold the legacy
+    form, so the vocabularies only line up under canonicalization (#249).
+    Non-layout / unsafe keys raise and are compared as-is."""
     try:
         return canonical_key_for(key)
     except Exception:
@@ -676,36 +673,20 @@ def compute_reconcile(
     live_pointers: Iterable[str],
     registry_keys: Iterable[str],
     bucket_keys: Optional[Iterable[str]] = None,
-    *,
-    danglable_keys: Optional[Iterable[str]] = None,
 ) -> ReconcileReport:
     """Classify the three storage vocabularies against each other **by canonical
     identity**, reporting the original keys.
 
     ``live_pointers`` = the union of denormalized DB storage keys
-    (spectra.fits_path, mosaics.file_path, exposures png paths) — all
-    LEGACY. ``registry_keys`` = storage_objects.storage_key (CANONICAL for objects
-    A1 migrated to OSN; LEGACY for the rest). ``bucket_keys`` = actual object keys
-    from a bucket LIST (optional; when None, dangling/orphan detection is skipped —
-    coverage is still computed).
+    (spectra.fits_path, mosaics.file_path, exposures png paths), legacy or
+    canonical. ``registry_keys`` = storage_objects.storage_key. ``bucket_keys``
+    = actual object keys from a bucket LIST (optional; when None,
+    dangling/orphan detection is skipped — coverage is still computed).
 
-    #249: because A1 re-keyed migrated objects legacy→canonical while fits_path
-    stayed legacy, a naïve set difference reports every migrated final as
-    ``missing``. We collapse each key to its canonical identity for the set math
-    (legacy + canonical duplicates of the same object coincide), then report the
-    original keys so the operator sees the real fits_path / bucket key.
-
-    NOTE: ``bucket_keys`` today comes from a single data-bucket (R2) LIST. Objects
-    that live on OSN fall into two classes: (a) A1-migrated finals, whose legacy R2
-    twin is still in the bucket, so canonicalizing keeps them covered; and (b) since
-    #261/N1, **OSN-native** NIRCam FITS/expmaps with *no* R2 twin. A row in class (b)
-    is absent from an R2 LIST by design, not because it's dangling — so ``dangling``
-    is computed only over ``danglable_keys`` (the registry rows whose home is the
-    LISTed backend; the caller passes the R2-backed subset). ``missing``/``orphans``
-    still use the full ``registry_keys`` so A1 OSN rows keep covering their R2 twins.
-    When R2 *data* is retired (deferred A2 work) and the LIST unions OSN, class (b)
-    gets real dangling detection. ``danglable_keys=None`` ⇒ all registry keys are
-    danglable (back-compat: the pre-N1 world where every object had an R2 presence).
+    A naïve set difference would report every pointer in the legacy form as
+    ``missing`` (#249), so each key is collapsed to its canonical identity for
+    the set math, and the original keys are reported, so the operator sees the
+    real fits_path / bucket key.
     """
     # canonical identity -> original key, per vocabulary (last-writer-wins on a
     # legacy+canonical collision is fine: same logical object).
@@ -717,9 +698,7 @@ def compute_reconcile(
         return ReconcileReport(missing, set(), set(), set())
 
     bucket = {_canonical_identity(k): k for k in bucket_keys if k}
-    danglable = (registry if danglable_keys is None
-                 else {_canonical_identity(k): k for k in danglable_keys if k})
-    dangling = {danglable[c] for c in (danglable.keys() - bucket.keys())}
+    dangling = {registry[c] for c in (registry.keys() - bucket.keys())}
     orphans = {bucket[c] for c in (bucket.keys() - registry.keys())}
     # Only LIVE keys may be adopted as active rows; archive objects without a
     # row are a failed retain, reported as orphans, never adopted (P1).
@@ -798,25 +777,18 @@ def live_pointers(client) -> dict[str, list[str]]:
     }
 
 
-def registry_keys(client, bucket: str = 'data', backend: str | None = None) -> list[str]:
-    """All storage keys currently in the registry for a bucket.
+def registry_keys(client) -> list[str]:
+    """All storage keys the registry places in the data store (OSN).
 
-    ``backend`` optionally restricts to one storage backend ('r2' | 'osn') — used by
-    reconcile to compute dangling only over rows whose home is the LISTed backend
-    (an OSN-native object can't be confirmed against an R2-only bucket LIST).
-
-    The ``bucket`` / ``backend`` predicates are pushed into the query (T2-F,
-    #511) — previously every row of the registry was fetched and filtered in
-    Python — and the walk is a keyset on ``id``. ``collected`` archive rows
-    are left out: a collected row describes an object whose bytes were
-    deleted on purpose (P4e), so its absence from the bucket is not drift.
+    The predicates are pushed into the query (T2-F, #511) and the walk is a
+    keyset on ``id``. ``collected`` archive rows are left out: a collected row
+    describes an object whose bytes were deleted on purpose (P4e), so its
+    absence from the bucket is not drift.
     """
-    filters: dict = {'bucket': bucket}
-    if backend is not None:
-        filters['backend'] = backend
     return [
         r['storage_key']
-        for r in _iter_rows(client, 'storage_objects', 'storage_key', filters=filters,
+        for r in _iter_rows(client, 'storage_objects', 'storage_key',
+                            filters={'bucket': 'data', 'backend': 'osn'},
                             exclude={'status': 'collected'})
         if r.get('storage_key')
     ]
@@ -861,7 +833,7 @@ class DeleteLocalPlan:
 
 def plan_delete_local(
     client, observation, products_root: Path, *,
-    field: Optional[str] = None, bucket: str = 'data', progress: bool = False,
+    field: Optional[str] = None, progress: bool = False,
 ) -> DeleteLocalPlan:
     """Build a safe delete plan for a scope's local product files.
 
@@ -894,7 +866,7 @@ def plan_delete_local(
     candidates: list[tuple] = []   # (local_path, key, registry sha256)
     # Paged: one request for a large scope stops at the server's row cap.
     for r in _iter_rows(client, 'storage_objects', 'storage_key, content_hash',
-                        filters={'bucket': bucket, 'status': 'active', **scope}):
+                        filters={'bucket': 'data', 'backend': 'osn', 'status': 'active', **scope}):
         key = r.get('storage_key')
         if not key:
             continue
@@ -923,41 +895,15 @@ def plan_delete_local(
     return plan
 
 
-def _data_client_and_bucket(config: dict, *, max_pool_connections: Optional[int] = None):
-    """Resolve a boto3 client + bucket name for the data backend (LIST/HEAD).
+def list_bucket_keys(config: dict, prefix: str = '') -> Iterator[str]:
+    """Yield every object key under ``prefix`` in the data bucket (paginated).
 
-    Backfill/reconcile need to read object metadata, which the presigned-URL
-    path can't do — so they require data-backend credentials.
+    A LIST has no presigned form: it needs this machine's own OSN credentials
+    (the ``[r2_osn]`` config section, CAMPFIRE_S3_OSN_* env).
     """
-    from campfire.deploy.backend import make_s3_client, resolve_backend
-    bcfg = resolve_backend(config, 'data')
-    return (make_s3_client(bcfg, max_pool_connections=max_pool_connections),
-            bcfg.bucket, bcfg.backend)
-
-
-def _osn_client_and_bucket(config: dict, *, max_pool_connections: Optional[int] = None):
-    """Resolve a boto3 client + bucket + label for the OSN data backend.
-
-    Used by ``list_bucket_keys(purpose='osn')`` (the ``campfire verify --cloud``
-    LIST). Requires the ``[r2_osn]`` config section (CAMPFIRE_S3_OSN_* env).
-    The returned label is normally ``'osn'``.
-    """
-    from campfire.deploy.backend import make_s3_client, resolve_backend
-    bcfg = resolve_backend(config, 'osn')
-    return (make_s3_client(bcfg, max_pool_connections=max_pool_connections),
-            bcfg.bucket, bcfg.backend)
-
-
-def list_bucket_keys(config: dict, prefix: str = '', *, purpose: str = 'data') -> Iterator[str]:
-    """Yield every object key under ``prefix`` in a data bucket (paginated).
-
-    ``purpose`` selects the backend block: ``'data'`` (the legacy R2 data
-    bucket) or ``'osn'`` (the OSN home of all current data products).
-    """
-    if purpose == 'osn':
-        client, bucket, _ = _osn_client_and_bucket(config)
-    else:
-        client, bucket, _ = _data_client_and_bucket(config)
+    from campfire.deploy.backend import make_client_for, resolve_backend
+    client = make_client_for(config, 'osn')
+    bucket = resolve_backend(config, 'osn').bucket
     token = None
     while True:
         kwargs = {'Bucket': bucket, 'Prefix': prefix}
@@ -972,21 +918,18 @@ def list_bucket_keys(config: dict, prefix: str = '', *, purpose: str = 'data') -
 
 
 def cloud_reconcile_report(config: dict, client, *, include_buckets: bool = True) -> dict:
-    """Multi-backend registry↔bucket↔DB verification (``campfire verify --cloud``).
+    """Registry↔bucket↔DB verification (``campfire verify --cloud``).
 
     Three vocabularies are compared: the live denormalized DB pointers, the
-    registry rows, and — per storage backend — the actual bucket contents.
-    **OSN is the primary data bucket** (all current data products live there;
-    map tiles are the sole R2 exception), so the OSN LIST is the one that
-    verifies current products; the legacy R2 data-bucket LIST covers pre-#216
-    remnants until A2 retires them. Each backend's ``dangling`` is computed
-    only over registry rows homed on that backend.
+    registry rows, and what the data bucket (OSN) holds. Map tiles, on R2, are
+    not registered and not checked.
 
-    Returns a JSON-able dict; ``ok`` is False when live pointers lack registry
-    rows (``missing``) or registry rows lack bucket objects (``dangling``) —
-    the drift conditions a scheduled CI run should alarm on. A bucket whose
-    credentials are unavailable is reported under ``errors`` and does NOT fail
-    the report (coverage is still checked).
+    Returns a JSON-able dict (the bucket's part under ``backends['osn']``);
+    ``ok`` is False when live pointers lack registry rows (``missing``) or
+    registry rows lack bucket objects (``dangling``) — the drift conditions a
+    scheduled run should alarm on. When the bucket cannot be listed (no
+    credentials), that is reported under ``errors`` and does NOT fail the
+    report (coverage is still checked).
     """
     pointers = live_pointers(client)
     live = pointers['spectra'] + pointers['mosaics'] + pointers['exposures']
@@ -1002,20 +945,15 @@ def cloud_reconcile_report(config: dict, client, *, include_buckets: bool = True
     }
 
     if include_buckets:
-        # (purpose, registry backend label) — OSN first: it is the data home.
-        targets = [('osn', 'osn'), ('data', resolve_backend_label(config))]
-        for purpose, label in targets:
-            try:
-                bucket_keys = list(list_bucket_keys(config, purpose=purpose))
-            except Exception as e:
-                report['errors'][label] = str(e)
-                continue
-            danglable = registry_keys(client, backend=label)
-            rep = compute_reconcile(live, reg_keys, bucket_keys,
-                                    danglable_keys=danglable)
-            report['backends'][label] = {
+        try:
+            bucket_keys = list(list_bucket_keys(config))
+        except Exception as e:  # noqa: BLE001 - reported; coverage still stands
+            report['errors']['osn'] = str(e)
+        else:
+            rep = compute_reconcile(live, reg_keys, bucket_keys)
+            report['backends']['osn'] = {
                 'bucket_objects': len(bucket_keys),
-                'registry_rows': len(set(danglable)),
+                'registry_rows': len(set(reg_keys)),
                 'dangling': sorted(rep.dangling),
                 'orphans': sorted(rep.orphans),
                 'adoptable': sorted(rep.adoptable),
@@ -1028,16 +966,3 @@ def cloud_reconcile_report(config: dict, client, *, include_buckets: bool = True
     any_unregistered_archive = any(b['unregistered_archive'] for b in report['backends'].values())
     report['ok'] = not report['missing'] and not any_dangling and not any_unregistered_archive
     return report
-
-
-def resolve_backend_label(config: dict) -> str:
-    """Data-backend label ('r2'|'osn') from config, defaulting to 'r2'.
-
-    The presigned-URL deploy path has no local backend block; in F1 the data
-    bucket is R2, so 'r2' is the correct fallback.
-    """
-    try:
-        from campfire.deploy.backend import resolve_backend
-        return resolve_backend(config, 'data').backend
-    except Exception:
-        return 'r2'

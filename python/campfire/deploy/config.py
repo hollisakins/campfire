@@ -18,29 +18,24 @@ The two decisions that used to be tangled are now independent:
         object store (``CAMPFIRE_LOCAL_S3_*``, ``scripts/localdev``) in place of
         every configured bucket. Nothing in this mode leaves the machine.
 
-  * **Object-store credentials** — the ``data`` / ``tiles`` / ``osn`` storage
+  * **Object-store credentials** — the ``osn`` (data) and ``tiles`` storage
     sections are resolved from env vars / TOML *independently of the Supabase
     mode*. Presence of storage creds never changes the auth mode. The normal
     deploy uploads via presigned URLs (no local write keys needed); the storage
-    sections are only consumed by the direct-boto3 maintenance paths
-    (``remove`` / ``reconcile`` / ``registry backfill`` / ``registry copy``) and
-    by ``service_role`` / ``local`` uploads.
+    sections are only consumed by what a presigned upload cannot do (``deploy
+    remove``, ``verify --cloud``, the release commands) and by
+    ``service_role`` / ``local`` uploads.
 
 Credential source precedence (env vars take priority over TOML), per section:
   1. CAMPFIRE_SUPABASE_URL, CAMPFIRE_SUPABASE_SERVICE_ROLE_KEY (service-role mode);
-     CAMPFIRE_S3_ACCESS_KEY_ID, CAMPFIRE_S3_SECRET_ACCESS_KEY,
-     CAMPFIRE_S3_BUCKET_NAME, and either CAMPFIRE_S3_ENDPOINT or
-     CAMPFIRE_S3_ACCOUNT_ID (R2 host derived from the account id).
-     The legacy CAMPFIRE_R2_* names are accepted as aliases.
+     CAMPFIRE_S3_OSN_* (data) and CAMPFIRE_S3_TILES_* (map tiles; alias
+     CAMPFIRE_R2_TILES_*): ACCESS_KEY_ID, SECRET_ACCESS_KEY, BUCKET_NAME and
+     ENDPOINT (for tiles, ACCOUNT_ID also does: the R2 host derives from it).
   2. Explicit --config flag -> TOML file
   3. $CAMPFIRE_ROOT/config/deploy.toml
 
-Storage backend tuning (optional, per purpose — data / tiles / osn): CAMPFIRE_S3_*,
-CAMPFIRE_S3_TILES_*, and CAMPFIRE_S3_OSN_* accept ENDPOINT, REGION,
-FORCE_PATH_STYLE, BACKEND, and PUBLIC_URL_BASE so OSN (or any S3-compatible store)
-is a config change. The ``osn`` section (-> config['r2_osn']) is the data-bucket
-migration destination for epic #210 / #215. See ``backend.py`` for how these
-resolve into an S3 client.
+Optional per section: REGION, FORCE_PATH_STYLE, BACKEND and PUBLIC_URL_BASE. See
+``backend.py`` for how these resolve into an S3 client.
 
 Programs resolution:
   $CAMPFIRE_ROOT/config/programs.toml
@@ -57,32 +52,13 @@ from campfire_layout import Scope, dir_for, reference_dir, roots
 
 # Environment-variable resolution for credentials + storage backend config.
 #
-# Each config key resolves from a list of env var names tried in order:
-# neutral ``CAMPFIRE_S3_*`` names are canonical; ``CAMPFIRE_R2_*`` names are
-# kept as backward-compatible aliases. Storage sections additionally accept
-# optional tuning keys (endpoint, region, force_path_style, backend,
-# public_url_base) so OSN — or any S3-compatible backend — is a config change,
-# not a code edit. See ``backend.py`` for how these are consumed.
+# Each config key resolves from a list of env var names tried in order
+# (canonical first, then aliases). See ``backend.py`` for how the storage
+# sections are consumed.
 
 _SUPABASE_ENV = {
     'url': ['CAMPFIRE_SUPABASE_URL'],
     'service_role_key': ['CAMPFIRE_SUPABASE_SERVICE_ROLE_KEY'],
-}
-
-# Data storage backend -> config['r2'] section.
-_DATA_ENV = {
-    'account_id': ['CAMPFIRE_S3_ACCOUNT_ID', 'CAMPFIRE_R2_ACCOUNT_ID'],
-    'access_key_id': ['CAMPFIRE_S3_ACCESS_KEY_ID', 'CAMPFIRE_R2_ACCESS_KEY_ID'],
-    'secret_access_key': ['CAMPFIRE_S3_SECRET_ACCESS_KEY', 'CAMPFIRE_R2_SECRET_ACCESS_KEY'],
-    'bucket_name': ['CAMPFIRE_S3_BUCKET_NAME', 'CAMPFIRE_R2_BUCKET_NAME'],
-    'endpoint': ['CAMPFIRE_S3_ENDPOINT', 'CAMPFIRE_R2_ENDPOINT'],
-    'region': ['CAMPFIRE_S3_REGION', 'CAMPFIRE_R2_REGION'],
-    'force_path_style': ['CAMPFIRE_S3_FORCE_PATH_STYLE', 'CAMPFIRE_R2_FORCE_PATH_STYLE'],
-    'backend': ['CAMPFIRE_S3_BACKEND', 'CAMPFIRE_R2_BACKEND'],
-    'public_url_base': [
-        'CAMPFIRE_S3_PUBLIC_URL_BASE', 'CAMPFIRE_R2_PUBLIC_URL_BASE',
-        'CAMPFIRE_R2_PUBLIC_URL',
-    ],
 }
 
 # Tiles storage backend -> config['r2_tiles'] section.
@@ -105,12 +81,8 @@ _TILES_ENV = {
     ],
 }
 
-# OSN (Open Storage Network) data backend -> config['r2_osn'] section. This is
-# the migration *destination* for the data bucket (epic #210 Track A / #215):
-# the copy tool holds the R2 'data' client (source) and this 'osn' client (dest)
-# simultaneously. OSN is S3-compatible Ceph — endpoint-driven, dummy region,
-# path-style — so it reuses the same backend factory. Only CAMPFIRE_S3_OSN_*
-# names (no legacy alias; this backend is new).
+# Data storage backend, OSN (Open Storage Network) -> config['r2_osn'] section.
+# OSN is S3-compatible Ceph: endpoint-driven, dummy region, path-style.
 _OSN_ENV = {
     'access_key_id': ['CAMPFIRE_S3_OSN_ACCESS_KEY_ID'],
     'secret_access_key': ['CAMPFIRE_S3_OSN_SECRET_ACCESS_KEY'],
@@ -129,7 +101,6 @@ _STORAGE_REQUIRED = ('access_key_id', 'secret_access_key', 'bucket_name')
 # Storage config-dict section -> its env-var spec. Each is resolved independently
 # of the Supabase auth mode (issue #250): storage creds never decide who you are.
 _STORAGE_ENV = {
-    'r2': _DATA_ENV,
     'r2_tiles': _TILES_ENV,
     'r2_osn': _OSN_ENV,
 }
@@ -166,7 +137,7 @@ def _storage_section_complete(section: dict) -> bool:
 
 
 def _resolve_storage_sections(toml_config: dict | None) -> dict:
-    """Resolve every storage section (data / tiles / osn) from TOML + env vars.
+    """Resolve every storage section (osn / tiles) from TOML + env vars.
 
     Storage is resolved the SAME way in every auth mode — presence of these creds
     no longer influences who you authenticate as (issue #250). TOML seeds each
@@ -276,7 +247,6 @@ def _local_storage_sections() -> dict:
         'backend': 'osn',
     }
     return {
-        'r2': {**common, 'bucket_name': 'data'},
         'r2_osn': {**common, 'bucket_name': 'data'},
         'r2_tiles': {**common, 'bucket_name': 'tiles', 'public_url_base': f'{endpoint}/tiles'},
     }
@@ -291,7 +261,7 @@ def load_config(
     """
     Load deployment credentials (Supabase + object storage).
 
-    Object-storage sections (``r2`` / ``r2_tiles`` / ``r2_osn``) are resolved from
+    Object-storage sections (``r2_osn`` / ``r2_tiles``) are resolved from
     env vars + TOML in the login and service-role modes, independently of the
     Supabase auth decision; local mode uses the local store only.
     The Supabase auth mode — tagged on ``config['supabase']['_auth_mode']`` — is
@@ -417,7 +387,7 @@ def _no_login_error() -> None:
     print(f"  export {_DEPLOY_MODE_ENV}=service-role")
     print(f"  export {_SUPABASE_ENV['url'][0]}=...")
     print(f"  export {_SUPABASE_ENV['service_role_key'][0]}=...")
-    print("  # plus CAMPFIRE_S3_* object-store credentials for direct uploads")
+    print("  # plus CAMPFIRE_S3_OSN_* object-store credentials for direct uploads")
     print()
     print("Or target a local Supabase instance with --local.")
     sys.exit(1)

@@ -546,10 +546,9 @@ export async function generateCsvFilename(viewMode: string = 'objects'): Promise
  * Authorize a bulk FITS download and return ready-to-fetch Worker proxy URLs.
  *
  * The key set is derived server-side under the user's RLS session, each key is
- * presigned against whichever backend homes it (dual-read: R2 or OSN), and each
- * presigned URL is HMAC-signed so the credential-free proxy Worker will fetch
- * only URLs we authorized. The browser fetches each proxy URL (which supplies
- * CORS) and zips the results client-side.
+ * presigned, and each presigned URL is HMAC-signed so the credential-free proxy
+ * Worker will fetch only URLs we authorized. The browser fetches each proxy URL
+ * (which supplies CORS) and zips the results client-side.
  *
  * The download unit follows the view the user filtered in. In spectra mode the
  * on-screen rows ARE spectra, so the spectra RPC's per-spectrum filtering is
@@ -682,8 +681,8 @@ export async function generateFitsDownloadUrl(
       return { files: null, zipFilename: null, error: 'No FITS files found for selected objects' };
     }
 
-    // Presign each key against its home backend (dual-read), then HMAC-sign
-    // the presigned URL so the proxy only fetches URLs we authorized.
+    // Presign each key, then HMAC-sign the presigned URL so the proxy only
+    // fetches URLs we authorized.
     const urls = await generateDownloadUrls(keys, PRESIGN_TTL_SECONDS);
     const filenames = keys.map(k => k.split('/').pop() || k);
     const worker = await workerBase();
@@ -726,8 +725,8 @@ export async function generateFitsDownloadUrl(
  * Client-supplied paths are never trusted: the authorized set is re-derived
  * server-side by querying `spectra` under the caller's RLS session, so a path the
  * user can't see (private program, forged) is simply never presigned. Each
- * authorized key is presigned against its home backend (dual-read: R2 or OSN) and
- * HMAC-signed so the credential-free proxy Worker only fetches URLs we authorized.
+ * authorized key is presigned and HMAC-signed so the credential-free proxy
+ * Worker only fetches URLs we authorized.
  * The browser fetches each proxy URL (which supplies CORS) and zips the results
  * client-side — the same path the results-table bulk download uses.
  */
@@ -789,8 +788,8 @@ export async function generateObjectFitsDownloadUrls(
       return { files: null, zipFilename: null, error: 'Failed to authorize download' };
     }
 
-    // Presign each authorized key against its home backend (dual-read), then
-    // HMAC-sign the presigned URL so the proxy only fetches URLs we authorized.
+    // Presign each authorized key, then HMAC-sign the presigned URL so the
+    // proxy only fetches URLs we authorized.
     const keys = authorized;
     const urls = await generateDownloadUrls(keys, PRESIGN_TTL_SECONDS);
     if (keys.length === 0) {
@@ -836,10 +835,9 @@ export async function generateObjectFitsDownloadUrls(
  * the table's RLS returns only published mosaics to non-admins (and all rows to
  * admins), the intersection of the requested paths with what the query returns is
  * exactly the set the caller may download — a draft/revoked or forged key simply
- * never gets presigned. Each authorized key is presigned against its home backend
- * (dual-read: OSN or R2) and HMAC-signed so the credential-free proxy Worker will
- * fetch only URLs we authorized. Requested keys that aren't authorized are absent
- * from the returned map.
+ * never gets presigned. Each authorized key is presigned and HMAC-signed so the
+ * credential-free proxy Worker will fetch only URLs we authorized. Requested keys
+ * that aren't authorized are absent from the returned map.
  */
 export async function generateNircamMosaicDownloadUrls(
   filePaths: string[]
@@ -880,10 +878,10 @@ export async function generateNircamMosaicDownloadUrls(
       return { urls: {}, error: null };
     }
 
-    // Presign each authorized key against its home backend (dual-read) with an
-    // attachment-filename override (these URLs are browser-NAVIGATED, so the
-    // filename must ride Content-Disposition), then HMAC-sign the presigned
-    // URL so the proxy only fetches URLs we authorized.
+    // Presign each authorized key with an attachment-filename override (these
+    // URLs are browser-NAVIGATED, so the filename must ride
+    // Content-Disposition), then HMAC-sign the presigned URL so the proxy only
+    // fetches URLs we authorized.
     const authorizedKeys = authorized;
     const signed = await generateDownloadUrls(authorizedKeys, PRESIGN_TTL_SECONDS, { attachment: true });
     const urls: Record<string, string> = {};
@@ -911,8 +909,8 @@ export async function generateNircamMosaicDownloadUrls(
  * (product_type `<instrument>_expmap`, active) under the caller's RLS session, so
  * `select_storage_objects_by_access` returns only published (or, for admins, all)
  * rows — a draft/revoked or forged key is simply never presigned. Each authorized
- * key is presigned against its home backend (dual-read: OSN or R2) and HMAC-signed
- * so the credential-free proxy Worker only fetches URLs we authorized.
+ * key is presigned and HMAC-signed so the credential-free proxy Worker only
+ * fetches URLs we authorized.
  */
 export async function generateNircamExpmapDownloadUrls(
   storageKeys: string[]

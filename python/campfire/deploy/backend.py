@@ -1,23 +1,19 @@
 """
-Per-purpose S3 storage backend resolution.
+S3 storage backend resolution, per logical purpose.
 
 Centralizes S3 client construction so the **endpoint, region, and addressing
-style are config concerns**, not hardcoded Cloudflare R2 details. This is the
-foundation for the ``data → OSN`` / ``tiles → R2`` split: each logical
-*purpose* (``data`` or ``tiles``) resolves to its own backend block, and
-nothing else in the deploy code hand-builds an endpoint URL or a boto3 client.
+style are config concerns**: each *purpose* resolves to its own config block,
+and nothing else in the deploy code hand-builds an endpoint URL or a boto3
+client.
 
-A *purpose* maps to a config-dict section:
-
-* ``data``  → ``config['r2']``        (spectra, rgb, sed, photometry, …)
-* ``tiles`` → ``config['r2_tiles']``  (map tiles; kept on R2 for the CDN edge)
+* ``osn``   → ``config['r2_osn']``    (every data product; OSN)
+* ``tiles`` → ``config['r2_tiles']``  (map tiles; Cloudflare R2, for its CDN edge)
 
 Each section may carry, in addition to the credentials
 (``access_key_id`` / ``secret_access_key`` / ``bucket_name``):
 
 * ``endpoint``         — explicit S3 endpoint URL. When absent it is derived
-                         from ``account_id`` as the Cloudflare R2 host, so
-                         existing R2 configs keep working unchanged.
+                         from ``account_id`` as the Cloudflare R2 host.
 * ``region``           — SigV4 signing region (default ``'auto'``, the R2
                          convention). OSN-style endpoints must set a real
                          region, since presigned URLs bind to the signing
@@ -28,8 +24,8 @@ Each section may carry, in addition to the credentials
                          from the endpoint host when not given.
 * ``public_url_base``  — base URL for publicly-served objects (tiles).
 
-These keys are populated from TOML or the ``CAMPFIRE_S3_*`` / ``CAMPFIRE_R2_*``
-environment variables (see ``config.py``).
+These keys are populated from TOML or the ``CAMPFIRE_S3_OSN_*`` /
+``CAMPFIRE_S3_TILES_*`` environment variables (see ``config.py``).
 """
 
 from dataclasses import dataclass
@@ -38,18 +34,14 @@ from typing import Optional
 
 # Logical purpose -> config-dict section holding its backend config.
 PURPOSE_SECTIONS = {
-    'data': 'r2',
-    'tiles': 'r2_tiles',
-    # OSN data-bucket destination for the R2->OSN migration (epic #210 / #215).
-    # Resolved alongside 'data' so the copy tool can hold both clients at once.
     'osn': 'r2_osn',
+    'tiles': 'r2_tiles',
 }
 
-# Per-purpose env-var prefix used only to build a helpful "missing section" hint.
+# Per-purpose env-var prefix, for the hints of the error messages.
 _PURPOSE_ENV_HINT = {
-    'data': 'CAMPFIRE_S3',
-    'tiles': 'CAMPFIRE_S3_TILES',
     'osn': 'CAMPFIRE_S3_OSN',
+    'tiles': 'CAMPFIRE_S3_TILES',
 }
 
 # Default endpoint host for Cloudflare R2 when only an account id is supplied.
@@ -63,8 +55,8 @@ DEFAULT_REGION = 'auto'
 class BackendConfig:
     """Resolved S3 backend configuration for a single logical purpose."""
 
-    purpose: str                       # 'data' | 'tiles'
-    backend: str                       # 'r2' | 'osn'
+    purpose: str                       # 'osn' | 'tiles'
+    backend: str                       # 'osn' | 'r2'
     endpoint: str                      # full endpoint URL
     region: str
     bucket: str
@@ -99,13 +91,13 @@ def _resolve_endpoint(section: dict, purpose: str) -> str:
         return R2_ENDPOINT_TEMPLATE.format(account_id=account_id)
 
     raise ValueError(
-        f"Cannot resolve S3 endpoint for '{purpose}' storage: set either "
-        f"'endpoint' (e.g. CAMPFIRE_S3_ENDPOINT) or 'account_id' "
-        f"(e.g. CAMPFIRE_R2_ACCOUNT_ID) in the config."
+        f"Cannot resolve S3 endpoint for '{purpose}' storage: set 'endpoint' "
+        f"({_PURPOSE_ENV_HINT[purpose]}_ENDPOINT) in the config, or 'account_id' "
+        f"for a Cloudflare R2 bucket."
     )
 
 
-def resolve_backend(config: dict, purpose: str = 'data') -> BackendConfig:
+def resolve_backend(config: dict, purpose: str) -> BackendConfig:
     """
     Resolve the :class:`BackendConfig` for a logical *purpose*.
 
@@ -114,7 +106,7 @@ def resolve_backend(config: dict, purpose: str = 'data') -> BackendConfig:
     config : dict
         Deploy config dict (as produced by ``config.load_config``).
     purpose : str
-        ``'data'`` or ``'tiles'``.
+        ``'osn'`` or ``'tiles'``.
 
     Raises
     ------
@@ -129,10 +121,9 @@ def resolve_backend(config: dict, purpose: str = 'data') -> BackendConfig:
 
     section = config.get(section_key)
     if not section:
-        env_hint = _PURPOSE_ENV_HINT.get(purpose, 'CAMPFIRE_S3')
         raise ValueError(
             f"No [{section_key}] storage config found for '{purpose}'. "
-            f"Set {env_hint}_* env vars or add a [{section_key}] block to deploy.toml."
+            f"Set {_PURPOSE_ENV_HINT[purpose]}_* env vars or add a [{section_key}] block to deploy.toml."
         )
 
     endpoint = _resolve_endpoint(section, purpose)
@@ -196,6 +187,6 @@ def make_s3_client(bcfg: BackendConfig, *, max_pool_connections: Optional[int] =
     )
 
 
-def make_client_for(config: dict, purpose: str = 'data', **kwargs):
+def make_client_for(config: dict, purpose: str, **kwargs):
     """Convenience: resolve *purpose* and build its boto3 client in one call."""
     return make_s3_client(resolve_backend(config, purpose), **kwargs)

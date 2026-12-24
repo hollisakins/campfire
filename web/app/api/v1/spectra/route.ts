@@ -13,7 +13,7 @@ import { generateDownloadUrl } from '@/lib/r2';
  * Generates a signed URL and redirects to it, or returns the URL as JSON.
  *
  * Query parameters:
- * - path: FITS file path in R2 (required)
+ * - path: FITS file path, a storage key (required)
  * - redirect: if "true", redirects to the signed URL; otherwise returns JSON with URL
  */
 export async function GET(request: NextRequest) {

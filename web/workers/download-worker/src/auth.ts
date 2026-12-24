@@ -1,11 +1,11 @@
 /**
  * Per-URL HMAC-SHA256 verification for the download proxy.
  *
- * The Worker no longer holds object-store credentials or an R2 binding — it
- * proxies presigned URLs that Vercel minted (dual-read: R2 or OSN) and signed
- * with the shared secret. Verifying the signature over the exact URL means the
- * proxy will only fetch URLs our own server authorized, so it can't be turned
- * into an open relay. Uses the Web Crypto API (built into Cloudflare Workers).
+ * The Worker holds no object-store credentials and no R2 binding — it proxies
+ * presigned URLs that our server minted and signed with the shared secret.
+ * Verifying the signature over the exact URL means the proxy will only fetch
+ * URLs our own server authorized, so it can't be turned into an open relay. Uses
+ * the Web Crypto API (built into Cloudflare Workers).
  */
 
 /**

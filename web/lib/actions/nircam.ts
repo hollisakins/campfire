@@ -310,7 +310,7 @@ export async function getNircamFields(): Promise<NircamFieldsResult> {
       layout_key: string | null;
     })[];
 
-    // Presign the layout plots in one dual-read batch; a failed presign just
+    // Presign the layout plots in one batch; a failed presign just
     // leaves that card's preview null (the card renders a placeholder).
     const keys = rows.map((r) => r.layout_key).filter((k): k is string => !!k);
     const urlByKey = new Map<string, string>();

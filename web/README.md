@@ -2,7 +2,7 @@
 
 Interactive web frontend for browsing, inspecting, and downloading JWST spectroscopic and 
 imaging data products. Built with Next.js, Supabase, and Tailwind CSS.
-Requires specific R2 and supabase access credentials. 
+Requires Supabase and object-storage credentials.
 
 ## Setup
 
@@ -23,22 +23,19 @@ SUPABASE_JWT_SECRET=            # Project JWT secret: verifies session cookies l
 JWT_SECRET=                     # HS256 secret for campfire-issued API access tokens
 SLACK_INVITE_URL=               # optional: where /slack redirects (the Slack invite); unset, /slack is a 404
 
-# Object storage — "data" bucket (spectra, RGB, SED, photometry, …).
-# Neutral S3_* names are canonical; R2_* names are accepted as aliases.
-S3_ACCESS_KEY_ID=               # access key   (alias: R2_ACCESS_KEY_ID)
-S3_SECRET_ACCESS_KEY=           # secret key   (alias: R2_SECRET_ACCESS_KEY)
-S3_BUCKET_NAME=                 # bucket name  (alias: R2_BUCKET_NAME)
-S3_ACCOUNT_ID=                  # R2 account (derives the endpoint; alias: R2_ACCOUNT_ID)
-# S3_ENDPOINT=                  # explicit endpoint URL (set this for OSN/MinIO instead of S3_ACCOUNT_ID)
-# S3_REGION=                    # SigV4 region (default "auto"; set a real region for non-R2 backends)
-# S3_FORCE_PATH_STYLE=          # "true" for path-style addressing (some non-AWS S3 stores)
-# S3_PUBLIC_URL_BASE=           # public URL base for served assets (alias: R2_PUBLIC_URL)
+# Object storage: the data store (OSN; every data product)
+S3_OSN_ACCESS_KEY_ID=           # read-only key
+S3_OSN_SECRET_ACCESS_KEY=
+S3_OSN_BUCKET_NAME=
+S3_OSN_ENDPOINT=
+S3_OSN_REGION=
+S3_OSN_FORCE_PATH_STYLE=true
+# S3_OSN_RW_ACCESS_KEY_ID=      # read-write key: only to sign deploy uploads and write snapshots
+# S3_OSN_RW_SECRET_ACCESS_KEY=
 ```
 
-The map **tiles** bucket is configured independently with the same keys carrying
-a `TILES_` infix (`S3_TILES_*` / `R2_TILES_*`), e.g. `S3_TILES_BUCKET_NAME`,
-`S3_TILES_ACCOUNT_ID`. Tiles stay on R2 (for the CDN edge cache) even when the
-data bucket points elsewhere.
+The map **tiles** bucket is separate, on Cloudflare R2 (for the CDN edge cache):
+`S3_TILES_*` (alias `R2_TILES_*`), listed in `.env.example`.
 
 ### Local stack
 
@@ -59,7 +56,7 @@ See `scripts/localdev/README.md`.
 - **Inspection mode** — Keyboard-driven workflow for rapid redshift quality assessment
 - **NIRCam imaging** — FitsGL map of the deep field mosaics, rendered in the browser from FITS tiles
 - **Cone search** — Coordinate-based spatial queries (decimal degrees or HMS/DMS)
-- **Bulk download** — Batch FITS file downloads via presigned R2 URLs
+- **Bulk download** — Batch FITS file downloads via presigned URLs
 - **Auth + access control** — Supabase Auth with program-level access codes for proprietary data
 - **Admin panel** — User management, invite system, activity tracking
 
@@ -84,7 +81,7 @@ lib/                    # Core logic
   ├── providers/        #   React context providers
   ├── flags.ts          #   Bitmask flag definitions
   ├── types.ts          #   TypeScript type definitions
-  └── r2.ts             #   Cloudflare R2 client
+  └── r2.ts             #   Presigned data downloads
 workers/                # Cloudflare Workers (tile serving, batch downloads)
 ```
 

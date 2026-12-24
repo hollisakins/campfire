@@ -171,7 +171,7 @@ def fetch_registry_rows(client, keys: list[str], *, backend: str) -> dict[str, d
     Always a live, key-scoped read (chunked ``IN`` filters) — never the full
     mirror — so push planning cannot act on stale state regardless of when
     ``campfire sync`` last ran. ``backend`` scopes to the destination store
-    (a legacy R2 twin row must not satisfy an OSN push).
+    (a key is unique per backend only).
     """
     from campfire.deploy.registry import lacks_err_hash
 

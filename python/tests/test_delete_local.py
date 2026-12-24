@@ -44,7 +44,7 @@ def test_deletable_only_when_registered_with_sha256(tmp_path):
     local = _make_local(tmp_path, SPEC_KEY, body)
     rows = [{
         "storage_key": SPEC_KEY, "content_hash": _sha256(body),
-        "size_bytes": len(body), "observation": OBS, "bucket": "data", "status": "active",
+        "size_bytes": len(body), "observation": OBS, "bucket": "data", "backend": "osn", "status": "active",
     }]
     plan = reg.plan_delete_local(_client(rows), OBS, tmp_path)
     keys = [k for _, k, _ in plan.deletable]
@@ -57,7 +57,7 @@ def test_etag_only_hash_is_skipped(tmp_path):
     _make_local(tmp_path, SPEC_KEY, body)
     rows = [{
         "storage_key": SPEC_KEY, "content_hash": "etag:deadbeef",
-        "size_bytes": len(body), "observation": OBS, "bucket": "data", "status": "active",
+        "size_bytes": len(body), "observation": OBS, "bucket": "data", "backend": "osn", "status": "active",
     }]
     plan = reg.plan_delete_local(_client(rows), OBS, tmp_path)
     assert not plan.deletable
@@ -70,7 +70,7 @@ def test_file_changed_since_its_last_deploy_is_kept(tmp_path):
     _make_local(tmp_path, SPEC_KEY, b"new-reduction")
     rows = [{
         "storage_key": SPEC_KEY, "content_hash": _sha256(b"old-reduction"),
-        "size_bytes": 13, "observation": OBS, "bucket": "data", "status": "active",
+        "size_bytes": 13, "observation": OBS, "bucket": "data", "backend": "osn", "status": "active",
     }]
     plan = reg.plan_delete_local(_client(rows), OBS, tmp_path)
     assert not plan.deletable
@@ -81,7 +81,7 @@ def test_registered_but_absent_local_file(tmp_path):
     # registry row exists, but the local file does not -> 'absent', not deletable
     rows = [{
         "storage_key": JSON_KEY, "content_hash": _sha256(b"z"),
-        "size_bytes": 1, "observation": OBS, "bucket": "data", "status": "active",
+        "size_bytes": 1, "observation": OBS, "bucket": "data", "backend": "osn", "status": "active",
     }]
     plan = reg.plan_delete_local(_client(rows), OBS, tmp_path)
     assert not plan.deletable
@@ -106,7 +106,7 @@ def test_field_scope_selects_nircam_rows(tmp_path):
     rows = [{
         "storage_key": NIRCAM_KEY, "content_hash": _sha256(body),
         "size_bytes": len(body), "observation": None, "field": "cosmos",
-        "bucket": "data", "status": "active",
+        "bucket": "data", "backend": "osn", "status": "active",
     }]
     plan = reg.plan_delete_local(_client(rows), None, tmp_path, field="cosmos")
     assert [k for _, k, _ in plan.deletable] == [NIRCAM_KEY]
@@ -124,7 +124,7 @@ def test_scope_larger_than_one_server_response_is_read_whole(tmp_path, scope):
                 else NIRCAM_KEY.replace('jw1', f'jw{i}'))
     rows = [{"id": i, "storage_key": key(i), "content_hash": _sha256(b"deployed"),
              "observation": None, "field": None, scope: "x",
-             "bucket": "data", "status": "active"} for i in range(1200)]
+             "bucket": "data", "backend": "osn", "status": "active"} for i in range(1200)]
     _make_local(tmp_path, key(1199), b"deployed")
 
     plan = reg.plan_delete_local(FakePostgrest(tables={'storage_objects': rows}, max_rows=1000),
@@ -149,7 +149,7 @@ def test_exposure_with_only_its_variance_changed_is_kept(tmp_path):
     rows = [{
         "storage_key": NIRCAM_KEY, "content_hash": reg.hash_file(local)[0],
         "size_bytes": local.stat().st_size,
-        "observation": None, "field": "cosmos", "bucket": "data", "status": "active",
+        "observation": None, "field": "cosmos", "bucket": "data", "backend": "osn", "status": "active",
     }]
     exposure(2.0).writeto(local, overwrite=True)
 
@@ -172,7 +172,7 @@ def drop_local(tmp_path, monkeypatch):
     deployed = _make_local(products, SPEC_KEY, b"deployed")
     changed = _make_local(products, changed_key, b"re-reduced")
     rows = [{"storage_key": key, "content_hash": _sha256(body), "observation": OBS,
-             "bucket": "data", "status": "active"}
+             "bucket": "data", "backend": "osn", "status": "active"}
             for key, body in ((SPEC_KEY, b"deployed"), (changed_key, b"first pass"))]
     monkeypatch.setattr(dcli, 'load_config', lambda *a, **k: {})
     monkeypatch.setattr(dcli, '_gate_admin', lambda config: None)
@@ -220,7 +220,7 @@ def test_field_restore_hint_uses_the_current_pull_syntax(tmp_path, monkeypatch):
     monkeypatch.setenv('CAMPFIRE_ROOT', str(tmp_path))
     local = _make_local(tmp_path / 'products', NIRCAM_KEY, b"deployed")
     rows = [{"storage_key": NIRCAM_KEY, "content_hash": _sha256(b"deployed"),
-             "observation": None, "field": "cosmos", "bucket": "data", "status": "active"}]
+             "observation": None, "field": "cosmos", "bucket": "data", "backend": "osn", "status": "active"}]
     monkeypatch.setattr(dcli, 'load_config', lambda *a, **k: {})
     monkeypatch.setattr(dcli, '_gate_admin', lambda config: None)
     monkeypatch.setattr(dcli, 'get_supabase_client', lambda config: _client(rows))

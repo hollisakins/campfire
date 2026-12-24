@@ -5,7 +5,7 @@ import { isImagingInstrument } from '@/lib/imaging-instruments';
 import { parseKey } from '@/lib/layout';
 import { frontUrlFor, frontUrlsForResolved } from '@/lib/server/cdn-front';
 import { listReleaseMembersIn, resolveArchived, type ReleaseMember } from '@/lib/server/dr-files';
-import { getBucketNameForBackend, getS3ClientForBackend, type DataBackend } from '@/lib/storage';
+import { getDataBucket, getDataClient } from '@/lib/storage';
 
 export const runtime = 'nodejs';
 
@@ -41,7 +41,6 @@ export async function GET(request: NextRequest) {
   }
   const productType = `${instrument}_expmap_plot`;
 
-  let backend: DataBackend = 'osn';
   let key: string | null = null;
   let archived: ReleaseMember | null = null;
   try {
@@ -50,14 +49,14 @@ export async function GET(request: NextRequest) {
       const member = members.find((m) => {
         try { return parseKey(m.storageKey).scope.filt === filter; } catch { return false; }
       });
-      if (member) { key = member.archiveKey; backend = member.backend; archived = member; }
+      if (member) { key = member.archiveKey; archived = member; }
     } else {
       const { data } = await supabase
         .from('storage_objects')
-        .select('storage_key, backend')
+        .select('storage_key')
         .eq('field', field).eq('filter', filter).eq('product_type', productType).eq('status', 'active')
         .order('storage_key').limit(1).maybeSingle();
-      if (data) { key = data.storage_key; backend = data.backend === 'r2' ? 'r2' : 'osn'; }
+      if (data) key = data.storage_key;
     }
     if (!key) return new Response('Not Found', { status: 404 });
 
@@ -73,8 +72,8 @@ export async function GET(request: NextRequest) {
       return NextResponse.json({ url }, { headers: { 'Cache-Control': 'private, max-age=3600', Vary: 'Cookie' } });
     }
 
-    const obj = await getS3ClientForBackend(backend).send(
-      new GetObjectCommand({ Bucket: getBucketNameForBackend(backend), Key: key }),
+    const obj = await getDataClient().send(
+      new GetObjectCommand({ Bucket: getDataBucket(), Key: key }),
     );
     if (!obj.Body) return new Response('Not Found', { status: 404 });
     const headers: Record<string, string> = {

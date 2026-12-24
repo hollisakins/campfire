@@ -5,15 +5,15 @@ import { describe, it, expect, beforeEach, vi } from 'vitest';
 
 vi.mock('server-only', () => ({}));
 
-type Resolved = { backend: 'r2' | 'osn'; key: string; contentHash: string | null; registeredAt: number | null };
+type Resolved = { key: string; contentHash: string | null; registeredAt: number | null };
 let resolvedByKey: Record<string, Resolved> = {};
 let resolveCalls: string[][] = [];
 let resolveThrows = false;
 vi.mock('@/lib/r2', () => ({
-  resolveObjectBackends: async (keys: string[]) => {
+  resolveObjects: async (keys: string[]) => {
     resolveCalls.push(keys);
     if (resolveThrows) throw new Error('registry down');
-    return keys.map((k) => resolvedByKey[k] ?? { backend: 'r2', key: k, contentHash: null, registeredAt: null });
+    return keys.map((k) => resolvedByKey[k] ?? { key: k, contentHash: null, registeredAt: null });
   },
   presignResolvedStable: async (o: { key: string }) => ({
     url: `https://uaz1.osn.mghpcc.org/campfire-jwst/${o.key}?X-Amz-Signature=abc`,
@@ -27,7 +27,7 @@ import { spectrum1dSources, spectrumSidecarsKey } from '@/lib/spectrum-sidecars'
 const FITS_A = 'data/products/nirspec/obs_a/obj1_prism-clear_spec.fits';
 const FITS_B = 'data/products/nirspec/obs_a/obj2_g140m-f070lp_spec.fits';
 const sib = (fits: string, suffix: string) => fits.replace(/_spec\.fits$/, suffix);
-const registered = (key: string): Resolved => ({ backend: 'osn', key, contentHash: 'h_' + key.length, registeredAt: 1_756_000_000 });
+const registered = (key: string): Resolved => ({ key, contentHash: 'h_' + key.length, registeredAt: 1_756_000_000 });
 
 beforeEach(() => {
   vi.unstubAllEnvs();

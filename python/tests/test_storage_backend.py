@@ -1,10 +1,9 @@
 """Tests for the per-purpose S3 storage backend factory and its env resolution.
 
 Covers ``campfire.deploy.backend`` (pure resolution + boto3 client build) and
-the ``CAMPFIRE_S3_*`` / ``CAMPFIRE_R2_*`` environment resolution in
-``campfire.deploy.config``. Together these prove the PR-1 acceptance gate:
-endpoint / region / path-style are config-only concerns, with the data->OSN /
-tiles->R2 split selected by the factory.
+the ``CAMPFIRE_S3_OSN_*`` / ``CAMPFIRE_S3_TILES_*`` environment resolution in
+``campfire.deploy.config``: endpoint / region / path-style are config-only
+concerns, data lives on OSN and map tiles on R2.
 """
 import pytest
 
@@ -18,38 +17,51 @@ from campfire.deploy.config import load_config
 
 def _data(**overrides) -> dict:
     section = {
-        'access_key_id': 'k', 'secret_access_key': 's', 'bucket_name': 'data',
+        'access_key_id': 'k', 'secret_access_key': 's', 'bucket_name': 'campfire-jwst',
+        'endpoint': 'https://osn.example.org',
     }
     section.update(overrides)
-    return {'r2': section}
+    return {'r2_osn': section}
 
 
-def test_r2_default_endpoint_from_account_id():
-    b = backend.resolve_backend(_data(account_id='acct'), 'data')
-    assert b.endpoint == 'https://acct.r2.cloudflarestorage.com'
+def _tiles(**overrides) -> dict:
+    section = {
+        'account_id': 'tacct', 'access_key_id': 'k', 'secret_access_key': 's', 'bucket_name': 'tiles',
+    }
+    section.update(overrides)
+    return {'r2_tiles': section}
+
+
+def test_data_store_resolves_from_its_endpoint():
+    b = backend.resolve_backend(_data(endpoint='https://osn.example.org/'), 'osn')
+    assert b.endpoint == 'https://osn.example.org'   # trailing slash stripped
+    assert b.backend == 'osn'                        # inferred from the non-R2 host
+    assert b.bucket == 'campfire-jwst'
     assert b.region == 'auto'
-    assert b.backend == 'r2'
     assert b.force_path_style is False
     assert b.public_url_base is None
-    assert b.bucket == 'data'
 
 
-def test_explicit_endpoint_overrides_account_and_strips_slash():
-    b = backend.resolve_backend(
-        _data(account_id='acct', endpoint='https://osn.example.org/'), 'data'
-    )
-    # explicit endpoint wins over the derived R2 host, trailing slash stripped
-    assert b.endpoint == 'https://osn.example.org'
-    assert b.backend == 'osn'   # inferred from non-R2 host
+def test_tiles_store_derives_the_r2_endpoint_from_the_account_id():
+    b = backend.resolve_backend(_tiles(public_url_base='https://tiles.example'), 'tiles')
+    assert b.purpose == 'tiles'
+    assert b.bucket == 'tiles'
+    assert b.endpoint == 'https://tacct.r2.cloudflarestorage.com'
+    assert b.region == 'auto'
+    assert b.backend == 'r2'
+    assert b.public_url_base == 'https://tiles.example'
+
+
+def test_explicit_endpoint_overrides_account():
+    b = backend.resolve_backend(_tiles(endpoint='https://s3.example.org'), 'tiles')
+    assert b.endpoint == 'https://s3.example.org'
+    assert b.backend == 'osn'
 
 
 def test_region_and_backend_label_honored():
-    b = backend.resolve_backend(
-        _data(endpoint='https://s3.example', region='us-east-1', backend='osn'),
-        'data',
-    )
+    b = backend.resolve_backend(_data(region='us-east-1', backend='custom'), 'osn')
     assert b.region == 'us-east-1'
-    assert b.backend == 'osn'
+    assert b.backend == 'custom'
 
 
 @pytest.mark.parametrize('value,expected', [
@@ -57,55 +69,32 @@ def test_region_and_backend_label_honored():
     ('false', False), ('0', False), ('', False), (None, False), (False, False),
 ])
 def test_force_path_style_coercion(value, expected):
-    section = _data(account_id='acct')
-    if value is not None:
-        section['r2']['force_path_style'] = value
-    b = backend.resolve_backend(section, 'data')
-    assert b.force_path_style is expected
+    config = _data() if value is None else _data(force_path_style=value)
+    assert backend.resolve_backend(config, 'osn').force_path_style is expected
 
 
-def test_public_url_base_passthrough():
-    b = backend.resolve_backend(
-        _data(account_id='acct', public_url_base='https://cdn.example'), 'data'
-    )
-    assert b.public_url_base == 'https://cdn.example'
-
-
-def test_tiles_purpose_uses_r2_tiles_section():
-    config = {'r2_tiles': {
-        'account_id': 'tacct', 'access_key_id': 'k',
-        'secret_access_key': 's', 'bucket_name': 'tiles',
-        'public_url_base': 'https://tiles.example',
-    }}
-    b = backend.resolve_backend(config, 'tiles')
-    assert b.purpose == 'tiles'
-    assert b.bucket == 'tiles'
-    assert b.endpoint == 'https://tacct.r2.cloudflarestorage.com'
-    assert b.public_url_base == 'https://tiles.example'
-
-
-def test_unknown_purpose_raises():
+@pytest.mark.parametrize('purpose', ['bogus', 'data'])
+def test_unknown_purpose_raises(purpose):
+    # 'data' was the R2 data bucket; the data store is 'osn'
     with pytest.raises(ValueError, match='Unknown storage purpose'):
-        backend.resolve_backend(_data(account_id='a'), 'bogus')
+        backend.resolve_backend(_data(), purpose)
 
 
-def test_missing_section_raises():
-    with pytest.raises(ValueError, match='No \\[r2_tiles\\]'):
-        backend.resolve_backend(_data(account_id='a'), 'tiles')
+def test_missing_section_raises_with_hint():
+    with pytest.raises(ValueError, match='No \\[r2_tiles\\].*CAMPFIRE_S3_TILES'):
+        backend.resolve_backend(_data(), 'tiles')
+    with pytest.raises(ValueError, match='No \\[r2_osn\\].*CAMPFIRE_S3_OSN'):
+        backend.resolve_backend(_tiles(), 'osn')
 
 
 def test_missing_credentials_raises_with_names():
-    with pytest.raises(ValueError, match='missing'):
-        backend.resolve_backend({'r2': {'account_id': 'a'}}, 'data')
+    with pytest.raises(ValueError, match='missing access_key_id, secret_access_key, bucket_name'):
+        backend.resolve_backend({'r2_osn': {'endpoint': 'https://osn.example.org'}}, 'osn')
 
 
 def test_no_endpoint_or_account_raises():
-    with pytest.raises(ValueError, match='Cannot resolve S3 endpoint'):
-        backend.resolve_backend(
-            {'r2': {'access_key_id': 'k', 'secret_access_key': 's',
-                    'bucket_name': 'b'}},
-            'data',
-        )
+    with pytest.raises(ValueError, match='Cannot resolve S3 endpoint.*CAMPFIRE_S3_OSN_ENDPOINT'):
+        backend.resolve_backend(_data(endpoint=None), 'osn')
 
 
 # ---------------------------------------------------------------------------
@@ -113,12 +102,8 @@ def test_no_endpoint_or_account_raises():
 # ---------------------------------------------------------------------------
 
 def test_make_s3_client_applies_endpoint_region_pathstyle():
-    boto3 = pytest.importorskip('boto3')  # noqa: F841
-    b = backend.resolve_backend(
-        _data(endpoint='https://osn.example.org', region='us-east-1',
-              force_path_style='true'),
-        'data',
-    )
+    pytest.importorskip('boto3')
+    b = backend.resolve_backend(_data(region='us-east-1', force_path_style='true'), 'osn')
     client = backend.make_s3_client(b, max_pool_connections=7)
     assert client.meta.endpoint_url == 'https://osn.example.org'
     assert client.meta.region_name == 'us-east-1'
@@ -126,190 +111,75 @@ def test_make_s3_client_applies_endpoint_region_pathstyle():
     assert client.meta.config.max_pool_connections == 7
 
 
-def test_make_s3_client_r2_defaults():
+def test_make_client_for_r2_defaults():
     pytest.importorskip('boto3')
-    b = backend.resolve_backend(_data(account_id='acct'), 'data')
-    client = backend.make_s3_client(b)
-    assert client.meta.endpoint_url == 'https://acct.r2.cloudflarestorage.com'
+    client = backend.make_client_for(_tiles(), 'tiles')
+    assert client.meta.endpoint_url == 'https://tacct.r2.cloudflarestorage.com'
     assert client.meta.region_name == 'auto'
 
 
 # ---------------------------------------------------------------------------
-# Environment resolution (config.py) — neutral S3 names + R2 aliases
+# Environment resolution (config.py)
 # ---------------------------------------------------------------------------
 
-_ALL_STORAGE_ENV = [
-    # supabase
-    'CAMPFIRE_SUPABASE_URL', 'CAMPFIRE_SUPABASE_SERVICE_ROLE_KEY',
-    # data (neutral + alias) and tuning
-    'CAMPFIRE_S3_ACCOUNT_ID', 'CAMPFIRE_S3_ACCESS_KEY_ID',
-    'CAMPFIRE_S3_SECRET_ACCESS_KEY', 'CAMPFIRE_S3_BUCKET_NAME',
-    'CAMPFIRE_S3_ENDPOINT', 'CAMPFIRE_S3_REGION',
-    'CAMPFIRE_S3_FORCE_PATH_STYLE', 'CAMPFIRE_S3_BACKEND',
-    'CAMPFIRE_S3_PUBLIC_URL_BASE',
-    'CAMPFIRE_R2_ACCOUNT_ID', 'CAMPFIRE_R2_ACCESS_KEY_ID',
-    'CAMPFIRE_R2_SECRET_ACCESS_KEY', 'CAMPFIRE_R2_BUCKET_NAME',
-    'CAMPFIRE_R2_ENDPOINT', 'CAMPFIRE_R2_PUBLIC_URL',
-    # tiles
-    'CAMPFIRE_S3_TILES_ACCOUNT_ID', 'CAMPFIRE_S3_TILES_ACCESS_KEY_ID',
-    'CAMPFIRE_S3_TILES_SECRET_ACCESS_KEY', 'CAMPFIRE_S3_TILES_BUCKET_NAME',
-    'CAMPFIRE_S3_TILES_PUBLIC_URL_BASE',
-    'CAMPFIRE_R2_TILES_ACCOUNT_ID', 'CAMPFIRE_R2_TILES_ACCESS_KEY_ID',
-    'CAMPFIRE_R2_TILES_SECRET_ACCESS_KEY', 'CAMPFIRE_R2_TILES_BUCKET_NAME',
-    # osn (data-bucket migration destination, #215)
-    'CAMPFIRE_S3_OSN_ACCESS_KEY_ID', 'CAMPFIRE_S3_OSN_SECRET_ACCESS_KEY',
-    'CAMPFIRE_S3_OSN_BUCKET_NAME', 'CAMPFIRE_S3_OSN_ENDPOINT',
-    'CAMPFIRE_S3_OSN_REGION', 'CAMPFIRE_S3_OSN_FORCE_PATH_STYLE',
-    'CAMPFIRE_S3_OSN_BACKEND',
-]
+_KEYS = ('ACCOUNT_ID', 'ACCESS_KEY_ID', 'SECRET_ACCESS_KEY', 'BUCKET_NAME', 'ENDPOINT', 'REGION',
+         'FORCE_PATH_STYLE', 'BACKEND', 'PUBLIC_URL_BASE')
+_PREFIXES = ('CAMPFIRE_S3_OSN_', 'CAMPFIRE_S3_TILES_', 'CAMPFIRE_R2_TILES_', 'CAMPFIRE_S3_', 'CAMPFIRE_R2_')
 
 
 @pytest.fixture
 def clean_env(monkeypatch):
-    monkeypatch.delenv('CAMPFIRE_ROOT', raising=False)
-    monkeypatch.delenv('CAMPFIRE_DEPLOY_MODE', raising=False)
-    for var in _ALL_STORAGE_ENV:
+    for var in ('CAMPFIRE_ROOT', *(p + k for p in _PREFIXES for k in _KEYS)):
         monkeypatch.delenv(var, raising=False)
-    return monkeypatch
-
-
-def _set_supabase(mp):
     # These tests exercise the direct-storage path, which lives behind the
     # explicit service-role opt-in (issue #250) — a service-role key alone no
     # longer selects that mode.
-    mp.setenv('CAMPFIRE_SUPABASE_URL', 'https://prod.supabase.co')
-    mp.setenv('CAMPFIRE_SUPABASE_SERVICE_ROLE_KEY', 'svc-key')
-    mp.setenv('CAMPFIRE_DEPLOY_MODE', 'service-role')
+    monkeypatch.setenv('CAMPFIRE_SUPABASE_URL', 'https://prod.supabase.co')
+    monkeypatch.setenv('CAMPFIRE_SUPABASE_SERVICE_ROLE_KEY', 'svc-key')
+    monkeypatch.setenv('CAMPFIRE_DEPLOY_MODE', 'service-role')
+    return monkeypatch
 
 
-def test_neutral_s3_env_resolves_to_backend(clean_env):
-    mp = clean_env
-    _set_supabase(mp)
-    mp.setenv('CAMPFIRE_S3_ACCESS_KEY_ID', 'ak')
-    mp.setenv('CAMPFIRE_S3_SECRET_ACCESS_KEY', 'sk')
-    mp.setenv('CAMPFIRE_S3_BUCKET_NAME', 'data')
-    mp.setenv('CAMPFIRE_S3_ENDPOINT', 'https://osn.example.org')
-    mp.setenv('CAMPFIRE_S3_REGION', 'us-east-1')
-    mp.setenv('CAMPFIRE_S3_FORCE_PATH_STYLE', 'true')
+def _set(mp, prefix, **values):
+    for key, value in values.items():
+        mp.setenv(prefix + key, value)
 
+
+def test_data_store_env_resolves(clean_env):
+    # endpoint only: no account id needed
+    _set(clean_env, 'CAMPFIRE_S3_OSN_', ACCESS_KEY_ID='oak', SECRET_ACCESS_KEY='osk',
+         BUCKET_NAME='campfire-jwst', ENDPOINT='https://uaz1.osn.mghpcc.org',
+         REGION='us-east-1', FORCE_PATH_STYLE='true')
     config = load_config()
     assert config['supabase']['_auth_mode'] == 'service_role'
-
-    b = backend.resolve_backend(config, 'data')
-    assert b.endpoint == 'https://osn.example.org'
+    b = backend.resolve_backend(config, 'osn')
+    assert b.endpoint == 'https://uaz1.osn.mghpcc.org'
     assert b.region == 'us-east-1'
     assert b.force_path_style is True
     assert b.backend == 'osn'
-    assert b.bucket == 'data'
+    assert b.bucket == 'campfire-jwst'
 
 
-def test_legacy_r2_env_aliases_still_work(clean_env):
-    mp = clean_env
-    _set_supabase(mp)
-    mp.setenv('CAMPFIRE_R2_ACCOUNT_ID', 'acct')
-    mp.setenv('CAMPFIRE_R2_ACCESS_KEY_ID', 'ak')
-    mp.setenv('CAMPFIRE_R2_SECRET_ACCESS_KEY', 'sk')
-    mp.setenv('CAMPFIRE_R2_BUCKET_NAME', 'data')
+@pytest.mark.parametrize('prefix', ['CAMPFIRE_S3_TILES_', 'CAMPFIRE_R2_TILES_'])
+def test_tiles_env_resolves_under_both_names(clean_env, prefix):
+    _set(clean_env, prefix, ACCOUNT_ID='tacct', ACCESS_KEY_ID='tak', SECRET_ACCESS_KEY='tsk',
+         BUCKET_NAME='tiles')
+    assert backend.resolve_backend(load_config(), 'tiles').bucket == 'tiles'
 
+
+def test_incomplete_sections_are_omitted(clean_env):
+    # partial sections -> dropped, never block loading
+    _set(clean_env, 'CAMPFIRE_S3_TILES_', ACCOUNT_ID='tacct')
+    _set(clean_env, 'CAMPFIRE_S3_OSN_', ACCESS_KEY_ID='oak')
+    assert not {'r2_osn', 'r2_tiles'} & set(load_config())
+
+
+@pytest.mark.parametrize('prefix', ['CAMPFIRE_S3_', 'CAMPFIRE_R2_'])
+def test_the_retired_data_settings_are_not_read(clean_env, prefix):
+    # A deploy machine may still set the old R2 data bucket's keys: they must
+    # neither break loading nor stand in for the data store.
+    _set(clean_env, prefix, ACCOUNT_ID='acct', ACCESS_KEY_ID='ak', SECRET_ACCESS_KEY='sk', BUCKET_NAME='data')
     config = load_config()
-    b = backend.resolve_backend(config, 'data')
-    assert b.endpoint == 'https://acct.r2.cloudflarestorage.com'
-    assert b.backend == 'r2'
-
-
-def test_endpoint_without_account_id_is_usable(clean_env):
-    mp = clean_env
-    _set_supabase(mp)
-    mp.setenv('CAMPFIRE_S3_ACCESS_KEY_ID', 'ak')
-    mp.setenv('CAMPFIRE_S3_SECRET_ACCESS_KEY', 'sk')
-    mp.setenv('CAMPFIRE_S3_BUCKET_NAME', 'data')
-    mp.setenv('CAMPFIRE_S3_ENDPOINT', 'https://osn.example.org')
-
-    config = load_config()  # must NOT fall through to "no credentials"
-    assert config['supabase']['_auth_mode'] == 'service_role'
-    assert 'account_id' not in config['r2']
-    assert backend.resolve_backend(config, 'data').endpoint == 'https://osn.example.org'
-
-
-def test_tiles_section_included_when_complete(clean_env):
-    mp = clean_env
-    _set_supabase(mp)
-    mp.setenv('CAMPFIRE_S3_ACCOUNT_ID', 'acct')
-    mp.setenv('CAMPFIRE_S3_ACCESS_KEY_ID', 'ak')
-    mp.setenv('CAMPFIRE_S3_SECRET_ACCESS_KEY', 'sk')
-    mp.setenv('CAMPFIRE_S3_BUCKET_NAME', 'data')
-    # tiles via R2 aliases
-    mp.setenv('CAMPFIRE_R2_TILES_ACCOUNT_ID', 'tacct')
-    mp.setenv('CAMPFIRE_R2_TILES_ACCESS_KEY_ID', 'tak')
-    mp.setenv('CAMPFIRE_R2_TILES_SECRET_ACCESS_KEY', 'tsk')
-    mp.setenv('CAMPFIRE_R2_TILES_BUCKET_NAME', 'tiles')
-
-    config = load_config()
-    assert 'r2_tiles' in config
-    assert backend.resolve_backend(config, 'tiles').bucket == 'tiles'
-
-
-def test_tiles_section_omitted_when_incomplete(clean_env):
-    mp = clean_env
-    _set_supabase(mp)
-    mp.setenv('CAMPFIRE_S3_ACCOUNT_ID', 'acct')
-    mp.setenv('CAMPFIRE_S3_ACCESS_KEY_ID', 'ak')
-    mp.setenv('CAMPFIRE_S3_SECRET_ACCESS_KEY', 'sk')
-    mp.setenv('CAMPFIRE_S3_BUCKET_NAME', 'data')
-    # only a partial tiles section -> dropped, never blocks loading
-    mp.setenv('CAMPFIRE_R2_TILES_ACCOUNT_ID', 'tacct')
-
-    config = load_config()
-    assert 'r2_tiles' not in config
-
-
-# ---------------------------------------------------------------------------
-# OSN purpose (data-bucket migration destination, epic #210 / #215)
-# ---------------------------------------------------------------------------
-
-def test_osn_section_included_and_resolves(clean_env):
-    mp = clean_env
-    _set_supabase(mp)
-    mp.setenv('CAMPFIRE_S3_ACCOUNT_ID', 'acct')
-    mp.setenv('CAMPFIRE_S3_ACCESS_KEY_ID', 'ak')
-    mp.setenv('CAMPFIRE_S3_SECRET_ACCESS_KEY', 'sk')
-    mp.setenv('CAMPFIRE_S3_BUCKET_NAME', 'data')
-    # OSN destination
-    mp.setenv('CAMPFIRE_S3_OSN_ACCESS_KEY_ID', 'oak')
-    mp.setenv('CAMPFIRE_S3_OSN_SECRET_ACCESS_KEY', 'osk')
-    mp.setenv('CAMPFIRE_S3_OSN_BUCKET_NAME', 'campfire-jwst')
-    mp.setenv('CAMPFIRE_S3_OSN_ENDPOINT', 'https://uaz1.osn.mghpcc.org')
-    mp.setenv('CAMPFIRE_S3_OSN_REGION', 'us-east-1')
-    mp.setenv('CAMPFIRE_S3_OSN_FORCE_PATH_STYLE', 'true')
-
-    config = load_config()
-    assert 'r2_osn' in config
-
-    # data (R2) and osn (OSN) resolve independently and simultaneously.
-    data = backend.resolve_backend(config, 'data')
-    assert data.endpoint == 'https://acct.r2.cloudflarestorage.com'
-    osn = backend.resolve_backend(config, 'osn')
-    assert osn.endpoint == 'https://uaz1.osn.mghpcc.org'
-    assert osn.region == 'us-east-1'
-    assert osn.force_path_style is True
-    assert osn.backend == 'osn'           # inferred from non-R2 host
-    assert osn.bucket == 'campfire-jwst'
-
-
-def test_osn_section_omitted_when_incomplete(clean_env):
-    mp = clean_env
-    _set_supabase(mp)
-    mp.setenv('CAMPFIRE_S3_ACCESS_KEY_ID', 'ak')
-    mp.setenv('CAMPFIRE_S3_SECRET_ACCESS_KEY', 'sk')
-    mp.setenv('CAMPFIRE_S3_BUCKET_NAME', 'data')
-    mp.setenv('CAMPFIRE_S3_ENDPOINT', 'https://acct.r2.cloudflarestorage.com')
-    # partial OSN (no bucket / endpoint) -> dropped, never blocks loading
-    mp.setenv('CAMPFIRE_S3_OSN_ACCESS_KEY_ID', 'oak')
-
-    config = load_config()
-    assert 'r2_osn' not in config
-
-
-def test_osn_missing_section_raises_with_hint():
+    assert not {'r2', 'r2_osn', 'r2_tiles'} & set(config)
     with pytest.raises(ValueError, match='CAMPFIRE_S3_OSN'):
-        backend.resolve_backend(_data(account_id='a'), 'osn')
+        backend.resolve_backend(config, 'osn')

@@ -5,9 +5,9 @@ import { describe, it, expect, beforeEach, vi } from 'vitest';
 
 vi.mock('server-only', () => ({}));
 
-let resolved: Array<{ backend: 'r2' | 'osn'; key: string; contentHash: string | null; registeredAt: number | null }> = [];
+let resolved: Array<{ key: string; contentHash: string | null; registeredAt: number | null }> = [];
 vi.mock('@/lib/r2', () => ({
-  resolveObjectBackends: async () => resolved,
+  resolveObjects: async () => resolved,
   presignResolvedStable: async (o: { key: string }) => ({
     url: `https://uaz1.osn.mghpcc.org/campfire-jwst/${o.key}?X-Amz-Date=20260904T120000Z&X-Amz-Signature=abc`,
     exp: 1_757_000_000,
@@ -45,7 +45,7 @@ describe('cdnFrontBase', () => {
 
 describe('frontUrlsFor', () => {
   it('returns null for every key when the front is off (callers stream themselves)', async () => {
-    resolved = [{ backend: 'osn', key: KEY, contentHash: 'sha256:aa', registeredAt: 1_756_990_000 }];
+    resolved = [{ key: KEY, contentHash: 'sha256:aa', registeredAt: 1_756_990_000 }];
     const out = await frontUrlsFor([KEY]);
     expect(out.get(KEY)).toBeNull();
   });
@@ -53,7 +53,7 @@ describe('frontUrlsFor', () => {
   it('mints a url carrying the key path, hash, expiry, token and upstream', async () => {
     vi.stubEnv('CDN_FRONT_URL', 'https://w.example');
     vi.stubEnv('WORKER_JWT_SECRET', 'secret');
-    resolved = [{ backend: 'osn', key: KEY, contentHash: 'sha256:aa', registeredAt: 1_756_990_000 }];
+    resolved = [{ key: KEY, contentHash: 'sha256:aa', registeredAt: 1_756_990_000 }];
 
     const url = await frontUrlFor(KEY);
     expect(url).not.toBeNull();
@@ -75,7 +75,7 @@ describe('frontUrlsFor', () => {
   it('mints on the Worker alias for a request on an alias host, with the same token', async () => {
     vi.stubEnv('CDN_FRONT_URL', 'https://w.example');
     vi.stubEnv('WORKER_JWT_SECRET', 'secret');
-    resolved = [{ backend: 'osn', key: KEY, contentHash: 'sha256:aa', registeredAt: 1_756_990_000 }];
+    resolved = [{ key: KEY, contentHash: 'sha256:aa', registeredAt: 1_756_990_000 }];
 
     const primary = new URL((await frontUrlFor(KEY)) as string);
     requestHost = 'w-alias.example';
@@ -87,7 +87,7 @@ describe('frontUrlsFor', () => {
   it('is deterministic for the same inputs (the browser cache can hit)', async () => {
     vi.stubEnv('CDN_FRONT_URL', 'https://w.example');
     vi.stubEnv('WORKER_JWT_SECRET', 'secret');
-    resolved = [{ backend: 'osn', key: KEY, contentHash: 'sha256:aa', registeredAt: 1_756_990_000 }];
+    resolved = [{ key: KEY, contentHash: 'sha256:aa', registeredAt: 1_756_990_000 }];
     expect(await frontUrlFor(KEY)).toBe(await frontUrlFor(KEY));
   });
 
@@ -96,8 +96,8 @@ describe('frontUrlsFor', () => {
     vi.stubEnv('WORKER_JWT_SECRET', 'secret');
     const OTHER = 'data/products/nirspec/obs/y_spec.json';
     resolved = [
-      { backend: 'osn', key: KEY, contentHash: 'sha256:aa', registeredAt: 1_756_990_000 },
-      { backend: 'r2', key: OTHER, contentHash: null, registeredAt: null },
+      { key: KEY, contentHash: 'sha256:aa', registeredAt: 1_756_990_000 },
+      { key: OTHER, contentHash: null, registeredAt: null },
     ];
     const out = await frontUrlsFor([KEY, OTHER]);
     expect(out.get(KEY)).toContain('/o/');

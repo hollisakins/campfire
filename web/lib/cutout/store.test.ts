@@ -5,15 +5,15 @@ vi.mock('server-only', () => ({}));
 vi.mock('next/server', () => ({ after: () => { throw new Error('no request scope'); } }));
 const s3 = vi.hoisted(() => ({ sends: 0, fail: false }));
 vi.mock('@/lib/storage', () => ({
-  getS3Client: () => ({
+  getTilesClient: () => ({
     send: async () => {
       s3.sends += 1;
       if (s3.fail) throw new Error('NotFound');
       return {};
     },
   }),
-  getBucketName: () => 'campfire-tiles',
-  getPublicUrlBase: () => 'https://campfire-tiles.example/',
+  getTilesBucket: () => 'campfire-tiles',
+  getTilesPublicUrlBase: () => 'https://campfire-tiles.example/',
 }));
 
 import {

@@ -156,16 +156,16 @@ def web_values(stack, store: str) -> dict[str, str]:
         'NEXT_PUBLIC_SUPABASE_ANON_KEY': stack.anon_key, 'SUPABASE_SERVICE_ROLE_KEY': stack.service_role_key,
         'SUPABASE_JWT_SECRET': LOCAL_JWT_SECRET, 'JWT_SECRET': secrets.token_hex(24),
         'WORKER_JWT_SECRET': secrets.token_hex(18), 'CRON_SECRET': secrets.token_hex(18),
-        'NEXT_PUBLIC_APP_URL': 'http://localhost:3000', 'OSN_READ_ENABLED': 'true',
+        'NEXT_PUBLIC_APP_URL': 'http://localhost:3000',
         # off locally: the delivery Worker, app email, host aliases
         'CDN_FRONT_URL': '', 'RESEND_API_KEY': '', 'ADMIN_NOTIFICATION_EMAIL': '', 'NEXT_PUBLIC_HOST_ALIASES': '',
         'S3_OSN_RW_ACCESS_KEY_ID': stack.s3_key_id, 'S3_OSN_RW_SECRET_ACCESS_KEY': stack.s3_secret,
         'S3_TILES_PUBLIC_URL_BASE': f'{store}/tiles',
     }
-    for prefix, bucket in (('S3_', 'data'), ('S3_OSN_', 'data'), ('S3_TILES_', 'tiles')):
+    for prefix, bucket in (('S3_OSN_', 'data'), ('S3_TILES_', 'tiles')):
         values |= {f'{prefix}ENDPOINT': store, f'{prefix}REGION': stack.s3_region,
                    f'{prefix}ACCESS_KEY_ID': stack.s3_key_id, f'{prefix}SECRET_ACCESS_KEY': stack.s3_secret,
-                   f'{prefix}BUCKET_NAME': bucket, f'{prefix}FORCE_PATH_STYLE': 'true', f'{prefix}BACKEND': 'osn',
+                   f'{prefix}BUCKET_NAME': bucket, f'{prefix}FORCE_PATH_STYLE': 'true',
                    f'{prefix}ACCOUNT_ID': ''}
     return values
 

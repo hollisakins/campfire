@@ -41,8 +41,6 @@ export interface ReleaseMember {
   /** Hash of the archived bytes (the stamped hash for a stamped FITS). */
   contentHash: string;
   sizeBytes: number | null;
-  backend: 'osn' | 'r2';
-  bucket: string;
 }
 
 interface ManifestRow {
@@ -54,13 +52,11 @@ interface ManifestRow {
   content_hash: string;
   stamped_hash: string | null;
   size_bytes: number | null;
-  backend: string;
-  bucket: string;
   byte_state: string;
 }
 
 const MANIFEST_COLUMNS =
-  'storage_key, product_type, component, program_slug, archive_key, content_hash, stamped_hash, size_bytes, backend, bucket, byte_state';
+  'storage_key, product_type, component, program_slug, archive_key, content_hash, stamped_hash, size_bytes, byte_state';
 const LOOKUP_CHUNK = 50;
 
 /** The canonical form of a live key, or null when the layout does not know it. */
@@ -77,7 +73,7 @@ export function canonicalOrNull(key: string): string | null {
 export function archivedMember(row: {
   storage_key: string; product_type: string; component: string; program_slug: string | null;
   archive_key: string | null; content_hash: string; stamped_hash: string | null; size_bytes: number | null;
-  backend: string; bucket: string; byte_state: string;
+  byte_state: string;
 }): ReleaseMember | null {
   return toMember(row);
 }
@@ -93,8 +89,6 @@ function toMember(row: ManifestRow): ReleaseMember | null {
     archiveKey: row.archive_key,
     contentHash: row.stamped_hash ?? row.content_hash,
     sizeBytes: row.size_bytes,
-    backend: row.backend === 'r2' ? 'r2' : 'osn',
-    bucket: row.bucket,
   };
 }
 
@@ -252,7 +246,7 @@ export async function listReleaseMembersIn(
  * The archived copies as resolved objects for the delivery front: content
  * identity and registration time from the archive registry rows (`root =
  * 'archive'`, written by the byte pass), read with the service client the way
- * resolveObjectBackends reads live rows. A copy with no registry row (should
+ * resolveObjects reads live rows. A copy with no registry row (should
  * not happen: dr_bytes_mark requires it) keeps the manifest hash and mints
  * with r=0 (servable, never cacheable).
  */
@@ -292,7 +286,6 @@ export async function resolveArchived(members: ReleaseMember[]): Promise<Map<str
   for (const m of members) {
     const reg = registered.get(m.archiveKey);
     out.set(m.archiveKey, {
-      backend: m.backend,
       key: m.archiveKey,
       contentHash: reg?.contentHash ?? m.contentHash,
       registeredAt: reg?.registeredAt ?? null,
@@ -333,7 +326,7 @@ export async function publicFrontUrls(keys: readonly string[]): Promise<Map<stri
     const hash = /^public\/([0-9a-f]{64})\//.exec(key)?.[1];
     members.set(key, hash ? {
       storageKey: key, productType: '', component: '', programSlug: null, archiveKey: key,
-      contentHash: `sha256:${hash}`, sizeBytes: null, backend: 'osn', bucket: '',
+      contentHash: `sha256:${hash}`, sizeBytes: null,
     } : null);
   }
   return releaseFrontUrls(members);
@@ -341,8 +334,8 @@ export async function publicFrontUrls(keys: readonly string[]): Promise<Map<stri
 
 /**
  * Presigned download urls for archived members, keyed like the input map
- * (null for an unavailable member). The archive key is OSN-only in every
- * resolution path of lib/r2, so this never signs a live key.
+ * (null for an unavailable member). lib/r2 signs an archive key as it is, so
+ * this never signs a live key.
  */
 export async function releaseDownloadUrls(
   byKey: Map<string, ReleaseMember | null>,

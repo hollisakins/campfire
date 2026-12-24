@@ -34,7 +34,7 @@ import 'server-only';
 
 import { GetObjectCommand, HeadObjectCommand, PutObjectCommand } from '@aws-sdk/client-s3';
 import { after } from 'next/server';
-import { getS3Client, getBucketName, getPublicUrlBase } from '@/lib/storage';
+import { getTilesBucket, getTilesClient, getTilesPublicUrlBase } from '@/lib/storage';
 
 /** Sizes the browser routes render at. A request is rounded UP to the next
  * rung (the `<img>` scales down), so the list's 48 px, the pinned bucket's
@@ -107,13 +107,13 @@ export interface CutoutStoreEntry {
 
 let availability: { ok: boolean; base?: string } | null = null;
 
-/** The store is usable when the tiles backend and its public url base are
+/** The store is usable when the tiles store and its public url base are
  * configured; otherwise every route renders as before. Resolved once. */
 function storeBase(): string | null {
   if (availability === null) {
     try {
-      getBucketName('tiles');
-      const base = getPublicUrlBase('tiles');
+      getTilesBucket();
+      const base = getTilesPublicUrlBase();
       availability = base ? { ok: true, base: base.replace(/\/+$/, '') } : { ok: false };
       if (!base) console.warn('cutout store off: S3_TILES_PUBLIC_URL_BASE is not set');
     } catch (err) {
@@ -147,7 +147,7 @@ export function cutoutStoreFor(i: CutoutStoreInput): CutoutStoreEntry | null {
  * expires). A HEAD against R2 is a few tens of ms; a render is seconds. */
 export async function cutoutStoreHas(key: string): Promise<boolean> {
   try {
-    await getS3Client('tiles').send(new HeadObjectCommand({ Bucket: getBucketName('tiles'), Key: key }));
+    await getTilesClient().send(new HeadObjectCommand({ Bucket: getTilesBucket(), Key: key }));
     return true;
   } catch {
     return false;
@@ -158,7 +158,7 @@ export async function cutoutStoreHas(key: string): Promise<boolean> {
  * body itself, e.g. og-image for crawlers), or null when absent. */
 export async function cutoutStoreRead(key: string): Promise<ReadableStream | null> {
   try {
-    const obj = await getS3Client('tiles').send(new GetObjectCommand({ Bucket: getBucketName('tiles'), Key: key }));
+    const obj = await getTilesClient().send(new GetObjectCommand({ Bucket: getTilesBucket(), Key: key }));
     if (!obj.Body) return null;
     return obj.Body.transformToWebStream();
   } catch {
@@ -173,9 +173,9 @@ const STORED_CACHE_CONTROL = 'public, max-age=31536000, immutable';
  * logged, never surfaced — the caller already has its bytes. */
 export function storeCutoutInBackground(key: string, png: Buffer): void {
   const put = () =>
-    getS3Client('tiles')
+    getTilesClient()
       .send(new PutObjectCommand({
-        Bucket: getBucketName('tiles'),
+        Bucket: getTilesBucket(),
         Key: key,
         Body: png,
         ContentType: 'image/png',

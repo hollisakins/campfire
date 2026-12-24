@@ -2077,14 +2077,14 @@ def _verify_options(f):
 @cli.group(name="verify", cls=ModalityGroup, legacy_flags=("--obs", "--field"),
            invoke_without_command=True)
 @click.option("--cloud", "cloud", is_flag=True,
-              help="Also verify the cloud registry against the actual buckets "
-                   "(admin; needs S3 LIST credentials — OSN primary, legacy R2)")
+              help="Also verify the cloud registry against the actual bucket "
+                   "(admin; needs OSN credentials)")
 @click.option("--local", is_flag=True,
               help="--cloud against local Supabase (127.0.0.1:54321)")
 @_verify_options
 @click.pass_context
 def verify(ctx, cloud, local, deep, as_json):
-    """Verify local tree ↔ index, and optionally index ↔ cloud buckets.
+    """Verify local tree ↔ index, and optionally index ↔ cloud bucket.
 
     Without --cloud: reconciles the local products tree against the storage
     index via one bulk directory scan (no file reads): clears vanished files,
@@ -2094,11 +2094,10 @@ def verify(ctx, cloud, local, deep, as_json):
     by default; `verify spec --obs X` / `verify im --field Y` scope the scan.
 
     With --cloud (admin): additionally compares live DB pointers vs the
-    registry vs actual bucket LISTs — OSN first (the data home), then the
-    legacy R2 data bucket. Exits non-zero when live pointers lack registry
-    rows (missing) or registry rows lack bucket objects (dangling), so a
-    scheduled CI run can alarm on drift. It checks the whole catalog, so it
-    takes no modality.
+    registry vs what the data bucket (OSN) holds. Exits non-zero when live
+    pointers lack registry rows (missing) or registry rows lack bucket objects
+    (dangling), so a scheduled run can alarm on drift. It checks the whole
+    catalog, so it takes no modality.
     """
     if ctx.invoked_subcommand:
         if cloud or local:
@@ -2452,21 +2451,16 @@ def dr_freeze(tag, nirspec, fields, notes, inline, no_wait, poll, timeout, as_js
 
 
 def _dr_osn_s3(config, *, max_pool_connections: int = 10):
-    """(s3 client, bucket) for the OSN data bucket the data releases live on,
-    or (None, reason). The [r2_osn] block (CAMPFIRE_S3_OSN_*), else a data
-    block that itself points at OSN."""
+    """(s3 client, bucket) for the OSN data bucket the data releases live on
+    (the [r2_osn] block, CAMPFIRE_S3_OSN_*), or (None, reason)."""
     from campfire.deploy.backend import make_s3_client, resolve_backend
-    errors = []
-    for purpose in ('osn', 'data'):
-        try:
-            cand = resolve_backend(config, purpose)
-        except Exception as e:  # noqa: BLE001
-            errors.append(f"{purpose}: {e}")
-            continue
-        if cand.backend == 'osn':
-            return make_s3_client(cand, max_pool_connections=max_pool_connections), cand.bucket
-        errors.append(f"{purpose}: resolves to {cand.backend}, not OSN")
-    return None, '; '.join(errors)
+    try:
+        store = resolve_backend(config, 'osn')
+    except ValueError as e:
+        return None, str(e)
+    if store.backend != 'osn':
+        return None, f"[r2_osn] resolves to {store.backend}, not OSN"
+    return make_s3_client(store, max_pool_connections=max_pool_connections), store.bucket
 
 
 @dr_group.command(name="purge")

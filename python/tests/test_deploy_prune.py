@@ -335,8 +335,5 @@ def test_a_lost_lease_still_stops_the_prune(monkeypatch):
         pr.apply_prune(sb, OSN, OBS, plan, check=check)
 
 
-def test_can_delete_files_needs_the_keys_of_every_bucket():
-    files = [{'backend': 'osn', 'bucket': 'data'}]
-    assert pr.can_delete_files(OSN, files) and not pr.can_delete_files({}, files)
-    assert not pr.can_delete_files(OSN, files + [{'backend': 'r2', 'bucket': 'data'}])
-    assert pr.can_delete_files({}, [])
+def test_can_delete_files_needs_the_data_stores_keys():
+    assert pr.can_delete_files(OSN) and not pr.can_delete_files({})

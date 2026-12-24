@@ -2,7 +2,7 @@ import { NextRequest, NextResponse } from 'next/server';
 import { rejectReleaseParam } from '@/lib/server/bearer-release';
 import { validateAuth } from '@/lib/api-auth';
 import { isAdminUser } from '@/lib/api-helpers';
-import { resolveBackend } from '@/lib/storage';
+import { resolveTilesStore } from '@/lib/storage';
 
 /**
  * GET /api/v1/deploy/tiles-credentials
@@ -48,17 +48,17 @@ export async function GET(request: NextRequest) {
       );
     }
 
-    // Resolve the tiles-bucket backend from the server's S3_TILES_* env. Surface the
+    // Resolve the tiles store from the server's S3_TILES_* env. Surface the
     // underlying reason (which env var is missing / unresolvable) so the admin-gated
-    // caller — and Vercel logs — can tell *what* to configure. `resolveBackend` only
+    // caller — and Vercel logs — can tell *what* to configure. `resolveTilesStore` only
     // reports missing/unresolvable config here, never secret values, so this is safe to
     // return to the (admin-only) client.
     let b;
     try {
-      b = resolveBackend('tiles');
+      b = resolveTilesStore();
     } catch (e) {
       const reason = e instanceof Error ? e.message : String(e);
-      console.error('tiles-credentials: resolveBackend("tiles") failed:', reason);
+      console.error('tiles-credentials: tiles storage not configured:', reason);
       return NextResponse.json(
         {
           error: 'server_error',
