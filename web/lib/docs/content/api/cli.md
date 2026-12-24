@@ -393,7 +393,7 @@ Tags are not in `objects.csv`: use `cf.query_objects(tags=[...])` or `cf.get_tag
 | `wave_min`, `wave_max` | float | First and last wavelength with valid data (µm) |
 | `gap_min`, `gap_max` | float | The detector gap (µm), empty when there is none |
 | `extraction` | str | `optimal`, `boxcar-3px` or `aperture` (FITS `CMPFROPT`) |
-| `has_stuck_shutter`, `has_bkg_override` | bool | In at least one exposure, a shutter was stuck closed, or the background exposures were chosen by hand |
+| `has_stuck_shutter`, `has_bkg_override` | bool | In at least one exposure, a shutter was stuck closed, or the background exposures were chosen by hand; empty when the exposures are not recorded |
 | `program_slug`, `observation`, `field` | str | Program, observation and field |
 | `local_path` | str | Path of the downloaded file under `products/`, if downloaded |
 

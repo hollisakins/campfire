@@ -9,6 +9,7 @@
 --   3. Clearing the mark, or signing the object off with it still set, ends
 --      it; a sign-off confirms only the marks its user can see.
 --   4. has_stuck_shutter and has_bkg_override follow exposures.
+--   5. Both spectra lists return what a spectrum covers and how it was made.
 --
 -- Seed-independent.
 --
@@ -181,6 +182,29 @@ BEGIN
   r := pg_temp.du_row('1_prism');
   IF num_nonnulls(r.has_stuck_shutter, r.has_bkg_override) > 0 THEN RAISE EXCEPTION 'no exposure list must read as unknown'; END IF;
   RAISE NOTICE 'OK 4: has_stuck_shutter and has_bkg_override follow the exposure list';
+END $$;
+
+-- ------------------------------------------------------------------ 5 (the lists' rows)
+DO $$
+DECLARE
+  want jsonb := '{"wave_min": 0.6, "wave_max": 5.3, "gap_min": 3.1, "gap_max": 3.2, "extraction": "optimal", "has_stuck_shutter": true, "has_bkg_override": false}';
+  unknown jsonb := '{"wave_min": null, "extraction": null, "has_stuck_shutter": null, "has_bkg_override": null}';
+  lists jsonb[];
+  got jsonb;
+BEGIN
+  UPDATE spectra SET wave_min = 0.6, wave_max = 5.3, gap_min = 3.1, gap_max = 3.2, extraction = 'optimal',
+                     exposures = '[{"name": "a", "stuck": [2], "bkg_override": false}]'
+   WHERE fits_path = '/tmp/zzz_du_1_prism.fits';
+  lists := ARRAY[
+    (SELECT g.targets FROM public.get_filtered_spectra_paginated(ARRAY['zzz_du_pub'], p_page_size := 100) g),
+    (SELECT g.targets FROM public.catalog_query_spectra('{"col": "program_slug", "op": "eq", "v": "zzz_du_pub"}', ARRAY['zzz_du_pub'], p_page_size := 100) g)];
+  FOREACH got IN ARRAY lists LOOP
+    IF NOT (SELECT bool_and(e -> 'spectra' -> 0 @> CASE e -> 'spectra' -> 0 ->> 'grating' WHEN 'PRISM' THEN want ELSE unknown END)
+              FROM jsonb_array_elements(got) e) OR jsonb_array_length(got) <> 2 THEN
+      RAISE EXCEPTION 'a spectra list lacks what a spectrum covers: %', got;
+    END IF;
+  END LOOP;
+  RAISE NOTICE 'OK 5: both spectra lists return the wavelength range, the gap, the extraction and the exposure booleans';
 END $$;
 
 ROLLBACK;

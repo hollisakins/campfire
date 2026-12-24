@@ -181,6 +181,19 @@ class TestSpectrumCollection:
         assert col.observations == ["ember_cosmos_p1", "rubies_uds_p2"]
         assert col.fields == ["cosmos", "uds"]
 
+    def test_unrecorded_exposures_are_neither_true_nor_false(self):
+        d = {"object_id": 7, "object_name": "o", "spectra": [
+            {"spectrum_name": "stuck", "grating": "PRISM", "has_stuck_shutter": True, "has_bkg_override": False},
+            {"spectrum_name": "fine", "grating": "PRISM", "has_stuck_shutter": False, "has_bkg_override": False},
+            {"spectrum_name": "unknown", "grating": "PRISM"},
+        ]}
+        col = Object.from_dict(d).spectra
+        assert [s.has_stuck_shutter for s in col] == [True, False, None]
+        assert list(col[col.has_stuck_shutter].spectrum_name) == ["stuck"]
+        assert list(col[~col.has_stuck_shutter].spectrum_name) == ["fine"]
+        assert col.has_bkg_override.count() == 2
+        assert list(col.to_table()["has_stuck_shutter"]) == [True, False, None]
+
 
 # ---------------------------------------------------------------------------
 # Object.from_dict

@@ -255,7 +255,7 @@ cf.query_spectra(
 
 Columns: `spectrum_id`, `spectrum_name`, `target_name`, `object_id`, `object_name`, `grating`, `filter`, `fits_path`, `signal_to_noise`, `exposure_time`, `cfpipe_version`, `crds_context`, `cal_version`, `date_obs`, `reduced_at`, `redshift_auto`, `do_not_use`, `wave_min`, `wave_max`, `gap_min`, `gap_max`, `extraction`, `has_stuck_shutter`, `has_bkg_override`, `program_slug`, `observation`, `field`, `local_path`.
 
-`wave_min` and `wave_max` are the first and last wavelength with valid data, and `gap_min` and `gap_max` the detector gap, in µm. `extraction`, `has_stuck_shutter` and `has_bkg_override` say [how the spectrum was made](/docs/inspection/flags#what-the-reduction-records).
+`wave_min` and `wave_max` are the first and last wavelength with valid data, and `gap_min` and `gap_max` the detector gap, in µm. `extraction`, `has_stuck_shutter` and `has_bkg_override` say [how the spectrum was made](/docs/inspection/flags#what-the-reduction-records); the last two are `None` when the exposures are not recorded.
 
 The pipeline version, CRDS context, `jwst` version, observation date and reduction time are those of each spectrum's FITS file, so a sample can be restricted to one calibration without opening any file. `cfpipe_version`, `crds_context` and `reduced_after` are applied in SQL to a local catalog; through the API they filter the returned page only, so sync first to filter the whole catalog. `obj.spectra.provenance()` summarizes the versions and contexts of a set of spectra and says whether they differ.
 

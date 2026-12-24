@@ -669,10 +669,12 @@ class Spectrum:
         Edges of the detector gap, in microns; ``None`` when there is none.
     extraction : str or None
         How the 1D spectrum was extracted (``'optimal'``, ``'boxcar'``, ...).
-    has_stuck_shutter : bool
+    has_stuck_shutter : bool or None
         A shutter of the slitlet was stuck closed in at least one exposure.
-    has_bkg_override : bool
+        ``None`` when the exposures are not recorded.
+    has_bkg_override : bool or None
         The nods used as background were set by hand for at least one exposure.
+        ``None`` when the exposures are not recorded.
     fits_path : str or None
         Remote FITS path.
     local_path : str or None
@@ -702,8 +704,8 @@ class Spectrum:
     gap_min: Optional[float] = None
     gap_max: Optional[float] = None
     extraction: Optional[str] = None
-    has_stuck_shutter: bool = False
-    has_bkg_override: bool = False
+    has_stuck_shutter: Optional[bool] = None
+    has_bkg_override: Optional[bool] = None
     fits_path: Optional[str] = None
     local_path: Optional[str] = None
     _opener: Optional[Callable] = dc_field(default=None, repr=False, compare=False)
@@ -857,13 +859,19 @@ class SpectrumCollection:
     def extraction(self) -> np.ndarray:
         return np.array([s.extraction for s in self._spectra])
 
-    @property
-    def has_stuck_shutter(self) -> np.ndarray:
-        return np.array([s.has_stuck_shutter for s in self._spectra], dtype=bool)
+    def _known(self, name: str) -> np.ma.MaskedArray:
+        """A bool column, masked where the value is not recorded: such a
+        spectrum is in neither ``col[col.x]`` nor ``col[~col.x]``."""
+        values = [getattr(s, name) for s in self._spectra]
+        return np.ma.MaskedArray([bool(v) for v in values], mask=[v is None for v in values], dtype=bool)
 
     @property
-    def has_bkg_override(self) -> np.ndarray:
-        return np.array([s.has_bkg_override for s in self._spectra], dtype=bool)
+    def has_stuck_shutter(self) -> np.ma.MaskedArray:
+        return self._known("has_stuck_shutter")
+
+    @property
+    def has_bkg_override(self) -> np.ma.MaskedArray:
+        return self._known("has_bkg_override")
 
     @property
     def cfpipe_version(self) -> np.ndarray:
@@ -1160,8 +1168,8 @@ class Object:
                 gap_min=s.get("gap_min"),
                 gap_max=s.get("gap_max"),
                 extraction=s.get("extraction"),
-                has_stuck_shutter=bool(s.get("has_stuck_shutter")),
-                has_bkg_override=bool(s.get("has_bkg_override")),
+                has_stuck_shutter=s.get("has_stuck_shutter"),
+                has_bkg_override=s.get("has_bkg_override"),
                 fits_path=s.get("fits_path"),
                 local_path=s.get("local_path"),
                 _opener=opener,

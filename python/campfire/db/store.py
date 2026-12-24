@@ -183,7 +183,7 @@ MIRROR_ONLY: Dict[str, List[Tuple[str, str]]] = {
 _FILL: Dict[str, dict] = {
     "objects": {"is_active": True, "needs_review": False, "has_photometry": False,
                 "n_targets": 0, "n_spectra": 0, "redshift_quality": 0},
-    "spectra": {"do_not_use": False, "has_stuck_shutter": False, "has_bkg_override": False},
+    "spectra": {"do_not_use": False},
     "line_fits": {"stale_redshift": False, "stale_spectrum": False},
     "catalog_matches": {"has_pz": False},
 }

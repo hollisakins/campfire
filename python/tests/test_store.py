@@ -471,6 +471,16 @@ class TestQuerySpectra:
         assert [r["do_not_use"] for r in marked] == [True]
         assert len(kept) == len(sample_spectra) - 1 and not any(r["do_not_use"] for r in kept)
 
+    def test_exposure_booleans_stay_unknown(self, store, sample_objects, sample_spectra):
+        """A spectrum whose exposures are not recorded has neither True nor False."""
+        store.upsert_objects(sample_objects)
+        store.upsert_spectra([
+            {**sample_spectra[0], "has_stuck_shutter": True, "has_bkg_override": False},
+            {**sample_spectra[1], "has_stuck_shutter": None, "has_bkg_override": None},
+            sample_spectra[2]])
+        rows = {r["spectrum_id"]: (r["has_stuck_shutter"], r["has_bkg_override"]) for r in store.query_spectra()}
+        assert rows == {10: (True, False), 11: (None, None), 20: (None, None)}
+
     def test_redshift_filter_through_object(self, store, sample_objects, sample_spectra):
         store.upsert_objects(sample_objects)
         store.upsert_spectra(sample_spectra)

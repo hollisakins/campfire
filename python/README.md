@@ -366,7 +366,7 @@ and `redshift_auto`, and:
 - `extraction`: how the 1D spectrum was extracted.
 - `has_stuck_shutter`, `has_bkg_override`: a shutter was stuck closed, or the
   background nods were set by hand, in at least one exposure. The `EXPOSURES`
-  table of the FITS file says which.
+  table of the FITS file says which. Empty when the exposures are not recorded.
 
 Inspection filters (`redshift_range`, `redshift_quality`, `inspected_only`)
 join through the parent object.
