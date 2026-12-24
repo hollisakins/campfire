@@ -260,7 +260,7 @@ def _store(meta=None, storage_cursor='2026-01-03T00:00:00Z'):
     store.get_storage_sync_cursor.return_value = storage_cursor
     for name in ('objects', 'spectra', 'storage_objects', 'photometry', 'line_fits'):
         getattr(store, f'upsert_{name}').side_effect = lambda rows: len(rows)
-    store.upsert_tags.side_effect = lambda data: len(data)
+    store.replace_tags.side_effect = lambda data: len(data)
     store.drop_unmirrored_storage_rows.return_value = 0
     store.delete_storage_objects_by_ids.side_effect = lambda ids: {'purged': 0, 'orphaned_files': []}
     store.delete_objects_by_ids.side_effect = lambda ids: 0

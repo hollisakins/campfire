@@ -521,13 +521,47 @@ class APIClient:
             json={"list": tag, "action": action, "object_names": list(object_names)},
             timeout=60,
         )
-        if response.status_code == 200:
+        return self._tag_answer(response, tag, "editing tags")
+
+    def create_tag(self, name: str, slug: Optional[str] = None, description: Optional[str] = None,
+                   visibility: str = "private") -> dict:
+        """Create a tag owned by the caller (``POST /api/v1/lists``) and return
+        it: ``{"id", "slug", "name", "description", "visibility", ...}``.
+        Without *slug* the server derives ``{username}/{name}``."""
+        body = {"name": name, "visibility": visibility}
+        if slug is not None:
+            body["slug"] = slug
+        if description is not None:
+            body["description"] = description
+        response = self._session.post("/lists", json=body, timeout=60)
+        return self._tag_answer(response, slug or name, "creating tags")["list"]
+
+    def edit_tag(self, tag: str, **changes) -> dict:
+        """Change the ``name``, ``description`` or ``visibility`` of one of the
+        caller's own tags (``PATCH /api/v1/lists``) and return the tag."""
+        response = self._session.request("PATCH", "/lists", json={"list": tag, **changes}, timeout=60)
+        return self._tag_answer(response, tag, "editing tags")["list"]
+
+    def delete_tag(self, tag: str, force: bool = False) -> int:
+        """Delete one of the caller's own tags (``DELETE /api/v1/lists``) and
+        return how many objects it held. Without *force* the server refuses a
+        tag that still holds objects."""
+        params = {"list": tag, **({"force": "true"} if force else {})}
+        response = self._session.request("DELETE", "/lists", params=params, timeout=60)
+        return int(self._tag_answer(response, tag, "deleting tags").get("members") or 0)
+
+    @staticmethod
+    def _tag_answer(response, tag: str, doing: str) -> dict:
+        """The JSON of an accepted tag write, or the server's refusal (its
+        ``code``) as the exception that fits."""
+        if response.status_code in (200, 201):
             return dict(response.json())
         try:
             body = response.json()
         except ValueError:
-            body = {}
-        code = body.get("code") if isinstance(body, dict) else None
+            body = None
+        body = body if isinstance(body, dict) else {}
+        code = body.get("code")
         if code == "list_not_found":
             raise NotFoundError(
                 f"No tag {tag!r} that you can see (cf.get_tags() lists them)"
@@ -537,14 +571,22 @@ class APIClient:
                 f"Tag {tag!r} is not yours: the API edits only tags you own. "
                 f"Edit it in the portal."
             )
+        if code == "not_empty":
+            n = body.get("members")
+            raise ValidationError(
+                f"Tag {tag!r} still holds {n} object{'' if n == 1 else 's'}. "
+                f"Pass force=True to delete it all the same."
+            )
         if code == "cannot_comment":
             raise AuthenticationError("This account cannot edit tags")
-        if code == "bad_request":
+        if code == "group_account":
+            raise AuthenticationError("A group account cannot create tags")
+        if code in ("bad_request", "slug_taken"):
             raise ValidationError(body.get("error") or "Invalid tag edit")
-        if response.status_code == 404:
+        if response.status_code in (404, 405) and code is None:
             # no JSON code: the route itself is missing
-            raise APIError("This server does not support editing tags yet")
-        _handle_response_error(response, f"editing tag {tag}")
+            raise APIError(f"This server does not support {doing} yet")
+        _handle_response_error(response, f"{doing} ({tag})")
         return {}
 
     def get_version(self) -> dict:

@@ -70,7 +70,7 @@ def _make_fake_store():
     store.upsert_storage_objects.side_effect = lambda rows: len(rows)
     store.upsert_photometry.side_effect = lambda rows: len(rows)
     store.upsert_line_fits.side_effect = lambda rows: len(rows)
-    store.upsert_tags.side_effect = lambda data: len(data)
+    store.replace_tags.side_effect = lambda data: len(data)
     store.purge_stale_objects.return_value = 0
     store.purge_stale_spectra.return_value = {"purged_spectra": 0}
     store.purge_stale_storage_objects.return_value = {"purged": 0, "orphaned_files": []}

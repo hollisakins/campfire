@@ -3,7 +3,16 @@
 import { createClient } from '@/lib/supabase/server';
 import { getAccessContext } from '@/lib/auth/access-context';
 import { getRequestIdentity } from '@/lib/auth/identity';
-import { fetchMyShareRoles } from '@/lib/server/lists';
+import {
+  createOwnList,
+  deleteOwnList,
+  fetchMyShareRoles,
+  slugIsFree,
+  slugProblem,
+  updateOwnList,
+  type ListUpdates,
+  type ListVisibility,
+} from '@/lib/server/lists';
 import type {
   ObjectList,
   ObjectListMember,
@@ -197,49 +206,15 @@ export async function removeObjectFromList(
 }
 
 /**
- * Validate and normalize a user-chosen slug (shortname).
- * Allowed: lowercase alphanumeric, hyphens, and a single forward slash.
- */
-function validateSlug(slug: string): { valid: boolean; error?: string } {
-  if (!slug || slug.length < 2) {
-    return { valid: false, error: 'Shortname must be at least 2 characters' };
-  }
-  if (slug.length > 60) {
-    return { valid: false, error: 'Shortname must be 60 characters or fewer' };
-  }
-  if (!/^[a-z0-9]+(?:[-/][a-z0-9]+)*$/.test(slug)) {
-    return { valid: false, error: 'Shortname can only contain lowercase letters, numbers, hyphens, and one slash' };
-  }
-  if ((slug.match(/\//g) || []).length > 1) {
-    return { valid: false, error: 'Shortname can contain at most one slash' };
-  }
-  return { valid: true };
-}
-
-/**
  * Check whether a slug is available (not already taken).
  */
 export async function checkSlugAvailability(
   slug: string,
   excludeListId?: number,
 ): Promise<{ available: boolean; error?: string }> {
-  const validation = validateSlug(slug);
-  if (!validation.valid) {
-    return { available: false, error: validation.error };
-  }
-
-  const supabase = await createClient();
-  let query = supabase
-    .from('object_lists')
-    .select('id')
-    .eq('slug', slug);
-
-  if (excludeListId) {
-    query = query.neq('id', excludeListId);
-  }
-
-  const { data } = await query;
-  return { available: !data || data.length === 0 };
+  const problem = slugProblem(slug);
+  if (problem) return { available: false, error: problem };
+  return { available: await slugIsFree(await createClient(), slug, excludeListId) };
 }
 
 /**
@@ -248,128 +223,24 @@ export async function checkSlugAvailability(
 export async function createList(
   name: string,
   description?: string,
-  visibility: 'private' | 'public_read' | 'public_edit' = 'private',
+  visibility: ListVisibility = 'private',
   icon?: string | null,
   color?: string | null,
   slug?: string,
 ): Promise<{ list?: ObjectList; error?: string }> {
   const { user, supabase } = await getRequestIdentity();
-  if (!user) {
-    return { error: 'Not authenticated' };
-  }
-
-  // Validate name
-  const trimmedName = name.trim();
-  if (!trimmedName || trimmedName.length < 2) {
-    return { error: 'Tag name must be at least 2 characters' };
-  }
-  if (trimmedName.length > 100) {
-    return { error: 'Tag name must be 100 characters or fewer' };
-  }
-
-  // Validate color format if provided
-  if (color && !/^#[0-9a-f]{6}$/i.test(color)) {
-    return { error: 'Invalid color format' };
-  }
-
-  // Check permissions: must be able to comment and not a group account
-  const { data: profile } = await supabase
-    .from('user_profiles')
-    .select('can_comment, is_group_account, username')
-    .eq('user_id', user.id)
-    .single();
-
-  if (!profile?.can_comment) {
-    return { error: 'You do not have permission to create tags' };
-  }
-  if (profile.is_group_account) {
-    return { error: 'Group accounts cannot create tags' };
-  }
-
-  // Use user-provided slug or generate a default
-  let finalSlug: string;
-  if (slug) {
-    const validation = validateSlug(slug);
-    if (!validation.valid) {
-      return { error: validation.error };
-    }
-    // Check availability
-    const { available } = await checkSlugAvailability(slug);
-    if (!available) {
-      return { error: `Shortname "${slug}" is already taken` };
-    }
-    finalSlug = slug;
-  } else {
-    // Auto-generate: {username}/{name-slug}
-    const nameSlug = trimmedName.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '');
-    finalSlug = `${profile.username}/${nameSlug}`;
-    // Append suffix if collision (capped to avoid unbounded DB round-trips)
-    const { available } = await checkSlugAvailability(finalSlug);
-    if (!available) {
-      const MAX_SUFFIX = 20;
-      let suffix = 2;
-      while (suffix <= MAX_SUFFIX && !(await checkSlugAvailability(`${finalSlug}-${suffix}`)).available) {
-        suffix++;
-      }
-      if (suffix > MAX_SUFFIX) {
-        return { error: 'Could not auto-generate a unique shortname. Please set one manually.' };
-      }
-      finalSlug = `${finalSlug}-${suffix}`;
-    }
-  }
-
-  const { data, error } = await supabase
-    .from('object_lists')
-    .insert({
-      name: trimmedName,
-      slug: finalSlug,
-      description: description ?? null,
-      visibility,
-      is_system: false,
-      icon: icon ?? null,
-      color: color ?? null,
-      created_by: user.id,
-    })
-    .select()
-    .single();
-
-  if (error) {
-    // Handle race condition: slug was available at check time but taken by insert time
-    if (error.code === '23505') {
-      return { error: `Shortname "${finalSlug}" is already taken` };
-    }
-    return { error: error.message };
-  }
-
-  return { list: data as ObjectList };
+  if (!user) return { error: 'Not authenticated' };
+  return createOwnList(supabase, user.id, { name, slug, description, visibility, icon, color });
 }
 
 /**
- * Delete a user list (cannot delete system lists).
+ * Delete a user list and its memberships (cannot delete system lists).
  */
 export async function deleteList(listId: number): Promise<{ error?: string }> {
   const { user, supabase } = await getRequestIdentity();
   if (!user) return { error: 'Not authenticated' };
-
-  const { data: list } = await supabase
-    .from('object_lists')
-    .select('created_by, is_system')
-    .eq('id', listId)
-    .single();
-  if (!list) return { error: 'Tag not found' };
-  if (list.is_system) return { error: 'Cannot delete system tags' };
-  if (list.created_by !== user.id) return { error: 'Permission denied' };
-
-  const { error } = await supabase
-    .from('object_lists')
-    .delete()
-    .eq('id', listId);
-
-  if (error) {
-    return { error: error.message };
-  }
-
-  return {};
+  const result = await deleteOwnList(supabase, user.id, { id: listId }, { force: true });
+  return 'error' in result ? { error: result.error } : {};
 }
 
 /**
@@ -377,47 +248,12 @@ export async function deleteList(listId: number): Promise<{ error?: string }> {
  */
 export async function updateList(
   listId: number,
-  updates: { name?: string; slug?: string; description?: string; visibility?: 'private' | 'public_read' | 'public_edit'; icon?: string | null; color?: string | null },
+  updates: ListUpdates,
 ): Promise<{ error?: string }> {
   const { user, supabase } = await getRequestIdentity();
   if (!user) return { error: 'Not authenticated' };
-
-  const { data: list } = await supabase
-    .from('object_lists')
-    .select('created_by, is_system')
-    .eq('id', listId)
-    .single();
-  if (!list) return { error: 'Tag not found' };
-  if (list.is_system) return { error: 'Cannot modify system tags' };
-  if (list.created_by !== user.id) return { error: 'Permission denied' };
-
-  // Validate slug if changing
-  if (updates.slug) {
-    const validation = validateSlug(updates.slug);
-    if (!validation.valid) {
-      return { error: validation.error };
-    }
-    const { available } = await checkSlugAvailability(updates.slug, listId);
-    if (!available) {
-      return { error: `Shortname "${updates.slug}" is already taken` };
-    }
-  }
-
-  // Validate color format if provided
-  if (updates.color && !/^#[0-9a-f]{6}$/i.test(updates.color)) {
-    return { error: 'Invalid color format' };
-  }
-
-  const { error } = await supabase
-    .from('object_lists')
-    .update({ ...updates, updated_at: new Date().toISOString() })
-    .eq('id', listId);
-
-  if (error) {
-    return { error: error.message };
-  }
-
-  return {};
+  const result = await updateOwnList(supabase, user.id, { id: listId }, updates);
+  return 'error' in result ? { error: result.error } : {};
 }
 
 /**

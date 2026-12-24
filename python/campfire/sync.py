@@ -164,7 +164,7 @@ def _sync_tags(api, store, show_progress):
     """Sync tag metadata from the server."""
     try:
         tags_data = api.fetch_tags()
-        return store.upsert_tags(tags_data)
+        return store.replace_tags(tags_data)
     except requests.RequestException:
         return 0
 

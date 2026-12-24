@@ -2176,37 +2176,64 @@ class LocalStore:
     # Tags
     # -------------------------------------------------------------------------
     @writes
-    def upsert_tags(self, tags_data: list) -> int:
-        count = 0
-        for lst in tags_data:
-            self._conn.execute(
-                """
-                INSERT INTO object_lists
-                    (id, slug, name, description, visibility, is_system,
-                     member_count, created_at, updated_at)
-                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
-                ON CONFLICT(slug) DO UPDATE SET
-                    name=excluded.name,
-                    description=excluded.description,
-                    visibility=excluded.visibility,
-                    is_system=excluded.is_system,
-                    member_count=excluded.member_count,
-                    updated_at=excluded.updated_at
-                """,
-                (
-                    lst.get("id"),
-                    lst.get("slug"),
-                    lst.get("name"),
-                    lst.get("description"),
-                    lst.get("visibility"),
-                    1 if lst.get("is_system") else 0,
-                    lst.get("member_count", 0),
-                    lst.get("created_at"),
-                    lst.get("updated_at"),
-                ),
-            )
-            count += 1
-        return count
+    def replace_tags(self, tags_data: list) -> int:
+        """Make the mirror's tags the server's. *tags_data* is every tag the
+        account can see (``/sync/lists``), so a tag that is not in it was
+        deleted or made private, and leaves with its memberships.
+
+        Runs after the objects step, which has already written the memberships
+        of every object whose tags changed (the server bumps a tag's objects
+        when its slug or who sees it changes). What is left here under a slug
+        no tag has any more was never bumped: the slug was changed on a server
+        older than that rule. Those memberships follow their tag, matched by
+        ``id``.
+        """
+        slugs = {t.get("id"): t.get("slug") for t in tags_data}
+        in_use = set(slugs.values())
+        renamed = []
+        for row in self._conn.execute("SELECT id, slug FROM object_lists").fetchall():
+            old, new = row["slug"], slugs.get(row["id"])
+            if old in in_use:
+                continue
+            if new is not None:
+                renamed += [(m["object_name"], new) for m in self._conn.execute(
+                    "SELECT object_name FROM object_list_memberships WHERE list_slug = ?", (old,))]
+            self._conn.execute("DELETE FROM object_list_memberships WHERE list_slug = ?", (old,))
+        self._conn.executemany(
+            "INSERT OR IGNORE INTO object_list_memberships (object_name, list_slug) VALUES (?, ?)", renamed)
+        self._conn.execute("DELETE FROM object_lists")
+        for tag in tags_data:
+            self._insert_tag(tag, tag.get("member_count") or 0)
+        return len(tags_data)
+
+    @writes
+    def save_tag(self, tag: dict) -> None:
+        """Mirror one tag the server just created or edited (``cf.create_tag``
+        / ``cf.edit_tag``). Its ``member_count`` is not part of the answer and
+        stays what it was."""
+        row = self._conn.execute(
+            "SELECT member_count FROM object_lists WHERE id = ?", (tag["id"],)).fetchone()
+        self._conn.execute("DELETE FROM object_lists WHERE id = ? OR slug = ?", (tag["id"], tag["slug"]))
+        self._insert_tag(tag, (row["member_count"] or 0) if row else 0)
+
+    @writes
+    def delete_tag(self, slug: str) -> None:
+        """Mirror a tag's deletion (``cf.delete_tag``)."""
+        self._conn.execute("DELETE FROM object_list_memberships WHERE list_slug = ?", (slug,))
+        self._conn.execute("DELETE FROM object_lists WHERE slug = ?", (slug,))
+
+    def _insert_tag(self, tag: dict, member_count: int) -> None:
+        self._conn.execute(
+            """INSERT INTO object_lists
+                   (id, slug, name, description, visibility, is_system,
+                    member_count, created_at, updated_at)
+               VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)""",
+            (
+                tag.get("id"), tag.get("slug"), tag.get("name"), tag.get("description"),
+                tag.get("visibility"), 1 if tag.get("is_system") else 0, member_count,
+                tag.get("created_at"), tag.get("updated_at"),
+            ),
+        )
 
     def get_tags(self) -> List[dict]:
         rows = self._conn.execute(

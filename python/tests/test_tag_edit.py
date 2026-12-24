@@ -73,7 +73,7 @@ def cf(tmp_path):
     store.upsert_objects([{'object_id': i, 'object_name': f'o{i}', 'field': 'f', 'ra': 150.0 + i, 'dec': 2.0,
                            'programs': ['pa'], 'lists': ['other'] if i == 0 else []}
                           for i in range(5)])
-    store.upsert_tags([{'id': 1, 'slug': SLUG, 'name': 'My LRDs', 'member_count': 0}])
+    store.replace_tags([{'id': 1, 'slug': SLUG, 'name': 'My LRDs', 'member_count': 0}])
     store.close()
     with patch('campfire.client.APISession'):
         client = Campfire(data_dir=tmp_path)

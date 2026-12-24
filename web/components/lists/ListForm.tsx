@@ -132,7 +132,7 @@ export function ListForm({ mode, list, initialName, onSuccess, onCreated, onCanc
       : await updateList(list!.id, {
           name: name.trim(),
           slug: slug !== list!.slug ? slug : undefined,
-          description: description.trim() || undefined,
+          description: description.trim(),
           visibility,
           icon,
           color,
