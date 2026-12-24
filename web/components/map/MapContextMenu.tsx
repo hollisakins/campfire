@@ -2,9 +2,12 @@
 
 import React, { useEffect, useRef, useState, useCallback } from 'react';
 import { useRouter } from 'next/navigation';
+import { useCatalogSource } from '@/lib/sources/client';
 import { formatCoordinates } from '@/lib/utils/coordinates';
 
 interface MapContextMenuProps {
+  /** False: the viewer has no catalog to search. */
+  searchable?: boolean;
   coords: { ra: number; dec: number };
   position: { x: number; y: number };
   /** Field whose cutout tool covers this position; omit to hide the entry
@@ -13,7 +16,8 @@ interface MapContextMenuProps {
   onClose: () => void;
 }
 
-export function MapContextMenu({ coords, position, cutoutField, onClose }: MapContextMenuProps) {
+export function MapContextMenu({ coords, position, cutoutField, searchable = true, onClose }: MapContextMenuProps) {
+  const source = useCatalogSource();
   const router = useRouter();
   const menuRef = useRef<HTMLDivElement>(null);
   const [copiedItem, setCopiedItem] = useState<string | null>(null);
@@ -88,9 +92,9 @@ export function MapContextMenu({ coords, position, cutoutField, onClose }: MapCo
       coord_radius: '30',
       coord_unit: 'arcsec',
     });
-    router.push(`/nirspec?${params.toString()}`);
+    router.push(`${source.base}?${params.toString()}`);
     onClose();
-  }, [coords, router, onClose]);
+  }, [coords, router, onClose, source.base]);
 
   // Open the field's cutout tool prefilled with this position; the shareable
   // ra/dec params auto-generate the figure on arrival.
@@ -131,7 +135,7 @@ export function MapContextMenu({ coords, position, cutoutField, onClose }: MapCo
         onClick={() => copyToClipboard(window.location.href, 'link')}
       />
 
-      <div className="my-1 border-t border-white/10" />
+      {(cutoutField || searchable) && <div className="my-1 border-t border-white/10" />}
 
       {/* Navigate */}
       {cutoutField && (
@@ -140,10 +144,10 @@ export function MapContextMenu({ coords, position, cutoutField, onClose }: MapCo
           onClick={handleCutout}
         />
       )}
-      <MenuItem
+      {searchable && <MenuItem
         label="Search spectra near here"
         onClick={handleSearchSpectra}
-      />
+      />}
     </div>
   );
 }

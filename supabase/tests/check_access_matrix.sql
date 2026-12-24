@@ -43,10 +43,11 @@ BEGIN
   FROM information_schema.role_table_grants
   WHERE grantee = 'anon' AND table_schema = 'public'
     -- the release pages, signed out: SELECT under the reader's rule
-    -- (check_reader_role.sql, 4b), the public registry of releases, and
-    -- nothing else
+    -- (check_reader_role.sql, 4b), the public registry of releases, the
+    -- map's datasets, and nothing else
     AND NOT (privilege_type = 'SELECT' AND table_name IN ('dr_releases', 'dr_docs', 'dr_errata', 'dr_mosaics', 'dr_fields', 'dr_manifest',
-                                                           'releases'));    -- the public registry view (check_dr_index.sql)
+                                                           'releases',             -- the public registry view (check_dr_index.sql)
+                                                           'fitsgl_datasets'));    -- the published ones (check_fitsgl_dataset_public.sql)
   IF n > 0 THEN
     RAISE EXCEPTION 'LINT 2: anon holds privileges on % relation grant(s) in public: %', n, bad;
   END IF;
@@ -65,6 +66,7 @@ BEGIN
     AND p.proname NOT IN ('release_query', 'release_summary', 'release_neighbors',
                           'release_data_signed_out',
                           'dr_imaging_shapes',     -- the filter and tile counts of a field release's page
+                          'fitsgl_dataset_is_public', -- anon's rule on fitsgl_datasets
                           'can_read_live',         -- which menus the portal shows (check_live_internal.sql)
                           'dr_release_notice')   -- what a withdrawn release's page says (check_dr_withdrawal.sql)
     AND (has_function_privilege('anon', p.oid, 'EXECUTE')

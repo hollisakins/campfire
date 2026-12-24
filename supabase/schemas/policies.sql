@@ -1457,6 +1457,12 @@ CREATE POLICY "authenticated_select_fitsgl_datasets"
     )
   );
 
+-- Signed out: the published datasets, for the map. The tiles they point to are public.
+DROP POLICY IF EXISTS "anon_select_fitsgl_datasets" ON fitsgl_datasets;
+CREATE POLICY "anon_select_fitsgl_datasets"
+  ON fitsgl_datasets FOR SELECT TO anon
+  USING (public.fitsgl_dataset_is_public(field, tiles, bands, pixel_scale, band_scales));
+
 -- Admins have full access (login-mode deploy CLI upserts through RLS).
 DROP POLICY IF EXISTS "admin_fitsgl_datasets_all" ON fitsgl_datasets;
 CREATE POLICY "admin_fitsgl_datasets_all"

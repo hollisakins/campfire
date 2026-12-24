@@ -11,7 +11,8 @@
 --      draft mosaic of the same filter at a scale the dataset does not use
 --      does not.
 --   3. The row policy passes the row's `band_scales`: a non-admin sees the
---      dataset only once the coarser band's mosaic is published.
+--      dataset only once the coarser band's mosaic is published. Nor does a
+--      signed-out visitor, who reads the published ones (the map) and writes none.
 --
 -- Run: psql "$DB_URL" -v ON_ERROR_STOP=1 -f supabase/tests/check_fitsgl_dataset_public.sql
 -- Everything inside one rolled-back transaction.
@@ -58,6 +59,12 @@ BEGIN
   IF n <> 0 THEN
     RAISE EXCEPTION '3: a non-admin sees a dataset with a draft 60 mas band (% rows)', n;
   END IF;
+  SET LOCAL ROLE anon;
+  SELECT count(*) INTO n FROM fitsgl_datasets WHERE field = 'zzz_fg';
+  RESET ROLE;
+  IF n <> 0 THEN
+    RAISE EXCEPTION '3: a signed-out visitor sees a dataset with a draft 60 mas band (% rows)', n;
+  END IF;
 
   UPDATE mosaics SET deploy_status = 'published' WHERE field = 'zzz_fg' AND filter = 'f770w';
 
@@ -73,6 +80,15 @@ BEGIN
   RESET ROLE;
   IF n <> 1 THEN
     RAISE EXCEPTION '3: a non-admin should see the dataset once every input is published (% rows)', n;
+  END IF;
+  SET LOCAL ROLE anon;
+  SELECT count(*) INTO n FROM fitsgl_datasets WHERE field = 'zzz_fg';
+  RESET ROLE;
+  IF n <> 1 THEN
+    RAISE EXCEPTION '3: a signed-out visitor should see the published dataset (% rows)', n;
+  END IF;
+  IF has_table_privilege('anon', 'public.fitsgl_datasets', 'INSERT, UPDATE, DELETE') THEN
+    RAISE EXCEPTION '3: anon can write fitsgl_datasets';
   END IF;
 END $$;
 

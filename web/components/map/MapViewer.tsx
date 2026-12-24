@@ -5,6 +5,7 @@ import type { MapObjectMarker, FitsglDataset, Shutter, SkyBbox } from '@/lib/act
 import type { MapTarget } from '@/lib/utils/map-target';
 import { FitsGLMapSurface } from './FitsGLMapSurface';
 import { useFieldObjectMarkers } from '@/lib/hooks/useFieldObjectMarkers';
+import { useAuth } from '@/lib/contexts/AuthContext';
 import { useFieldSlits } from '@/lib/hooks/useFieldSlits';
 import { mapFields } from '@/lib/utils/map-fields';
 import { MapContextMenu } from './MapContextMenu';
@@ -19,6 +20,7 @@ function updateMapUrl(params: Record<string, string | undefined>) {
 }
 
 interface MapViewerProps {
+  overlays: boolean;
   fitsglDatasets: FitsglDataset[];
   initialField?: string;
   initialFilter?: string;
@@ -34,6 +36,7 @@ interface MapViewerProps {
 }
 
 export function MapViewer({
+  overlays,
   fitsglDatasets,
   initialField,
   initialFilter,
@@ -47,6 +50,7 @@ export function MapViewer({
   hasActiveFilters,
   onFieldChange: onFieldChangeProp,
 }: MapViewerProps) {
+  const { liveAccess } = useAuth();
   // The field's default composite dataset, keyed by field.
   const datasetByField = useMemo(() => {
     const map = new Map<string, FitsglDataset>();
@@ -71,9 +75,9 @@ export function MapViewer({
   // Fetch markers and slits via React Query (cached per field). Shutters only
   // while the overlay is on, and only for the (padded) view box — see
   // useFieldSlits (perf T1-6 / #502).
-  const { data: markers = [] } = useFieldObjectMarkers(selectedField);
+  const { data: markers = [] } = useFieldObjectMarkers(selectedField, overlays);
   const { data: slits = [] } = useFieldSlits(selectedField, {
-    enabled: showSlits,
+    enabled: overlays && showSlits,
     bbox: viewBbox,
   });
   const [contextMenu, setContextMenu] = useState<{
@@ -162,6 +166,7 @@ export function MapViewer({
     <div ref={mapWrapperRef} className="relative h-full w-full">
       <FitsGLMapSurface
         dataset={activeDataset}
+        overlays={overlays}
         initialBand={onInitialField ? initialFilter : undefined}
         markers={markers}
         showMarkers={showMarkers}
@@ -188,7 +193,8 @@ export function MapViewer({
         <MapContextMenu
           coords={contextMenu.coords}
           position={contextMenu.position}
-          cutoutField={selectedField}
+          cutoutField={overlays && liveAccess ? selectedField : undefined}
+          searchable={overlays}
           onClose={closeContextMenu}
         />
       )}

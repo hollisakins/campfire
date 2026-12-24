@@ -17,6 +17,8 @@ import type { MapTarget } from '@/lib/utils/map-target';
 
 interface MapPageContentProps {
   fitsglDatasets: FitsglDataset[];
+  /** Whether the viewer has a catalog to draw over the imagery. */
+  overlays: boolean;
   initialField?: string;
   initialFilter?: string;
   initialCenter?: { ra: number; dec: number };
@@ -26,6 +28,7 @@ interface MapPageContentProps {
 }
 
 export function MapPageContent({
+  overlays,
   fitsglDatasets,
   initialField,
   initialFilter,
@@ -59,12 +62,12 @@ export function MapPageContent({
     () => currentField || mapFields(fitsglDatasets)[0],
     [currentField, fitsglDatasets],
   );
-  useFieldObjectMarkers(guessedField);
+  useFieldObjectMarkers(guessedField, overlays);
 
   // Fetch filter options (programs, fields) — once auth has resolved to a
   // user; the route answers 401 to anonymous callers.
   const { user, loading: authLoading } = useAuth();
-  const { data: filterOptionsResult } = useFilterOptionsQuery(!authLoading && !!user);
+  const { data: filterOptionsResult } = useFilterOptionsQuery(overlays && !authLoading && !!user);
   const availablePrograms = filterOptionsResult?.programs ?? [];
   const availableFields = filterOptionsResult?.fields ?? [];
   const availableObservations = filterOptionsResult?.observations ?? [];
@@ -77,7 +80,7 @@ export function MapPageContent({
   }, [debouncedFilters, currentField]);
 
   // Fetch filtered object IDs when filters are active
-  const { data: filteredResult } = useFilteredObjectIds(queryFilters, hasActiveFilters);
+  const { data: filteredResult } = useFilteredObjectIds(queryFilters, overlays && hasActiveFilters);
 
   // Build the ID set and marker filter function
   const filteredIdSet = useMemo(() => {
@@ -140,6 +143,7 @@ export function MapPageContent({
   return (
     <div className="h-[calc(100vh-72px)] relative">
       <MapViewerWrapper
+        overlays={overlays}
         fitsglDatasets={fitsglDatasets}
         initialField={initialField}
         initialFilter={initialFilter}
@@ -149,7 +153,7 @@ export function MapPageContent({
         highlightObjectId={highlightObjectId}
         markerFilter={markerFilter}
         filteredIdSet={filteredIdSet}
-        onOpenFilters={() => setPanelOpen(true)}
+        onOpenFilters={overlays ? () => setPanelOpen(true) : undefined}
         hasActiveFilters={hasActiveFilters}
         onFieldChange={handleFieldChange}
       />

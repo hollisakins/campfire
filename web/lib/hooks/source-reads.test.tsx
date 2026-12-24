@@ -31,6 +31,9 @@ import { useNearbyObjectsQuery } from './useNearbyObjectsQuery';
 import { useDatabaseOverviewQuery, useObservationsOverviewQuery, useProgramDetailQuery, useProgramsOverviewQuery } from './useProgramsQuery';
 import { useAdjacentObjectsQuery } from './useAdjacentObjectsQuery';
 import { useAvailableListsQuery } from './useAvailableListsQuery';
+import { useFieldObjectMarkers } from './useFieldObjectMarkers';
+import { useFilteredObjectIds } from './useFilteredObjectIds';
+import { DEFAULT_FILTERS } from '@/lib/actions/filter-params';
 import { useLineFit, useRedshiftFit, useSpectrum1d, useSpectrumJson, useSpectrumSidecarUrls } from './useSpectrumJson';
 
 const FITS = 'nirspec/glass/glass_prism_clear_1_spec.fits';
@@ -51,6 +54,8 @@ function Probe() {
   useLineFit(FITS);
   useAdjacentObjectsQuery('J1', 'sort=ra');
   useAvailableListsQuery();
+  useFieldObjectMarkers('a2744');
+  useFilteredObjectIds(DEFAULT_FILTERS, true);
   return null;
 }
 
@@ -83,6 +88,7 @@ describe('read hooks under a source', () => {
       expect(paths).toEqual(new Set([
         '/spectra', '/filter-options', '/objects/lines', '/objects/near', '/objects/adjacent', '/metadata/programs', '/metadata/observations',
         '/metadata/overview', '/metadata/programs/glass', '/spectrum/sidecars', '/spectrum', '/redshift-fit', '/line-fit',
+        '/map/markers', '/map/names',
       ]));
       // the list request spells the page, the sort and the view
       const listUrl = new URL(urls.find((u) => u.includes('/spectra?')) as string, 'http://x');
@@ -101,7 +107,7 @@ describe('read hooks under a source', () => {
   it('the live catalog reads the live routes and the list action', async () => {
     const urls = await fetched(LIVE_SOURCE);
     for (const url of urls) expect(url.startsWith('/api/catalog/'), url).toBe(false);
-    expect(urls).toEqual(expect.arrayContaining(['/api/filter-options', '/api/metadata/programs', '/api/lists/available']));
+    expect(urls).toEqual(expect.arrayContaining(['/api/filter-options', '/api/metadata/programs', '/api/lists/available', '/api/map/markers?field=a2744']));
     expect(getSpectra).toHaveBeenCalledTimes(1);
   });
 });

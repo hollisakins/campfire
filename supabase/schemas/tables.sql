@@ -3757,6 +3757,8 @@ GRANT ALL ON TABLE "public"."map_layers" TO "service_role";
 
 
 REVOKE ALL ON TABLE "public"."fitsgl_datasets" FROM "anon";
+-- The map shows signed out: anon reads the published datasets (policies.sql).
+GRANT SELECT ON TABLE "public"."fitsgl_datasets" TO "anon";
 GRANT ALL ON TABLE "public"."fitsgl_datasets" TO "authenticated";
 GRANT ALL ON TABLE "public"."fitsgl_datasets" TO "service_role";
 

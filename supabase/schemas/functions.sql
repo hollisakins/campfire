@@ -388,7 +388,9 @@ AS $$
   );
 $$;
 
-GRANT EXECUTE ON FUNCTION public.fitsgl_dataset_is_public(text, text[], text[], text, jsonb) TO authenticated;
+-- anon too: its policy on fitsgl_datasets calls it (the map shows signed out).
+REVOKE ALL ON FUNCTION public.fitsgl_dataset_is_public(text, text[], text[], text, jsonb) FROM PUBLIC;
+GRANT EXECUTE ON FUNCTION public.fitsgl_dataset_is_public(text, text[], text[], text, jsonb) TO anon, authenticated;
 
 
 -- =============================================================================
@@ -19345,7 +19347,6 @@ REVOKE ALL ON FUNCTION public.count_distinct_inspected_objects(p_user_id uuid) F
 REVOKE ALL ON FUNCTION public.deny_device_code(p_user_code text) FROM PUBLIC, anon;
 REVOKE ALL ON FUNCTION public.filter_accessible_storage_keys(p_keys text[], p_program_slugs text[], p_include_unpublished boolean) FROM PUBLIC, anon;
 REVOKE ALL ON FUNCTION public.filter_link_storage_keys(p_keys text[], p_program_slugs text[], p_observation text, p_field text, p_include_drafts boolean) FROM PUBLIC, anon;
-REVOKE ALL ON FUNCTION public.fitsgl_dataset_is_public(p_field text, p_tiles text[], p_bands text[], p_pixel_scale text, p_band_scales jsonb) FROM PUBLIC, anon;
 REVOKE ALL ON FUNCTION public.get_activity_feed(p_include_comments boolean, p_include_inspections boolean, p_user_ids uuid[], p_include_system boolean, p_field_names text[], p_page integer, p_page_size integer) FROM PUBLIC, anon;
 REVOKE ALL ON FUNCTION public.get_activity_users() FROM PUBLIC, anon;
 REVOKE ALL ON FUNCTION public.get_adjacent_objects(p_current_object_name text, p_program_slugs text[], p_filter_programs text[], p_fields text[], p_gratings text[], p_gratings_mode text, p_observations text[], p_redshift_quality integer[], p_redshift_min double precision, p_redshift_max double precision, p_max_snr_min double precision, p_max_snr_max double precision, p_max_exposure_time_min double precision, p_max_exposure_time_max double precision, p_search text, p_inspected_only boolean, p_needs_review boolean, p_list_ids integer[], p_list_ids_mode text, p_coord_ra double precision, p_coord_dec double precision, p_radius_degrees double precision, p_sort_column text, p_sort_direction text, p_has_photometry boolean, p_photo_z_min double precision, p_photo_z_max double precision, p_comment_search text, p_comment_search_scope text, p_comment_user_id uuid, p_include_unpublished boolean, p_line text, p_line_snr_min double precision, p_line_snr_max double precision, p_line_include_stale boolean, p_band text, p_band_mag_min double precision, p_band_mag_max double precision, p_band_snr_min double precision, p_band_snr_max double precision, p_line_columns jsonb, p_band_columns jsonb, p_object_ids integer[]) FROM PUBLIC, anon;

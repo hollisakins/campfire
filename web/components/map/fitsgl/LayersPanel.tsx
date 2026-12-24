@@ -36,6 +36,8 @@ function ToggleRow({ label, on, onToggle, disabled, hint }: ToggleRowProps) {
 }
 
 interface LayersPanelProps {
+  /** False: no object or shutter rows. */
+  overlays?: boolean;
   showMarkers: boolean;
   onToggleMarkers: (on: boolean) => void;
   markerCount: number;
@@ -49,6 +51,7 @@ interface LayersPanelProps {
 }
 
 export function LayersPanel({
+  overlays = true,
   showMarkers,
   onToggleMarkers,
   markerCount,
@@ -62,13 +65,13 @@ export function LayersPanel({
   return (
     <div className="space-y-1">
       <h4 className={PANEL_CAP}>Layers</h4>
-      <ToggleRow label={`NIRSpec objects (${markerCount})`} on={showMarkers} onToggle={onToggleMarkers} />
-      <ToggleRow
+      {overlays && <ToggleRow label={`NIRSpec objects (${markerCount})`} on={showMarkers} onToggle={onToggleMarkers} />}
+      {overlays && <ToggleRow
         label={`MSA shutters (${shutterCount})`}
         on={shuttersAvailable ? showShutters : false}
         onToggle={onToggleShutters ?? (() => {})}
         disabled={!shuttersAvailable}
-      />
+      />}
       <ToggleRow label="Graticule" on={graticule} onToggle={onToggleGraticule} />
     </div>
   );

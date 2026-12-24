@@ -6,7 +6,8 @@ import { measurementSort, type SortColumn, type SortDirection, type ViewMode } f
 import type { FilterOptionsResult } from '@/app/api/filter-options/route';
 import type { ObjectLinesResponse } from '@/app/api/objects/lines/route';
 import type { NearbyObject } from '@/app/api/objects/near/route';
-import type { Shutter } from '@/lib/actions/map';
+import type { MapObjectMarker, Shutter, SkyBbox } from '@/lib/actions/map';
+import type { MapNamesResponse } from '@/lib/map-reads';
 import type {
   DatabaseOverview, ObservationOverview, ObservationStat, ProgramOverview,
 } from '@/lib/server/programs';
@@ -76,6 +77,16 @@ export interface CatalogAdapter {
   /** The apertures within `radiusArcsec` of a position (the cutout's slit overlay). */
   shutters(field: string, ra: number, dec: number, radiusArcsec: number): Promise<Shutter[]>;
   near(ra: number, dec: number, radiusArcsec: number, limit: number, exclude: string | null): Promise<NearbyObject[]>;
+  /** What the map draws over a field's imagery. Absent on a snapshot: the map draws the live catalog or a release. */
+  map?: MapReads;
+}
+
+export interface MapReads {
+  markers(field: string): Promise<MapObjectMarker[]>;
+  /** The names of the objects a filter state selects. */
+  names(filters: FilterOptions): Promise<MapNamesResponse>;
+  /** The apertures in an RA/Dec box (null: the whole field). */
+  shutters(field: string, box: SkyBbox | null): Promise<Shutter[]>;
 }
 
 export const MAX_PAGE_SIZE = 500;

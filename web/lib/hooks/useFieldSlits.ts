@@ -2,8 +2,9 @@
 
 import { useEffect, useState } from 'react';
 import { useQuery } from '@tanstack/react-query';
-import { getFieldShutters } from '@/lib/actions/map';
+import { useSourceReads } from '@/lib/sources/client';
 import type { Shutter, SkyBbox } from '@/lib/actions/map';
+import { boxParam, type MapShuttersResponse } from '@/lib/map-reads';
 
 /** "Everything": what an engine reports when its view can't be boxed (RA
  *  wrap, viewer not ready). Lets the query run unscoped without treating
@@ -62,14 +63,13 @@ export function useFieldSlits(
 ) {
   const { enabled = true, bbox = null } = opts;
   const fetchBbox = useStickyBbox(bbox);
+  const { key, get } = useSourceReads();
   return useQuery<Shutter[]>({
-    queryKey: ['fieldSlits', field, fetchBbox],
-    queryFn: async () => {
+    queryKey: ['fieldSlits', field, fetchBbox, key],
+    queryFn: async ({ signal }) => {
       // Unscoped when the engine could only report "everything".
       const box = fetchBbox && fetchBbox.raMax - fetchBbox.raMin >= 360 ? null : fetchBbox;
-      const shuttersResult = await getFieldShutters(field!, box);
-      if (shuttersResult.error) throw new Error(shuttersResult.error);
-      return shuttersResult.shutters;
+      return (await get<MapShuttersResponse>(`/api/map/shutters?field=${encodeURIComponent(field!)}${boxParam(box)}`, { signal })).shutters;
     },
     enabled: !!field && enabled && fetchBbox !== null,
     staleTime: 10 * 60 * 1000, // 10 minutes — shutter data rarely changes
