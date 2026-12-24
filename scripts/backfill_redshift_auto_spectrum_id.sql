@@ -23,13 +23,13 @@ SET LOCAL statement_timeout = '10min';
 -- The rule of compute_object_redshift_auto, set-based over every field.
 CREATE TEMP TABLE zz_redshift_auto_source ON COMMIT DROP AS
 WITH m AS (
-  SELECT t.object_id AS obj_id, s.id, s.redshift_auto AS z, s.exposure_time,
+  SELECT t.object_id AS obj_id, s.spectrum_id AS id, s.redshift_auto AS z, s.exposure_time,
          CASE s.grating
            WHEN 'PRISM' THEN 0 WHEN 'G395M' THEN 1 WHEN 'G395H' THEN 2
            WHEN 'G235M' THEN 3 WHEN 'G235H' THEN 4 WHEN 'G140M' THEN 5
            WHEN 'G140H' THEN 6 ELSE 7 END AS prio
   FROM targets t
-  JOIN spectra s ON s.target_id = t.target_id
+  JOIN spectra s ON s.target_name = t.target_name
   WHERE t.object_id IS NOT NULL AND s.redshift_auto IS NOT NULL
 ),
 pz AS (
@@ -51,7 +51,7 @@ FROM base b LEFT JOIN refined rf ON rf.obj_id = b.obj_id;
 
 UPDATE objects o SET redshift_auto_spectrum_id = src.id
   FROM zz_redshift_auto_source src
- WHERE src.obj_id = o.id
+ WHERE src.obj_id = o.object_id
    AND o.redshift_auto IS NOT DISTINCT FROM src.z
    AND o.redshift_auto_spectrum_id IS DISTINCT FROM src.id;
 

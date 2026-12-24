@@ -34,7 +34,9 @@
 # The body is filled in from git and GitHub: the PRs merged into dev since main,
 # the open issues labeled `on dev` (`Closes #N`, so the merge closes them), the
 # migrations that will run on production, the versions and what staging runs.
-# Edit "Manual steps" and tick the staging boxes on GitHub before merging.
+# It cannot tell which steps a person must take by hand: replace the TODO under
+# "Manual steps" with those of the included PRs (.claude/skills/release/SKILL.md,
+# step 2), and tick the staging boxes on GitHub before merging.
 # Merge with a merge commit, never squash or rebase. `--dry-run` prints the
 # PR and the release commit's diff and changes nothing.
 #
@@ -221,7 +223,7 @@ ${VERSIONS}
 
 ## Manual steps
 
-None.
+- [ ] **TODO before merging:** replace this line with the before and after steps from the descriptions of all PRs merged since the last release, and the last release PR's unticked boxes (\`.claude/skills/release/SKILL.md\`, step 2)
 
 ## Checked on staging
 
