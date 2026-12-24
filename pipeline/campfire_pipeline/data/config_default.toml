@@ -46,6 +46,8 @@
 [nirspec.ifu.stage2]
     failed_open_grow = 2 # pixels to grow the failed-open shutter mask by
     slice_edge = 2 # pixels masked at the edges of each slice
+    row_offsets = true # subtract each exposure's odd-even and slowly varying row offsets
+    row_offsets_smooth = 2.0 # rows (sigma) the varying part is smoothed over
     slice_background = true # subtract a per-slice offset; turn off for a target that fills the slices
     slice_background_block = 64 # columns per block of each exposure's offset along a slice
     slice_background_fine = 8 # columns per bin of the pattern fixed across exposures; 0 for none

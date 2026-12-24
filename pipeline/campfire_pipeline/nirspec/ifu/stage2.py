@@ -24,17 +24,23 @@ Then, once for the observation:
    rejection, the cube) is in the imaging frame. Each frame records the
    correction it carries (``CFWCSDX``/``Y``), and a rerun brings it to the
    mask's.
-5. **Per-slice background offset** (``slicebg.py``) with sources masked,
+5. **Row offsets** (``rowoffset.py``): electronic noise constant along the
+   detector rows, told from light by comparing the dithers, and subtracted
+   from the calibrated frame. The offsets are kept in ``CFROWOFF`` (DN/s per
+   row) and each pixel's calibration factor in ``CFCALFAC``, so a rerun with
+   a new mask puts them back first. Skipped with ``row_offsets = false``.
+6. **Per-slice background offset** (``slicebg.py``) with sources masked,
    subtracted from each frame: a fixed pattern measured from every exposure
    of a disperser and detector, then each exposure's own offset. The model
    is kept in the ``CFSLCBG`` extension and the pixels masked as sources in
    ``CFSRCMSK``, so a rerun with a new mask first puts the old model back.
-   Skipped with ``slice_background = false``; steps 3 and 4 still run.
+   Skipped with ``slice_background = false``; steps 3 to 5 still run.
 
-Steps 2, 4 and 5 edit the ``_cal.fits`` in place and stamp it (``CFIFUMSK``,
-``CFSLCBG``); Spec2 is not rerun on a stamped file unless ``overwrite`` is set; the
-background of every frame is redone whenever one frame lacks it or the mask
-or a WCS correction changes, because the fixed pattern is shared.
+Steps 2 and 4 to 6 edit the ``_cal.fits`` in place and stamp it (``CFIFUMSK``,
+``CFROWOFF``, ``CFSLCBG``); Spec2 is not rerun on a stamped file unless ``overwrite`` is set; the
+row offsets and background of every frame are redone whenever one frame lacks
+them or the mask or a WCS correction changes, because they use what is fixed
+across the exposures.
 """
 
 import os
@@ -43,7 +49,7 @@ import numpy as np
 from astropy.io import fits
 
 from campfire_pipeline.common.io import log
-from campfire_pipeline.nirspec.ifu import slicebg, sourcemask
+from campfire_pipeline.nirspec.ifu import rowoffset, slicebg, sourcemask
 
 
 def flag_bad_regions(dq, in_slice, failed_open_grow, slice_edge):
@@ -144,6 +150,92 @@ def _restored_sci(hdul):
     if hdul[0].header.get('CFSLCBG', False) and 'CFSLCBG' in hdul:
         sci = sci + hdul['CFSLCBG'].data
     return sci
+
+
+def _without_row_offsets(hdul):
+    """SCI with any earlier per-slice model and row offsets put back."""
+    sci = _restored_sci(hdul)
+    if hdul[0].header.get('CFROWOFF', False) and 'CFROWOFF' in hdul:
+        sci = sci + hdul['CFROWOFF'].data[:, None] * hdul['CFCALFAC'].data
+    return sci
+
+
+def _set_image(hdul, name, data):
+    if name in hdul:
+        hdul[name].data = data
+    else:
+        hdul.append(fits.ImageHDU(data, name=name))
+
+
+def row_samples(cal_file, mask_file):
+    """What the row offsets of one frame are measured on (``rowoffset.py``).
+
+    Returns ``(odd-even term per row in DN/s, samples)``, the samples of the
+    calibrated frame without its sky spectrum and odd-even term. Also stores
+    the frame's calibration factor, if it has none.
+    """
+    slicemap, on_source, ra, dec, lam = _sky_frame(cal_file, mask_file)
+    with fits.open(cal_file.replace('_cal.fits', '_rate.fits')) as hdul:
+        rate = np.where(hdul['DQ'].data & 1, np.nan, hdul['SCI'].data)
+        rate_err = hdul['ERR'].data
+    with fits.open(cal_file, mode='update') as hdul:
+        cal, err = _without_row_offsets(hdul), hdul['ERR'].data.copy()
+        if 'CFCALFAC' not in hdul:
+            hdul.append(fits.ImageHDU(rowoffset.calibration_factor(cal, rate, err, rate_err),
+                                      name='CFCALFAC'))
+        factor = hdul['CFCALFAC'].data.copy()
+        lit = np.isfinite(hdul['WAVELENGTH'].data)
+    good = np.isfinite(cal) & np.isfinite(lam) & (slicemap >= 0)
+    use = rowoffset.usable_pixels(rate, lit, good, on_source)
+
+    def sky_subtracted(image):
+        try:
+            sky = slicebg.sky_spectrum(image, lam, good & ~on_source & np.isfinite(image))
+        except ValueError:
+            return None
+        return image - np.where(good, np.interp(lam, *sky), 0)
+
+    residual = sky_subtracted(rate)
+    if residual is None:                    # no sky: the pixels between slices only
+        residual, use = rate, use & ~lit
+    parity = rowoffset.odd_even(residual, use)
+    residual = sky_subtracted(cal - parity[:, None] * factor)
+    if residual is None:
+        return parity, None
+    return parity, rowoffset.samples(residual, err, factor, lam, ra, dec, slicemap, on_source)
+
+
+def subtract_row_offsets(cal_file, offsets):
+    """Subtract *offsets* (DN/s per row) from one calibrated frame."""
+    with fits.open(cal_file, mode='update') as hdul:
+        sci = _without_row_offsets(hdul)
+        offsets = np.asarray(offsets, np.float32)
+        hdul['SCI'].data = (sci - offsets[:, None] * hdul['CFCALFAC'].data).astype(
+            hdul['SCI'].data.dtype)
+        _set_image(hdul, 'CFROWOFF', offsets)
+        ph = hdul[0].header
+        ph['CFROWOFF'] = (True, 'row offsets subtracted')
+        ph['CFROWRMS'] = (float(np.std(offsets)), '[DN/s] rms of the row offsets')
+        ph['CFSLCBG'] = False       # the per-slice model was put back
+
+
+def correct_row_offsets(cal_files, mask_file, smooth, n_processes=1):
+    """Measure and subtract the row offsets of every frame (``rowoffset.py``)."""
+    from campfire_pipeline.common.parallel import dispatch
+
+    for key, group in group_by_detector(cal_files).items():
+        measured = dispatch(row_samples, group, n_processes=n_processes, mask_file=mask_file)
+        ny = len(measured[0][0])
+        drift = np.zeros((len(group), ny))
+        if len(group) >= rowoffset.MIN_EXPOSURES and all(m[1] is not None for m in measured):
+            drift = rowoffset.solve([m[1] for m in measured], ny, smooth=smooth)
+        else:
+            log(f"{' '.join(key)}: odd-even row offsets only (the drift needs sky and "
+                f"{rowoffset.MIN_EXPOSURES} exposures)")
+        for f, (parity, _), d in zip(group, measured, drift):
+            subtract_row_offsets(f, parity + d)
+            log(f"{os.path.basename(f)}: row offsets, odd-even up to {np.abs(parity).max():.1e}, "
+                f"drift rms {np.std(d):.1e} DN/s")
 
 
 def exposure_samples(cal_file, wave_range=None):
@@ -294,15 +386,20 @@ def register_frames(obs, cal_files, settings, root, n_processes=1, rebuild=False
     return mask_file, rebuilt, moved
 
 
-def _frame(cal_file, mask_file):
-    """What the per-slice background needs of one frame."""
+def _sky_frame(cal_file, mask_file):
+    """``(slicemap, on_source, ra, dec, wavelength)`` of one frame."""
     from stdatamodels.jwst import datamodels
     from campfire_pipeline.nirspec.ifu.geometry import detector_sky
 
     with datamodels.open(cal_file) as model:
-        slicemap, ra, dec, _ = detector_sky(model)
+        slicemap, ra, dec, lam = detector_sky(model)
     on_source = sourcemask.SourceMask(mask_file)(ra, dec) & (slicemap >= 0)
-    return slicemap, on_source
+    return slicemap, on_source, ra, dec, lam
+
+
+def _frame(cal_file, mask_file):
+    """What the per-slice background needs of one frame."""
+    return _sky_frame(cal_file, mask_file)[:2]
 
 
 def measure_fine_medians(cal_file, mask_file, fine=8):
@@ -339,11 +436,8 @@ def subtract_slice_background(cal_file, mask_file, block=64, pattern=None, fine=
             log(f"{os.path.basename(cal_file)}: no per-slice background ({e})")
             return None
         hdul['SCI'].data = (sci - model).astype(hdul['SCI'].data.dtype)
-        for name, data in (('CFSLCBG', model), ('CFSRCMSK', on_source.astype(np.uint8))):
-            if name in hdul:
-                hdul[name].data = data
-            else:
-                hdul.append(fits.ImageHDU(data, name=name))
+        _set_image(hdul, 'CFSLCBG', model)
+        _set_image(hdul, 'CFSRCMSK', on_source.astype(np.uint8))
         rms = float(np.std(np.concatenate(list(offsets.values())))) if offsets else 0.0
         frac = float(on_source.sum() / max((slicemap >= 0).sum(), 1))
         ph = hdul[0].header
@@ -372,12 +466,18 @@ def run_stage2(obs, stage_config, n_processes=1, overwrite=False, root=None):
     if not cal_files:
         return cal_files
 
-    done = all(fits.getheader(f).get('CFSLCBG', False) for f in cal_files)
+    headers = [fits.getheader(f) for f in cal_files]
+    done = all(h.get('CFSLCBG', False) for h in headers)
+    rows_done = all(h.get('CFROWOFF', False) for h in headers)
     # Every frame carries the mask's WCS correction (new frames included),
     # with or without the per-slice background.
     mask_file, rebuild, moved = register_frames(
         obs, cal_files, stage_config['source_mask'], root or campfire_root(),
         n_processes=n_processes, rebuild=overwrite, plot=stage_config.get('plot', True))
+    if stage_config['row_offsets'] and (rebuild or moved or not rows_done):
+        correct_row_offsets(cal_files, mask_file, stage_config['row_offsets_smooth'],
+                            n_processes=n_processes)
+        done = False
     if not stage_config['slice_background']:
         return cal_files
     if done and not rebuild and not moved:

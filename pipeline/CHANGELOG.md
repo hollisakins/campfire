@@ -29,6 +29,18 @@ published to PyPI when that PR merges.
 
 ### Calibration
 
+- **IFU: row offsets are removed, and with them the stripes along the
+  slices.** Detector rows of the grating exposures sit at slightly different
+  levels, different in every exposure: odd and even rows (by amplifier), and
+  a drift over tens of rows, both strongest on NRS2. In the cube they were
+  stripes along the slices that the per-slice background could not follow,
+  up to 5% of the Cliff's flux (DD 9433) beside the target. Stage 2 now
+  measures them, under the sources too, by comparing the dithers, and
+  subtracts them before the per-slice background (`nirspec/ifu/rowoffset.py`;
+  `row_offsets = false` in `[<obs>.stage2]` switches it off). At most about 0.5% of
+  the flux of sources injected into three programs' frames is moved. Rerunning
+  `cfpipe nirspec stage2`, then `stage3 --overwrite`, corrects an existing
+  reduction without rerunning `Spec2Pipeline`.
 - **One outlier pass for every instrument; NIRCam and MIRI outlier flags
   change.** NIRCam and MIRI now run the block pass Roman runs
   (`imaging/outlier.py`): each exposure drizzled once onto a north-up grid

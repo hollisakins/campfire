@@ -63,7 +63,7 @@ NIRSpec IFU observations (`mode = "ifu"` in `observations.toml`) run through the
 
 ```bash
 cfpipe nirspec run --obs <obs> --all --processes 4           # stage1, stage2, stage3, summary, zfit
-cfpipe nirspec stage2 --obs <obs> --processes 4              # Calibration, masks, source mask and astrometry, per-slice background
+cfpipe nirspec stage2 --obs <obs> --processes 4              # Calibration, masks, source mask and astrometry, row offsets, per-slice background
 cfpipe nirspec stage3 --obs <obs> --processes 4              # Outlier rejection, cube, background, extraction
 ```
 
