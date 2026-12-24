@@ -676,6 +676,38 @@ END;
 $$;
 
 
+-- 8. bump_list_members
+--    /sync/objects carries an object's tags: the slugs of the lists its reader
+--    can see. A new slug, a list going private or public, and a share of a
+--    private list change them on every member without touching a member row,
+--    so the members are bumped here, or no incremental sync would return them.
+--    A share of a public list shows it to nobody new. Nor does one that goes
+--    with its list, whose members the cascade has already bumped.
+DROP FUNCTION IF EXISTS public.bump_list_members CASCADE;
+
+CREATE OR REPLACE FUNCTION public.bump_list_members() RETURNS trigger
+LANGUAGE plpgsql SECURITY DEFINER
+SET search_path = public
+AS $$
+DECLARE
+    v_list_id integer;
+BEGIN
+    IF TG_TABLE_NAME = 'object_lists' THEN
+        v_list_id := NEW.id;
+    ELSE
+        SELECT id INTO v_list_id FROM object_lists
+        WHERE id = CASE WHEN TG_OP = 'DELETE' THEN OLD.list_id ELSE NEW.list_id END
+          AND visibility = 'private';
+    END IF;
+
+    UPDATE objects SET updated_at = NOW()
+    WHERE object_id IN (SELECT object_id FROM object_list_members WHERE list_id = v_list_id);
+
+    RETURN NULL;
+END;
+$$;
+
+
 -- ============================================================
 -- TRIGGERS
 -- ============================================================
@@ -1276,6 +1308,20 @@ CREATE TRIGGER track_list_member_relink
   FOR EACH ROW
   WHEN (OLD.object_id IS NULL AND NEW.object_id IS NOT NULL)
   EXECUTE FUNCTION public.log_list_member_relink();
+
+-- What changes the tags a reader sees on every member (see bump_list_members).
+DROP TRIGGER IF EXISTS bump_list_members_list ON public.object_lists;
+CREATE TRIGGER bump_list_members_list
+  AFTER UPDATE OF slug, visibility ON public.object_lists
+  FOR EACH ROW
+  WHEN (OLD.slug IS DISTINCT FROM NEW.slug
+        OR (OLD.visibility = 'private') IS DISTINCT FROM (NEW.visibility = 'private'))
+  EXECUTE FUNCTION public.bump_list_members();
+
+DROP TRIGGER IF EXISTS bump_list_members_share ON public.object_list_shares;
+CREATE TRIGGER bump_list_members_share
+  AFTER INSERT OR DELETE ON public.object_list_shares
+  FOR EACH ROW EXECUTE FUNCTION public.bump_list_members();
 
 
 -- Open self-registration: provision a default-role profile on auth.users

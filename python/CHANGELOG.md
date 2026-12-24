@@ -27,7 +27,9 @@ pip install campfire-jwst==X.Y.Z
   stopped with `UNIQUE constraint failed: object_lists.id` on every machine that
   already had the tag. The tag's objects now follow it to the new name.
 - **A deleted tag leaves the local catalog at the next sync**, as does one that
-  was made private. `cf.get_tags()` listed it forever.
+  was made private. `cf.get_tags()` listed it forever. A tag that was made
+  public or shared with you now arrives with its objects, where it was empty
+  until those objects changed or `campfire sync --full`.
 - **The old R2 data bucket is gone from the client.** Data files have lived on
   OSN since July. The settings of the bucket before it (`CAMPFIRE_S3_*`,
   `CAMPFIRE_R2_*` and the `[r2]` block of `deploy.toml`) are no longer read:

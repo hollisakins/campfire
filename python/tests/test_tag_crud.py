@@ -184,10 +184,29 @@ def test_a_sync_follows_a_renamed_slug(cf):
     assert _tagged(cf, 'me/dots') == ['o0', 'o1'] and _tagged(cf) == []
 
 
+def _synced_objects(client, *lists):
+    """The objects step of a sync: o0, o1, ... came back with these tags."""
+    client._local.upsert_objects([{'object_id': i, 'object_name': f'o{i}', 'field': 'f', 'ra': 150.0 + i,
+                                   'dec': 2.0, 'programs': ['pa'], 'lists': slugs}
+                                  for i, slugs in enumerate(lists)])
+
+
 def test_a_sync_follows_slugs_that_moved_up_one(cf):
+    # 'other' became 'third', then me/lrds became 'other': the server bumps both tags' objects
+    _synced_objects(cf, ['other', 'third'], ['other'])
     cf._local.replace_tags([_tag(slug='other', member_count=2), _tag(2, 'third', member_count=1)])
-    # 'other' now belongs to another tag, so its memberships are the object sync's
+    assert _tagged(cf, 'other') == ['o0', 'o1'] and _tagged(cf, 'third') == ['o0']
     assert _tagged(cf) == [] and set(_tags(cf)) == {'other', 'third'}
+
+
+def test_a_sync_brings_back_the_objects_of_a_tag_shown_again(cf):
+    other = _tag(2, 'other', member_count=1)
+    _synced_objects(cf, ['other'], [])           # made private by its owner
+    cf._local.replace_tags([other])
+    assert _tagged(cf) == [] and set(_tags(cf)) == {'other'}
+    _synced_objects(cf, [SLUG, 'other'], [SLUG])  # and public again
+    cf._local.replace_tags([_tag(member_count=2), other])
+    assert _tagged(cf) == ['o0', 'o1'] and _tags(cf)[SLUG][2] == 2
 
 
 def test_a_sync_keeps_the_objects_of_a_tag_made_again_under_its_slug(cf):

@@ -2181,11 +2181,12 @@ class LocalStore:
         account can see (``/sync/lists``), so a tag that is not in it was
         deleted or made private, and leaves with its memberships.
 
-        A tag is matched by ``id``: its slug can be changed in the portal, and
-        then the memberships here follow it. No delta brings them, since
-        neither a new slug nor a new visibility touches the tagged objects. A
-        slug that another tag has taken over keeps its memberships as the
-        objects' own sync wrote them.
+        Runs after the objects step, which has already written the memberships
+        of every object whose tags changed (the server bumps a tag's objects
+        when its slug or who sees it changes). What is left here under a slug
+        no tag has any more was never bumped: the slug was changed on a server
+        older than that rule. Those memberships follow their tag, matched by
+        ``id``.
         """
         slugs = {t.get("id"): t.get("slug") for t in tags_data}
         in_use = set(slugs.values())
