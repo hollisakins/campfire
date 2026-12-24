@@ -25,8 +25,9 @@ second-guess a number.
 
 1. **Dry run**: `scripts/release-pr.sh <args> --dry-run`. If it errors, report
    the error and stop; don't work around it.
-2. **Show** the user the title, the Included, Migrations and Versions sections,
-   the staging line, and the release commit's diff, briefly. Wait for a yes.
+2. **Show** the user the title, the Included, Issues closed, Migrations and
+   Versions sections, the staging line, and the release commit's diff, briefly.
+   Wait for a yes.
 3. **Open it**: `scripts/release-pr.sh <args>`. Report the PR URL.
 4. **Remind the user**: merge with a merge commit once CI passes and the
    staging boxes are ticked; after the merge, check the release-tag run, and

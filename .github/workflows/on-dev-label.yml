@@ -1,0 +1,46 @@
+name: on-dev-label
+
+# The label `on dev` marks an open issue as fixed on `dev` and waiting for a
+# release, so `is:issue is:open -label:"on dev"` is the work that is left.
+#
+#   add     on a push to `dev`: the issues that its commits and merged PRs say
+#           they close (scripts/label_on_dev.py)
+#   remove  when an issue closes (the release PR closes it, see
+#           scripts/release-pr.sh) or is reopened, i.e. was not fixed. GitHub
+#           runs `issues` workflows from the default branch, `main`.
+
+on:
+  push:
+    branches: [dev]
+  issues:
+    types: [closed, reopened]
+
+permissions:
+  contents: read
+  issues: write
+  pull-requests: read
+
+env:
+  GH_TOKEN: ${{ github.token }}
+  GH_REPO: ${{ github.repository }}
+
+jobs:
+  add:
+    if: github.event_name == 'push'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - run: python3 scripts/label_on_dev.py "$BEFORE" "$AFTER"
+        env:
+          BEFORE: ${{ github.event.before }}
+          AFTER: ${{ github.event.after }}
+
+  remove:
+    if: github.event_name == 'issues' && contains(github.event.issue.labels.*.name, 'on dev')
+    runs-on: ubuntu-latest
+    steps:
+      - run: gh issue edit "$ISSUE" --remove-label "on dev"
+        env:
+          ISSUE: ${{ github.event.issue.number }}

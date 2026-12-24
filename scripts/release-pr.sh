@@ -31,7 +31,8 @@
 # client version older than the one on dev, an empty Unreleased section, a
 # pipeline release that needs a campfire-layout no release has published.
 #
-# The body is filled in from git: the PRs merged into dev since main, the
+# The body is filled in from git and GitHub: the PRs merged into dev since main,
+# the open issues labeled `on dev` (`Closes #N`, so the merge closes them), the
 # migrations that will run on production, the versions and what staging runs.
 # Edit "Manual steps" and tick the staging boxes on GitHub before merging.
 # Merge with a merge commit, never squash or rebase. `--dry-run` prints the
@@ -151,6 +152,17 @@ else
   VERSIONS="No new versions."
 fi
 
+# --- issues: GitHub closes them when this PR merges ----------------------------
+# Labeled by .github/workflows/on-dev-label.yml after a merge into dev. So if dev
+# has not moved once they are read, every one of them is fixed in DEV_SHA. The
+# titles lose their `#`s, so that only the `Closes` of a line can name an issue.
+
+CLOSES=$(gh issue list --state open --label "on dev" --limit 500 --json number,title \
+  -q 'sort_by(.number) | .[] | "- Closes #\(.number) \(.title | gsub("#"; ""))"')
+[[ -n "$CLOSES" ]] || CLOSES="None."
+[[ "$(git ls-remote origin refs/heads/dev)" == "$DEV_SHA"$'\t'* ]] \
+  || err "dev moved while this ran; run it again"
+
 # --- included PRs: dev's first-parent history since main --------------------
 
 INCLUDED=""
@@ -195,6 +207,10 @@ BODY="Release of \`dev\` (\`${DEV_SHA:0:8}\`) to production. Merge with a merge 
 ## Included
 
 ${INCLUDED}
+## Issues closed
+
+${CLOSES}
+
 ## Migrations (run on production at deploy)
 
 ${MIGRATIONS}
