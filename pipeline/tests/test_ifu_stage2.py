@@ -5,7 +5,7 @@ import pytest
 from astropy.io import fits
 
 from campfire_pipeline.config import get_stage_config, load_config
-from campfire_pipeline.nirspec.ifu import slicebg, sourcemask, stage2
+from campfire_pipeline.nirspec.ifu import rowoffset, slicebg, sourcemask, stage2
 from campfire_pipeline.nirspec.ifu.stage2 import flag_bad_regions
 from campfire_pipeline.nirspec.observation import Observation
 
@@ -215,6 +215,136 @@ def test_slice_background_needs_pixels():
     sci, lam, slicemap, _ = _slices()
     with pytest.raises(ValueError):
         slicebg.slice_background(sci, lam, slicemap, np.zeros(sci.shape, bool))
+
+
+# --- row offsets ------------------------------------------------------------
+
+def test_odd_even_is_measured_per_amplifier_beside_a_source():
+    ny = 1024
+    parity = np.where(np.arange(ny) % 2, 1, -1) * np.repeat([0.2, -0.1], 512)
+    image = parity[:, None] + np.random.default_rng(0).normal(0, 1, (ny, 256))
+    image[300:330] += 50                       # a masked source
+    use = np.ones(image.shape, bool)
+    use[300:330] = False
+    assert np.allclose(rowoffset.odd_even(image, use), parity, atol=0.02)   # masked rows too
+
+
+def _dithered_samples(n_exp=5, drift=3e-4, flux=0.0, line=0.0, seed=0, mask=0.8):
+    """Samples of 8 slices of 30 rows and 16 columns blocks, dithered along and
+    across the slices, with a source at (0, 0). Returns ``(samples, drift, light)``."""
+    from scipy.ndimage import gaussian_filter1d
+    rng = np.random.default_rng(seed)
+    ny, factor, err = 512, 200.0, 0.02
+    k, y, b = (a.ravel() for a in np.meshgrid(np.arange(8), np.arange(30), np.arange(16),
+                                              indexing='ij'))
+    row = 20 + 60 * k + y
+    lam = 2.0 + 0.05 * b
+    truth, exposures, light = np.zeros((n_exp, ny)), [], []
+    for i in range(n_exp):
+        smooth = gaussian_filter1d(rng.normal(size=ny), 6)
+        truth[i] = smooth * drift / smooth.std()
+        dx, dy = rng.uniform(-0.25, 0.25, 2)
+        east, north = 0.1 * (k - 3.5) + dx, 0.1 * (y - 14.5) + dy
+        r = np.hypot(east, north)
+        psf = 0.8 * np.exp(-r ** 2 / 2 / 0.07 ** 2) + 0.2 * np.exp(-r ** 2 / 2 / 0.18 ** 2)
+        light.append(psf * err * (flux + line * (b == 5)))
+        exposures.append(dict(
+            row=row, value=light[-1] + factor * truth[i, row] + rng.normal(0, err, row.size),
+            err=np.full(row.size, err), factor=np.full(row.size, factor), lam=lam,
+            ra=10 + east / 3600, dec=north / 3600, source=(r < mask).astype(float)))
+    return exposures, truth, light
+
+
+def _flux_moved(flux=0.0, line=0.0):
+    """Light within 0.15 arcsec that adding a source moves into the offsets."""
+    without, _, _ = _dithered_samples()
+    with_source, _, light = _dithered_samples(flux=flux, line=line)
+    change = rowoffset.solve(with_source, 512) - rowoffset.solve(without, 512)
+    core = [np.hypot((e['ra'] - 10) * 3600, e['dec'] * 3600) < 0.15 for e in without]
+    return (sum((change[i, e['row']] * e['factor'])[c].sum()
+                for i, (e, c) in enumerate(zip(without, core))),
+            sum(l[c].sum() for l, c in zip(light, core)))
+
+
+def test_drift_is_recovered_under_a_source():
+    exposures, truth, _ = _dithered_samples(flux=8, mask=0.5)
+    model = rowoffset.solve(exposures, 512)
+    covered = np.zeros(truth.shape, bool)
+    for i, e in enumerate(exposures):
+        covered[i, np.unique(e['row'][e['source'] > 0])] = True
+    assert covered.sum() > 100
+    assert np.corrcoef(model[covered], truth[covered])[0, 1] > 0.9
+    assert np.std((model - truth)[covered]) < 0.5 * np.std(truth[covered])
+
+
+@pytest.mark.parametrize('flux', [1, 8, 100])
+def test_offsets_take_no_light_from_a_source(flux):
+    # (an image that is not solved for moves 3 to 6%)
+    moved, light = _flux_moved(flux=flux)
+    assert abs(moved / light) < 0.02
+
+
+def test_blank_part_of_the_mask_is_sky():
+    """Rows and image cannot trade a level where the mask covers no light."""
+    exposures, truth, _ = _dithered_samples(n_exp=10, flux=8, seed=3)
+    model = rowoffset.solve(exposures, 512)
+    left = []
+    for i, e in enumerate(exposures):
+        r = np.hypot((e['ra'] - 10) * 3600, e['dec'] * 3600)
+        left.append((e['factor'] * (truth[i] - model[i])[e['row']])[(r > 0.5) & (r < 0.8)])
+    assert abs(np.mean(np.concatenate(left))) < 0.1 * 0.02      # of a sample's error
+
+
+def test_a_narrow_line_makes_no_false_continuum():
+    """A line in one sample of 16, as bright as 100 sigma: what it moves is
+    compared with a continuum of 8 sigma."""
+    moved, _ = _flux_moved(line=100)
+    _, continuum = _flux_moved(flux=8)
+    assert abs(moved / continuum) < 0.03
+
+
+def test_row_offsets_are_subtracted_and_put_back(tmp_path, monkeypatch):
+    """The whole step on small frames: offsets go out in calibrated units, a
+    rerun gives the same frame, and the source keeps its flux."""
+    ny, nx = 512, 128
+    lam = np.full((ny, nx), np.nan)
+    slicemap = np.full((ny, nx), -1)
+    for k in range(8):
+        slicemap[20 + 60 * k:50 + 60 * k, 16:] = k
+    lam[slicemap >= 0] = np.tile(np.linspace(1, 2, nx), (ny, 1))[slicemap >= 0]
+    on_source = np.zeros((ny, nx), bool)
+    on_source[90:105, 16:] = True
+    truth = np.where(slicemap >= 0, 1.0, 0) + 5.0 * on_source
+    dec = np.tile(np.arange(ny)[:, None] * 0.1 / 3600, (1, nx))
+    monkeypatch.setattr(stage2, '_sky_frame',
+                        lambda f, m: (slicemap, on_source, np.full((ny, nx), 10.0), dec, lam))
+    files = []
+    for i in range(4):
+        rng = np.random.default_rng(i)
+        offsets = 0.3 * np.where(np.arange(ny) % 2, 1, -1) * (-1) ** i
+        rate = (truth + offsets[:, None] + rng.normal(0, 0.2, truth.shape)).astype(np.float32)
+        cal = np.where(slicemap >= 0, 7 * rate, np.nan).astype(np.float32)
+        path = str(tmp_path / f'jw{i}_nrs1_cal.fits')
+        h = fits.Header({'GRATING': 'G235H', 'FILTER': 'F170LP', 'DETECTOR': 'NRS1'})
+        err = np.full(truth.shape, 0.2, np.float32)
+        fits.HDUList([fits.PrimaryHDU(header=h), fits.ImageHDU(cal, name='SCI'),
+                      fits.ImageHDU(7 * err, name='ERR'),
+                      fits.ImageHDU(lam, name='WAVELENGTH')]).writeto(path)
+        fits.HDUList([fits.PrimaryHDU(), fits.ImageHDU(rate, name='SCI'),
+                      fits.ImageHDU(err, name='ERR'), fits.ImageHDU(err ** 2, name='VAR_RNOISE'),
+                      fits.ImageHDU(np.zeros(truth.shape, np.int32), name='DQ')]
+                     ).writeto(path.replace('_cal', '_rate'))
+        files.append(path)
+    original = fits.getdata(files[0], 'SCI')
+    stage2.correct_row_offsets(files, 'mask', smooth=2.0)
+    first = fits.getdata(files[0], 'SCI')
+    level = lambda sci, rows: np.nanmean(sci[rows, 16:]) / 7
+    assert level(original, slice(91, 104, 2)) - level(original, slice(90, 104, 2)) > 0.5
+    assert abs(level(first, slice(91, 104, 2)) - level(first, slice(90, 104, 2))) < 0.03
+    assert level(first, slice(90, 104)) == pytest.approx(6.0, abs=0.03)
+    assert fits.getval(files[0], 'CFROWOFF') is True
+    stage2.correct_row_offsets(files, 'mask', smooth=2.0)
+    assert np.allclose(fits.getdata(files[0], 'SCI'), first, atol=1e-4, equal_nan=True)
 
 
 # --- source mask ------------------------------------------------------------

@@ -32,6 +32,9 @@ target, came out 1% of the sky low there and the cube showed a trough along
 them. Narrow blocks per exposure would follow the edge but are noisy; the
 stack of exposures measures it with all the data.
 
+Offsets that change along a slice, from row to row, are not handled here but
+before, in ``rowoffset.py``: this model has one value per slice and column.
+
 Where the blue-edge pattern comes from. The count rates of the sky agree
 between slices to about 2% at 0.60 to 0.64 um; the difference appears in the
 flat field. The IFU S-flat CRDS assigns to the prism
