@@ -394,9 +394,65 @@ What the archive knows about files from their hashes, under your program access:
 
 ## Tags
 
+Only tags you created can be edited through the API; shared and community tags are edited in the portal. Creating a tag and changing the objects on it need an account that may comment; a group account cannot create tags.
+
+### POST /lists
+
+Creates a tag.
+
+```json
+{
+  "name": "LRD candidates",
+  "slug": "yourname/lrd-candidates",
+  "description": "Selected on V shape",
+  "visibility": "private"
+}
+```
+
+Only `name` is required. `slug` defaults to `yourname/name`, and `visibility` (`private`, `public_read` or `public_edit`) to `private`.
+
+**Response** (201):
+
+```json
+{
+  "list": {
+    "id": 42,
+    "slug": "yourname/lrd-candidates",
+    "name": "LRD candidates",
+    "description": "Selected on V shape",
+    "visibility": "private",
+    "is_system": false,
+    "created_by": "1f0c…",
+    "created_at": "2026-12-24T15:02:50Z",
+    "updated_at": "2026-12-24T15:02:50Z"
+  }
+}
+```
+
+### PATCH /lists
+
+Changes a tag's `name`, `description` or `visibility`. `list` is its slug; a field that is absent stays as it is, and an empty `description` clears it. The response is that of `POST /lists`.
+
+```json
+{"list": "yourname/lrd-candidates", "visibility": "public_read"}
+```
+
+### DELETE /lists
+
+Deletes a tag. The objects stay; the list of them cannot be brought back.
+
+| Parameter | Type | Description |
+|---|---|---|
+| `list` | string | Tag slug, URL-encoded |
+| `force` | boolean | `true` deletes a tag that still holds objects |
+
+The response holds the deleted `list` and `members`, the number of objects it held.
+
+Errors of these three carry a `code`: `not_owner`, `cannot_comment` and `group_account` (403), `list_not_found` (404), `slug_taken` and `not_empty` (409; `not_empty` comes with `members`), `bad_request` (400).
+
 ### POST /lists/members
 
-Adds objects to, or removes them from, one of your own tags. Only tags you created can be edited through the API; shared and community tags are edited in the portal. Editing tags needs an account that may create tags.
+Adds objects to, or removes them from, one of your own tags.
 
 **Body:**
 

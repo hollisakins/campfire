@@ -243,20 +243,28 @@ campfire identify ~/campfire/products/nirspec/ceers1/*_spec.fits
 
 ### `campfire tag`
 
-Adds objects to, or removes them from, a tag you created:
+Creates, edits and deletes your own tags, and adds objects to them or removes them:
 
 ```bash
+campfire tag create "High z" --slug yourname/high-z --description "z > 6 candidates"
 campfire tag add yourname/high-z J141934.14+525238.7 J100023.14+021530.8
 campfire tag add yourname/high-z --from-file names.txt    # one object name per line
 campfire tag remove yourname/high-z J100023.14+021530.8
+campfire tag edit yourname/high-z --visibility public_read
+campfire tag delete yourname/high-z
 ```
 
 | Option | Description |
 |---|---|
-| `--from-file FILE` | Read object names from a file, one per line (`-` for standard input, `#` starts a comment) |
-| `--json` | Print the names changed, unchanged, in conflict and not found as JSON |
+| `--from-file FILE` | `add`, `remove`: read object names from a file, one per line (`-` for standard input, `#` starts a comment) |
+| `--slug SLUG` | `create`: the tag's short name (default: `yourname/name`) |
+| `--name NAME` | `edit`: the new name |
+| `--description TEXT` | `create`, `edit`: the description (`''` clears it) |
+| `--visibility` | `create`, `edit`: `private` (the default), `public_read` or `public_edit` |
+| `--yes` | `delete`: skip the confirmation prompt |
+| `--json` | Print the result as JSON (not for `delete`) |
 
-Tags are created in the [portal](/nirspec/tags), where shared and community tags are also edited. Editing tags needs an account that may create tags; a group account cannot.
+Shared and community tags are edited in the [portal](/nirspec/tags), and so are a tag's color, icon, slug and sharing. Creating a tag and changing the objects on it need an account that may comment; a group account cannot create tags.
 
 ---
 

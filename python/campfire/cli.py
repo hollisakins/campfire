@@ -1724,14 +1724,97 @@ def identify(files, offline, as_json, base_url):
 
 @cli.group(name="tag")
 def tag_group():
-    """Add objects to, or remove them from, your own tags."""
+    """Create, edit and delete your own tags, and choose the objects on them."""
+
+
+def _tag_client(base_url):
+    import warnings
+
+    from .client import Campfire
+
+    with warnings.catch_warnings():
+        warnings.simplefilter("ignore")  # "no local catalog" is not news here
+        return Campfire(base_url=base_url)
+
+
+_VISIBILITY = click.Choice(["private", "public_read", "public_edit"])
+
+
+@tag_group.command(name="create")
+@click.argument("name")
+@click.option("--slug", default=None, help="Short name (default: yourusername/NAME)")
+@click.option("--description", default=None)
+@click.option("--visibility", type=_VISIBILITY, default="private", show_default=True,
+              help="Who sees the tag; public_edit lets everyone tag objects with it")
+@click.option("--json", "as_json", is_flag=True, help="Print the new tag as JSON")
+@click.option("--base-url", default=None, help="API base URL")
+def tag_create(name, slug, description, visibility, as_json, base_url):
+    """Create a tag called NAME."""
+    import json as _json
+
+    from .exceptions import CampfireError
+
+    try:
+        tag = _tag_client(base_url).create_tag(name, slug=slug, description=description, visibility=visibility)
+    except CampfireError as e:
+        click.echo(f"✗ {e}", err=True)
+        sys.exit(1)
+    click.echo(_json.dumps(tag, indent=2) if as_json else f"✓ Created {tag['slug']} ({tag['visibility']})")
+
+
+@tag_group.command(name="edit")
+@click.argument("slug")
+@click.option("--name", default=None)
+@click.option("--description", default=None, help="'' clears it")
+@click.option("--visibility", type=_VISIBILITY, default=None)
+@click.option("--json", "as_json", is_flag=True, help="Print the edited tag as JSON")
+@click.option("--base-url", default=None, help="API base URL")
+def tag_edit(slug, name, description, visibility, as_json, base_url):
+    """Change the name, description or visibility of your tag SLUG."""
+    import json as _json
+
+    from .exceptions import CampfireError
+
+    if name is None and description is None and visibility is None:
+        click.echo("✗ Nothing to change: give --name, --description or --visibility.", err=True)
+        sys.exit(2)
+    try:
+        tag = _tag_client(base_url).edit_tag(slug, name=name, description=description, visibility=visibility)
+    except CampfireError as e:
+        click.echo(f"✗ {e}", err=True)
+        sys.exit(1)
+    click.echo(_json.dumps(tag, indent=2) if as_json
+               else f"✓ Updated {tag['slug']} ({tag['name']}, {tag['visibility']})")
+
+
+@tag_group.command(name="delete")
+@click.argument("slug")
+@click.option("--yes", is_flag=True, help="Skip the confirmation prompt")
+@click.option("--base-url", default=None, help="API base URL")
+def tag_delete(slug, yes, base_url):
+    """Delete your tag SLUG. The objects stay; the list of them is gone for good."""
+    from .exceptions import CampfireError
+
+    try:
+        cf = _tag_client(base_url)
+        if not yes:
+            tag = next((t for t in cf._api.fetch_tags() if t.get("slug") == slug), None)
+            if tag is None:
+                click.echo(f"✗ No tag {slug!r} that you can see.", err=True)
+                sys.exit(1)
+            n = tag.get("member_count") or 0
+            click.confirm(f"Delete {slug} ({tag.get('name')}, {n} object{'' if n == 1 else 's'})? "
+                          "This cannot be undone.", abort=True)
+        n = cf.delete_tag(slug, force=True)
+    except CampfireError as e:
+        click.echo(f"✗ {e}", err=True)
+        sys.exit(1)
+    click.echo(f"✓ Deleted {slug} ({n} object{'' if n == 1 else 's'} untagged)")
 
 
 def _tag_edit(action: str, slug: str, object_names, from_file, as_json: bool, base_url) -> None:
     import json as _json
-    import warnings
 
-    from .client import Campfire
     from .exceptions import CampfireError
 
     names = list(object_names)
@@ -1744,9 +1827,7 @@ def _tag_edit(action: str, slug: str, object_names, from_file, as_json: bool, ba
         click.echo("✗ No object names: give them as arguments or with --from-file.", err=True)
         sys.exit(2)
     try:
-        with warnings.catch_warnings():
-            warnings.simplefilter("ignore")  # "no local catalog" is not news here
-            cf = Campfire(base_url=base_url)
+        cf = _tag_client(base_url)
         result = cf.tag_objects(slug, names) if action == "add" else cf.untag_objects(slug, names)
     except CampfireError as e:
         click.echo(f"✗ {e}", err=True)

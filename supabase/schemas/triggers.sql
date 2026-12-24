@@ -596,6 +596,10 @@ $$;
 --    path) runs as the service role, where auth.uid() is NULL, and names the
 --    user in campfire.list_actor for its transaction instead. A session's own
 --    identity always wins, so the setting cannot reattribute a portal edit.
+--    Deleting a list removes its members by cascade, after the list row is
+--    gone. Its log goes with it, so those removals are not logged (a row for a
+--    missing list would fail the foreign key, and the delete with it); the
+--    objects are still bumped, which is how a mirror learns they lost the tag.
 DROP FUNCTION IF EXISTS public.log_list_membership_change CASCADE;
 
 CREATE OR REPLACE FUNCTION public.log_list_membership_change() RETURNS trigger
@@ -614,7 +618,8 @@ BEGIN
     ELSIF TG_OP = 'DELETE' THEN
         v_object_id := OLD.object_id;
         INSERT INTO list_audit_log (list_id, object_id, user_id, action, ra, dec)
-        VALUES (OLD.list_id, OLD.object_id, v_user_id, 'remove', OLD.ra, OLD.dec);
+        SELECT OLD.list_id, OLD.object_id, v_user_id, 'remove', OLD.ra, OLD.dec
+        WHERE EXISTS (SELECT 1 FROM object_lists WHERE id = OLD.list_id);
     END IF;
 
     -- Bump objects.updated_at so incremental sync picks up tag changes

@@ -976,6 +976,67 @@ class Campfire:
             return self._stamp(Table())
         return self._stamp(Table(rows=rows))
 
+    def create_tag(self, name: str, *, slug: Optional[str] = None,
+                   description: Optional[str] = None, visibility: str = "private") -> dict:
+        """Create a tag. Objects are added with :meth:`tag_objects`.
+
+        Parameters
+        ----------
+        name : str
+            The tag's name, 2 to 100 characters.
+        slug : str, optional
+            The unique short name every other call takes: lowercase letters,
+            numbers, hyphens and at most one slash. By default
+            ``yourusername/name``, with a number appended if you have used it.
+        description : str, optional
+        visibility : str
+            ``"private"`` (the default), ``"public_read"`` (everyone sees it)
+            or ``"public_edit"`` (everyone may also tag objects with it).
+
+        Returns
+        -------
+        dict
+            The new tag: ``id``, ``slug``, ``name``, ``description``,
+            ``visibility``, ... Its color, icon and shares are set in the
+            portal.
+        """
+        self._refuse_release_tag_edit()
+        if not isinstance(name, str) or not name.strip():
+            raise ValidationError("name must be the new tag's name")
+        tag = self._api.create_tag(name.strip(), slug=slug, description=description,
+                                   visibility=visibility)
+        self._mirror_tag_edit(tag["slug"], "save_tag", tag)
+        return tag
+
+    def edit_tag(self, tag: str, *, name: Optional[str] = None,
+                 description: Optional[str] = None, visibility: Optional[str] = None) -> dict:
+        """Change the name, description or visibility of one of your own tags,
+        and return the tag. What is not given stays as it is; ``description=""``
+        clears it. The slug, color, icon and shares are edited in the portal."""
+        self._refuse_release_tag_edit()
+        tag = self._tag_slug(tag)
+        changes = {key: value for key, value in
+                   (("name", name), ("description", description), ("visibility", visibility))
+                   if value is not None}
+        if not changes:
+            raise ValidationError("Nothing to change: give a name, description or visibility")
+        edited = self._api.edit_tag(tag, **changes)
+        self._mirror_tag_edit(tag, "save_tag", edited)
+        return edited
+
+    def delete_tag(self, tag: str, *, force: bool = False) -> int:
+        """Delete one of your own tags and return how many objects it held.
+
+        A tag that still holds objects is refused unless ``force=True``. The
+        objects stay; the list of which ones were tagged is deleted with the
+        tag, for everyone who sees it, and cannot be brought back.
+        """
+        self._refuse_release_tag_edit()
+        tag = self._tag_slug(tag)
+        n = self._api.delete_tag(tag, force=force)
+        self._mirror_tag_edit(tag, "delete_tag", tag)
+        return n
+
     def tag_objects(self, tag: str, objects) -> dict:
         """Add objects to one of your own tags.
 
@@ -1029,14 +1090,35 @@ class Campfire:
                 names.append(name)
         return names
 
-    def _edit_tag(self, tag: str, action: str, objects) -> dict:
+    def _refuse_release_tag_edit(self) -> None:
         if self._dr:
             raise DRModeError(
                 f"Release {self._dr} is read-only; open Campfire() to edit tags."
             )
+
+    @staticmethod
+    def _tag_slug(tag) -> str:
         if not isinstance(tag, str) or not tag.strip():
             raise ValidationError("tag must be a tag slug")
-        tag = tag.strip()
+        return tag.strip()
+
+    def _mirror_tag_edit(self, tag: str, method: str, *args, **kwargs) -> None:
+        """Repeat an edit the server accepted on the local store. The server
+        holds it either way: a mirror that cannot take it now (another process
+        is syncing) catches up at the next sync."""
+        if self._local is None:
+            return
+        try:
+            getattr(self._local, method)(*args, **kwargs)
+        except Exception as exc:  # sqlite3.Error, mostly "database is locked"
+            logger.warning(
+                "Tag %r was edited on the server, but the local catalog was not updated (%s); "
+                "run cf.sync() to pick it up.", tag, exc,
+            )
+
+    def _edit_tag(self, tag: str, action: str, objects) -> dict:
+        self._refuse_release_tag_edit()
+        tag = self._tag_slug(tag)
         names = self._object_names(objects)
         result = {"tag": tag, "action": action, "changed": [], "unchanged": [],
                   "conflict": [], "not_found": []}
@@ -1053,17 +1135,9 @@ class Campfire:
             result["unchanged"].extend(unchanged)
             result["conflict"].extend(answer.get("conflict") or [])
             result["not_found"].extend(answer.get("not_found") or [])
-            if self._local is not None:
-                # Only changed + unchanged are memberships on the server.
-                # The server holds the edit; a mirror that cannot take it now
-                # (another process is syncing) catches up at the next sync.
-                try:
-                    self._local.apply_tag_edit(tag, action, changed + unchanged, n_changed=len(changed))
-                except Exception as exc:  # sqlite3.Error, mostly "database is locked"
-                    logger.warning(
-                        "Tag %r was edited on the server, but the local catalog was not updated (%s); "
-                        "run cf.sync() to pick it up.", tag, exc,
-                    )
+            # Only changed + unchanged are memberships on the server.
+            self._mirror_tag_edit(tag, "apply_tag_edit", tag, action, changed + unchanged,
+                                  n_changed=len(changed))
         return result
 
     # -------------------------------------------------------------------------

@@ -694,18 +694,28 @@ Tags are labels on objects, named by a slug. Community tags (for example `lrd`, 
 results = cf.query_objects(tags=['lrd', 'blagn'])
 ```
 
-Tags are created in the portal, and editing them needs an account that may create tags (a group account cannot). Objects are added to or removed from a tag you created with:
+Create a tag, then add objects to it or remove them:
 
 ```python
+tag = cf.create_tag('High z', description='z > 6 candidates')
+tag['slug']            # 'yourname/high-z'; choose another with slug=
+
 sample = cf.query_objects(redshift_range=(6, 9), redshift_quality=[3, 4])
 result = cf.tag_objects('yourname/high-z', sample)      # a table, a list of names, or one name
 # {'tag': 'yourname/high-z', 'action': 'add',
 #  'changed': [...], 'unchanged': [...], 'conflict': [...], 'not_found': [...]}
 
 cf.untag_objects('yourname/high-z', ['J100023.14+021530.8'])
+
+cf.edit_tag('yourname/high-z', name='High redshift', visibility='public_read')
+cf.delete_tag('yourname/high-z', force=True)
 ```
 
-`changed` lists the objects this call tagged (or untagged), `unchanged` those already in that state, and `not_found` the names that are unknown or outside your access. `conflict` is normally empty: it lists objects not tagged because another object at exactly the same position already carries the tag. Only your own tags can be edited from Python; shared and community tags are edited in the portal.
+`changed` lists the objects this call tagged (or untagged), `unchanged` those already in that state, and `not_found` the names that are unknown or outside your access. `conflict` is normally empty: it lists objects not tagged because another object at exactly the same position already carries the tag.
+
+A new tag is `private`. With `visibility='public_read'` everyone sees it, and with `'public_edit'` everyone may also add and remove objects. `edit_tag` changes the name, description and visibility; color, icon, slug and sharing are edited in the portal. `delete_tag` refuses a tag that still holds objects unless `force=True`: the objects stay, but the list of them cannot be brought back.
+
+Only tags you created can be changed from Python; shared and community tags are edited in the portal. Creating a tag and changing the objects on it need an account that may comment; a group account cannot create tags.
 
 ---
 
