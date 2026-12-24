@@ -11,6 +11,7 @@ import { NextRequest } from 'next/server';
 vi.mock('server-only', () => ({}));
 
 vi.mock('@/lib/api-auth', () => ({
+  refuseNonInternal: async () => null,
   authenticateApiRequest: async (req: NextRequest) =>
     req.headers.get('authorization') === 'Bearer sk_test' ? { userId: 'me', method: 'api_key', access: {} } : null,
 }));

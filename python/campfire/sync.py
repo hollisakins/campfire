@@ -20,7 +20,7 @@ from tqdm import tqdm
 from .api.session import create_download_session
 from .catalog_model import check_catalog_model
 from .db.store import DOWNLOADABLE_PRODUCT_TYPES, FINAL_PRODUCT_TYPES
-from .exceptions import CampfireError, ClientTooOld, DownloadError
+from .exceptions import CampfireError, ClientTooOld, DownloadError, ReleasesOnly
 
 
 # Single hashing implementation lives in the shared storage core; re-exported
@@ -376,6 +376,8 @@ def _bootstrap_from_snapshot(api, store, meta_dir: Path, sync_ts: str,
 
     try:
         info = api.get_sync_snapshot()
+    except ReleasesOnly:
+        raise  # the live walk would be refused too
     except (requests.RequestException, CampfireError) as e:
         print(f"  Catalog snapshot unavailable ({e}); fetching live.", file=sys.stderr)
         return None

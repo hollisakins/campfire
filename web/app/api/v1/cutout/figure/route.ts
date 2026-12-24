@@ -12,7 +12,7 @@ import {
   SHUTTER_OVERLAY_MAX_FOV_ARCSEC,
   type FigureShutter,
 } from '@/lib/cutout/shutters';
-import { resolveRequestUser, parseScienceParams } from '../science-params';
+import { refuseNonInternalUser, resolveRequestUser, parseScienceParams } from '../science-params';
 
 // Multi-band tile decode on a cold instance can exceed a short function budget (#497).
 export const maxDuration = 60;
@@ -68,6 +68,8 @@ export async function GET(request: NextRequest) {
   if (!userId) {
     return NextResponse.json({ error: 'Invalid or missing credentials' }, { status: 401 });
   }
+  const refused = await refuseNonInternalUser(userId);
+  if (refused) return refused;
 
   const parsed = parseScienceParams(request);
   if (parsed instanceof NextResponse) return parsed;

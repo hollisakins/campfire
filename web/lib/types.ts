@@ -21,6 +21,8 @@ export interface UserProfile {
   // one share_links row. Read-only by CHECK constraint, scoped to one field or
   // observation by RLS, and shown a stripped nav.
   is_link_account?: boolean;
+  // Reads the live catalog once live_needs_internal() is on (admin-set, or by a proprietary grant).
+  is_internal: boolean;
   preferences?: UserPreferences;
 }
 

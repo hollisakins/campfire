@@ -2088,3 +2088,84 @@ CREATE POLICY "anon_select_dr_fields"
                      WHERE ni.tag = dr_fields.tag AND ni.field = dr_fields.field AND ni.deploy_status = 'published')
          AND (SELECT public.release_data_signed_out()));
 
+
+-- =============================================================================
+-- The live catalog needs an internal account (while live_needs_internal())
+-- =============================================================================
+-- One restrictive policy per live table, ANDed onto its own rules above, which
+-- stay as they are. A new live table gets one here; a table any account may
+-- read regardless goes into the list of check_live_internal.sql, which reads
+-- every table's policies.
+
+CREATE POLICY "live_is_internal" ON programs AS RESTRICTIVE TO authenticated
+  USING ((SELECT public.can_read_live()));
+
+CREATE POLICY "live_is_internal" ON fields AS RESTRICTIVE TO authenticated
+  USING ((SELECT public.can_read_live()));
+
+CREATE POLICY "live_is_internal" ON observations AS RESTRICTIVE TO authenticated
+  USING ((SELECT public.can_read_live()));
+
+CREATE POLICY "live_is_internal" ON pointings AS RESTRICTIVE TO authenticated
+  USING ((SELECT public.can_read_live()));
+
+CREATE POLICY "live_is_internal" ON targets AS RESTRICTIVE TO authenticated
+  USING ((SELECT public.can_read_live()));
+
+CREATE POLICY "live_is_internal" ON objects AS RESTRICTIVE TO authenticated
+  USING ((SELECT public.can_read_live()));
+
+CREATE POLICY "live_is_internal" ON object_program_aggregates AS RESTRICTIVE TO authenticated
+  USING ((SELECT public.can_read_live()));
+
+CREATE POLICY "live_is_internal" ON object_aggregate_mismatches AS RESTRICTIVE TO authenticated
+  USING ((SELECT public.can_read_live()));
+
+CREATE POLICY "live_is_internal" ON catalog_matches AS RESTRICTIVE TO authenticated
+  USING ((SELECT public.can_read_live()));
+
+CREATE POLICY "live_is_internal" ON photometry AS RESTRICTIVE TO authenticated
+  USING ((SELECT public.can_read_live()));
+
+CREATE POLICY "live_is_internal" ON object_lists AS RESTRICTIVE TO authenticated
+  USING ((SELECT public.can_read_live()));
+
+CREATE POLICY "live_is_internal" ON object_list_members AS RESTRICTIVE TO authenticated
+  USING ((SELECT public.can_read_live()));
+
+CREATE POLICY "live_is_internal" ON object_list_shares AS RESTRICTIVE TO authenticated
+  USING ((SELECT public.can_read_live()));
+
+CREATE POLICY "live_is_internal" ON list_audit_log AS RESTRICTIVE TO authenticated
+  USING ((SELECT public.can_read_live()));
+
+CREATE POLICY "live_is_internal" ON spectra AS RESTRICTIVE TO authenticated
+  USING ((SELECT public.can_read_live()));
+
+CREATE POLICY "live_is_internal" ON comments AS RESTRICTIVE TO authenticated
+  USING ((SELECT public.can_read_live()));
+
+CREATE POLICY "live_is_internal" ON flag_audit_log AS RESTRICTIVE TO authenticated
+  USING ((SELECT public.can_read_live()));
+
+CREATE POLICY "live_is_internal" ON mosaics AS RESTRICTIVE TO authenticated
+  USING ((SELECT public.can_read_live()));
+
+CREATE POLICY "live_is_internal" ON line_fits AS RESTRICTIVE TO authenticated
+  USING ((SELECT public.can_read_live()));
+
+CREATE POLICY "live_is_internal" ON lines AS RESTRICTIVE TO authenticated
+  USING ((SELECT public.can_read_live()));
+
+CREATE POLICY "live_is_internal" ON shutters AS RESTRICTIVE TO authenticated
+  USING ((SELECT public.can_read_live()));
+
+CREATE POLICY "live_is_internal" ON storage_objects AS RESTRICTIVE TO authenticated
+  USING ((SELECT public.can_read_live()));
+
+CREATE POLICY "live_is_internal" ON deployments AS RESTRICTIVE TO authenticated
+  USING ((SELECT public.can_read_live()));
+
+-- Everyone reads their own profile; the other accounts' names are live data.
+CREATE POLICY "live_is_internal" ON user_profiles AS RESTRICTIVE FOR SELECT TO authenticated
+  USING ((SELECT public.can_read_live()) OR user_id = (SELECT auth.uid()));

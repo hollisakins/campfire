@@ -15,6 +15,9 @@
 //     union, no grants; a field-scoped
 //     link gets '{}' (NIRCam narrows on the field axis instead)
 //   - revoked / expired link, or an unreadable profile: nothing (fail-closed)
+//   - an account that may not read the live catalog (can_read_live(): the
+//     switch live_needs_internal() is on and the account is not internal):
+//     nothing here; it reads the data releases, which have their own rules
 // Keep the two in lock-step; lib/auth/access-context.test.ts pins them.
 //
 // STALENESS. A grant, revocation, promotion or link revocation can lag by up
@@ -90,6 +93,10 @@ export interface AccessContext {
   grantedSlugs: string[];
   /** Whether a user_profiles row exists (invited accounts may not have one yet). */
   hasProfile: boolean;
+  /** May read the live catalog at all, per can_read_live(). Imaging and other
+   *  rows no program owns have no other test: check it wherever the service
+   *  role reads live rows for a user. */
+  canReadLive: boolean;
 }
 
 export const ACCESS_CONTEXT_TTL_MS = 60_000;
@@ -110,30 +117,32 @@ function deadContext(userId: string): AccessContext {
     accessibleSlugs: [],
     grantedSlugs: [],
     hasProfile: false,
+    canReadLive: false,
   };
 }
 
 async function computeAccessContext(userId: string, db: SupabaseClient<Database>): Promise<AccessContext> {
-  // One wall-clock hop: the three independent reads in parallel.
-  const [profileRes, grantsRes, programsRes] = await Promise.all([
+  // One wall-clock hop: the independent reads in parallel.
+  const [profileRes, grantsRes, programsRes, switchRes] = await Promise.all([
     db
       .from('user_profiles')
-      .select('is_admin, is_link_account, can_comment, can_inspect')
+      .select('is_admin, is_link_account, can_comment, can_inspect, is_internal')
       .eq('user_id', userId)
       .maybeSingle(),
     db.from('user_program_access').select('program_slug').eq('user_id', userId),
     db.from('programs').select('program_slug, is_public'),
+    db.rpc('live_needs_internal'),
   ]);
 
-  if (profileRes.error || grantsRes.error || programsRes.error) {
-    throw profileRes.error ?? grantsRes.error ?? programsRes.error;
+  if (profileRes.error || grantsRes.error || programsRes.error || switchRes.error) {
+    throw profileRes.error ?? grantsRes.error ?? programsRes.error ?? switchRes.error;
   }
 
   // maybeSingle: an authenticated user with NO profile row is a real,
   // pre-existing state (invited accounts before /welcome creates it) and must
   // resolve as an ordinary user with no grants — not as a dead link.
   const profile = profileRes.data as
-    | { is_admin: boolean | null; is_link_account: boolean | null; can_comment: boolean | null; can_inspect: boolean | null }
+    | { is_admin: boolean | null; is_link_account: boolean | null; can_comment: boolean | null; can_inspect: boolean | null; is_internal: boolean }
     | null;
   const grantedSlugs = (grantsRes.data ?? []).map((r: { program_slug: string }) => r.program_slug);
   const programs = (programsRes.data ?? []) as { program_slug: string; is_public: boolean | null }[];
@@ -160,7 +169,7 @@ async function computeAccessContext(userId: string, db: SupabaseClient<Database>
       link.revoked_at === null &&
       (link.expires_at === null || new Date(link.expires_at) > new Date());
     if (!active) {
-      return { ...base, isAdmin: false, isLinkAccount: true, linkScope: DEAD_LINK_SCOPE, accessibleSlugs: [] };
+      return { ...base, isAdmin: false, isLinkAccount: true, linkScope: DEAD_LINK_SCOPE, accessibleSlugs: [], canReadLive: false };
     }
 
     const linkScope: LinkScope = {
@@ -184,14 +193,16 @@ async function computeAccessContext(userId: string, db: SupabaseClient<Database>
     }
     // A link account is never an admin for authorization purposes, whatever
     // the profile row says — the SQL side has no admin union for links either.
-    return { ...base, isAdmin: false, isLinkAccount: true, linkScope, accessibleSlugs };
+    return { ...base, isAdmin: false, isLinkAccount: true, linkScope, accessibleSlugs, canReadLive: true };
   }
 
-  const accessibleSlugs = base.isAdmin
+  // can_read_live(); only an explicit false opens it to everyone
+  const canReadLive = switchRes.data === false || base.isAdmin || profile?.is_internal === true;
+  const accessibleSlugs = !canReadLive ? [] : base.isAdmin
     ? programs.map(p => p.program_slug)
     : [...new Set([...programs.filter(p => p.is_public === true).map(p => p.program_slug), ...grantedSlugs])];
 
-  return { ...base, isLinkAccount: false, linkScope: null, accessibleSlugs };
+  return { ...base, isLinkAccount: false, linkScope: null, accessibleSlugs, canReadLive };
 }
 
 function sweep(now: number): void {

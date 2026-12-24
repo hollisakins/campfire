@@ -4,6 +4,7 @@ import React, { useEffect, useRef, useState } from 'react';
 import Link from 'next/link';
 import { useRouter } from 'next/navigation';
 import { Check, ChevronDown, Info } from 'lucide-react';
+import { useAuth } from '@/lib/contexts/AuthContext';
 import { formatUpdateDate } from '@/lib/updates/format';
 
 export interface VersionOption {
@@ -40,6 +41,7 @@ export function ReleaseSelector({
   className?: string;
 }) {
   const router = useRouter();
+  const { liveAccess } = useAuth();
   const [open, setOpen] = useState(false);
   const rootRef = useRef<HTMLDivElement>(null);
 
@@ -96,13 +98,13 @@ export function ReleaseSelector({
       {open && (
         <div className={`absolute ${align === 'right' ? 'right-0' : 'left-0'} top-full mt-1.5 w-72 bg-card border border-border-strong rounded-xl shadow-xl z-30 overflow-hidden`}>
           <div className="max-h-72 overflow-auto p-1" role="listbox">
-            <button type="button" role="option" aria-selected={current === null} onClick={() => choose(null)} className={row(current === null)}>
+            {liveAccess && <button type="button" role="option" aria-selected={current === null} onClick={() => choose(null)} className={row(current === null)}>
               <span className="flex items-center gap-2 font-medium">
                 <Check className={`w-3.5 h-3.5 ${current === null ? '' : 'invisible'}`} />
                 Live
               </span>
               <span className={aside(current === null)}>latest, can change</span>
-            </button>
+            </button>}
             {options.map((o) => {
               const active = o.tag === current;
               return (

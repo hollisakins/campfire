@@ -1,4 +1,4 @@
-import { NextRequest } from 'next/server';
+import { NextRequest, NextResponse } from 'next/server';
 import crypto from 'crypto';
 import { validateAccessToken, validateDownloadToken } from '@/lib/auth/tokens';
 import { getAccessContext, linkMayDownload, type AccessContext } from '@/lib/auth/access-context';
@@ -31,7 +31,16 @@ export interface ApiPrincipal {
  * in a 60 s window. Routes that then call isAdminUser() /
  * getAccessiblePrograms() / getLinkScope() are reading the same memo.
  */
-export async function authenticateApiRequest(request: NextRequest): Promise<ApiPrincipal | null> {
+export function authenticateApiRequest(request: NextRequest): Promise<ApiPrincipal | null> {
+  // Once per request: a live route asks twice, for refuseNonInternal and for itself.
+  let principal = principals.get(request);
+  if (!principal) principals.set(request, (principal = authenticateBearer(request)));
+  return principal;
+}
+
+const principals = new WeakMap<NextRequest, Promise<ApiPrincipal | null>>();
+
+async function authenticateBearer(request: NextRequest): Promise<ApiPrincipal | null> {
   const authHeader = request.headers.get('authorization');
   if (!authHeader || !authHeader.startsWith('Bearer ')) return null;
 
@@ -108,6 +117,31 @@ export async function authenticateStorageDownloadRequest(
   if (access.isLinkAccount && !linkMayDownload(access)) return null;
 
   return { userId, method: 'download_token', access };
+}
+
+/**
+ * The answer to an account that may not read the live catalog
+ * (AccessContext.canReadLive). The client shows `error` as it is and
+ * recognizes `code`: an empty 200 would make it empty its local mirror.
+ */
+export function releasesOnlyResponse(): NextResponse {
+  return NextResponse.json(
+    { error: 'This account reads the CAMPFIRE data releases. List them with `campfire dr list`.', code: 'releases_only' },
+    { status: 403 },
+  );
+}
+
+/**
+ * The first check of every live /api/v1 route (live-routes.test.ts): the 403
+ * for a bearer account that may not read the live catalog, else null. A
+ * request without a valid credential passes, to the route's own 401. The
+ * routes authorize with the service role, so the database's rule
+ * (live_is_internal) does not reach them, and a program set does not cover
+ * imaging.
+ */
+export async function refuseNonInternal(request: NextRequest): Promise<NextResponse | null> {
+  const principal = await authenticateApiRequest(request);
+  return principal && !principal.access.canReadLive ? releasesOnlyResponse() : null;
 }
 
 /**

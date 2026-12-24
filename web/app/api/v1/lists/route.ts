@@ -1,6 +1,6 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { rejectReleaseParam } from '@/lib/server/bearer-release';
-import { authenticateApiRequest } from '@/lib/api-auth';
+import { authenticateApiRequest, refuseNonInternal } from '@/lib/api-auth';
 import { callerClient } from '@/lib/server/caller-client';
 import {
   createOwnList,
@@ -78,6 +78,8 @@ const wire = (l: ObjectList) => ({
 async function caller(request: NextRequest): Promise<string | NextResponse> {
   const dr400 = rejectReleaseParam(request.nextUrl.searchParams);
   if (dr400) return dr400;
+  const refused = await refuseNonInternal(request);
+  if (refused) return refused;
   const principal = await authenticateApiRequest(request);
   return principal?.userId ?? NextResponse.json({ error: 'Invalid or missing authentication' }, { status: 401 });
 }

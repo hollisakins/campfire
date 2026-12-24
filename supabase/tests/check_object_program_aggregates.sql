@@ -362,6 +362,7 @@ END $$;
 -- ---------------------------------------------------------------------------
 -- 3. Making a program public rewrites nothing
 -- ---------------------------------------------------------------------------
+CREATE TEMP TABLE opa_grants AS SELECT * FROM user_program_access WHERE program_slug = 'zzz_opa_p';
 CREATE TEMP TABLE opa_before AS SELECT * FROM object_program_aggregates;
 CREATE TEMP TABLE opa_stat AS
   SELECT relname, n_tup_ins, n_tup_upd, n_tup_del FROM pg_stat_xact_user_tables
@@ -386,6 +387,7 @@ BEGIN
 END $$;
 SELECT pg_temp.opa_assert_parity('program made public');
 UPDATE programs SET is_public = false WHERE program_slug = 'zzz_opa_p';
+INSERT INTO user_program_access SELECT * FROM opa_grants;   -- dropped when the program became public
 DO $$ BEGIN RAISE NOTICE 'OK 3: a program made public writes no aggregate row'; END $$;
 
 -- ---------------------------------------------------------------------------

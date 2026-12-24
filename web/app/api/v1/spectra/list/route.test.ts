@@ -6,6 +6,7 @@ import { NextRequest } from 'next/server';
 vi.mock('server-only', () => ({}));
 
 vi.mock('@/lib/api-auth', () => ({
+  refuseNonInternal: async () => null,
   authenticateApiRequest: async () => ({ userId: 'user-uuid', method: 'api_key', access: { isAdmin: false, isLinkAccount: false, accessibleSlugs: ['pub'] } }),
 }));
 vi.mock('@/lib/server/bearer-release', () => ({ rejectReleaseParam: () => null }));

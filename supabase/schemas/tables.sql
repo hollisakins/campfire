@@ -2617,7 +2617,8 @@ CREATE TABLE IF NOT EXISTS "public"."pending_invites" (
     "created_at" timestamp with time zone DEFAULT "now"(),
     "accepted_at" timestamp with time zone,
     "full_name" "text",
-    "program_slugs" "text"[]
+    "program_slugs" "text"[],
+    "is_internal" boolean NOT NULL DEFAULT true
 );
 
 
@@ -2890,6 +2891,10 @@ CREATE TABLE IF NOT EXISTS "public"."user_profiles" (
     -- functions.sql and the scope conjuncts throughout policies.sql.
     -- Never set on a human account.
     "is_link_account" boolean NOT NULL DEFAULT false,
+    -- May read the live catalog while live_needs_internal(). Set by an admin,
+    -- or by being granted a proprietary program (grant_makes_internal); it is
+    -- not itself a grant on any proprietary program.
+    "is_internal" boolean NOT NULL DEFAULT false,
     CONSTRAINT "user_profiles_username_check" CHECK (("username" ~ '^[a-z0-9][a-z0-9._-]{0,38}[a-z0-9]$'::"text")),
     -- A link account is read-only, structurally. Every write policy already
     -- gates on can_comment()/can_inspect()/is_admin(), so in principle the mint

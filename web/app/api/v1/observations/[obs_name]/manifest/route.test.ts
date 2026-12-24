@@ -7,6 +7,7 @@ vi.mock('server-only', () => ({}));
 
 const USER = 'user-uuid';
 vi.mock('@/lib/api-auth', () => ({
+  refuseNonInternal: async () => null,
   authenticateApiRequest: async () => ({ userId: USER, method: 'api_key', access: { isAdmin: false, isLinkAccount: false, accessibleSlugs: ['pub'] } }),
 }));
 vi.mock('@/lib/api-helpers', () => ({ getAccessiblePrograms: async () => ['pub'], isAdminUser: async () => false }));

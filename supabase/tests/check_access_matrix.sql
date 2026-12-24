@@ -65,6 +65,7 @@ BEGIN
     AND p.proname NOT IN ('release_query', 'release_summary', 'release_neighbors',
                           'release_data_signed_out',
                           'dr_imaging_shapes',     -- the filter and tile counts of a field release's page
+                          'can_read_live',         -- which menus the portal shows (check_live_internal.sql)
                           'dr_release_notice')   -- what a withdrawn release's page says (check_dr_withdrawal.sql)
     AND (has_function_privilege('anon', p.oid, 'EXECUTE')
          OR EXISTS (SELECT 1 FROM unnest(p.proacl) a WHERE a::text LIKE '=X/%'));

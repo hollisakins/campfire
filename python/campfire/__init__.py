@@ -24,6 +24,7 @@ from .exceptions import (
     DRModeError,
     DRLoadError,
     ClientTooOld,
+    ReleasesOnly,
 )
 from .catalog_model import CatalogModelMismatch
 from .flags import RedshiftQuality
@@ -64,6 +65,7 @@ __all__ = [
     "DRModeError",
     "DRLoadError",
     "ClientTooOld",
+    "ReleasesOnly",
     "CatalogModelMismatch",
     # Codes
     "RedshiftQuality",

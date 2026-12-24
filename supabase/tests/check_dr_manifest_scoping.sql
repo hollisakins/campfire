@@ -12,7 +12,9 @@
 --   program rows        -> holders of that program only (programs public AT THE
 --                          RELEASE'S FREEZE: everyone; a program made public or
 --                          proprietary since keeps the freeze's visibility under
---                          that tag, membership is today's)
+--                          that tag, membership is today's: a program made
+--                          public has no members left, so its rows there are
+--                          an admin's)
 --   field-level rows    -> every non-link reader of a visible tag (program_slug NULL)
 --   page rows           -> same as field-level rows (component 'page')
 --   link accounts       -> nothing, ever; anon -> no grant at all
@@ -158,9 +160,10 @@ BEGIN
   RAISE NOTICE 'OK 1: select_dr_manifest (program rows per program; field and page rows for every non-link reader; link nothing; anon the page rows (the program-less rows with the switch open); unpublished and withdrawn admin-only)';
 
   -- 2. a release's files keep the visibility of its freeze. The private
-  -- program is made public in the live archive: under this tag its files stay
-  -- its members'; a member added since reads them. And the public program made
-  -- proprietary since stays every account's under this tag.
+  -- program is made public in the live archive, which drops its grants: under
+  -- this tag its files are an admin's. Proprietary again, a member added since
+  -- the freeze reads them. And the public program made proprietary since stays
+  -- every account's under this tag.
   UPDATE programs SET is_public = true WHERE program_slug = 'zzz_ms_prop';
   got := pg_temp.zzz_ms_as('authenticated', nogrant,
     $q$SELECT coalesce(string_agg(archive_key, ','), '') FROM dr_manifest WHERE tag = 'DR-zzz-ms' AND program_slug = 'zzz_ms_prop'$q$);
@@ -169,16 +172,16 @@ BEGIN
     role := CASE WHEN j = 1 THEN 'anon' ELSE 'authenticated' END;
     got := pg_temp.zzz_ms_as(role, principals[j], q);
     got := CASE WHEN got LIKE 'ERR:%' THEN 'ERR' ELSE got END;
-    IF got IS DISTINCT FROM pub_expected[j] THEN
+    IF got IS DISTINCT FROM pub_expected[CASE WHEN principals[j] = grantee THEN 2 ELSE j END] THEN   -- the grantee holds no grant any more
       RAISE EXCEPTION 'manifest (private program public since) as %: got [%] expected [%]', names[j], got, pub_expected[j];
     END IF;
   END LOOP;
-  INSERT INTO user_program_access (user_id, program_slug) VALUES (nogrant, 'zzz_ms_prop');
+  UPDATE programs SET is_public = false WHERE program_slug = 'zzz_ms_prop';
+  INSERT INTO user_program_access (user_id, program_slug) VALUES (nogrant, 'zzz_ms_prop'), (grantee, 'zzz_ms_prop');
   got := pg_temp.zzz_ms_as('authenticated', nogrant,
     $q$SELECT count(*)::text FROM dr_manifest WHERE tag = 'DR-zzz-ms' AND program_slug = 'zzz_ms_prop'$q$);
   IF got <> '1' THEN RAISE EXCEPTION 'a member added after the freeze does not read the program''s release files: %', got; END IF;
   DELETE FROM user_program_access WHERE user_id = nogrant AND program_slug = 'zzz_ms_prop';
-  UPDATE programs SET is_public = false WHERE program_slug = 'zzz_ms_prop';
   UPDATE programs SET is_public = false WHERE program_slug = 'zzz_ms_pub';
   FOR j IN 1 .. 5 LOOP
     role := CASE WHEN j = 1 THEN 'anon' ELSE 'authenticated' END;

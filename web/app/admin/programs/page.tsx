@@ -49,6 +49,8 @@ export default function AdminProgramsPage() {
   }, [fetchPrograms]);
 
   const togglePublic = async (program: ProgramWithStats) => {
+    // Becoming public removes the program's grants, and taking it back does not restore them.
+    if (!program.is_public && !confirm(`Make ${program.program_name} public? Its access list (${program.user_access_count}) is removed.`)) return;
     setUpdatingProgram(program.program_slug);
     try {
       const response = await fetch(`/api/programs/${program.program_slug}`, {

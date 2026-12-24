@@ -24,7 +24,7 @@ from .auth.credentials import CredentialManager
 from .auth.device_flow import run_device_flow
 from .auth.tokens import TokenManager
 from .catalog_model import CatalogModelMismatch, check_catalog_model
-from .exceptions import AuthenticationError, ClientTooOld, IndexBusy
+from .exceptions import AuthenticationError, ClientTooOld, IndexBusy, ReleasesOnly
 from ._version import __version__
 from .modality import (
     IMAGING,
@@ -253,14 +253,15 @@ def _sync_tail(api, store, *, full: bool, say=click.echo) -> None:
 
 class _CampfireGroup(click.Group):
     """The ``campfire`` group: a refusal that only an upgrade fixes (the API
-    refusing this release, a catalog model of another major), or a local index
-    another process keeps locked, prints as one message and exits 1, whichever
+    refusing this release, a catalog model of another major), an account that
+    reads the data releases only, or a local index another process keeps
+    locked, prints as one message and exits 1, whichever
     command it surfaces from, never as a traceback."""
 
     def invoke(self, ctx):
         try:
             return super().invoke(ctx)
-        except (ClientTooOld, CatalogModelMismatch, IndexBusy) as e:
+        except (ClientTooOld, CatalogModelMismatch, IndexBusy, ReleasesOnly) as e:
             click.echo(f"✗ {e}", err=True)
             sys.exit(1)
 
@@ -818,7 +819,7 @@ def sync_cmd(full: bool, no_snapshot: bool, base_url: Optional[str],
         _check_client_version(base_url, server_version)
         # The newest data release; a changed program set (non-blocking)
         _sync_tail(api, store, full=not result.get("incremental"))
-    except (ClientTooOld, CatalogModelMismatch) as e:
+    except (ClientTooOld, CatalogModelMismatch, ReleasesOnly) as e:
         click.echo(f"✗ {e}", err=True)
         sys.exit(1)
     except Exception as e:
@@ -1107,8 +1108,8 @@ def _sync_before_pull(api, store) -> None:
         if result.get("objects_purged"):
             parts.append(f"{result['objects_purged']} removed")
         click.echo(f"  {', '.join(parts)}" if parts else "  Up to date.")
-    except (ClientTooOld, CatalogModelMismatch):
-        raise  # pulling on a catalog this client cannot read would mislead
+    except (ClientTooOld, CatalogModelMismatch, ReleasesOnly):
+        raise  # pulling on a catalog this client or account cannot read would mislead
     except Exception as e:
         click.echo(f"  ⚠ Sync failed: {e}", err=True)
         click.echo("  Continuing with existing catalog data.")

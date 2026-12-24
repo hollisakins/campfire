@@ -940,14 +940,14 @@ isOneToOne: false
                   ]
                 },"pending_invites": {
                   Row: {
-                    "accepted_at": string | null,"can_comment": boolean | null,"can_inspect": boolean | null,"created_at": string | null,"email": string,"full_name": string | null,"id": number,"invited_by": string | null,"is_admin": boolean | null,"program_slugs": (string)[] | null
+                    "accepted_at": string | null,"can_comment": boolean | null,"can_inspect": boolean | null,"created_at": string | null,"email": string,"full_name": string | null,"id": number,"invited_by": string | null,"is_admin": boolean | null,"is_internal": boolean,"program_slugs": (string)[] | null
                   }
                   ComputedFields: never
                   Insert: {
-                    "accepted_at"?: string | null,"can_comment"?: boolean | null,"can_inspect"?: boolean | null,"created_at"?: string | null,"email": string,"full_name"?: string | null,"id"?: number,"invited_by"?: string | null,"is_admin"?: boolean | null,"program_slugs"?: (string)[] | null
+                    "accepted_at"?: string | null,"can_comment"?: boolean | null,"can_inspect"?: boolean | null,"created_at"?: string | null,"email": string,"full_name"?: string | null,"id"?: number,"invited_by"?: string | null,"is_admin"?: boolean | null,"is_internal"?: boolean,"program_slugs"?: (string)[] | null
                   }
                   Update: {
-                    "accepted_at"?: string | null,"can_comment"?: boolean | null,"can_inspect"?: boolean | null,"created_at"?: string | null,"email"?: string,"full_name"?: string | null,"id"?: number,"invited_by"?: string | null,"is_admin"?: boolean | null,"program_slugs"?: (string)[] | null
+                    "accepted_at"?: string | null,"can_comment"?: boolean | null,"can_inspect"?: boolean | null,"created_at"?: string | null,"email"?: string,"full_name"?: string | null,"id"?: number,"invited_by"?: string | null,"is_admin"?: boolean | null,"is_internal"?: boolean,"program_slugs"?: (string)[] | null
                   }
                   Relationships: [
                     
@@ -1218,14 +1218,14 @@ isOneToOne: false
                   ]
                 },"user_profiles": {
                   Row: {
-                    "can_comment": boolean | null,"can_inspect": boolean | null,"created_at": string | null,"full_name": string,"is_admin": boolean | null,"is_group_account": boolean | null,"is_link_account": boolean,"preferences": Json | null,"user_id": string,"username": string
+                    "can_comment": boolean | null,"can_inspect": boolean | null,"created_at": string | null,"full_name": string,"is_admin": boolean | null,"is_group_account": boolean | null,"is_internal": boolean,"is_link_account": boolean,"preferences": Json | null,"user_id": string,"username": string
                   }
                   ComputedFields: never
                   Insert: {
-                    "can_comment"?: boolean | null,"can_inspect"?: boolean | null,"created_at"?: string | null,"full_name": string,"is_admin"?: boolean | null,"is_group_account"?: boolean | null,"is_link_account"?: boolean,"preferences"?: Json | null,"user_id": string,"username": string
+                    "can_comment"?: boolean | null,"can_inspect"?: boolean | null,"created_at"?: string | null,"full_name": string,"is_admin"?: boolean | null,"is_group_account"?: boolean | null,"is_internal"?: boolean,"is_link_account"?: boolean,"preferences"?: Json | null,"user_id": string,"username": string
                   }
                   Update: {
-                    "can_comment"?: boolean | null,"can_inspect"?: boolean | null,"created_at"?: string | null,"full_name"?: string,"is_admin"?: boolean | null,"is_group_account"?: boolean | null,"is_link_account"?: boolean,"preferences"?: Json | null,"user_id"?: string,"username"?: string
+                    "can_comment"?: boolean | null,"can_inspect"?: boolean | null,"created_at"?: string | null,"full_name"?: string,"is_admin"?: boolean | null,"is_group_account"?: boolean | null,"is_internal"?: boolean,"is_link_account"?: boolean,"preferences"?: Json | null,"user_id"?: string,"username"?: string
                   }
                   Relationships: [
                     
@@ -1367,6 +1367,9 @@ isOneToOne: false
 { Args: Record<PropertyKey, never>; Returns: boolean
                            },
 "can_inspect":
+{ Args: Record<PropertyKey, never>; Returns: boolean
+                           },
+"can_read_live":
 { Args: Record<PropertyKey, never>; Returns: boolean
                            },
 "catalog_match_ids":
@@ -1970,6 +1973,9 @@ isOneToOne: false
                            },
 "list_members_edit":
 { Args: { "p_action": string,"p_include_unpublished"?: boolean,"p_list_slug": string,"p_object_names": (string)[],"p_program_slugs": (string)[],"p_user_id": string }; Returns: Json
+                           },
+"live_needs_internal":
+{ Args: Record<PropertyKey, never>; Returns: boolean
                            },
 "lock_object_aggregate_targets":
 { Args: { "p_shared": boolean,"p_target_names": (string)[] }; Returns: undefined

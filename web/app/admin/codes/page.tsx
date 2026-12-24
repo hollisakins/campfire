@@ -80,7 +80,7 @@ export default function AdminCodesPage() {
         const response = await fetch('/api/programs');
         const data = await response.json();
         if (response.ok) {
-          setAllPrograms(data.programs || []);
+          setAllPrograms((data.programs || []).filter((p: Program) => !p.is_public));   // a public one is never granted
         }
       } catch (err) {
         console.error('Failed to fetch programs:', err);
@@ -300,7 +300,7 @@ export default function AdminCodesPage() {
                   }}
                   className="w-full px-3 py-2 border border-border rounded-lg bg-background text-text-primary focus:outline-none focus:ring-2 focus:ring-primary"
                 >
-                  <option value="all">All Programs</option>
+                  <option value="all">All Proprietary Programs</option>
                   <option value="specific">Specific Programs</option>
                 </select>
               </div>
@@ -432,7 +432,7 @@ export default function AdminCodesPage() {
                     {code.description || '—'}
                   </td>
                   <td className="px-6 py-4 text-sm text-text-primary">
-                    {code.grants_all_programs ? 'All programs' : 'Specific'}
+                    {code.grants_all_programs ? 'All proprietary programs' : 'Specific'}
                   </td>
                   <td className="px-6 py-4 text-sm text-text-primary">
                     {code.use_count}

@@ -21,6 +21,14 @@ class AuthenticationError(CampfireError):
     pass
 
 
+class ReleasesOnly(AuthenticationError):
+    """Raised when a live route refuses an account that reads the data
+    releases only (HTTP 403 with ``code: releases_only``). The message is the
+    server's, and it stops a command: the live catalog is not empty, it is
+    not this account's."""
+    pass
+
+
 class NotFoundError(CampfireError):
     """Raised when a requested resource is not found."""
     pass

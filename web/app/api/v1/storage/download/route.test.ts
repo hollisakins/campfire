@@ -12,6 +12,7 @@ vi.mock('server-only', () => ({}));
 // only for this route — a download token. Its own acceptance rules are tested
 // in lib/auth/download-token.test.ts; here it is a bearer lookup.
 let admin = false;
+let canReadLive = true;
 let linkScope: Record<string, unknown> | null = null;
 const authenticate = vi.fn(async (req: NextRequest) => {
   const bearer = (req.headers.get('authorization') ?? '').replace(/^Bearer /, '');
@@ -24,12 +25,14 @@ const authenticate = vi.fn(async (req: NextRequest) => {
       isAdmin: admin,
       isLinkAccount: linkScope !== null,
       linkScope,
+      canReadLive,
       accessibleSlugs: linkScope ? [] : ['public-program'],
     },
   };
 });
 vi.mock('@/lib/api-auth', () => ({
   authenticateStorageDownloadRequest: (req: NextRequest) => authenticate(req),
+  releasesOnlyResponse: () => new Response('{}', { status: 403 }),
 }));
 
 const rpc = vi.fn<(name: string, args: Record<string, unknown>) => Promise<{ data: unknown; error: unknown }>>();
@@ -60,6 +63,7 @@ beforeEach(() => {
   generateDownloadUrl.mockReset();
   generateDownloadUrl.mockResolvedValue(PRESIGNED);
   admin = false;
+  canReadLive = true;
   linkScope = null;
 });
 
@@ -118,6 +122,13 @@ describe('GET /api/v1/storage/download', () => {
     admin = true;
     await GET(request({ key: KEY }));
     expect(rpc.mock.calls[0][1]).toMatchObject({ p_include_unpublished: true });
+  });
+
+  it('403 for an account that reads the releases only, before the key is authorized', async () => {
+    canReadLive = false;
+    expect((await GET(request({ key: KEY }))).status).toBe(403);
+    expect((await GET(request({ key: KEY }, 'dl_test'))).status).toBe(403);
+    expect(rpc).not.toHaveBeenCalled();
   });
 
   it('404 when the key is outside the caller scope or does not exist, without presigning', async () => {

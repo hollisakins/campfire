@@ -105,7 +105,8 @@ registry row (`dr_index_schemas.public_programs` / `proprietary_programs`),
 the one copy; its policies read it through `dr_snapshot_program_slugs`
 (`readable_program_slugs` over that public set), so a program proprietary then
 stays readable by its members only (membership and admins as the live rules
-read them, at the request), even after it is made public, and one public then
+read them, at the request; a program made public has no members left, so then
+an admin alone reads it there), and one public then
 stays public there among the accounts it is for. A snapshot is only for an
 admin or, while its release is published or retired, an account that reads
 (live membership) at least one program proprietary at its freeze: everyone else, a signed-in account with public
@@ -217,6 +218,17 @@ shows none). Guard: `check_dr_withdrawal.sql`.
 Access to catalog rows follows program membership: a row is visible when its
 program is public or the viewer holds access to it. When adding or changing tables:
 
+- **The live catalog can be closed to accounts that are not internal.**
+  `live_needs_internal()` is the switch (`false`: any account reads public
+  programs), `can_read_live()` the test, and `user_profiles.is_internal` who
+  passes it, besides admins and share links. Every live table has the
+  restrictive policy `live_is_internal`; a table any account may read goes into
+  the list of `check_live_internal.sql` instead. `readable_program_slugs` does
+  not test it: release and snapshot rules call that one.
+- **A program grant is for a proprietary program**, and makes its account
+  internal for good. Triggers keep `user_program_access` free of public
+  programs, so read access as granted *or* public, and in a test grant again
+  after flipping a program public and back.
 - **Trigger-maintained columns are never written by hand**: the `is_public`
   copies on `objects` / `targets` / `spectra`, `lines.object_id`,
   `photometry.object_id`, `line_fits.stale_redshift`. A client-supplied value is

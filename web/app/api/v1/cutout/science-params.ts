@@ -6,7 +6,8 @@
 
 import { NextRequest, NextResponse } from 'next/server';
 import { getRequestIdentity } from '@/lib/auth/identity';
-import { validateAuth } from '@/lib/api-auth';
+import { releasesOnlyResponse, validateAuth } from '@/lib/api-auth';
+import { getAccessContext } from '@/lib/auth/access-context';
 
 /** Authenticated user id via Bearer token (API key / JWT) or cookie session. */
 export async function resolveRequestUser(request: NextRequest): Promise<string | null> {
@@ -15,6 +16,13 @@ export async function resolveRequestUser(request: NextRequest): Promise<string |
   }
   const { user } = await getRequestIdentity();
   return user?.id ?? null;
+}
+
+/** refuseNonInternal for a caller resolved by resolveRequestUser, whose cookie
+ *  session it does not see. A share link passes, to its own scope checks. */
+export async function refuseNonInternalUser(userId: string): Promise<NextResponse | null> {
+  const access = await getAccessContext(userId);
+  return access.isLinkAccount || access.canReadLive ? null : releasesOnlyResponse();
 }
 
 export interface ScienceParams {

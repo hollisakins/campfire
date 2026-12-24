@@ -11,7 +11,7 @@ import {
 } from './access-context';
 
 // ---------------------------------------------------------------------------
-// A minimal fake of the PostgREST query builder: enough for the four reads
+// A minimal fake of the PostgREST query builder: enough for the reads
 // computeAccessContext() performs. Each table returns canned rows filtered by
 // the .eq() calls it saw; `errors` forces a failure for a table.
 // ---------------------------------------------------------------------------
@@ -22,6 +22,8 @@ interface Fixture {
   programs?: Row[];
   share_links?: Row[];
   observations?: Row[];
+  /** live_needs_internal(); off as in the database */
+  liveNeedsInternal?: boolean;
   errors?: Partial<Record<string, { message: string }>>;
 }
 
@@ -48,7 +50,9 @@ function fakeDb(fx: Fixture, calls: string[] = []): SupabaseClient<Database> {
     };
     return builder;
   };
-  return { from } as unknown as SupabaseClient<Database>;
+  const rpc = (name: string) =>
+    Promise.resolve(fx.errors?.[name] ? { data: null, error: fx.errors[name] } : { data: fx.liveNeedsInternal ?? false, error: null });
+  return { from, rpc } as unknown as SupabaseClient<Database>;
 }
 
 const U = '00000000-0000-0000-0000-00000000000a';
@@ -156,6 +160,32 @@ describe('getAccessContext — mirrors accessible_program_slugs()', () => {
       expect(ctx.linkScope).toEqual(DEAD_LINK_SCOPE);
       expect(ctx.accessibleSlugs).toEqual([]);
     }
+  });
+
+  // can_read_live(): guarded in SQL by supabase/tests/check_live_internal.sql.
+  it('the live catalog, by the switch and the account', async () => {
+    const link = { link_user_id: U, observation: 'obs-1', field: null, allow_download: true, include_drafts: false, revoked_at: null, expires_at: null };
+    const read = async (profile: Row, liveNeedsInternal: boolean) => {
+      invalidateAccessContext();
+      const ctx = await getAccessContext(U, fakeDb({
+        user_profiles: [{ user_id: U, ...profile }], user_program_access: [], programs, liveNeedsInternal,
+        share_links: [link], observations: [{ observation: 'obs-1', program_slug: 'priv1' }],
+      }));
+      return [ctx.canReadLive, ctx.accessibleSlugs.length];
+    };
+    expect(await read({ is_internal: false }, false)).toEqual([true, 2]);
+    expect(await read({ is_internal: false }, true)).toEqual([false, 0]);
+    expect(await read({ is_internal: true }, true)).toEqual([true, 2]);
+    expect(await read({ is_internal: false, is_admin: true }, true)).toEqual([true, 4]);
+    expect(await read({ is_internal: false, is_link_account: true }, true)).toEqual([true, 1]);
+  });
+
+  it('fails closed when the switch cannot be read', async () => {
+    vi.spyOn(console, 'error').mockImplementation(() => {});
+    const ctx = await getAccessContext(U, fakeDb({
+      user_profiles: [{ user_id: U, is_internal: true }], programs, errors: { live_needs_internal: { message: 'boom' } },
+    }));
+    expect([ctx.canReadLive, ctx.accessibleSlugs.length]).toEqual([false, 0]);
   });
 
   it('fails closed on a query error and does not cache the failure', async () => {

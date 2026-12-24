@@ -36,6 +36,7 @@ interface PendingInvite {
   is_admin: boolean;
   can_comment: boolean;
   can_inspect: boolean;
+  is_internal: boolean;
   invited_by: string;
   invited_by_name: string | null;
   created_at: string;
@@ -63,6 +64,7 @@ export default function AdminUsersPage() {
   const [inviteIsAdmin, setInviteIsAdmin] = useState(false);
   const [inviteCanComment, setInviteCanComment] = useState(true);
   const [inviteCanInspect, setInviteCanInspect] = useState(false);
+  const [inviteIsInternal, setInviteIsInternal] = useState(true);
   const [sendingInvite, setSendingInvite] = useState(false);
   const [inviteError, setInviteError] = useState<string | null>(null);
   const [resendingInvite, setResendingInvite] = useState<number | null>(null);
@@ -157,6 +159,7 @@ export default function AdminUsersPage() {
           is_admin: inviteIsAdmin,
           can_comment: inviteCanComment,
           can_inspect: inviteCanInspect,
+          is_internal: inviteIsInternal,
         }),
       });
 
@@ -172,6 +175,7 @@ export default function AdminUsersPage() {
       setInviteIsAdmin(false);
       setInviteCanComment(true);
       setInviteCanInspect(false);
+      setInviteIsInternal(true);
       setShowInviteForm(false);
       fetchInvites();
     } catch (err) {
@@ -337,7 +341,7 @@ export default function AdminUsersPage() {
 
   const togglePermission = async (
     user: UserWithAccess,
-    field: 'can_comment' | 'can_inspect',
+    field: 'can_comment' | 'can_inspect' | 'is_internal',
     value: boolean,
   ) => {
     setSavingUser(user.user_id);
@@ -612,6 +616,16 @@ export default function AdminUsersPage() {
                   className="w-4 h-4 rounded border-border text-primary focus:ring-primary"
                 />
                 <span className="text-sm text-text-primary">Can submit inspections</span>
+              </label>
+              <label className="flex items-center gap-2 cursor-pointer">
+                <input
+                  type="checkbox"
+                  checked={inviteIsInternal || inviteProgramSlugs.length > 0}
+                  disabled={inviteProgramSlugs.length > 0}
+                  onChange={(e) => setInviteIsInternal(e.target.checked)}
+                  className="w-4 h-4 rounded border-border text-primary focus:ring-primary"
+                />
+                <span className="text-sm text-text-primary">Internal</span>
               </label>
               <label className="flex items-center gap-2 cursor-pointer">
                 <input
@@ -1150,6 +1164,17 @@ export default function AdminUsersPage() {
                                   className="w-4 h-4 rounded border-border text-primary focus:ring-primary"
                                 />
                                 <span className="text-sm text-text-primary">Can submit inspections</span>
+                              </label>
+                              {/* An admin and a member of a proprietary program are internal by definition. */}
+                              <label className="flex items-center gap-2 cursor-pointer">
+                                <input
+                                  type="checkbox"
+                                  checked={user.is_internal || !!user.is_admin}
+                                  disabled={savingUser === user.user_id || (user.is_internal && user.program_access.length > 0) || !!user.is_admin}
+                                  onChange={(e) => togglePermission(user, 'is_internal', e.target.checked)}
+                                  className="w-4 h-4 rounded border-border text-primary focus:ring-primary"
+                                />
+                                <span className="text-sm text-text-primary">Internal</span>
                               </label>
                             </div>
                           </div>

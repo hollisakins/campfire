@@ -55,7 +55,7 @@ interface ProfileData {
 
 export default function ProfilePage() {
   const router = useRouter();
-  const { user, loading: authLoading, signOut } = useAuth();
+  const { user, loading: authLoading, signOut, refreshProfile, liveAccess } = useAuth();
 
   const [profileData, setProfileData] = useState<ProfileData | null>(null);
   const [loading, setLoading] = useState(true);
@@ -149,6 +149,8 @@ export default function ProfilePage() {
       setRedeemSuccess(`Code redeemed! You now have access to ${data.programs_granted} program(s).`);
       setAccessCode('');
       fetchProfile();
+      // A proprietary program makes the account internal, which the menus follow.
+      void refreshProfile();
     } catch (err) {
       setRedeemError(err instanceof Error ? err.message : 'Failed to redeem code');
     } finally {
@@ -359,19 +361,19 @@ export default function ProfilePage() {
         </Card>
 
         {/* Role & Permissions */}
-        <RolePermissionsCard />
+        {liveAccess && <RolePermissionsCard />}
 
         {/* Activity Stats */}
-        <ProfileStatsCard stats={profileData.stats} />
+        {liveAccess && <ProfileStatsCard stats={profileData.stats} />}
 
         {/* Comment History */}
-        <CommentHistory
+        {liveAccess && <CommentHistory
           initialComments={profileData.recent_comments.items}
           totalCount={profileData.recent_comments.total_count}
-        />
+        />}
 
         {/* My Lists */}
-        <Link href="/profile/tags" className="block">
+        {liveAccess && <Link href="/profile/tags" className="block">
           <Card className="p-6 hover:bg-card-hover transition-colors cursor-pointer">
             <div className="flex items-center justify-between">
               <div className="flex items-center gap-3">
@@ -388,7 +390,7 @@ export default function ProfilePage() {
               <ChevronRight className="w-5 h-5 text-text-secondary" />
             </div>
           </Card>
-        </Link>
+        </Link>}
 
         {/* Settings */}
         <SettingsCard />
@@ -404,7 +406,7 @@ export default function ProfilePage() {
           </div>
 
           <p className="text-sm text-text-secondary mb-4">
-            Enter an access code below to gain access to proprietary programs. Public programs are accessible to all users.
+            Enter an access code below to gain access to proprietary programs.
           </p>
 
           {redeemError && (
