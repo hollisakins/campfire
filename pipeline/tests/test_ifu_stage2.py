@@ -1,5 +1,7 @@
 """IFU stage 2: observation mode, masks, per-slice background, source mask."""
 
+import functools
+
 import numpy as np
 import pytest
 from astropy.io import fits
@@ -255,11 +257,17 @@ def _dithered_samples(n_exp=5, drift=3e-4, flux=0.0, line=0.0, seed=0, mask=0.8)
     return exposures, truth, light
 
 
+@functools.lru_cache(maxsize=None)
+def _offsets_without_source():
+    return rowoffset.solve(_dithered_samples()[0], 512)
+
+
 def _flux_moved(flux=0.0, line=0.0):
-    """Light within 0.15 arcsec that adding a source moves into the offsets."""
+    """Light within 0.15 arcsec that adding a source moves into the offsets,
+    and the light of that source."""
     without, _, _ = _dithered_samples()
     with_source, _, light = _dithered_samples(flux=flux, line=line)
-    change = rowoffset.solve(with_source, 512) - rowoffset.solve(without, 512)
+    change = rowoffset.solve(with_source, 512) - _offsets_without_source()
     core = [np.hypot((e['ra'] - 10) * 3600, e['dec'] * 3600) < 0.15 for e in without]
     return (sum((change[i, e['row']] * e['factor'])[c].sum()
                 for i, (e, c) in enumerate(zip(without, core))),
@@ -298,8 +306,8 @@ def test_blank_part_of_the_mask_is_sky():
 def test_a_narrow_line_makes_no_false_continuum():
     """A line in one sample of 16, as bright as 100 sigma: what it moves is
     compared with a continuum of 8 sigma."""
-    moved, _ = _flux_moved(line=100)
-    _, continuum = _flux_moved(flux=8)
+    moved, light = _flux_moved(line=100)
+    continuum = light * 16 * 8 / 100
     assert abs(moved / continuum) < 0.03
 
 
