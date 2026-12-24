@@ -8,7 +8,7 @@ import type { FilterOption } from '@/components/ui/FilterChip';
 import type { LeafChoices } from '@/lib/catalog-query/catalogue';
 import type { Scalar } from '@/lib/catalog-query/tree';
 import type { ValueLabel } from '@/lib/catalog-query/vocabulary';
-import { DQ_FLAGS, LINE_FLAGS, REDSHIFT_QUALITY, decodeBitmask } from '@/lib/flags';
+import { LINE_FLAGS, REDSHIFT_QUALITY, decodeBitmask } from '@/lib/flags';
 import { LINE_FILTER_OPTIONS, lineLabel } from '@/lib/linelist';
 import { GRATINGS, NIRSPEC_FILTERS, type Program } from '@/lib/types';
 import { OBSERVATION_COLORS } from '@/components/map/observation-colors';
@@ -49,7 +49,8 @@ export const LINE_OPTIONS: FilterOption[] = LINE_FILTER_OPTIONS.map((o) => ({
 const QUALITY_OPTIONS: FilterOption[] = REDSHIFT_QUALITY.map((q) => ({ value: q.value, label: q.label, icon: q.icon, color: q.color }));
 const GRATING_OPTIONS: FilterOption[] = GRATINGS.map((g) => ({ value: g, label: g }));
 const NIRSPEC_FILTER_OPTIONS: FilterOption[] = NIRSPEC_FILTERS.map((f) => ({ value: f, label: f }));
-const DQ_OPTIONS: FilterOption[] = DQ_FLAGS.map((f) => ({ value: f.value, label: f.label, icon: f.icon, color: f.color }));
+// CMPFROPT as the pipeline writes it, and the IFU's aperture extraction
+const EXTRACTION_OPTIONS: FilterOption[] = ['optimal', 'boxcar-3px', 'aperture'].map((e) => ({ value: e, label: e }));
 const LINE_FLAG_OPTIONS: FilterOption[] = LINE_FLAGS.map((f) => ({ value: f.value, label: f.label, icon: f.icon, color: f.color }));
 const COMPONENT_OPTIONS: FilterOption[] = ['narrow', 'broad', 'doublet'].map((c) => ({ value: c, label: c }));
 
@@ -65,7 +66,7 @@ export function optionsFor(choices: LeafChoices | undefined, c: FilterChoices): 
     case 'quality': return QUALITY_OPTIONS;
     case 'grating': return GRATING_OPTIONS;
     case 'filter': return NIRSPEC_FILTER_OPTIONS;
-    case 'dq_flags': return DQ_OPTIONS;
+    case 'extraction': return EXTRACTION_OPTIONS;
     case 'line_flags': return LINE_FLAG_OPTIONS;
     case 'component': return COMPONENT_OPTIONS;
     default: return [];
@@ -77,9 +78,8 @@ export function valueLabelFor(c: FilterChoices): ValueLabel {
   return (choices, value: Scalar) => {
     if (choices === 'line' && typeof value === 'string') return lineLabel(value);
     if (choices === 'band' && typeof value === 'string') return value.toUpperCase();
-    if ((choices === 'dq_flags' || choices === 'line_flags') && typeof value === 'number') {
-      const defs = choices === 'dq_flags' ? DQ_FLAGS : LINE_FLAGS;
-      const names = decodeBitmask(value, defs).map((v) => defs.find((d) => d.value === v)?.short ?? String(v));
+    if (choices === 'line_flags' && typeof value === 'number') {
+      const names = decodeBitmask(value, LINE_FLAGS).map((v) => LINE_FLAGS.find((d) => d.value === v)?.short ?? String(v));
       return names.join(', ') || String(value);
     }
     const opt = optionsFor(choices, c).find((o) => o.value === value);

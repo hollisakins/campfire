@@ -104,9 +104,9 @@ def test_lease_lost_stops_before_the_next_batch(monkeypatch):
     assert len(log) == 1 and len(sb.rpcs) == 1
 
 
-def test_fetch_inspected_counts_reviewed_and_dq_flagged_spectra():
+def test_fetch_inspected_counts_reviewed_and_do_not_use_spectra():
     """A spectrum is inspected when its object's last inspection covered it
-    (objects.reviewed_spectrum_ids) or it carries DQ flags; a spectrum of an
+    (objects.reviewed_spectrum_ids) or it is marked do-not-use; a spectrum of an
     inspected object that the inspection did not cover is not."""
     from tests.fakes import FakePostgrest
     client = FakePostgrest(tables={
@@ -114,11 +114,11 @@ def test_fetch_inspected_counts_reviewed_and_dq_flagged_spectra():
                     {'target_id': 2, 'target_name': 'obs_2', 'object_id': 6, 'observation': 'obs'}],
         'spectra': [
             {'spectrum_id': 11, 'spectrum_name': 'obs_prism_clear_1', 'target_name': 'obs_1',
-             'dq_flags': 0, 'observation': 'obs'},
+             'do_not_use': False, 'observation': 'obs'},
             {'spectrum_id': 12, 'spectrum_name': 'obs_g395m_f290lp_1', 'target_name': 'obs_1',
-             'dq_flags': 0, 'observation': 'obs'},
+             'do_not_use': False, 'observation': 'obs'},
             {'spectrum_id': 13, 'spectrum_name': 'obs_prism_clear_2', 'target_name': 'obs_2',
-             'dq_flags': 4, 'observation': 'obs'},
+             'do_not_use': True, 'observation': 'obs'},
         ],
         'objects': [{'object_id': 5, 'object_name': 'J1', 'reviewed_spectrum_ids': [11],
                      'redshift_quality': 4},
@@ -126,14 +126,14 @@ def test_fetch_inspected_counts_reviewed_and_dq_flagged_spectra():
     })
     got = {r['spectrum_name']: r['why'] for r in rm._fetch_inspected(client, 'obs')}
     assert got == {'obs_prism_clear_1': 'reviewed at the last inspection',
-                   'obs_prism_clear_2': 'dq_flags=0x4'}
+                   'obs_prism_clear_2': 'marked do-not-use'}
 
 
 def _inspected_object(reviewed, spectra):
     from tests.fakes import FakePostgrest
     return FakePostgrest(tables={
         'targets': [{'target_id': 1, 'target_name': 'obs_1', 'object_id': 5, 'observation': 'obs'}],
-        'spectra': [{'spectrum_id': sid, 'spectrum_name': name, 'target_name': 'obs_1', 'dq_flags': 0,
+        'spectra': [{'spectrum_id': sid, 'spectrum_name': name, 'target_name': 'obs_1', 'do_not_use': False,
                      'observation': 'obs', 'deploy_status': status, 'created_at': created}
                     for sid, name, status, created in spectra],
         'objects': [{'object_id': 5, 'object_name': 'J1', 'reviewed_spectrum_ids': reviewed,
@@ -176,7 +176,7 @@ def test_fetch_inspected_reads_past_the_first_page(monkeypatch):
         'targets': [{'target_id': i, 'target_name': f'obs_{i}', 'object_id': None, 'observation': 'obs'}
                     for i in range(1, 6)],
         'spectra': [{'spectrum_id': 10 + i, 'spectrum_name': f'obs_prism_clear_{i}',
-                     'target_name': f'obs_{i}', 'dq_flags': 4 if i == 5 else 0, 'observation': 'obs'}
+                     'target_name': f'obs_{i}', 'do_not_use': i == 5, 'observation': 'obs'}
                     for i in range(1, 6)],
         'objects': [],
     })

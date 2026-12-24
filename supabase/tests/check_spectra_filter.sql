@@ -7,7 +7,7 @@
 --   2. set_spectrum_filter fills a NULL filter from fits_path on insert and on a
 --      fits_path update, re-derives it when fits_path moves and the filter
 --      does not, and never overrides a filter the writer changed; a
---      non-admin cannot change it (enforce_spectra_dq_user_update_scope).
+--      non-admin cannot change it (enforce_spectra_user_update_scope).
 --   2b. (target_name, grating, filter) is the unique key: two filters of one
 --      grating coexist, a repeated setup is refused or upserted in place, and
 --      a G140M/H write that names no filter fails NOT NULL (the other
@@ -79,7 +79,7 @@ BEGIN
     RAISE EXCEPTION 'a filter changed with the path was overridden: got %', v_filter;
   END IF;
 
-  -- a non-admin (inspector) may change dq_flags only, never the filter
+  -- a non-admin (inspector) may change the do-not-use mark only, never the filter
   PERFORM set_config('request.jwt.claims', json_build_object(
     'sub', (SELECT id FROM auth.users WHERE email = 'user@campfire.dev'),
     'role', 'authenticated')::text, true);

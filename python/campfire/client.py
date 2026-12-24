@@ -13,12 +13,7 @@ from astropy.table import Table
 from .api.client import APIClient
 from .api.session import APISession
 from .exceptions import DownloadError, DRModeError, NotFoundError, ValidationError
-from .flags import (
-    DQFlags,
-    FlagQuery,
-    RedshiftQuality,
-    parse_flag_input,
-)
+from .flags import RedshiftQuality
 from .models import Object, SpectrumData
 
 from ._version import __version__
@@ -63,7 +58,7 @@ def _normalize_nirspec_filters(filters) -> Optional[List[str]]:
 # filter can only travel as a tree node when none of these is set.
 _LEGACY_SPECTRA_SELECTION = (
     "programs", "fields", "gratings", "observations", "redshift_range",
-    "redshift_quality", "max_snr_range", "dq_flags", "tags", "inspected_only",
+    "redshift_quality", "max_snr_range", "do_not_use", "tags", "inspected_only",
     "has_photometry", "cone_search",
 )
 
@@ -473,18 +468,6 @@ class Campfire:
     # Helpers
     # -------------------------------------------------------------------------
     @staticmethod
-    def _flag_to_dict(flag_input, flag_class):
-        """Convert a flag input to a dict for local query."""
-        query = parse_flag_input(flag_input, flag_class)
-        if query is None:
-            return None
-        return {
-            "include_any": query.include_any,
-            "include_all": query.include_all,
-            "exclude": query.exclude,
-        }
-
-    @staticmethod
     def _normalize_quality(redshift_quality):
         if not redshift_quality:
             return redshift_quality
@@ -505,7 +488,7 @@ class Campfire:
         redshift_range: Optional[Tuple[float, float]] = None,
         redshift_quality: Optional[List[Union[int, str]]] = None,
         max_snr_range: Optional[Tuple[float, float]] = None,
-        dq_flags: Optional[Union[int, str, List[str], DQFlags, FlagQuery]] = None,
+        do_not_use: Optional[bool] = None,
         tags: Optional[List[str]] = None,
         inspected_only: Optional[bool] = None,
         staleness: Optional[bool] = None,
@@ -521,6 +504,9 @@ class Campfire:
         q: Optional[dict] = None,
     ) -> Table:
         """Query objects (cross-program grouped sky positions).
+
+        ``do_not_use=True`` keeps objects with a spectrum marked do-not-use,
+        ``False`` those with a spectrum that is not marked.
 
         Remote results are one page of at most ``limit`` rows. The returned
         table's ``meta["pagination"]`` carries ``total`` and ``next_cursor``;
@@ -550,7 +536,6 @@ class Campfire:
         pagination: dict = {}
         if use_local:
             self._log_local_use()
-            dq_dict = self._flag_to_dict(dq_flags, DQFlags)
             objects = self._local.query_objects(
                 fields=fields,
                 programs=[str(p) for p in programs] if programs else None,
@@ -559,7 +544,7 @@ class Campfire:
                 redshift_range=redshift_range,
                 redshift_quality=redshift_quality,
                 max_snr_range=max_snr_range,
-                dq_flags=dq_dict,
+                do_not_use=do_not_use,
                 tags=tags,
                 inspected_only=inspected_only,
                 staleness=staleness,
@@ -581,7 +566,7 @@ class Campfire:
                 redshift_range=redshift_range,
                 redshift_quality=redshift_quality,
                 max_snr_range=max_snr_range,
-                dq_flags=dq_flags,
+                do_not_use=do_not_use,
                 tags=tags,
                 inspected_only=inspected_only,
                 has_photometry=has_photometry,
@@ -620,8 +605,6 @@ class Campfire:
         self._refuse_photometry(filters.get("has_photometry"))
         if use_local:
             self._log_local_use()
-            if "dq_flags" in filters:
-                filters["dq_flags"] = self._flag_to_dict(filters["dq_flags"], DQFlags)
             if filters.get("redshift_quality"):
                 filters["redshift_quality"] = self._normalize_quality(filters["redshift_quality"])
             filters.setdefault("limit", 999999)
@@ -673,7 +656,7 @@ class Campfire:
         redshift_range: Optional[Tuple[float, float]] = None,
         redshift_quality: Optional[List[Union[int, str]]] = None,
         max_snr_range: Optional[Tuple[float, float]] = None,
-        dq_flags: Optional[Union[int, str, List[str], DQFlags, FlagQuery]] = None,
+        do_not_use: Optional[bool] = None,
         crds_context: Optional[Union[str, List[str]]] = None,
         cfpipe_version: Optional[Union[str, List[str]]] = None,
         reduced_after: Optional[str] = None,
@@ -702,6 +685,10 @@ class Campfire:
 
         Inspection state (``redshift_range``, ``redshift_quality``,
         ``inspected_only``) is resolved through the parent object.
+
+        ``do_not_use=False`` leaves out the spectra an inspector marked
+        do-not-use (not to be used for measurements, whatever the redshift
+        quality); ``True`` returns those alone.
 
         Remote results are one page; ``meta["pagination"]["next_cursor"]`` on
         the returned table feeds ``cursor=`` for the next page (see
@@ -735,7 +722,6 @@ class Campfire:
         pagination: dict = {}
         if use_local:
             self._log_local_use()
-            dq_dict = self._flag_to_dict(dq_flags, DQFlags)
             spectra = self._local.query_spectra(
                 fields=fields,
                 programs=[str(p) for p in programs] if programs else None,
@@ -744,7 +730,7 @@ class Campfire:
                 redshift_range=redshift_range,
                 redshift_quality=redshift_quality,
                 max_snr_range=max_snr_range,
-                dq_flags=dq_dict,
+                do_not_use=do_not_use,
                 filters=filters,
                 crds_context=crds_context,
                 cfpipe_version=cfpipe_version,
@@ -765,7 +751,7 @@ class Campfire:
                 "programs": programs, "fields": fields, "gratings": gratings,
                 "observations": observations, "redshift_range": redshift_range,
                 "redshift_quality": redshift_quality, "max_snr_range": max_snr_range,
-                "dq_flags": dq_flags, "tags": tags, "inspected_only": inspected_only,
+                "do_not_use": do_not_use, "tags": tags, "inspected_only": inspected_only,
                 "has_photometry": has_photometry, "cone_search": cone_search,
             })
             spectra, pagination = self._api.query_spectra(
@@ -776,7 +762,7 @@ class Campfire:
                 redshift_range=redshift_range,
                 redshift_quality=redshift_quality,
                 max_snr_range=max_snr_range,
-                dq_flags=dq_flags,
+                do_not_use=do_not_use,
                 tags=tags,
                 inspected_only=inspected_only,
                 has_photometry=has_photometry,
@@ -827,8 +813,6 @@ class Campfire:
         self._refuse_photometry(filters.get("has_photometry"))
         if use_local:
             self._log_local_use()
-            if "dq_flags" in filters:
-                filters["dq_flags"] = self._flag_to_dict(filters["dq_flags"], DQFlags)
             if filters.get("redshift_quality"):
                 filters["redshift_quality"] = self._normalize_quality(filters["redshift_quality"])
             filters.setdefault("limit", 999999)

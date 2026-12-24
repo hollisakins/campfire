@@ -254,12 +254,12 @@ CREATE INDEX IF NOT EXISTS idx_spectra_exposure_time
     ON public.spectra USING btree (exposure_time DESC NULLS LAST);
 
 -- Phase A: filter spectra by DQ flag presence (rare, partial keeps it small).
-CREATE INDEX IF NOT EXISTS idx_spectra_dq_flags
-    ON public.spectra USING btree (dq_flags) WHERE (dq_flags != 0);
+CREATE INDEX IF NOT EXISTS idx_spectra_do_not_use
+    ON public.spectra USING btree (target_name) WHERE do_not_use;
 
 -- B1 (#217): non-published spectra are the rare case (zero in B1, a minority in
 -- B2); a partial index on the exclusion keeps the admin "show draft/revoked"
--- triage cheap, mirroring idx_objects_is_active / idx_spectra_dq_flags. The
+-- triage cheap, mirroring idx_objects_is_active / idx_spectra_do_not_use. The
 -- common published-only path is served as a residual filter while all rows are
 -- published; B2 should add an EXPLAIN-driven partial/covering index on the hot
 -- filter+sort key once real draft volume exists (do NOT guess it here).
@@ -843,7 +843,7 @@ CREATE INDEX IF NOT EXISTS idx_dr_releases_field_published
 CREATE INDEX IF NOT EXISTS idx_dr_mosaics_tag_field
     ON public.dr_mosaics USING btree (tag, field);
 -- The remaining live twins the catalog RPCs sort or filter on
--- (idx_spectra_grating / _snr / _exposure_time / _dq_flags,
+-- (idx_spectra_grating / _snr / _exposure_time / _do_not_use,
 -- idx_objects_redshift_quality, idx_targets_target_id_trgm), plus a tag-less
 -- observation index for dr_observation_references (deploy remove walks every
 -- release for one observation).
@@ -855,8 +855,8 @@ CREATE INDEX IF NOT EXISTS idx_dr_spectra_tag_snr
     ON public.dr_spectra USING btree (tag, signal_to_noise DESC NULLS LAST);
 CREATE INDEX IF NOT EXISTS idx_dr_spectra_tag_exposure_time
     ON public.dr_spectra USING btree (tag, exposure_time DESC NULLS LAST);
-CREATE INDEX IF NOT EXISTS idx_dr_spectra_tag_dq_flags
-    ON public.dr_spectra USING btree (tag, dq_flags) WHERE (dq_flags <> 0);
+CREATE INDEX IF NOT EXISTS idx_dr_spectra_tag_do_not_use
+    ON public.dr_spectra USING btree (tag, target_name) WHERE do_not_use;
 CREATE INDEX IF NOT EXISTS idx_dr_spectra_observation
     ON public.dr_spectra USING btree (observation);
 CREATE INDEX IF NOT EXISTS idx_dr_targets_target_id_trgm

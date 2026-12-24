@@ -59,10 +59,8 @@ describe('compiling', () => {
     const tagItems = readConditions(tags, 'objects').items.filter((it): it is PropertyItem => it.kind === 'property' && it.def.key === 'tag');
     expect(readChoiceState(tagItems)).toEqual({ include: [1, 2], mode: 'all', exclude: [3] });
     // flags: any of two, none of a third
-    const dq = def('spectrum', 'dq_flags');
-    const flags = compileChoice(dq, { include: [1, 4], mode: 'any', exclude: [16] }, 'spectra');
-    expect(flags).toEqual([{ col: 'dq_flags', op: 'anybits', v: 5 }, { col: 'dq_flags', op: 'nobits', v: 16 }]);
-    expect(readChoiceState(readConditions(flags, 'spectra').items as PropertyItem[])).toEqual({ include: [1, 4], mode: 'any', exclude: [16] });
+    const flags = compileChoice(def('line', 'flags'), { include: [1, 4], mode: 'any', exclude: [16] }, 'lines');
+    expect(flags).toEqual([{ col: 'flags', op: 'anybits', v: 5 }, { col: 'flags', op: 'nobits', v: 16 }]);
     expect(o('position', { kind: 'position', ra: 150.1, dec: 2.2, radius: 0.1 })).toEqual(legacyNodes({ coordinate_search: { ra: 150.1, dec: 2.2, radius: 6, radius_unit: 'arcmin' } }, 'objects')[0]);
     expect(o('inspected', { kind: 'bool', value: true })).toEqual(legacyNodes({ inspected_only: true }, 'objects')[0]);
     expect(o('needs_review', { kind: 'bool', value: true })).toEqual(legacyNodes({ needs_review: true }, 'objects')[0]);
@@ -71,7 +69,7 @@ describe('compiling', () => {
     expect(s('grating', { kind: 'choice', values: ['PRISM'] })).toEqual(legacyNodes({ gratings: ['PRISM'] }, 'spectra')[0]);
     expect(s('grating', { kind: 'choice', values: ['PRISM'], not: true })).toEqual(legacyNodes({ gratings: ['PRISM'], gratings_mode: 'none' }, 'spectra')[0]);
     expect(s('snr', { kind: 'range', min: 5, max: null })).toEqual(legacyNodes({ max_snr_min: 5 }, 'spectra')[0]);
-    expect(s('dq_flags', { kind: 'flags', mode: 'none', mask: 5 })).toEqual(legacyNodes({ dq_flags: [1, 4], dq_flags_mode: 'none' }, 'spectra')[0]);
+    expect(s('do_not_use', { kind: 'bool', value: false })).toEqual({ col: 'do_not_use', op: 'eq', v: false });
     expect(s('fresh', { kind: 'bool', value: true })).toEqual({ exists: 'line_fits', where: [{ col: 'stale_redshift', op: 'eq', v: false }] });
     // the object's, at the spectra root: the legacy shapes where one exists, else through its object
     const so = (key: string, value: Parameters<typeof compileProperty>[1]) => compileProperty(def('object', key), value, 'spectra');
@@ -84,7 +82,7 @@ describe('compiling', () => {
     // nothing selects nothing
     expect(o('program', { kind: 'choice', values: [] })).toBeNull();
     expect(o('redshift', { kind: 'range', min: null, max: null })).toBeNull();
-    expect(s('dq_flags', { kind: 'flags', mode: 'any', mask: 0 })).toBeNull();
+    expect(compileProperty(def('line', 'flags'), { kind: 'flags', mode: 'any', mask: 0 }, 'lines')).toBeNull();
   });
 
   it('writes measurements as the Line and Photometry pills did', () => {
@@ -215,7 +213,11 @@ describe('reading', () => {
       ['object', 'field', { kind: 'choice', values: ['f'] }, 'spectra'],
       ['object', 'quality', { kind: 'choice', values: [4] }, 'spectra'],
       ['spectrum', 'grating', { kind: 'choice', values: ['PRISM'], not: true }, 'spectra'],
-      ['spectrum', 'dq_flags', { kind: 'flags', mode: 'all', mask: 3 }, 'spectra'],
+      ['spectrum', 'do_not_use', { kind: 'bool', value: true }, 'spectra'],
+      ['spectrum', 'stuck_shutter', { kind: 'bool', value: false }, 'spectra'],
+      ['spectrum', 'bkg_override', { kind: 'bool', value: true }, 'spectra'],
+      ['spectrum', 'wave_min', { kind: 'range', min: null, max: 1.2 }, 'spectra'],
+      ['spectrum', 'extraction', { kind: 'choice', values: ['boxcar-3px'] }, 'spectra'],
       ['spectrum', 'fresh', { kind: 'bool', value: false }, 'spectra'],
       ['spectrum', 'n_detected', { kind: 'range', min: 2, max: null }, 'spectra'],
       ['spectrum', 'exptime', { kind: 'range', min: 1000, max: 20000 }, 'spectra'],

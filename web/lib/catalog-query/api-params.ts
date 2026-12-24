@@ -43,24 +43,10 @@ function between(col: string, lo: number | null, hi: number | null): TreeNode | 
 }
 
 /**
- * The DQ flag parameters of the spectra list: `dq_flags_include_all`, else
- * `dq_flags_exclude`, else `dq_flags_include_any` (or bare `dq_flags`), each
- * a bitmask.
+ * The quality-flag parameters `do_not_use` replaced. They are refused, not
+ * ignored: a script that excluded flagged spectra would get them all.
  */
-function dqNode(sp: URLSearchParams): TreeNode | null {
-  const mask = (key: string) => {
-    const raw = sp.get(key);
-    if (!raw) return null;
-    const v = parseInt(raw, 10);
-    return Number.isFinite(v) ? v : null;
-  };
-  const all = mask('dq_flags_include_all');
-  if (all !== null) return { col: 'dq_flags', op: 'allbits', v: all };
-  const none = mask('dq_flags_exclude');
-  if (none !== null) return { col: 'dq_flags', op: 'nobits', v: none };
-  const any = mask('dq_flags_include_any') ?? mask('dq_flags');
-  return any !== null ? { col: 'dq_flags', op: 'anybits', v: any } : null;
-}
+const RETIRED_PARAMS = ['dq_flags', 'dq_flags_include_any', 'dq_flags_include_all', 'dq_flags_exclude'];
 
 /**
  * The filter query parameters of a v1 list request as tree nodes against
@@ -112,10 +98,12 @@ export function apiFilterNodes(
     // the objects list's own parameter (the portal has no photo-z pill)
     const photoZ = between('photo_z', num(sp, 'photo_z_min'), num(sp, 'photo_z_max'));
     if (photoZ) nodes.push(photoZ);
-  } else {
-    // the spectra list takes the DQ flags as bitmasks, not the pill's flag list
-    const dq = dqNode(sp);
-    if (dq) nodes.push(dq);
+  }
+  const doNotUse = bool(sp, 'do_not_use');
+  if (doNotUse !== null) {
+    const mark: TreeNode = { col: 'do_not_use', op: 'eq', v: doNotUse };
+    // an object by its spectra: one that is marked, or one that is not
+    nodes.push(root === 'objects' ? { exists: 'spectra', where: [mark] } : mark);
   }
   return nodes;
 }
@@ -131,6 +119,8 @@ export function apiFilterTree(
   q: Record<string, unknown> | null,
   resolved: { programs: string[] | null; listIds: number[] | null },
 ): { tree: Record<string, unknown> | null; error?: string } {
+  const retired = RETIRED_PARAMS.find((p) => sp.has(p));
+  if (retired) return { tree: null, error: `'${retired}' was removed with the quality flags. Use do_not_use=true or do_not_use=false.` };
   const nodes = apiFilterNodes(sp, root, resolved);
   if (nodes.length === 0) return { tree: q };
   if (!q) return { tree: { v: 1, and: nodes } };

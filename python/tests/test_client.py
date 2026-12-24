@@ -154,15 +154,16 @@ class TestQuerySpectra:
         url = mock_api_session.get.call_args.args[0]
         assert url == "/spectra/list"
 
-    def test_query_spectra_dq_flags_param(self, mock_api_session, sample_spectra_response):
+    def test_query_spectra_do_not_use_param(self, mock_api_session, sample_spectra_response):
         mock_api_session.get.return_value = _make_mock_response(
             json_data=sample_spectra_response
         )
-        from campfire.flags import DQFlags
         client = Campfire()
-        client.query_spectra(dq_flags=~DQFlags.CONTAMINATION, remote=True)
+        client.query_spectra(do_not_use=False, remote=True)
         params = mock_api_session.get.call_args.kwargs.get("params", {})
-        assert "dq_flags_exclude" in params
+        assert params["do_not_use"] == "false"
+        client.query_spectra(remote=True)
+        assert "do_not_use" not in mock_api_session.get.call_args.kwargs.get("params", {})
 
 
 class TestMetadataMethods:

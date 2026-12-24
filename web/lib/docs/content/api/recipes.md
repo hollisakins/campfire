@@ -126,7 +126,7 @@ The steps are also available separately: `calibrate_to_photometry()` calibrates 
 `iter_objects()` and `iter_spectra()` return rows one at a time, without building the whole table and without paging by hand. Use them for large results, or to stop early.
 
 ```python
-from campfire import Campfire, DQFlags
+from campfire import Campfire
 
 cf = Campfire()
 
@@ -137,12 +137,12 @@ for row in cf.iter_objects(tags=['hae']):
         n_inspected += 1
 print(f"{n_inspected} secure/probable Hα emitters")
 
-# The first 50 PRISM spectra without contamination or low S/N
+# The first 50 inspected PRISM spectra that are not marked do-not-use
 hits = []
 for row in cf.iter_spectra(
     gratings=['PRISM'],
     inspected_only=True,
-    dq_flags=~DQFlags.CONTAMINATION & ~DQFlags.LOW_SNR,
+    do_not_use=False,
 ):
     hits.append(row)
     if len(hits) >= 50:

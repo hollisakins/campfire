@@ -32,19 +32,6 @@ export const REDSHIFT_QUALITY: QualityDef[] = [
   { value: 4, label: 'Secure', short: 'Secure', icon: '🟢', color: '#28a745', description: 'Redshift definitely correct (>95% confidence)' },
 ];
 
-// Data quality issues (bitmask)
-export const DQ_FLAGS: FlagDef[] = [
-  { key: 'chip_gap', bit: 0, value: 1, label: 'Chip Gap', short: 'GAP', icon: '⚠️', color: '#fff9c4', description: 'Spectrum affected by detector chip gap' },
-  { key: 'contamination', bit: 1, value: 2, label: 'Contamination', short: 'CONTAM', icon: '🚫', color: '#ffe0b2', description: 'Contamination from nearby source or open shutter' },
-  { key: 'stuck_shutter', bit: 2, value: 4, label: 'Stuck Closed Shutter', short: 'CLOSED', icon: '🔒', color: '#ffcdd2', description: 'Possible stuck closed shutter' },
-  { key: 'multiple_sources', bit: 3, value: 8, label: 'Multiple Sources', short: 'MULT', icon: '👥', color: '#b3e5fc', description: 'Multiple sources in slitlet' },
-  { key: 'no_detection', bit: 4, value: 16, label: 'No Detection', short: 'NONE', icon: '❌', color: '#e0e0e0', description: 'No source detected in spectrum' },
-  { key: 'low_snr', bit: 5, value: 32, label: 'Low S/N', short: 'SNR', icon: '📉', color: '#ffecb3', description: 'Low signal-to-noise ratio' },
-  { key: 'spectral_overlap', bit: 6, value: 64, label: 'Spectral Overlap', short: 'OVER', icon: '🔗', color: '#f3e5f5', description: 'Spectral overlap in grating spectrum' },
-  { key: 'prism_corrupted', bit: 7, value: 128, label: 'PRISM Corrupted', short: 'P-BAD', icon: '🌈❌', color: '#ffccbc', description: 'PRISM data corrupted or unusable' },
-  { key: 'grating_corrupted', bit: 8, value: 256, label: 'Grating Corrupted', short: 'G-BAD', icon: '🔴❌', color: '#ffcdd2', description: 'Grating data corrupted or unusable' },
-];
-
 // Per-line flags of the emission-line catalog (line_fits.lines[<line>].flags,
 // lines.flags) — set by `cfpipe nirspec linefit`; mirrors
 // campfire.flags.LineFlags / linefit.FLAG_*.
@@ -72,13 +59,6 @@ export function decodeBitmask(bitmask: number, flags: FlagDef[]): number[] {
   return flags
     .filter(flag => (bitmask & flag.value) !== 0)
     .map(flag => flag.value);
-}
-
-/**
- * Encode an array of flag values into a bitmask
- */
-export function encodeBitmask(values: (string | number)[]): number {
-  return values.reduce<number>((bitmask, value) => bitmask | (typeof value === 'number' ? value : 0), 0);
 }
 
 /**

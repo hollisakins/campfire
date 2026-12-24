@@ -26,7 +26,7 @@ export const MOCK_OBSERVATIONS = [
 const GRATINGS = ['PRISM', 'G140M', 'G235M', 'G395M'] as const;
 
 // Helper to generate random spectra for an object
-function generateSpectra(objectId: string, gratingSet: string[], baseSNR: number, dqFlags: number): Spectrum[] {
+function generateSpectra(objectId: string, gratingSet: string[], baseSNR: number, doNotUse: boolean): Spectrum[] {
   return gratingSet.map((grating) => ({
     spectrum_id: Math.floor(Math.random() * 100000),
     spectrum_name: `${objectId}_${grating.toLowerCase()}`,
@@ -37,7 +37,7 @@ function generateSpectra(objectId: string, gratingSet: string[], baseSNR: number
     signal_to_noise: baseSNR + Math.random() * 10 - 5,
     exposure_time: grating === 'PRISM' ? 2500 + Math.random() * 1000 : 5000 + Math.random() * 2000,
     created_at: '2024-06-15T12:00:00Z',
-    dq_flags: dqFlags,
+    do_not_use: doNotUse,
   }));
 }
 
@@ -48,60 +48,60 @@ function generateMockSpectra(): SpectrumTarget[] {
 
   // High-z objects (z > 7) with various configurations
   const highZConfigs = [
-    { field: 'COSMOS', obs: 'jades_cosmos_p1', program: MOCK_PROGRAMS[0], z: 8.5, quality: 4, snr: 25, gratings: ['PRISM', 'G395M'], features: 34, dqFlags: 0 },
-    { field: 'COSMOS', obs: 'jades_cosmos_p1', program: MOCK_PROGRAMS[0], z: 9.2, quality: 3, snr: 15, gratings: ['PRISM'], features: 2, dqFlags: 32 },
-    { field: 'UDS', obs: 'ember_uds_p4', program: MOCK_PROGRAMS[3], z: 10.1, quality: 4, snr: 35, gratings: ['PRISM', 'G140M', 'G235M', 'G395M'], features: 34, dqFlags: 0 },
-    { field: 'UDS', obs: 'ember_uds_p4', program: MOCK_PROGRAMS[3], z: 7.8, quality: 2, snr: 8, gratings: ['PRISM'], features: 2, dqFlags: 48 },
-    { field: 'GOODS-N', obs: 'ember_goodsn_p1', program: MOCK_PROGRAMS[3], z: 11.5, quality: 3, snr: 12, gratings: ['PRISM', 'G395M'], features: 3, dqFlags: 0 },
-    { field: 'EGS', obs: 'ceers_egs_p1', program: MOCK_PROGRAMS[1], z: 8.9, quality: 4, snr: 42, gratings: ['PRISM', 'G235M', 'G395M'], features: 34, dqFlags: 0 },
-    { field: 'EGS', obs: 'ceers_egs_p1', program: MOCK_PROGRAMS[1], z: 7.3, quality: 4, snr: 55, gratings: ['PRISM', 'G140M', 'G235M', 'G395M'], features: 35, dqFlags: 0 },
-    { field: 'COSMOS', obs: 'capers_cosmos_p1', program: MOCK_PROGRAMS[2], z: 9.8, quality: 2, snr: 6, gratings: ['PRISM'], features: 2, dqFlags: 32 },
+    { field: 'COSMOS', obs: 'jades_cosmos_p1', program: MOCK_PROGRAMS[0], z: 8.5, quality: 4, snr: 25, gratings: ['PRISM', 'G395M'], features: 34, doNotUse: false },
+    { field: 'COSMOS', obs: 'jades_cosmos_p1', program: MOCK_PROGRAMS[0], z: 9.2, quality: 3, snr: 15, gratings: ['PRISM'], features: 2, doNotUse: true },
+    { field: 'UDS', obs: 'ember_uds_p4', program: MOCK_PROGRAMS[3], z: 10.1, quality: 4, snr: 35, gratings: ['PRISM', 'G140M', 'G235M', 'G395M'], features: 34, doNotUse: false },
+    { field: 'UDS', obs: 'ember_uds_p4', program: MOCK_PROGRAMS[3], z: 7.8, quality: 2, snr: 8, gratings: ['PRISM'], features: 2, doNotUse: true },
+    { field: 'GOODS-N', obs: 'ember_goodsn_p1', program: MOCK_PROGRAMS[3], z: 11.5, quality: 3, snr: 12, gratings: ['PRISM', 'G395M'], features: 3, doNotUse: false },
+    { field: 'EGS', obs: 'ceers_egs_p1', program: MOCK_PROGRAMS[1], z: 8.9, quality: 4, snr: 42, gratings: ['PRISM', 'G235M', 'G395M'], features: 34, doNotUse: false },
+    { field: 'EGS', obs: 'ceers_egs_p1', program: MOCK_PROGRAMS[1], z: 7.3, quality: 4, snr: 55, gratings: ['PRISM', 'G140M', 'G235M', 'G395M'], features: 35, doNotUse: false },
+    { field: 'COSMOS', obs: 'capers_cosmos_p1', program: MOCK_PROGRAMS[2], z: 9.8, quality: 2, snr: 6, gratings: ['PRISM'], features: 2, doNotUse: true },
   ];
 
   // Mid-z objects (3 < z < 7)
   const midZConfigs = [
-    { field: 'COSMOS', obs: 'jades_cosmos_p2', program: MOCK_PROGRAMS[0], z: 5.2, quality: 4, snr: 45, gratings: ['PRISM', 'G235M', 'G395M'], features: 32, dqFlags: 0 },
-    { field: 'COSMOS', obs: 'jades_cosmos_p2', program: MOCK_PROGRAMS[0], z: 4.8, quality: 4, snr: 38, gratings: ['PRISM', 'G395M'], features: 36, dqFlags: 0 },
-    { field: 'COSMOS', obs: 'jades_cosmos_p1', program: MOCK_PROGRAMS[0], z: 6.1, quality: 3, snr: 22, gratings: ['PRISM', 'G395M'], features: 34, dqFlags: 0 },
-    { field: 'UDS', obs: 'ember_uds_p4', program: MOCK_PROGRAMS[3], z: 5.5, quality: 4, snr: 52, gratings: ['PRISM', 'G140M', 'G235M', 'G395M'], features: 33, dqFlags: 0 },
-    { field: 'UDS', obs: 'ember_uds_p4', program: MOCK_PROGRAMS[3], z: 4.2, quality: 4, snr: 68, gratings: ['PRISM', 'G395M'], features: 32, dqFlags: 0 },
-    { field: 'EGS', obs: 'ceers_egs_p1', program: MOCK_PROGRAMS[1], z: 3.8, quality: 4, snr: 75, gratings: ['PRISM', 'G140M', 'G235M', 'G395M'], features: 40, dqFlags: 0 },
-    { field: 'EGS', obs: 'ceers_egs_p1', program: MOCK_PROGRAMS[1], z: 6.5, quality: 3, snr: 18, gratings: ['PRISM', 'G235M'], features: 34, dqFlags: 2 },
-    { field: 'GOODS-S', obs: 'jades_cosmos_p1', program: MOCK_PROGRAMS[0], z: 4.0, quality: 4, snr: 48, gratings: ['PRISM', 'G395M'], features: 36, dqFlags: 0 },
-    { field: 'GOODS-N', obs: 'ember_goodsn_p1', program: MOCK_PROGRAMS[3], z: 5.8, quality: 2, snr: 11, gratings: ['PRISM'], features: 16, dqFlags: 32 },
-    { field: 'COSMOS', obs: 'capers_cosmos_p1', program: MOCK_PROGRAMS[2], z: 3.5, quality: 4, snr: 82, gratings: ['PRISM', 'G140M', 'G235M', 'G395M'], features: 41, dqFlags: 0 },
+    { field: 'COSMOS', obs: 'jades_cosmos_p2', program: MOCK_PROGRAMS[0], z: 5.2, quality: 4, snr: 45, gratings: ['PRISM', 'G235M', 'G395M'], features: 32, doNotUse: false },
+    { field: 'COSMOS', obs: 'jades_cosmos_p2', program: MOCK_PROGRAMS[0], z: 4.8, quality: 4, snr: 38, gratings: ['PRISM', 'G395M'], features: 36, doNotUse: false },
+    { field: 'COSMOS', obs: 'jades_cosmos_p1', program: MOCK_PROGRAMS[0], z: 6.1, quality: 3, snr: 22, gratings: ['PRISM', 'G395M'], features: 34, doNotUse: false },
+    { field: 'UDS', obs: 'ember_uds_p4', program: MOCK_PROGRAMS[3], z: 5.5, quality: 4, snr: 52, gratings: ['PRISM', 'G140M', 'G235M', 'G395M'], features: 33, doNotUse: false },
+    { field: 'UDS', obs: 'ember_uds_p4', program: MOCK_PROGRAMS[3], z: 4.2, quality: 4, snr: 68, gratings: ['PRISM', 'G395M'], features: 32, doNotUse: false },
+    { field: 'EGS', obs: 'ceers_egs_p1', program: MOCK_PROGRAMS[1], z: 3.8, quality: 4, snr: 75, gratings: ['PRISM', 'G140M', 'G235M', 'G395M'], features: 40, doNotUse: false },
+    { field: 'EGS', obs: 'ceers_egs_p1', program: MOCK_PROGRAMS[1], z: 6.5, quality: 3, snr: 18, gratings: ['PRISM', 'G235M'], features: 34, doNotUse: true },
+    { field: 'GOODS-S', obs: 'jades_cosmos_p1', program: MOCK_PROGRAMS[0], z: 4.0, quality: 4, snr: 48, gratings: ['PRISM', 'G395M'], features: 36, doNotUse: false },
+    { field: 'GOODS-N', obs: 'ember_goodsn_p1', program: MOCK_PROGRAMS[3], z: 5.8, quality: 2, snr: 11, gratings: ['PRISM'], features: 16, doNotUse: true },
+    { field: 'COSMOS', obs: 'capers_cosmos_p1', program: MOCK_PROGRAMS[2], z: 3.5, quality: 4, snr: 82, gratings: ['PRISM', 'G140M', 'G235M', 'G395M'], features: 41, doNotUse: false },
   ];
 
   // Low-z objects (z < 3)
   const lowZConfigs = [
-    { field: 'COSMOS', obs: 'jades_cosmos_p1', program: MOCK_PROGRAMS[0], z: 2.1, quality: 4, snr: 95, gratings: ['PRISM', 'G140M', 'G235M', 'G395M'], features: 44, dqFlags: 0 },
-    { field: 'COSMOS', obs: 'jades_cosmos_p2', program: MOCK_PROGRAMS[0], z: 1.5, quality: 4, snr: 88, gratings: ['PRISM', 'G395M'], features: 12, dqFlags: 0 },
-    { field: 'UDS', obs: 'ember_uds_p4', program: MOCK_PROGRAMS[3], z: 0.8, quality: 4, snr: 120, gratings: ['PRISM', 'G140M', 'G235M', 'G395M'], features: 12, dqFlags: 0 },
-    { field: 'UDS', obs: 'ember_uds_p4', program: MOCK_PROGRAMS[3], z: 2.3, quality: 4, snr: 65, gratings: ['PRISM', 'G235M', 'G395M'], features: 40, dqFlags: 0 },
-    { field: 'EGS', obs: 'ceers_egs_p1', program: MOCK_PROGRAMS[1], z: 1.2, quality: 4, snr: 105, gratings: ['PRISM', 'G140M', 'G235M', 'G395M'], features: 44, dqFlags: 0 },
-    { field: 'EGS', obs: 'ceers_egs_p1', program: MOCK_PROGRAMS[1], z: 2.8, quality: 3, snr: 32, gratings: ['PRISM', 'G395M'], features: 36, dqFlags: 0 },
-    { field: 'GOODS-S', obs: 'jades_cosmos_p2', program: MOCK_PROGRAMS[0], z: 0.5, quality: 4, snr: 150, gratings: ['PRISM', 'G140M', 'G235M', 'G395M'], features: 12, dqFlags: 0 },
-    { field: 'COSMOS', obs: 'capers_cosmos_p1', program: MOCK_PROGRAMS[2], z: 1.8, quality: 4, snr: 72, gratings: ['PRISM', 'G235M', 'G395M'], features: 40, dqFlags: 0 },
+    { field: 'COSMOS', obs: 'jades_cosmos_p1', program: MOCK_PROGRAMS[0], z: 2.1, quality: 4, snr: 95, gratings: ['PRISM', 'G140M', 'G235M', 'G395M'], features: 44, doNotUse: false },
+    { field: 'COSMOS', obs: 'jades_cosmos_p2', program: MOCK_PROGRAMS[0], z: 1.5, quality: 4, snr: 88, gratings: ['PRISM', 'G395M'], features: 12, doNotUse: false },
+    { field: 'UDS', obs: 'ember_uds_p4', program: MOCK_PROGRAMS[3], z: 0.8, quality: 4, snr: 120, gratings: ['PRISM', 'G140M', 'G235M', 'G395M'], features: 12, doNotUse: false },
+    { field: 'UDS', obs: 'ember_uds_p4', program: MOCK_PROGRAMS[3], z: 2.3, quality: 4, snr: 65, gratings: ['PRISM', 'G235M', 'G395M'], features: 40, doNotUse: false },
+    { field: 'EGS', obs: 'ceers_egs_p1', program: MOCK_PROGRAMS[1], z: 1.2, quality: 4, snr: 105, gratings: ['PRISM', 'G140M', 'G235M', 'G395M'], features: 44, doNotUse: false },
+    { field: 'EGS', obs: 'ceers_egs_p1', program: MOCK_PROGRAMS[1], z: 2.8, quality: 3, snr: 32, gratings: ['PRISM', 'G395M'], features: 36, doNotUse: false },
+    { field: 'GOODS-S', obs: 'jades_cosmos_p2', program: MOCK_PROGRAMS[0], z: 0.5, quality: 4, snr: 150, gratings: ['PRISM', 'G140M', 'G235M', 'G395M'], features: 12, doNotUse: false },
+    { field: 'COSMOS', obs: 'capers_cosmos_p1', program: MOCK_PROGRAMS[2], z: 1.8, quality: 4, snr: 72, gratings: ['PRISM', 'G235M', 'G395M'], features: 40, doNotUse: false },
   ];
 
   // Special cases: LRDs, broad-line AGN, problematic data
   const specialConfigs = [
-    { field: 'COSMOS', obs: 'jades_cosmos_p1', program: MOCK_PROGRAMS[0], z: 5.5, quality: 4, snr: 28, gratings: ['PRISM', 'G395M'], features: 48, dqFlags: 0 }, // LRD + broad line
-    { field: 'UDS', obs: 'ember_uds_p4', program: MOCK_PROGRAMS[3], z: 4.2, quality: 4, snr: 35, gratings: ['PRISM', 'G235M', 'G395M'], features: 48, dqFlags: 0 }, // LRD
-    { field: 'EGS', obs: 'ceers_egs_p1', program: MOCK_PROGRAMS[1], z: 3.1, quality: 4, snr: 62, gratings: ['PRISM', 'G140M', 'G235M', 'G395M'], features: 32, dqFlags: 0 }, // Broad line AGN
-    { field: 'COSMOS', obs: 'jades_cosmos_p2', program: MOCK_PROGRAMS[0], z: null, quality: 1, snr: 3, gratings: ['PRISM'], features: 0, dqFlags: 16 }, // No detection
-    { field: 'UDS', obs: 'ember_uds_p4', program: MOCK_PROGRAMS[3], z: null, quality: 1, snr: 5, gratings: ['PRISM', 'G395M'], features: 0, dqFlags: 48 }, // Low SNR + no detection
-    { field: 'GOODS-N', obs: 'ember_goodsn_p1', program: MOCK_PROGRAMS[3], z: 6.8, quality: 2, snr: 14, gratings: ['PRISM'], features: 2, dqFlags: 3 }, // Chip gap + contamination
-    { field: 'COSMOS', obs: 'capers_cosmos_p1', program: MOCK_PROGRAMS[2], z: 2.5, quality: 3, snr: 25, gratings: ['PRISM', 'G395M'], features: 32, dqFlags: 8 }, // Multiple sources
+    { field: 'COSMOS', obs: 'jades_cosmos_p1', program: MOCK_PROGRAMS[0], z: 5.5, quality: 4, snr: 28, gratings: ['PRISM', 'G395M'], features: 48, doNotUse: false }, // LRD + broad line
+    { field: 'UDS', obs: 'ember_uds_p4', program: MOCK_PROGRAMS[3], z: 4.2, quality: 4, snr: 35, gratings: ['PRISM', 'G235M', 'G395M'], features: 48, doNotUse: false }, // LRD
+    { field: 'EGS', obs: 'ceers_egs_p1', program: MOCK_PROGRAMS[1], z: 3.1, quality: 4, snr: 62, gratings: ['PRISM', 'G140M', 'G235M', 'G395M'], features: 32, doNotUse: false }, // Broad line AGN
+    { field: 'COSMOS', obs: 'jades_cosmos_p2', program: MOCK_PROGRAMS[0], z: null, quality: 1, snr: 3, gratings: ['PRISM'], features: 0, doNotUse: true }, // No detection
+    { field: 'UDS', obs: 'ember_uds_p4', program: MOCK_PROGRAMS[3], z: null, quality: 1, snr: 5, gratings: ['PRISM', 'G395M'], features: 0, doNotUse: true }, // Low SNR + no detection
+    { field: 'GOODS-N', obs: 'ember_goodsn_p1', program: MOCK_PROGRAMS[3], z: 6.8, quality: 2, snr: 14, gratings: ['PRISM'], features: 2, doNotUse: true }, // Chip gap + contamination
+    { field: 'COSMOS', obs: 'capers_cosmos_p1', program: MOCK_PROGRAMS[2], z: 2.5, quality: 3, snr: 25, gratings: ['PRISM', 'G395M'], features: 32, doNotUse: true }, // Multiple sources
   ];
 
   // Not inspected objects
   const notInspectedConfigs = [
-    { field: 'COSMOS', obs: 'jades_cosmos_p1', program: MOCK_PROGRAMS[0], z: 4.5, quality: 0, snr: 18, gratings: ['PRISM'], features: 0, dqFlags: 0 },
-    { field: 'COSMOS', obs: 'jades_cosmos_p2', program: MOCK_PROGRAMS[0], z: 3.2, quality: 0, snr: 22, gratings: ['PRISM', 'G395M'], features: 0, dqFlags: 0 },
-    { field: 'UDS', obs: 'ember_uds_p4', program: MOCK_PROGRAMS[3], z: 5.8, quality: 0, snr: 12, gratings: ['PRISM'], features: 0, dqFlags: 0 },
-    { field: 'EGS', obs: 'ceers_egs_p1', program: MOCK_PROGRAMS[1], z: 2.1, quality: 0, snr: 45, gratings: ['PRISM', 'G235M'], features: 0, dqFlags: 0 },
-    { field: 'GOODS-S', obs: 'jades_cosmos_p1', program: MOCK_PROGRAMS[0], z: 7.2, quality: 0, snr: 8, gratings: ['PRISM'], features: 0, dqFlags: 0 },
+    { field: 'COSMOS', obs: 'jades_cosmos_p1', program: MOCK_PROGRAMS[0], z: 4.5, quality: 0, snr: 18, gratings: ['PRISM'], features: 0, doNotUse: false },
+    { field: 'COSMOS', obs: 'jades_cosmos_p2', program: MOCK_PROGRAMS[0], z: 3.2, quality: 0, snr: 22, gratings: ['PRISM', 'G395M'], features: 0, doNotUse: false },
+    { field: 'UDS', obs: 'ember_uds_p4', program: MOCK_PROGRAMS[3], z: 5.8, quality: 0, snr: 12, gratings: ['PRISM'], features: 0, doNotUse: false },
+    { field: 'EGS', obs: 'ceers_egs_p1', program: MOCK_PROGRAMS[1], z: 2.1, quality: 0, snr: 45, gratings: ['PRISM', 'G235M'], features: 0, doNotUse: false },
+    { field: 'GOODS-S', obs: 'jades_cosmos_p1', program: MOCK_PROGRAMS[0], z: 7.2, quality: 0, snr: 8, gratings: ['PRISM'], features: 0, doNotUse: false },
   ];
 
   // Combine all configs
@@ -127,7 +127,7 @@ function generateMockSpectra(): SpectrumTarget[] {
       snr,
       gratings: [...gratings],
       features: Math.floor(Math.random() * 64),
-      dqFlags: Math.random() < 0.2 ? Math.floor(Math.random() * 512) : 0,
+      doNotUse: Math.random() < 0.1,
     });
   }
 
@@ -135,7 +135,7 @@ function generateMockSpectra(): SpectrumTarget[] {
   for (const config of allConfigs) {
     const sourceId = 100000 + Math.floor(Math.random() * 900000);
     const objectId = `${config.obs}_${sourceId}`;
-    const spectra = generateSpectra(objectId, config.gratings, config.snr, config.dqFlags);
+    const spectra = generateSpectra(objectId, config.gratings, config.snr, config.doNotUse);
     const maxSnr = Math.max(...spectra.map(s => s.signal_to_noise || 0));
     const totalExptime = spectra.reduce((sum, s) => sum + ((s as Spectrum & { exptime?: number }).exptime || 0), 0);
 
@@ -185,8 +185,7 @@ export interface MockFilterOptions {
   max_snr_max?: number | null;
   max_exposure_time_min?: number | null;
   max_exposure_time_max?: number | null;
-  dq_flags?: number[];
-  dq_flags_mode?: FilterMode;
+  do_not_use?: boolean | null;
   inspected_only?: boolean | null;
   search?: string;
 }
@@ -257,20 +256,9 @@ export function applyFiltersToMockData(
       if (!obj.max_exposure_time || obj.max_exposure_time > filters.max_exposure_time_max) return false;
     }
 
-    // DQ flags bitmask with mode
-    if (filters.dq_flags && filters.dq_flags.length > 0) {
-      const mask = filters.dq_flags.reduce((acc, v) => acc | v, 0);
-      const mode = filters.dq_flags_mode || 'any';
-      // DQ flags are per spectrum
-      const flags = obj.spectra.reduce((acc, sp) => acc | (sp.dq_flags ?? 0), 0);
-
-      if (mode === 'any') {
-        if ((flags & mask) === 0) return false;
-      } else if (mode === 'all') {
-        if ((flags & mask) !== mask) return false;
-      } else if (mode === 'none') {
-        if ((flags & mask) !== 0) return false;
-      }
+    // The do-not-use mark, on any of the object's spectra
+    if (filters.do_not_use !== undefined && filters.do_not_use !== null) {
+      if (obj.spectra.some(sp => sp.do_not_use) !== filters.do_not_use) return false;
     }
 
     // Inspected only

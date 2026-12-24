@@ -17,7 +17,7 @@ npm run typecheck && npm run db-check && npm test && npm run build   # what CI's
 | `lib/server/` | Server-only shared logic (`import 'server-only'`) used by routes and actions |
 | `lib/auth/` | Identity resolution (`identity.ts`) and the per-user access memo (`access-context.ts`) |
 | `lib/types.ts`, `lib/actions/spectra-types.ts` | DB row types; sort columns |
-| `lib/flags.ts` | Bitmask flags (spectral features, object flags, DQ) and the quality enum |
+| `lib/flags.ts` | The emission-line flags and the redshift-quality enum |
 | `lib/catalog-query/` | The catalog predicate tree and its filter vocabulary |
 | `components/filters/` | Filter bar, chips, Advanced Filters modal |
 | `components/spectra/plotting-utils.ts` | Spectrum plotting helpers |

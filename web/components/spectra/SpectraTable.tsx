@@ -20,7 +20,7 @@ import { SpectrumThumbnailInline } from './SpectrumThumbnailInline';
 import { SpectraTableRow } from './SpectraTableRow';
 import { StalenessBadge } from './StalenessBadge';
 import { PinButton } from './PinButton';
-import { DQ_FLAGS, decodeBitmask } from '@/lib/flags';
+import { DoNotUseBadge } from './DoNotUseControl';
 import { lineLabel } from '@/lib/linelist';
 import type { SortColumn, SortDirection, ViewMode } from '@/lib/actions/spectra-types';
 import { defaultSortColumn, measurementSort } from '@/lib/actions/spectra-types';
@@ -57,7 +57,7 @@ const SPECTRA_MODE_COLUMNS: ColumnDefinition[] = [
   { id: 'redshift_auto', label: 'Redshift (auto)', defaultVisible: true },
   { id: 'signal_to_noise', label: 'S/N', defaultVisible: true },
   { id: 'exposure_time', label: 'Exp. Time', defaultVisible: true },
-  { id: 'dq_flags', label: 'DQ', defaultVisible: true },
+  { id: 'do_not_use', label: 'Do not use', defaultVisible: true },
   { id: 'observation', label: 'Observation', defaultVisible: false },
   { id: 'spectrum_thumbnail', label: 'Spectrum', defaultVisible: true },
 ];
@@ -686,34 +686,16 @@ export const SpectraTable: React.FC<SpectraTableProps> = ({
         },
         sortingFn: (a, b) => ((a.original.spectra[0]?.redshift_auto ?? -1) - (b.original.spectra[0]?.redshift_auto ?? -1)),
       } satisfies ColumnDef<SpectrumTarget>] : []),
-      // Spectra mode: per-spectrum DQ flags column
+      // Spectra mode: the do-not-use mark
       ...(isSpectraMode ? [{
-        id: 'dq_flags',
-        minSize: 130,
-        accessorFn: (row: SpectrumTarget) => row.spectra[0]?.dq_flags ?? 0,
-        header: () => <span>DQ</span>,
-        cell: ({ row }: { row: { original: SpectrumTarget } }) => {
-          const mask = row.original.spectra[0]?.dq_flags ?? 0;
-          if (mask === 0) {
-            return <span className="text-xs text-text-secondary dark:text-text-tertiary">—</span>;
-          }
-          const active = decodeBitmask(mask, DQ_FLAGS);
-          const defs = DQ_FLAGS.filter(f => active.includes(f.value));
-          return (
-            <div className="flex flex-wrap gap-1 max-w-[180px]">
-              {defs.map(f => (
-                <span
-                  key={f.key}
-                  className="inline-flex items-center gap-0.5 px-1.5 py-0.5 rounded text-[10px] font-medium"
-                  style={{ backgroundColor: f.color, color: '#1a1a1a' }}
-                  title={f.description}
-                >
-                  {f.icon} {f.short}
-                </span>
-              ))}
-            </div>
-          );
-        },
+        id: 'do_not_use',
+        minSize: 110,
+        accessorFn: (row: SpectrumTarget) => row.spectra[0]?.do_not_use ?? false,
+        header: () => <span className="normal-case">Do not use</span>,
+        cell: ({ row }: { row: { original: SpectrumTarget } }) =>
+          row.original.spectra[0]?.do_not_use
+            ? <DoNotUseBadge />
+            : <span className="text-xs text-text-secondary">—</span>,
         enableSorting: false,
       } satisfies ColumnDef<SpectrumTarget>] : []),
       // Objects mode: n_targets column

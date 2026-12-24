@@ -811,18 +811,18 @@ CREATE POLICY "admin_spectra_delete"
   USING ((SELECT public.is_admin()));
 
 -- Users with can_inspect may update spectra whose parent target is in an
--- accessible program. Column scope is restricted to dq_flags (and the
--- trigger-maintained updated_at) by enforce_spectra_dq_user_update_scope
+-- accessible program. Column scope is restricted to the do-not-use mark (and
+-- the trigger-maintained updated_at) by enforce_spectra_user_update_scope
 -- in triggers.sql — Postgres RLS does not support per-column UPDATE
 -- policies. Mirrors update_objects_by_access.
-DROP POLICY IF EXISTS "update_spectra_dq_by_access" ON spectra;
-CREATE POLICY "update_spectra_dq_by_access"
+DROP POLICY IF EXISTS "update_spectra_mark_by_access" ON spectra;
+CREATE POLICY "update_spectra_mark_by_access"
   ON spectra FOR UPDATE TO authenticated
   USING (
     (SELECT public.can_inspect())
     -- Perf T2-A (#504): row-local, same as select_spectra_by_access.
     AND program_slug = ANY((SELECT public.accessible_program_slugs())::text[])
-    -- B1 (#217): a non-admin inspector cannot set DQ flags on an unpublished
+    -- B1 (#217): a non-admin inspector cannot mark an unpublished
     -- spectrum (can't see it via the select policy either).
     AND (deploy_status = 'published' OR (SELECT public.is_admin()))
   )

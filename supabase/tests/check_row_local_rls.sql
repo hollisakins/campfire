@@ -228,14 +228,14 @@ BEGIN
     RAISE EXCEPTION 'ordinary user sees % (expected %)', v, v_expected;
   END IF;
 
-  -- DQ update path: allowed on a visible published spectrum ...
-  UPDATE spectra SET dq_flags = 1 WHERE target_name = 'zzz_rl_pub_t1' AND grating = 'prism_clear';
+  -- The do-not-use mark: allowed on a visible published spectrum ...
+  UPDATE spectra SET do_not_use = true WHERE target_name = 'zzz_rl_pub_t1' AND grating = 'prism_clear';
   GET DIAGNOSTICS n = ROW_COUNT;
   IF n <> 1 THEN
-    RAISE EXCEPTION 'inspector could not set dq_flags on a visible published spectrum (rows=%)', n;
+    RAISE EXCEPTION 'inspector could not mark a visible published spectrum (rows=%)', n;
   END IF;
   -- ... a no-op on a private one (invisible, so 0 rows rather than an error) ...
-  UPDATE spectra SET dq_flags = 1 WHERE target_name = 'zzz_rl_priv_t1';
+  UPDATE spectra SET do_not_use = true WHERE target_name = 'zzz_rl_priv_t1';
   GET DIAGNOSTICS n = ROW_COUNT;
   IF n <> 0 THEN
     RAISE EXCEPTION 'inspector updated % private spectra', n;

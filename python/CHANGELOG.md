@@ -17,6 +17,19 @@ pip install campfire-jwst==X.Y.Z
 
 ## Unreleased
 
+- **The data-quality flags are replaced by one mark, `do_not_use`.** An
+  inspector sets it on a spectrum that should not be used for measurements,
+  whatever its redshift quality. `query_spectra(do_not_use=False)` leaves the
+  marked spectra out, `True` returns only those; `query_objects` takes it too.
+  `DQFlags`, `FlagQuery`, `list_flags`, `decode_flags`, `encode_flags`, the
+  `dq_flags` argument and the `dq_flags` column are gone (#50).
+- **Every spectrum says what it covers and how it was made**: `wave_min` and
+  `wave_max`, the detector gap (`gap_min`, `gap_max`), `extraction`, and
+  whether a shutter was stuck closed or the background nods were set by hand
+  (`has_stuck_shutter`, `has_bkg_override`), in `query_spectra`, on `Spectrum`
+  and in `meta/spectra.csv` (#50).
+- **This client reads catalog model 3.** The local catalog is rebuilt at the
+  next `campfire sync`; downloaded files stay.
 - **Tags can be created, edited and deleted from Python.** `cf.create_tag`,
   `cf.edit_tag` and `cf.delete_tag`, and `campfire tag create | edit | delete`,
   work on tags you created. A new tag is private. `edit_tag` changes the name,
@@ -157,7 +170,7 @@ pip install campfire-jwst==X.Y.Z
   rows in the flag history (left from before inspection moved to objects) as
   user state, so a target the new reduction dropped (e.g. all shutters stuck
   closed) stayed live with its old spectrum if anyone had ever inspected it.
-  Comments, DQ flags and other flag history still keep a row.
+  Comments, a do-not-use mark and flag history still keep a row.
 - **Reducers: a field's map holds bands at different pixel scales.**
   `campfire fitsgl build` takes each filter at its own scale: one with no
   mosaic at `--pixel-scale` (MIRI and WFC3/IR are combined at 60 mas) joins at
@@ -294,7 +307,7 @@ pip install campfire-jwst==X.Y.Z
   table no longer exists). `campfire deploy objects split --move` takes
   target names, and `--object` / `--into` take an object's name or its
   integer key. `campfire deploy remove` refuses when spectra of the
-  observation were inspected (reviewed at the last inspection, DQ-flagged,
+  observation were inspected (reviewed at the last inspection, marked do-not-use,
   an unpublished spectrum that existed when its object was last inspected,
   or any spectrum of an inspected object with no record of what its
   inspection covered) unless `--force`.

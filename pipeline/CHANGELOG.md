@@ -430,6 +430,13 @@ published to PyPI when that PR merges.
   found.
 
 ### Infrastructure
+- **The NIRSpec summary records what each spectrum covers and how it was
+  made.** New columns, read from the `_spec.fits` files: `wave_min` and
+  `wave_max` of the valid pixels, the detector gap (`gap_min`, `gap_max`),
+  `extraction`, and `exposures`, one entry per exposure with its exposure
+  time, the nods subtracted as background, whether a person chose them, and
+  its stuck-closed shutters. `cfpipe nirspec summary` adds them to an
+  existing reduction; no spectrum changes (#50).
 - **The version lookup waits for a slow git.** Git's first access on a fresh
   node can outlast 30 s on NFS, and the run's products were then stamped
   `+unresolved`. It is now tried again, for up to 5 minutes in all (#576).

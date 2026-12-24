@@ -19,10 +19,6 @@ from ..exceptions import (
     NotFoundError,
     ValidationError,
 )
-from ..flags import (
-    DQFlags,
-    parse_flag_input,
-)
 from .session import APISession
 
 
@@ -144,7 +140,7 @@ def _build_query_params(
     redshift_range: Optional[Tuple[float, float]] = None,
     redshift_quality: Optional[List[int]] = None,
     max_snr_range: Optional[Tuple[float, float]] = None,
-    dq_flags=None,
+    do_not_use: Optional[bool] = None,
     tags: Optional[List[str]] = None,
     inspected_only: Optional[bool] = None,
     has_photometry: Optional[bool] = None,
@@ -207,9 +203,8 @@ def _build_query_params(
     if redshift_quality:
         params["redshift_quality"] = ",".join(str(q) for q in redshift_quality)
 
-    dq_query = parse_flag_input(dq_flags, DQFlags)
-    if dq_query:
-        params.update(dq_query.to_params("dq_flags"))
+    if do_not_use is not None:
+        params["do_not_use"] = "true" if do_not_use else "false"
 
     if tags:
         params["lists"] = ",".join(tags)

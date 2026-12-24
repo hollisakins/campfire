@@ -1,9 +1,11 @@
 -- Guard: the needs-review rule.
 --
--- An object signed off at quality 1-3 needs review iff its published member
+-- An object signed off at quality 1-3 needs review if its published member
 -- spectrum set differs from the set the inspector saw at sign-off. Quality 4
--- never badges, reprocessing never badges, a draft spectrum is not "new data",
--- and every sign-off path re-stamps the reviewed set through the trigger.
+-- does not badge, reprocessing does not badge, a draft spectrum is not "new
+-- data", and every sign-off path re-stamps the reviewed set through the
+-- trigger. (The other reason, a changed spectrum marked do-not-use:
+-- check_do_not_use.sql.)
 --
 -- Seed-independent: builds its own field with two objects.
 --

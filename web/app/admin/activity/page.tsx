@@ -20,7 +20,8 @@ const FIELD_OPTIONS: FilterOption[] = [
   { value: 'redshift_quality', label: 'Redshift Quality' },
   { value: 'redshift_inspected', label: 'Redshift (Manual)' },
   { value: 'spectral_features', label: 'Spectral Features' },
-  { value: 'dq_flags', label: 'DQ Flags' },
+  { value: 'do_not_use', label: 'Do Not Use' },
+  { value: 'dq_flags', label: 'Data Quality' },
 ];
 
 export default function AdminActivityPage() {

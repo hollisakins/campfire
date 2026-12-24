@@ -8,7 +8,7 @@ import { cdnFrontBase } from '@/lib/server/cdn-front';
 import { apertureShape, shutterState } from '@/lib/utils/shutter-overlay';
 import { archivedMember, canonicalOrNull, releaseFrontUrls, type ReleaseMember } from '@/lib/server/dr-files';
 import type { SpectrumSidecarUrls } from '@/lib/spectrum-sidecars';
-import type { ObjectHeader, ObjectMemberTarget, Spectrum, SpectrumTarget } from '@/lib/types';
+import type { ObjectHeader, ObjectMemberTarget, Spectrum, CombinedExposure, SpectrumTarget } from '@/lib/types';
 import {
   MAX_PAGE_SIZE, NO_PHOTOMETRY, NO_PHOTOMETRY_HEADER, asksForPhotometry, bestLines, containsPattern, filterOptionsOf, lineSort, listError,
   measurementColumns, measurementsWanted, num, rowsIn, separationDeg, str, strings,
@@ -52,7 +52,18 @@ function spectrumOf(s: Row): Spectrum {
     redshift_auto: num(s.redshift_auto),
     chi2_min: num(s.chi2_min),
     confidence: num(s.confidence),
-    dq_flags: Number(s.dq_flags ?? 0),
+    do_not_use: s.do_not_use === true,
+    do_not_use_note: str(s.do_not_use_note),
+    do_not_use_by: str(s.do_not_use_by),
+    do_not_use_at: str(s.do_not_use_at),
+    wave_min: num(s.wave_min),
+    wave_max: num(s.wave_max),
+    gap_min: num(s.gap_min),
+    gap_max: num(s.gap_max),
+    extraction: str(s.extraction),
+    exposures: Array.isArray(s.exposures) ? (s.exposures as CombinedExposure[]) : null,
+    has_stuck_shutter: s.has_stuck_shutter === true,
+    has_bkg_override: s.has_bkg_override === true,
     thumbnail_svg_fnu: str(s.thumbnail_svg_fnu),
     thumbnail_svg_flambda: str(s.thumbnail_svg_flambda),
   };

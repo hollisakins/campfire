@@ -1767,6 +1767,60 @@ WHERE t.target_name ~ '_[0-9]+$';
 """
 
 
+_COVERAGE_FIXTURE_SQL = """-- Coverage, extraction and exposures of every seeded spectrum (made up; the
+-- sample carries none, deploy reads them from the file): some with a stuck
+-- shutter, some with a background chosen by hand.
+UPDATE public.spectra s SET
+  wave_min = c.lo, wave_max = c.hi,
+  gap_min = CASE WHEN c.always_gap OR s.spectrum_id % 4 = 0 THEN c.gap_lo END,
+  gap_max = CASE WHEN c.always_gap OR s.spectrum_id % 4 = 0 THEN c.gap_hi END,
+  extraction = CASE WHEN s.spectrum_id % 6 = 0 THEN 'boxcar-3px' ELSE 'optimal' END,
+  exposures = (
+    SELECT jsonb_agg(jsonb_build_object(
+      'name', format('jw%s001001_03101_%s_nrs1', lpad(ob.jwst_program_id::text, 5, '0'), lpad(n::text, 5, '0')),
+      'exptime', round((s.exposure_time / 3)::numeric, 1),
+      'bkg', CASE WHEN s.spectrum_id % 5 = 0 AND n = 3 THEN '[]'::jsonb
+                  WHEN s.spectrum_id % 5 = 0 THEN jsonb_build_array(3 - n)
+                  ELSE (SELECT jsonb_agg(m) FROM generate_series(1, 3) m WHERE m <> n) END,
+      'bkg_override', s.spectrum_id % 5 = 0,
+      'stuck', CASE WHEN s.spectrum_id % 3 = 0 AND n = 2 THEN '[1]'::jsonb ELSE '[]'::jsonb END) ORDER BY n)
+    FROM generate_series(1, 3) n)
+FROM public.observations ob,
+     (VALUES ('PRISM', 0.6, 5.3, NULL::float8, NULL::float8, false), ('G140M', 0.97, 1.84, 1.41, 1.44, false),
+             ('G140H', 0.97, 1.82, 1.41, 1.45, true), ('G235M', 1.66, 3.17, 2.38, 2.46, false),
+             ('G235H', 1.66, 3.05, 2.40, 2.47, true), ('G395M', 2.87, 5.27, 3.69, 3.79, false),
+             ('G395H', 2.87, 5.14, 3.72, 3.82, true)) AS c(grating, lo, hi, gap_lo, gap_hi, always_gap)
+WHERE ob.observation = s.observation AND c.grating = s.grating;
+
+-- Two spectra marked do-not-use: a public one on an inspected object, as it
+-- was marked, and a proprietary one reprocessed since, whose object needs review
+-- (a public object that does would hold up the release fixtures).
+DO $$
+DECLARE
+  ids integer[] := ARRAY(
+    SELECT DISTINCT ON (o.is_public) s.spectrum_id
+    FROM public.objects o
+    JOIN public.targets t ON t.object_id = o.object_id
+    JOIN public.spectra s ON s.target_name = t.target_name
+    WHERE o.is_active AND NOT o.needs_review AND s.is_public = o.is_public AND s.deploy_status = 'published'
+      AND (NOT o.is_public OR (o.redshift_quality >= 2 AND NOT EXISTS (
+        SELECT 1 FROM public.line_fits f WHERE f.spectrum_id = s.spectrum_id)))
+    ORDER BY o.is_public DESC, o.redshift_quality DESC, o.object_id DESC, s.spectrum_id);
+BEGIN
+  IF cardinality(ids) < 2 THEN RAISE EXCEPTION 'seed: no spectra to mark do-not-use'; END IF;
+  UPDATE public.spectra SET science_hash = 'sha256:' || encode(sha256(convert_to(fits_path, 'UTF8')), 'hex')
+   WHERE spectrum_id = ANY (ids);
+  UPDATE public.spectra SET do_not_use = true, do_not_use_at = '2026-06-01 12:00:00+00',
+         do_not_use_by = (SELECT full_name FROM public.user_profiles WHERE user_id = '__ADMIN__'),
+         do_not_use_hash = science_hash,
+         do_not_use_note = CASE spectrum_id WHEN ids[1] THEN 'Overlaps the spectrum of a brighter source' END
+   WHERE spectrum_id = ANY (ids);
+  UPDATE public.spectra SET science_hash = 'sha256:' || encode(sha256(convert_to(fits_path || ' again', 'UTF8')), 'hex')
+   WHERE spectrum_id = ids[2];
+END $$;
+"""
+
+
 _DR_FIXTURE_SQL = """INSERT INTO public.dr_releases (tag, state, components, scope, version_label, created_by, freeze_started_at, notes)
 SELECT 'DR-seed', 'freezing', '["nirspec"]'::jsonb,
        'nirspec', 'seed',
@@ -1847,6 +1901,8 @@ def generate_dr_fixture_sql() -> str:
     lines.append(_REDSHIFT_AUTO_SPECTRUM_SQL.rstrip('\n'))
     lines.append('')
     lines.append(_SHUTTER_FIXTURE_SQL.rstrip('\n'))
+    lines.append('')
+    lines.append(_COVERAGE_FIXTURE_SQL.replace('__ADMIN__', ADMIN_UUID).rstrip('\n'))
     lines.append('')
     lines.append(_DR_FIXTURE_SQL.replace('__ADMIN__', ADMIN_UUID).rstrip('\n'))
     lines.append('')

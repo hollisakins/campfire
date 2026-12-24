@@ -659,8 +659,20 @@ class Spectrum:
     redshift_auto : float or None
         Automatic (zfit) redshift for this grating. May differ between
         gratings of the same object.
-    dq_flags : int
-        Per-spectrum data-quality bitmask. See :class:`campfire.flags.DQFlags`.
+    do_not_use : bool
+        An inspector marked the spectrum as one not to use for measurements
+        (e.g. contaminated by another source). Independent of the object's
+        redshift quality.
+    wave_min, wave_max : float or None
+        First and last wavelength with valid data, in microns.
+    gap_min, gap_max : float or None
+        Edges of the detector gap, in microns; ``None`` when there is none.
+    extraction : str or None
+        How the 1D spectrum was extracted (``'optimal'``, ``'boxcar'``, ...).
+    has_stuck_shutter : bool
+        A shutter of the slitlet was stuck closed in at least one exposure.
+    has_bkg_override : bool
+        The nods used as background were set by hand for at least one exposure.
     fits_path : str or None
         Remote FITS path.
     local_path : str or None
@@ -684,7 +696,14 @@ class Spectrum:
     date_obs: Optional[str] = None
     reduced_at: Optional[str] = None
     redshift_auto: Optional[float] = None
-    dq_flags: int = 0
+    do_not_use: bool = False
+    wave_min: Optional[float] = None
+    wave_max: Optional[float] = None
+    gap_min: Optional[float] = None
+    gap_max: Optional[float] = None
+    extraction: Optional[str] = None
+    has_stuck_shutter: bool = False
+    has_bkg_override: bool = False
     fits_path: Optional[str] = None
     local_path: Optional[str] = None
     _opener: Optional[Callable] = dc_field(default=None, repr=False, compare=False)
@@ -815,8 +834,36 @@ class SpectrumCollection:
         return np.array([s.redshift_auto for s in self._spectra], dtype=float)
 
     @property
-    def dq_flags(self) -> np.ndarray:
-        return np.array([s.dq_flags for s in self._spectra], dtype=int)
+    def do_not_use(self) -> np.ndarray:
+        return np.array([s.do_not_use for s in self._spectra], dtype=bool)
+
+    @property
+    def wave_min(self) -> np.ndarray:
+        return np.array([s.wave_min for s in self._spectra], dtype=float)
+
+    @property
+    def wave_max(self) -> np.ndarray:
+        return np.array([s.wave_max for s in self._spectra], dtype=float)
+
+    @property
+    def gap_min(self) -> np.ndarray:
+        return np.array([s.gap_min for s in self._spectra], dtype=float)
+
+    @property
+    def gap_max(self) -> np.ndarray:
+        return np.array([s.gap_max for s in self._spectra], dtype=float)
+
+    @property
+    def extraction(self) -> np.ndarray:
+        return np.array([s.extraction for s in self._spectra])
+
+    @property
+    def has_stuck_shutter(self) -> np.ndarray:
+        return np.array([s.has_stuck_shutter for s in self._spectra], dtype=bool)
+
+    @property
+    def has_bkg_override(self) -> np.ndarray:
+        return np.array([s.has_bkg_override for s in self._spectra], dtype=bool)
 
     @property
     def cfpipe_version(self) -> np.ndarray:
@@ -929,7 +976,14 @@ class SpectrumCollection:
                 "date_obs": s.date_obs,
                 "reduced_at": s.reduced_at,
                 "redshift_auto": s.redshift_auto,
-                "dq_flags": s.dq_flags,
+                "do_not_use": s.do_not_use,
+                "wave_min": s.wave_min,
+                "wave_max": s.wave_max,
+                "gap_min": s.gap_min,
+                "gap_max": s.gap_max,
+                "extraction": s.extraction,
+                "has_stuck_shutter": s.has_stuck_shutter,
+                "has_bkg_override": s.has_bkg_override,
                 "local_path": s.local_path,
             }
             for s in self._spectra
@@ -1100,7 +1154,14 @@ class Object:
                 date_obs=s.get("date_obs"),
                 reduced_at=s.get("reduced_at"),
                 redshift_auto=s.get("redshift_auto"),
-                dq_flags=s.get("dq_flags") or 0,
+                do_not_use=bool(s.get("do_not_use")),
+                wave_min=s.get("wave_min"),
+                wave_max=s.get("wave_max"),
+                gap_min=s.get("gap_min"),
+                gap_max=s.get("gap_max"),
+                extraction=s.get("extraction"),
+                has_stuck_shutter=bool(s.get("has_stuck_shutter")),
+                has_bkg_override=bool(s.get("has_bkg_override")),
                 fits_path=s.get("fits_path"),
                 local_path=s.get("local_path"),
                 _opener=opener,

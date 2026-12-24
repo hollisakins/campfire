@@ -95,7 +95,7 @@ export const RolePermissionsCard: React.FC = () => {
     },
     {
       icon: Telescope,
-      label: 'Submit redshift inspections and quality flags',
+      label: 'Submit redshift inspections and mark spectra as do not use',
       granted: canInspect,
     },
   ];
@@ -153,7 +153,7 @@ export const RolePermissionsCard: React.FC = () => {
               <Info className="w-4 h-4 text-text-tertiary flex-shrink-0 mt-1" />
               <div className="flex-1">
                 <p className="text-sm text-text-secondary mb-3">
-                  Inspecting spectra — recording redshifts and quality flags — is
+                  Inspecting spectra (recording redshifts and their quality) is
                   granted on request. If you&apos;d like to contribute inspections, you
                   can ask an administrator for access.
                   {request?.status === 'rejected' && ' Your previous request wasn’t granted, but you’re welcome to ask again.'}

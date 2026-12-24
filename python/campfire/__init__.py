@@ -26,14 +26,7 @@ from .exceptions import (
     ClientTooOld,
 )
 from .catalog_model import CatalogModelMismatch
-from .flags import (
-    RedshiftQuality,
-    DQFlags,
-    FlagQuery,
-    list_flags,
-    decode_flags,
-    encode_flags,
-)
+from .flags import RedshiftQuality
 
 # Lazy imports for optional dependencies (plotly for spectra, matplotlib for imaging)
 def __getattr__(name):
@@ -72,13 +65,8 @@ __all__ = [
     "DRLoadError",
     "ClientTooOld",
     "CatalogModelMismatch",
-    # Flags
+    # Codes
     "RedshiftQuality",
-    "DQFlags",
-    "FlagQuery",
-    "list_flags",
-    "decode_flags",
-    "encode_flags",
     # Plotting (lazy loaded)
     "plot_spectrum",
     "plot_redshift_fit",

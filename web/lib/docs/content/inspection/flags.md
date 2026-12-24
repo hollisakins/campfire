@@ -1,132 +1,36 @@
-# Flags
+# Do Not Use and Classifications
 
-Data quality flags record problems with a spectrum that affect how far it, or its redshift, can be relied on. They are assigned during visual inspection. In the catalog they are stored as a bitmask, `dq_flags`, in which each flag is one bit.
+## The "do not use" mark
 
-| Value | Flag |
-|-------|------|
-| 1 | Chip Gap |
-| 2 | Contamination |
-| 4 | Stuck Closed Shutter |
-| 8 | Multiple Sources |
-| 16 | No Detection |
-| 32 | Low S/N |
-| 64 | Spectral Overlap |
-| 128 | PRISM Corrupted |
-| 256 | Grating Corrupted |
+An inspector marks a spectrum **do not use** when it should not be used for measurements, for example because light from another source contaminates it or another spectrum overlaps it on the detector.
 
-A spectrum with several flags has the sum of their values: a `dq_flags` of 34 means Contamination and Low S/N.
+The mark belongs to one spectrum, not to the object, and it is separate from the [redshift quality](/docs/inspection/redshift-quality): an object can have a secure redshift while the fluxes of one of its spectra cannot be trusted. It carries an optional note, the name of the inspector and the date.
 
-## The flags
+In the catalog it is the column `do_not_use`. To leave marked spectra out of a sample, filter on **Do not use: no** in the portal, or use `do_not_use=False` in the [Python client](/docs/api/python-client#query_spectra) and `do_not_use=false` in the [REST API](/docs/api/rest#get-spectralist).
 
-### Chip Gap
+### For inspectors
 
-The spectrum falls in a detector chip gap:
+Click the ⊘ button in a spectrum's header, or in the list of spectra in inspection mode, and add a note if the reason is not obvious. Click it again to change the note or remove the mark.
 
-- Missing wavelength coverage
-- May lose key emission lines
-- Check other gratings for coverage
-- Note which features are affected
+When a marked spectrum is reprocessed and its data change, its object is marked as needing review, whatever its redshift quality. Look at the new spectrum, then remove the mark or keep it. To go through all such objects, filter on **Needs review** and start inspection mode.
 
-### Contamination
+## What the reduction records
 
-Another source contaminates the spectrum:
+These come from the reduction, not from an inspector. They are under the ⓘ button in a spectrum's header, and the portal can filter on them.
 
-- Flux from nearby object in extraction
-- Check the 2D spectrum for contamination
-- May affect continuum level or add spurious features
-- Common in crowded fields
+| Quantity | Meaning |
+|---|---|
+| **Wavelength** | First and last wavelength with valid data |
+| **Detector gap** | Wavelengths lost between the two detectors, when the gap falls inside the spectrum |
+| **Extraction** | `optimal`, or `boxcar-3px` when the optimal extraction fell back to a 3-pixel boxcar; `aperture` for an IFU spectrum |
+| **Background** | For each exposure, the numbers of the exposures subtracted from it as background. *Override* means they were chosen by hand, and *excluded* that the exposure is not in the combined spectrum |
+| **Stuck shutters** | For each exposure, the shutters of the slitlet that were [stuck closed](/docs/reduction/nirspec#stuck-closed-shutters), numbered from 1 |
 
-### Stuck Closed Shutter
-
-A MSA shutter failed to open:
-
-- Missing or significantly reduced flux
-- Affects slit let positions
-- Check for systematic patterns
-- May require re-observation
-
-### Multiple Sources
-
-The extraction includes flux from multiple objects:
-
-- More than one source in the slit
-- Blended spectra
-- Redshift may be ambiguous
-- Check imaging for source positions
-
-### No Detection
-
-No significant flux detected:
-
-- Object not detected in spectrum
-- Very faint or outside slit
-- Mark as "Impossible" for redshift
-- Check acquisition imaging
-
-### Low S/N
-
-Signal-to-noise ratio is insufficient for reliable analysis:
-
-- Features near noise level
-- High uncertainty on measurements
-- Consider downgrading redshift quality
-- May improve with different binning
-
-### Spectral Overlap
-
-Spectra from adjacent slitlets overlap:
-
-- Common in crowded MSA configurations
-- Can cause confusion in feature identification
-- Check 2D spectrum for overlap
-- May affect wavelength calibration
-
-### PRISM Corrupted
-
-Data quality issues specific to PRISM spectrum:
-
-- Bad pixels, artifacts, or reduction issues
-- May not affect grating spectra
-- Document the nature of the problem
-- Check if other gratings are usable
-
-### Grating Corrupted
-
-Data quality issues in one or more grating spectra:
-
-- Bad pixels, artifacts, or reduction issues
-- May not affect PRISM
-- Specify which grating in comments
-- Check other gratings for alternative
-
-## For inspectors
-
-### Good practice
-
-1. **Be thorough** - Flag all relevant issues, not just the most obvious
-2. **Check the 2D spectrum** - Many issues are clearer in 2D
-3. **Use comments** - Explain unusual or ambiguous situations
-4. **Consider impact** - Does this flag affect redshift reliability?
-5. **Update as needed** - Return to add flags if you notice issues later
-
-### Combining quality and flags
-
-Data quality flags should influence your redshift quality rating:
-
-| Situation | Typical Impact |
-|-----------|----------------|
-| Minor chip gap | May not affect quality if key lines visible |
-| Chip gap on key feature | Downgrade quality or mark Impossible |
-| Light contamination | Consider quality downgrade |
-| Severe contamination | Mark Impossible |
-| Low S/N | Be conservative with quality |
-| No detection | Mark Impossible |
-
-Remember: flags document what you observed; quality reflects your confidence in the redshift.
+Stuck-closed shutters are also drawn on the map and the image cutouts, as dashed red outlines.
 
 ## Object classifications
 
-The physical nature of an object (for example a little red dot or a broad-line source) is not a flag. It is recorded with tags, which group objects into named lists that can be browsed and filtered on in the portal. The classes below are the ones inspectors use.
+The physical nature of an object (for example a little red dot or a broad-line source) is recorded with tags, which group objects into named lists that can be browsed and filtered on in the portal. The classes below are the ones inspectors use.
 
 ### Little Red Dot
 

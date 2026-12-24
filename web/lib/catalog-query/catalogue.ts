@@ -24,7 +24,7 @@ export type TreeRoot = 'objects' | 'spectra' | 'targets';
  *  the option lists the page already carries. */
 export type LeafChoices =
   | 'line' | 'band' | 'grating' | 'filter' | 'program' | 'observation' | 'field' | 'quality'
-  | 'component' | 'deploy_status' | 'list' | 'dq_flags' | 'line_flags';
+  | 'component' | 'deploy_status' | 'list' | 'extraction' | 'line_flags';
 
 export interface LeafDef {
   type: LeafType;
@@ -69,7 +69,12 @@ export const CATALOGUE: Record<TreeTable, TableDef> = {
     grating: text('Grating', 'grating'), filter: text('Filter', 'filter'),
     signal_to_noise: num('S/N'), exposure_time: num('Exposure time', 's'),
     redshift_auto: num('Auto redshift'), chi2_min: num('Redshift fit χ² (min)'), confidence: num('Redshift fit confidence'),
-    dq_flags: bits('Quality flags', 'dq_flags'), deploy_status: text('Deploy status', 'deploy_status'),
+    do_not_use: bool('Do not use'),
+    wave_min: num('Wavelength (min)', 'µm'), wave_max: num('Wavelength (max)', 'µm'),
+    gap_min: num('Detector gap (start)', 'µm'), gap_max: num('Detector gap (end)', 'µm'),
+    extraction: text('Extraction', 'extraction'),
+    has_stuck_shutter: bool('Stuck shutter'), has_bkg_override: bool('Background override'),
+    deploy_status: text('Deploy status', 'deploy_status'),
     program_slug: text('Program', 'program'), observation: text('Observation', 'observation'),
     date_obs: text('Observation date'), cfpipe_version: text('cfpipe version'), cal_version: text('Calibration version'),
     crds_context: text('CRDS context'), is_public: bool('Public'),

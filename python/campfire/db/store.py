@@ -183,7 +183,7 @@ MIRROR_ONLY: Dict[str, List[Tuple[str, str]]] = {
 _FILL: Dict[str, dict] = {
     "objects": {"is_active": True, "needs_review": False, "has_photometry": False,
                 "n_targets": 0, "n_spectra": 0, "redshift_quality": 0},
-    "spectra": {"dq_flags": 0},
+    "spectra": {"do_not_use": False, "has_stuck_shutter": False, "has_bkg_override": False},
     "line_fits": {"stale_redshift": False, "stale_spectrum": False},
     "catalog_matches": {"has_pz": False},
 }
@@ -250,7 +250,9 @@ SPECTRA_EXPORT_COLUMNS = [
     "grating", "filter", "fits_path",
     "file_hash", "science_hash", "file_size", "signal_to_noise", "exposure_time",
     "cfpipe_version", "crds_context", "cal_version", "date_obs", "reduced_at",
-    "redshift_auto", "dq_flags",
+    "redshift_auto", "do_not_use",
+    "wave_min", "wave_max", "gap_min", "gap_max", "extraction",
+    "has_stuck_shutter", "has_bkg_override",
     "program_slug", "observation", "field", "local_path",
 ]
 
@@ -772,7 +774,7 @@ class LocalStore:
         redshift_range: Optional[Tuple[float, float]] = None,
         redshift_quality: Optional[List[int]] = None,
         max_snr_range: Optional[Tuple[float, float]] = None,
-        dq_flags: Optional[dict] = None,
+        do_not_use: Optional[bool] = None,
         tags: Optional[List[str]] = None,
         inspected_only: Optional[bool] = None,
         staleness: Optional[bool] = None,
@@ -847,32 +849,12 @@ class LocalStore:
             )
             params.extend(tags)
 
-        # dq_flags: per-spectrum → EXISTS subquery
-        if dq_flags:
-            inc_any = getattr(dq_flags, "include_any", None) or (
-                dq_flags.get("include_any", 0) if isinstance(dq_flags, dict) else 0
+        if do_not_use is not None:
+            where.append(
+                "EXISTS (SELECT 1 FROM spectra s WHERE s.object_id = o.object_id "
+                "AND COALESCE(s.do_not_use, 0) = ?)"
             )
-            inc_all = getattr(dq_flags, "include_all", None) or (
-                dq_flags.get("include_all", 0) if isinstance(dq_flags, dict) else 0
-            )
-            exclude = getattr(dq_flags, "exclude", None) or (
-                dq_flags.get("exclude", 0) if isinstance(dq_flags, dict) else 0
-            )
-            if inc_any:
-                where.append(
-                    "EXISTS (SELECT 1 FROM spectra s WHERE s.object_id = o.object_id AND (s.dq_flags & ?) != 0)"
-                )
-                params.append(inc_any)
-            if inc_all:
-                where.append(
-                    "EXISTS (SELECT 1 FROM spectra s WHERE s.object_id = o.object_id AND (s.dq_flags & ?) = ?)"
-                )
-                params.extend([inc_all, inc_all])
-            if exclude:
-                where.append(
-                    "NOT EXISTS (SELECT 1 FROM spectra s WHERE s.object_id = o.object_id AND (s.dq_flags & ?) != 0)"
-                )
-                params.append(exclude)
+            params.append(int(do_not_use))
 
         order_by_distance = False
         if cone_search:
@@ -1060,7 +1042,7 @@ class LocalStore:
         redshift_range: Optional[Tuple[float, float]] = None,
         redshift_quality: Optional[List[int]] = None,
         max_snr_range: Optional[Tuple[float, float]] = None,
-        dq_flags: Optional[dict] = None,
+        do_not_use: Optional[bool] = None,
         filters: Optional[List[str]] = None,
         crds_context: Optional[List[str]] = None,
         cfpipe_version: Optional[List[str]] = None,
@@ -1157,25 +1139,9 @@ class LocalStore:
             )
             params.extend(tags)
 
-        if dq_flags:
-            inc_any = getattr(dq_flags, "include_any", None) or (
-                dq_flags.get("include_any", 0) if isinstance(dq_flags, dict) else 0
-            )
-            inc_all = getattr(dq_flags, "include_all", None) or (
-                dq_flags.get("include_all", 0) if isinstance(dq_flags, dict) else 0
-            )
-            exclude = getattr(dq_flags, "exclude", None) or (
-                dq_flags.get("exclude", 0) if isinstance(dq_flags, dict) else 0
-            )
-            if inc_any:
-                where.append("(s.dq_flags & ?) != 0")
-                params.append(inc_any)
-            if inc_all:
-                where.append("(s.dq_flags & ?) = ?")
-                params.extend([inc_all, inc_all])
-            if exclude:
-                where.append("(s.dq_flags & ?) = 0")
-                params.append(exclude)
+        if do_not_use is not None:
+            where.append("COALESCE(s.do_not_use, 0) = ?")
+            params.append(int(do_not_use))
 
         order_by_distance = False
         if cone_search:

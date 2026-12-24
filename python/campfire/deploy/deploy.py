@@ -633,7 +633,7 @@ def _check_plan_remote(sb, plan: NirspecDeployPlan, store, config: dict, *,
             shown = ', '.join(plan.prune.kept[:5]) + (' ...' if len(plan.prune.kept) > 5 else '')
             plan.warnings.append(
                 f"{len(plan.prune.kept):,} target(s)/spectra not in this reduction are KEPT: they "
-                f"carry comments, DQ flags or flag history ({shown}).\n"
+                f"carry comments, a do-not-use mark or flag history ({shown}).\n"
                 "Move that state with `deploy rename-migrate`, or clear it with `deploy remove`.")
 
 

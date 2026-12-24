@@ -300,7 +300,7 @@ objects = cf.query_objects(
     inspected_only=True,
 )
 
-# Query spectra (flat, one row per spectrum; includes dq_flags per spectrum)
+# Query spectra (flat, one row per spectrum)
 spectra = cf.query_spectra(gratings=['PRISM'])
 
 # Filter by tags (object-level)
@@ -356,31 +356,34 @@ obj.photometry.to_table()       # astropy Table
 
 `query_spectra` is the flat per-spectrum query. Each row has
 `spectrum_id`, `spectrum_name`, `target_name`, `object_id`, `object_name`, `grating`, `fits_path`,
-`dq_flags`, and `redshift_auto`. Inspection filters
-(`redshift_range`, `redshift_quality`, `inspected_only`) join through
-the parent object.
+and `redshift_auto`, and:
+
+- `do_not_use`: an inspector marked the spectrum as one not to use for
+  measurements (contamination, an overlapping spectrum, ...). It says nothing
+  about the redshift, which can still be good.
+- `wave_min`, `wave_max`: first and last wavelength with valid data (μm).
+  `gap_min`, `gap_max`: the detector gap, empty when there is none.
+- `extraction`: how the 1D spectrum was extracted.
+- `has_stuck_shutter`, `has_bkg_override`: a shutter was stuck closed, or the
+  background nods were set by hand, in at least one exposure. The `EXPOSURES`
+  table of the FITS file says which.
+
+Inspection filters (`redshift_range`, `redshift_quality`, `inspected_only`)
+join through the parent object.
 
 ```python
-from campfire.flags import DQFlags
-
-# Clean PRISM spectra with inspected redshifts
+# PRISM spectra with inspected redshifts, without those marked do-not-use
 good = cf.query_spectra(
     gratings=['PRISM'],
     inspected_only=True,
-    dq_flags=~DQFlags.CONTAMINATION & ~DQFlags.LOW_SNR,
+    do_not_use=False,
 )
+
+# Those that cover 4.5 μm
+covered = good[(good['wave_min'] < 4.5) & (good['wave_max'] > 4.5)]
 
 # Open one
 spec = cf.open_spectrum(good[0]['spectrum_name'])
-```
-
-### Flag Filtering
-
-```python
-from campfire.flags import DQFlags
-
-# Numpy-style operators for per-spectrum DQ bitmask flags
-clean = cf.query_spectra(dq_flags=~DQFlags.CONTAMINATION & ~DQFlags.LOW_SNR)
 ```
 
 ### Spectrum Access
@@ -552,7 +555,7 @@ campfire pull spec|im → downloads data products by modality (obs/program/field
 Campfire.sync()          → same as campfire sync
 Campfire.download()      → same as campfire pull spec
 Campfire.query_objects() → one row per sky position (inspection state, tags)
-Campfire.query_spectra() → one row per spectrum (fits_path, dq_flags)
+Campfire.query_spectra() → one row per spectrum (fits_path, do_not_use)
 Campfire.iter_objects()  → cursor-paginated stream of matching objects
 Campfire.iter_spectra()  → cursor-paginated stream of matching spectra
 Campfire.get_object()    → Object dataclass with .spectra + .photometry

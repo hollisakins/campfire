@@ -10,7 +10,6 @@ import {
 } from '@/lib/mocks/spectra-mock-data';
 import {
   REDSHIFT_QUALITY,
-  DQ_FLAGS,
   getQualityDef,
 } from '@/lib/flags';
 import { ChevronDown, X, Columns3, RotateCcw, Check, SlidersHorizontal, Info } from 'lucide-react';
@@ -27,7 +26,6 @@ const GRATINGS = ['PRISM', 'G140M', 'G235M', 'G395M'];
 
 interface FilterState extends MockFilterOptions {
   gratings_mode: FilterMode;
-  dq_flags_mode: FilterMode;
 }
 
 const DEFAULT_FILTERS: FilterState = {
@@ -43,8 +41,7 @@ const DEFAULT_FILTERS: FilterState = {
   max_snr_max: null,
   max_exposure_time_min: null,
   max_exposure_time_max: null,
-  dq_flags: [],
-  dq_flags_mode: 'any',
+  do_not_use: null,
   inspected_only: null,
   search: '',
 };
@@ -579,13 +576,6 @@ export default function OverflowPanelPage() {
     color: q.color,
   }));
 
-  const dqFlagOptions: FilterOption[] = DQ_FLAGS.map(f => ({
-    value: f.value,
-    label: f.label,
-    icon: f.icon,
-    color: f.color,
-  }));
-
   const filteredData = useMemo(() => applyFiltersToMockData(MOCK_SPECTRA, filters), [filters]);
 
   const [page, setPage] = useState(0);
@@ -600,7 +590,7 @@ export default function OverflowPanelPage() {
     (filters.gratings?.length ?? 0) +
     (filters.max_snr_min !== null ? 1 : 0) +
     (filters.max_snr_max !== null ? 1 : 0) +
-    (filters.dq_flags?.length ?? 0);
+    (filters.do_not_use != null ? 1 : 0);
 
   const hasAnyActiveFilters =
     (filters.programs?.length ?? 0) > 0 ||
@@ -702,8 +692,7 @@ export default function OverflowPanelPage() {
                   gratings_mode: 'any',
                   max_snr_min: null,
                   max_snr_max: null,
-                  dq_flags: [],
-                  dq_flags_mode: 'any',
+                  do_not_use: null,
                 });
               }}
             />
@@ -950,14 +939,14 @@ export default function OverflowPanelPage() {
               <h3 className="text-xs font-semibold uppercase tracking-wider text-text-secondary dark:text-text-tertiary mb-4">
                 Data Quality
               </h3>
-              <InlineMultiFilter
-                label="Quality Flags"
-                options={dqFlagOptions}
-                selected={filters.dq_flags ?? []}
-                onChange={(s) => setFilters({ ...filters, dq_flags: s as number[] })}
-                mode={filters.dq_flags_mode}
-                onModeChange={(m) => setFilters({ ...filters, dq_flags_mode: m })}
-              />
+              <label className="flex items-center gap-2 text-sm text-text-primary">
+                <input
+                  type="checkbox"
+                  checked={filters.do_not_use === true}
+                  onChange={(e) => setFilters({ ...filters, do_not_use: e.target.checked ? true : null })}
+                />
+                Do not use
+              </label>
             </div>
           </div>
 
@@ -972,8 +961,7 @@ export default function OverflowPanelPage() {
                     gratings_mode: 'any',
                     max_snr_min: null,
                     max_snr_max: null,
-                    dq_flags: [],
-                    dq_flags_mode: 'any',
+                    do_not_use: null,
                   });
                 }}
                 disabled={panelFilterCount === 0}

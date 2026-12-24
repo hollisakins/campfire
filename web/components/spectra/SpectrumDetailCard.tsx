@@ -1,24 +1,16 @@
 'use client';
 
-import React, { useState, useCallback, useEffect, useRef } from 'react';
-import { ChevronDown, ChevronRight, AlertCircle, Loader2, Download, Info } from 'lucide-react';
-import { Popover, isInsidePopover } from '@/components/ui/Popover';
-import { FilterChip, type FilterOption } from '@/components/ui/FilterChip';
+import React, { useState, useCallback } from 'react';
+import { ChevronDown, ChevronRight, AlertCircle, Loader2, Download } from 'lucide-react';
+import { DoNotUseControl } from './DoNotUseControl';
+import { SpectrumDetails } from './SpectrumDetails';
 import { SpectrumPlot } from './SpectrumPlot';
 import { downloadSingleFile } from './DownloadButtons';
 import { formatExposureTime } from './plotting-utils';
-import { DQ_FLAGS, decodeBitmask, encodeBitmask } from '@/lib/flags';
 import { useAuth } from '@/lib/contexts/AuthContext';
 import { useCatalogSource, useReadOnly } from '@/lib/sources/client';
 import { useFileAvailability } from './release-files';
 import { disperserLabel, type Spectrum } from '@/lib/types';
-
-const DQ_OPTIONS: FilterOption[] = DQ_FLAGS.map(f => ({
-  value: f.value,
-  label: f.label,
-  icon: f.icon,
-  color: f.color,
-}));
 
 interface SpectrumDetailCardProps {
   spectrum: Spectrum;
@@ -31,6 +23,8 @@ interface SpectrumDetailCardProps {
   objectRedshift: number | null;
   /** Cycles through inspection-mode shortcuts; safe to leave undefined. */
   cardId?: string;
+  /** After the do-not-use mark changed, with the object's review state. */
+  onMarkSaved?: (needsReview: boolean | null) => void;
 }
 
 export const SpectrumDetailCard: React.FC<SpectrumDetailCardProps> = ({
@@ -41,6 +35,7 @@ export const SpectrumDetailCard: React.FC<SpectrumDetailCardProps> = ({
   color,
   objectRedshift,
   cardId,
+  onMarkSaved,
 }) => {
   const { user, userProfile } = useAuth();
   // Release browsing: read-only; the plot and the download exist only for
@@ -50,58 +45,8 @@ export const SpectrumDetailCard: React.FC<SpectrumDetailCardProps> = ({
   const files = useFileAvailability(spectrum.fits_path);
   const canEdit = !!(user && userProfile?.can_inspect) && !readOnly;
 
-  // Local DQ bitmask: optimistic state mirrors the server, snapped back on failure.
-  const [dqBitmask, setDqBitmask] = useState<number>(spectrum.dq_flags ?? 0);
-  const [dqSaving, setDqSaving] = useState(false);
-  const [dqError, setDqError] = useState<string | null>(null);
-  const inflight = useRef<AbortController | null>(null);
-
   const [downloading, setDownloading] = useState(false);
-  const [infoOpen, setInfoOpen] = useState(false);
-  const infoRef = useRef<HTMLDivElement>(null);
-  const closeInfo = useCallback(() => setInfoOpen(false), []);
-  useEffect(() => {
-    if (!infoOpen) return;
-    const onDown = (e: PointerEvent) => { if (!isInsidePopover(e.target, infoRef.current)) setInfoOpen(false); };
-    document.addEventListener('pointerdown', onDown);
-    return () => document.removeEventListener('pointerdown', onDown);
-  }, [infoOpen]);
   const [downloadError, setDownloadError] = useState<string | null>(null);
-
-  const handleDqChange = useCallback(async (next: (string | number)[]) => {
-    if (!canEdit) return;
-    const nextMask = encodeBitmask(next);
-    const prevMask = dqBitmask;
-    setDqBitmask(nextMask);
-    setDqError(null);
-    setDqSaving(true);
-
-    inflight.current?.abort();
-    const ctl = new AbortController();
-    inflight.current = ctl;
-
-    try {
-      const res = await fetch(`/api/spectra/${spectrum.spectrum_id}/dq`, {
-        method: 'PATCH',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ dq_flags: nextMask }),
-        signal: ctl.signal,
-      });
-      if (!res.ok) {
-        const body = await res.json().catch(() => ({}));
-        throw new Error(body.error || `Failed to save DQ flags (${res.status})`);
-      }
-    } catch (err) {
-      if ((err as Error).name === 'AbortError') return;
-      setDqBitmask(prevMask);
-      setDqError(err instanceof Error ? err.message : 'Failed to save DQ flags');
-    } finally {
-      if (inflight.current === ctl) {
-        setDqSaving(false);
-        inflight.current = null;
-      }
-    }
-  }, [canEdit, dqBitmask, spectrum.spectrum_id]);
 
   const handleDownload = useCallback(async () => {
     setDownloading(true);
@@ -115,15 +60,13 @@ export const SpectrumDetailCard: React.FC<SpectrumDetailCardProps> = ({
     }
   }, [spectrum.fits_path, source]);
 
-  const dqSelected = decodeBitmask(dqBitmask, DQ_FLAGS);
-
   return (
     <div
       id={cardId}
       className="border border-border rounded-lg overflow-hidden bg-card"
     >
       {/* Header row, always visible: the summary (a click expands it), then
-          the spectrum's own actions: DQ flags, provenance, the FITS file. */}
+          the do-not-use mark, the reduction details and the FITS file. */}
       <div className="flex items-center gap-2 pr-3 transition-colors hover:bg-card-hover">
         <button
           onClick={onToggle}
@@ -173,39 +116,8 @@ export const SpectrumDetailCard: React.FC<SpectrumDetailCardProps> = ({
 
         <span className="h-5 w-px shrink-0 bg-border-strong" aria-hidden />
         <div className="flex shrink-0 items-center gap-0.5">
-          <span className="mr-1 flex items-center gap-1">
-            <FilterChip
-              label="DQ"
-              size="sm"
-              options={DQ_OPTIONS}
-              selected={dqSelected}
-              onChange={handleDqChange}
-              disabled={!canEdit || dqSaving}
-            />
-            {dqSaving && <Loader2 className="w-3.5 h-3.5 animate-spin text-text-secondary" />}
-          </span>
-          <div ref={infoRef} className="relative">
-            <button
-              type="button"
-              title="File and pipeline"
-              aria-label="File and pipeline"
-              aria-expanded={infoOpen}
-              onClick={() => setInfoOpen((o) => !o)}
-              className={`inline-flex h-7 w-7 items-center justify-center rounded transition-colors hover:text-text-primary ${infoOpen ? 'bg-card-hover text-text-primary' : 'text-text-secondary'}`}
-            >
-              <Info className="w-4 h-4" />
-            </button>
-            {infoOpen && (
-              <Popover anchorRef={infoRef} open={infoOpen} onClose={closeInfo} align="end" className="rounded-lg border border-border bg-card px-3.5 py-3 text-xs shadow-lg">
-                <dl className="grid grid-cols-[auto_1fr] items-baseline gap-x-4 gap-y-1.5">
-                  <dt className="text-text-secondary">File</dt>
-                  <dd className="select-all font-mono text-text-primary" title={spectrum.fits_path}>{spectrum.fits_path.split('/').pop()}</dd>
-                  <dt className="text-text-secondary">cfpipe</dt>
-                  <dd className="font-mono text-text-primary">{spectrum.cfpipe_version || '—'}</dd>
-                </dl>
-              </Popover>
-            )}
-          </div>
+          <DoNotUseControl spectrumId={spectrum.spectrum_id} mark={spectrum} canEdit={canEdit} onSaved={onMarkSaved} />
+          <SpectrumDetails spectrum={spectrum} />
           {files.download && (
             <button
               type="button"
@@ -221,10 +133,10 @@ export const SpectrumDetailCard: React.FC<SpectrumDetailCardProps> = ({
         </div>
       </div>
 
-      {(dqError || downloadError) && (
+      {downloadError && (
         <div className="px-4 py-1.5 bg-red-50 dark:bg-red-950/40 border-t border-red-200 dark:border-red-900 flex items-center gap-2 text-xs text-red-800 dark:text-red-300">
           <AlertCircle className="w-3.5 h-3.5 flex-shrink-0" />
-          {dqError || downloadError}
+          {downloadError}
         </div>
       )}
 

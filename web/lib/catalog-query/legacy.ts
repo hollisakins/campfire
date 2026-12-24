@@ -12,7 +12,6 @@
 import { DEFAULT_FILTERS, type FilterOptions } from '@/lib/actions/filter-params';
 import { convertRadiusToDegrees } from '@/lib/utils/coordinate-parser';
 import { isFilterableLine } from '@/lib/linelist';
-import { encodeBitmask } from '@/lib/flags';
 import {
   firstConeOf, isCone, isExists, isPredicate,
   type ExistsNode, type PredicateNode, type Scalar, type TreeNode, type TreeRoot,
@@ -89,12 +88,6 @@ export function legacyNodes(filters: Partial<FilterOptions> | undefined, root: T
     } else {
       push({ exists: 'object_list_members', where: [{ col: 'list_id', op: 'in', v: f.list_ids }], ...(mode === 'none' ? { not: true } : {}) });
     }
-  }
-  // the DQ flags live on the spectrum (and the target); the objects list has
-  // never taken them, so they filter the spectra view only
-  if (spectraRoot && f.dq_flags?.length) {
-    const mode = f.dq_flags_mode ?? 'any';
-    push({ col: 'dq_flags', op: mode === 'all' ? 'allbits' : mode === 'none' ? 'nobits' : 'anybits', v: encodeBitmask(f.dq_flags) });
   }
   if (f.coordinate_search) {
     const cone = {

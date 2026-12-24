@@ -346,8 +346,8 @@ export async function getPinnedObjectsMetadata(
  * Returns a stable snapshot ordered by the requested sort column (defaulting
  * to object_name ascending) so inspection mode steps through targets in the
  * same order as the table view it was launched from.
- * If the filter state says nothing about the redshift quality, implicitly
- * filters to quality=0 (uninspected).
+ * If the filter state says nothing about the redshift quality or the review
+ * state, implicitly filters to quality=0 (uninspected).
  *
  * Selects with the table's tree (resolveSelection), then orders through
  * `get_filtered_object_ids`.
@@ -377,9 +377,11 @@ export async function getInspectionQueueIds(
     filters = normalizeFilters(filters, 'objects');
     // the queue is the uninspected by default, unless the state says which
     // qualities it wants (the quality or inspected pill, or any quality
-    // predicate): the tree then applies it
-    const statesQuality = treeReadsColumn(filterNodes(filters, 'objects'), 'objects', 'objects', 'redshift_quality');
-    const qualityFilter = statesQuality ? null : [0];
+    // predicate) or asks about review, which is of inspected objects: the
+    // tree then applies it
+    const nodes = filterNodes(filters, 'objects');
+    const statesInspection = ['redshift_quality', 'needs_review'].some((col) => treeReadsColumn(nodes, 'objects', 'objects', col));
+    const qualityFilter = statesInspection ? null : [0];
 
     const selection = await resolveSelection(supabase, 'objects', filters, accessibleProgramSlugs, user.id);
     if (selection.error) return { ids: [], error: selection.error };

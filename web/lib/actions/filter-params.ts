@@ -51,14 +51,12 @@ export interface FilterOptions {
   band_snr_min: number | null;
   band_snr_max: number | null;
   list_ids: number[];
-  dq_flags: number[];
   inspected_only: boolean | null;
   needs_review: boolean | null;
   has_photometry: boolean | null;
   search: string;
   search_scope: SearchScope;
   gratings_mode: FilterMode;
-  dq_flags_mode: FilterMode;
   list_ids_mode: FilterMode;
   /** Free conditions of the predicate tree (Catalog Read Model phase 3b),
    *  ANDed with every pill above: what the Advanced modal's conditions zone
@@ -97,14 +95,12 @@ export const DEFAULT_FILTERS: FilterOptions = {
   band_snr_min: null,
   band_snr_max: null,
   list_ids: [],
-  dq_flags: [],
   inspected_only: null,
   needs_review: null,
   has_photometry: null,
   search: '',
   search_scope: 'target_name',
   gratings_mode: 'any',
-  dq_flags_mode: 'any',
   list_ids_mode: 'any',
   conditions: [],
   show_lines: [],

@@ -58,7 +58,14 @@ Key: `spectrum_id`.
 | `redshift_auto` | float64 |  | Redshift derived from automatic template-fitting of this spectrum. |
 | `chi2_min` | float64 |  | Chi-squared of the best template fit. |
 | `confidence` | float64 |  | Confidence of the template-fit redshift. |
-| `dq_flags` | int64 |  | Data quality flags of the spectrum (bitmask; the bits are listed in model_columns and a release's docs/data-model.md). |
+| `do_not_use` | bool |  | Marked by an inspector as not to be used for measurements, for example because of contamination. Independent of the redshift quality of the object. |
+| `wave_min` | float64 | um | Shortest wavelength with valid data. |
+| `wave_max` | float64 | um | Longest wavelength with valid data. |
+| `gap_min` | float64 | um | Short-wavelength edge of the gap between the two detectors. Empty if the spectrum has no gap. |
+| `gap_max` | float64 | um | Long-wavelength edge of that gap. |
+| `extraction` | string |  | How the 1D spectrum was extracted: optimal (weighted by the spatial profile), boxcar-3px (the fallback where the optimal extraction failed), or aperture (IFU). |
+| `has_stuck_shutter` | bool |  | Whether a stuck closed shutter of the slitlet was masked in any of the exposures (the EXPOSURES table of the spec.fits lists them). |
+| `has_bkg_override` | bool |  | Whether the background exposures were chosen by hand for any of the exposures (the EXPOSURES table of the spec.fits lists them). |
 | `date_obs` | string |  | Date of the observation. |
 | `reduced_at` | timestamp |  | Time the spectrum was reduced (UTC). |
 | `cfpipe_version` | string |  | Version of the CAMPFIRE pipeline that reduced it. |
@@ -67,20 +74,6 @@ Key: `spectrum_id`.
 | `file_size` | int64 | byte | Size of the spec.fits file. |
 | `file_hash` | string |  | sha256 of the spec.fits as reduced (including all header info). |
 | `science_hash` | string |  | sha256 of the science content within spec.fits (extensions with data, science-relevant header keywords). |
-
-### Bits of `spectra.dq_flags`
-
-| Value | Meaning |
-|---|---|
-| 1 | chip_gap: spectrum affected by a detector chip gap |
-| 2 | contamination: contamination from a nearby source or open shutter |
-| 4 | stuck_shutter: possible stuck closed shutter |
-| 8 | multiple_sources: multiple sources in the slitlet |
-| 16 | no_detection: no source detected in the spectrum |
-| 32 | low_snr: low signal-to-noise ratio |
-| 64 | spectral_overlap: spectral overlap in a grating spectrum |
-| 128 | prism_corrupted: PRISM data corrupted or unusable |
-| 256 | grating_corrupted: grating data corrupted or unusable |
 
 ## line_fits
 

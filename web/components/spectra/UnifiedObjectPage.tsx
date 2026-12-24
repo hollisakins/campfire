@@ -53,10 +53,14 @@ export const UnifiedObjectPage: React.FC<UnifiedObjectPageProps> = ({ object, ph
   const readOnly = useReadOnly();
   const plottable = useMemo(() => (readOnly ? new Set(releaseFiles?.plottable ?? []) : null), [readOnly, releaseFiles]);
   const downloadable = useMemo(() => (readOnly ? new Set(releaseFiles?.downloadable ?? []) : null), [readOnly, releaseFiles]);
-  // Local override so the "Mark as reviewed" action in the StalenessBadge can
-  // hide the badge without a full refetch (the server clears needs_review on
-  // that sign-off). Reset on object change (see navigation effect below).
-  const [reviewedLocally, setReviewedLocally] = useState(false);
+  // The review state after a change made on this page: "Mark as reviewed" in
+  // the StalenessBadge clears it, and a do-not-use mark can clear or keep it
+  // (the server decides). Null until then, and again on object change (see the
+  // navigation effect below).
+  const [needsReviewNow, setNeedsReviewNow] = useState<boolean | null>(null);
+  const handleMarkSaved = useCallback((needsReview: boolean | null) => {
+    if (needsReview !== null) setNeedsReviewNow(needsReview);
+  }, []);
 
   const colors = useMemo(() => {
     const c: Record<string, string> = {};
@@ -233,7 +237,7 @@ export const UnifiedObjectPage: React.FC<UnifiedObjectPageProps> = ({ object, ph
       inspection.resetState(initialInspection);
       setExpandedSpectra(new Set());
       setSpectrumVisibility(buildInitialVisibility(object.member_targets));
-      setReviewedLocally(false);
+      setNeedsReviewNow(null);
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [object.object_id]);
@@ -303,11 +307,11 @@ export const UnifiedObjectPage: React.FC<UnifiedObjectPageProps> = ({ object, ph
                 {object.object_name}
               </h1>
               <StalenessBadge
-                needsReview={!reviewedLocally && object.needs_review}
+                needsReview={needsReviewNow ?? object.needs_review}
                 objectId={object.object_id}
                 version={inspection.version}
                 canMarkReviewed={!readOnly && !!userProfile?.can_inspect}
-                onReviewed={() => setReviewedLocally(true)}
+                onReviewed={() => setNeedsReviewNow(false)}
               />
               {!object.is_active && (
                 <span className="inline-flex items-center px-2 py-0.5 rounded text-xs font-medium bg-surface-2 text-text-secondary">
@@ -442,6 +446,7 @@ export const UnifiedObjectPage: React.FC<UnifiedObjectPageProps> = ({ object, ph
               onToggleExpand={handleToggleExpand}
               onExpandAll={handleExpandAll}
               onCollapseAll={handleCollapseAll}
+              onMarkSaved={handleMarkSaved}
             />
           </section>
 

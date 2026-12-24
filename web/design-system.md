@@ -93,7 +93,7 @@ dusk panels). `--surface-2` is the most-elevated surface in both modes (consiste
 
 > **Not theme color (do not tokenize as chrome):** spectral emission-line colors
 > (`plotting-utils.ts`), wavelength-domain SED colors (`PhotometrySED.tsx`), spectrum model/
-> profile overlays (`SpectrumPlot.tsx`), redshift-quality + DQ flag colors (`lib/flags.ts`),
+> profile overlays (`SpectrumPlot.tsx`), redshift-quality + line flag colors (`lib/flags.ts`),
 > map markers, the list color picker. These are **scientific encodings** — out of scope for
 > the brand system. (They may later move to a separate `--viz-*` namespace; not now.)
 

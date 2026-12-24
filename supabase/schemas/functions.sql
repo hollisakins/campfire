@@ -2385,7 +2385,7 @@ BEGIN
   member_spectra AS MATERIALIZED (
     SELECT pm.object_id, pm.in_programs,
            s.spectrum_id, s.target_name, s.grating, s.filter, s.signal_to_noise, s.exposure_time,
-           s.redshift_auto, s.dq_flags, s.deploy_status,
+           s.redshift_auto, s.do_not_use, s.deploy_status,
            (p_include_unpublished OR s.deploy_status = 'published') AS visible
     FROM page_members pm
     JOIN spectra s ON s.target_name = pm.target_name
@@ -2398,7 +2398,7 @@ BEGIN
     GROUP BY pm.object_id
   ),
   -- Phase D: per-spectrum payload (per design doc) so the Python client
-  -- can render redshift_auto and dq_flags per grating without a second
+  -- can render redshift_auto and do_not_use per grating without a second
   -- round-trip.
   spectra_agg AS (
     SELECT ms.object_id,
@@ -2410,7 +2410,7 @@ BEGIN
              'signal_to_noise', ms.signal_to_noise,
              'exposure_time', ms.exposure_time,
              'redshift_auto', ms.redshift_auto,
-             'dq_flags', ms.dq_flags
+             'do_not_use', ms.do_not_use
            ) ORDER BY ms.target_name, ms.grating) AS spectra
     FROM member_spectra ms
     WHERE ms.in_programs AND ms.visible
@@ -2664,7 +2664,9 @@ BEGIN
            s.grating, s.filter, s.mode, s.fits_path, s.file_hash, s.science_hash, s.file_size,
            s.signal_to_noise, s.exposure_time,
            s.cfpipe_version, s.crds_context, s.cal_version, s.date_obs, s.reduced_at,
-           s.redshift_auto, s.chi2_min, s.confidence, s.dq_flags,
+           s.redshift_auto, s.chi2_min, s.confidence, s.do_not_use,
+           s.wave_min, s.wave_max, s.gap_min, s.gap_max, s.extraction,
+           s.has_stuck_shutter, s.has_bkg_override,
            -- program_slug / observation are the trigger-owned row-local copies
            -- of the parent target's (perf T2-A, #504), so they read off the
            -- spectra row; targets is joined only for field and the object link.
@@ -2789,7 +2791,14 @@ BEGIN
         'redshift_auto', m.redshift_auto,
         'chi2_min', m.chi2_min,
         'confidence', m.confidence,
-        'dq_flags', m.dq_flags,
+        'do_not_use', m.do_not_use,
+        'wave_min', m.wave_min,
+        'wave_max', m.wave_max,
+        'gap_min', m.gap_min,
+        'gap_max', m.gap_max,
+        'extraction', m.extraction,
+        'has_stuck_shutter', m.has_stuck_shutter,
+        'has_bkg_override', m.has_bkg_override,
         'program_slug', m.program_slug,
         'observation', m.observation,
         'field', m.field,
@@ -3825,7 +3834,7 @@ GRANT EXECUTE ON FUNCTION public.list_members_edit(UUID, TEXT, TEXT, TEXT[], TEX
 -- Phase D: spectra rows now read inspection state through their parent object
 -- (targets are stateless provenance). The redshift_quality / redshift filters
 -- query objects.redshift_quality / objects.redshift via the targets→objects
--- FK; DQ filters operate on the per-spectrum spectra.dq_flags. The
+-- FK; the do-not-use filter is on the spectrum itself. The
 -- spectral_features parameters are gone (Phase E drop). Parameter list
 -- shrunk, so drop the old signature first.
 DROP FUNCTION IF EXISTS public.get_filtered_spectra_paginated(
@@ -3854,9 +3863,7 @@ CREATE OR REPLACE FUNCTION public.get_filtered_spectra_paginated(
   p_max_snr_max DOUBLE PRECISION DEFAULT NULL,
   p_max_exposure_time_min DOUBLE PRECISION DEFAULT NULL,
   p_max_exposure_time_max DOUBLE PRECISION DEFAULT NULL,
-  p_dq_flags_include_any INTEGER DEFAULT NULL,
-  p_dq_flags_include_all INTEGER DEFAULT NULL,
-  p_dq_flags_exclude INTEGER DEFAULT NULL,
+  p_do_not_use BOOLEAN DEFAULT NULL,
   p_list_ids INTEGER[] DEFAULT NULL,
   p_list_ids_mode TEXT DEFAULT 'any',
   p_search TEXT DEFAULT NULL,
@@ -4076,7 +4083,7 @@ BEGIN
       s.signal_to_noise,
       s.exposure_time,
       s.redshift_auto,
-      COALESCE(s.dq_flags, 0) AS dq_flags,
+      s.do_not_use,
       s.file_hash,
       s.file_size,
       -- the spectrum's S/N in the filtered line (sort key + 'Line S/N' column)
@@ -4134,9 +4141,7 @@ BEGIN
       AND (p_line IS NULL OR p_measurements_display_only OR s.spectrum_id = ANY(v_line_spectrum_ids))
       AND (p_band IS NULL OR p_measurements_display_only OR t.object_id = ANY(v_band_object_ids))
       AND (p_spectrum_ids IS NULL OR s.spectrum_id = ANY(p_spectrum_ids))
-      AND (p_dq_flags_include_any IS NULL OR (COALESCE(s.dq_flags, 0) & p_dq_flags_include_any) != 0)
-      AND (p_dq_flags_include_all IS NULL OR (COALESCE(s.dq_flags, 0) & p_dq_flags_include_all) = p_dq_flags_include_all)
-      AND (p_dq_flags_exclude IS NULL OR (COALESCE(s.dq_flags, 0) & p_dq_flags_exclude) = 0)
+      AND (p_do_not_use IS NULL OR s.do_not_use = p_do_not_use)
       AND (
         NOT v_list_filter_active
         OR (v_list_ids_mode = 'any' AND t.object_id IN (
@@ -4323,9 +4328,8 @@ BEGIN
         'fits_path', r.fits_path,
         'signal_to_noise', r.signal_to_noise,
         'exposure_time', r.exposure_time,
-        -- Phase D: per-spectrum auto-z and DQ
         'redshift_auto', r.redshift_auto,
-        'dq_flags', r.dq_flags,
+        'do_not_use', r.do_not_use,
         'file_hash', r.file_hash,
         'file_size', r.file_size,
         'thumbnail_svg_fnu', sth.thumbnail_svg_fnu,
@@ -5124,7 +5128,9 @@ AS $$
     "spectra": {
       "spectrum_id": "int", "spectrum_name": "text", "target_name": "text", "grating": "text", "filter": "text",
       "signal_to_noise": "num", "exposure_time": "num", "redshift_auto": "num", "chi2_min": "num",
-      "confidence": "num", "dq_flags": "bits", "deploy_status": "text", "program_slug": "text",
+      "confidence": "num", "do_not_use": "bool", "wave_min": "num", "wave_max": "num",
+      "gap_min": "num", "gap_max": "num", "extraction": "text", "has_stuck_shutter": "bool",
+      "has_bkg_override": "bool", "deploy_status": "text", "program_slug": "text",
       "observation": "text", "date_obs": "text", "cfpipe_version": "text", "cal_version": "text",
       "crds_context": "text", "is_public": "bool", "reduced_at": "ts", "created_at": "ts", "updated_at": "ts"
     },
@@ -6364,7 +6370,7 @@ BEGIN
         'signal_to_noise', s.signal_to_noise,
         'exposure_time', s.exposure_time,
         'redshift_auto', s.redshift_auto,
-        'dq_flags', COALESCE(s.dq_flags, 0),
+        'do_not_use', s.do_not_use,
         'file_hash', s.file_hash,
         'file_size', s.file_size,
         'thumbnail_svg_fnu', CASE WHEN p_include_thumbnails THEN s.thumbnail_svg_fnu END,
@@ -7211,8 +7217,7 @@ CREATE OR REPLACE FUNCTION public.get_csv_export_spectra(
   p_redshift_min DOUBLE PRECISION DEFAULT NULL, p_redshift_max DOUBLE PRECISION DEFAULT NULL,
   p_max_snr_min DOUBLE PRECISION DEFAULT NULL, p_max_snr_max DOUBLE PRECISION DEFAULT NULL,
   p_max_exposure_time_min DOUBLE PRECISION DEFAULT NULL, p_max_exposure_time_max DOUBLE PRECISION DEFAULT NULL,
-  p_dq_flags_include_any INTEGER DEFAULT NULL, p_dq_flags_include_all INTEGER DEFAULT NULL,
-  p_dq_flags_exclude INTEGER DEFAULT NULL,
+  p_do_not_use BOOLEAN DEFAULT NULL,
   p_list_ids INTEGER[] DEFAULT NULL,
   p_list_ids_mode TEXT DEFAULT 'any',
   p_search TEXT DEFAULT NULL, p_inspected_only BOOLEAN DEFAULT NULL,
@@ -7258,7 +7263,7 @@ RETURNS TABLE(
   signal_to_noise DOUBLE PRECISION,
   exposure_time DOUBLE PRECISION, fits_path TEXT, program_slug TEXT, program_name TEXT,
   last_inspected_at TIMESTAMPTZ, last_inspected_by TEXT, distance DOUBLE PRECISION,
-  dq_flags INTEGER,
+  do_not_use BOOLEAN,
   lists TEXT,
   -- S/N in the filtered emission line (NULL without a line filter)
   line_snr DOUBLE PRECISION,
@@ -7340,7 +7345,7 @@ BEGIN
   WITH page AS MATERIALIZED (
     SELECT s.spectrum_id, s.spectrum_name, s.grating, s.filter, s.redshift_auto,
       s.signal_to_noise, s.exposure_time, s.fits_path,
-      COALESCE(s.dq_flags, 0) AS dq_flags,
+      s.do_not_use,
       t.target_name, t.object_id, t.field, t.observation, t.ra, t.dec, t.program_slug,
       o.redshift, o.redshift_quality, o.last_inspected_at, o.last_inspected_by,
       CASE WHEN v_coord_search_active THEN
@@ -7348,12 +7353,12 @@ BEGIN
       ELSE NULL END AS distance
     FROM (
       SELECT s.spectrum_id, s.spectrum_name, s.target_name, s.grating, s.filter, s.redshift_auto,
-             s.signal_to_noise, s.exposure_time, s.fits_path, s.dq_flags, s.deploy_status
+             s.signal_to_noise, s.exposure_time, s.fits_path, s.do_not_use, s.deploy_status
       FROM public.spectra s
       WHERE v_drive_ids IS NULL AND (p_after_id IS NULL OR s.spectrum_id > p_after_id)
       UNION ALL
       SELECT s.spectrum_id, s.spectrum_name, s.target_name, s.grating, s.filter, s.redshift_auto,
-             s.signal_to_noise, s.exposure_time, s.fits_path, s.dq_flags, s.deploy_status
+             s.signal_to_noise, s.exposure_time, s.fits_path, s.do_not_use, s.deploy_status
       FROM unnest(v_drive_ids) AS m(id)
       CROSS JOIN LATERAL (
         SELECT s.* FROM public.spectra s WHERE s.spectrum_id = m.id LIMIT 1
@@ -7382,9 +7387,7 @@ BEGIN
       AND (p_max_exposure_time_min IS NULL OR s.exposure_time >= p_max_exposure_time_min) AND (p_max_exposure_time_max IS NULL OR s.exposure_time <= p_max_exposure_time_max)
       AND (p_line IS NULL OR s.spectrum_id = ANY(v_line_spectrum_ids))
       AND (p_band IS NULL OR t.object_id = ANY(v_band_object_ids))
-      AND (p_dq_flags_include_any IS NULL OR (COALESCE(s.dq_flags, 0) & p_dq_flags_include_any) != 0)
-      AND (p_dq_flags_include_all IS NULL OR (COALESCE(s.dq_flags, 0) & p_dq_flags_include_all) = p_dq_flags_include_all)
-      AND (p_dq_flags_exclude IS NULL OR (COALESCE(s.dq_flags, 0) & p_dq_flags_exclude) = 0)
+      AND (p_do_not_use IS NULL OR s.do_not_use = p_do_not_use)
       AND (
         NOT v_list_filter_active
         OR (v_list_ids_mode = 'any' AND t.object_id IN (
@@ -7425,7 +7428,7 @@ BEGIN
     p.ra, p.dec, p.redshift, p.redshift_quality, p.redshift_auto,
     p.signal_to_noise, p.exposure_time, p.fits_path, p.program_slug,
     pr.program_name, p.last_inspected_at, p.last_inspected_by,
-    p.distance, p.dq_flags, vl.lists,
+    p.distance, p.do_not_use, vl.lists,
     CASE WHEN p_line IS NOT NULL THEN
       (SELECT __l.snr FROM public.lines __l WHERE __l.spectrum_id = p.spectrum_id AND __l.line = p_line)
     END AS line_snr,
@@ -10520,17 +10523,22 @@ GRANT EXECUTE ON FUNCTION public.recompute_has_published_spectrum(text[], text) 
 -- =============================================================================
 -- Needs-review
 -- =============================================================================
--- One rule: an object signed off at quality 1-3 needs review iff its set of
+-- Two reasons. An object signed off at quality 1-3 needs review if its set of
 -- PUBLISHED member spectra differs from the set the inspector saw at sign-off
--- (objects.reviewed_spectrum_ids). Quality 4 never badges, reprocessing never
--- badges, the auto redshift moving never badges. The flag is a derived column
+-- (objects.reviewed_spectrum_ids); quality 4, reprocessing and a moving auto
+-- redshift never badge. And an object at any quality needs review while one of
+-- its published spectra is marked do_not_use and its content has changed since
+-- the mark (science_hash against do_not_use_hash; a rerun that reproduces the
+-- file does not count, nor does a spectrum without a hash): what was wrong may
+-- be fixed. The flag is a derived column
 -- (objects.needs_review) so the list RPCs filter on an indexed boolean instead
 -- of a per-row membership join (the band-filter perf trap, plan §11 H72).
 --
 -- recompute_needs_review(p_object_ids): set-based recompute for the given
 -- objects; returns how many flags flipped. Called by the statement triggers in
--- triggers.sql (spectra insert / delete / deploy_status / target_name; targets
--- object_id / delete; objects quality / sign-off / is_active) and by the seed.
+-- triggers.sql (spectra insert / delete / deploy_status / target_name / mark;
+-- targets object_id / delete; objects quality / sign-off / is_active) and by
+-- the seed.
 -- SECURITY DEFINER: it must see every member spectrum regardless of the
 -- caller's RLS scope (a mixed public/proprietary object), and its UPDATE must
 -- not depend on the caller's objects policy. A flip bumps updated_at so sync
@@ -10551,7 +10559,8 @@ BEGIN
     SELECT DISTINCT x AS id FROM unnest(p_object_ids) AS x WHERE x IS NOT NULL
   ),
   current_members AS (
-    SELECT t.object_id AS id, array_agg(s.spectrum_id ORDER BY s.spectrum_id) AS ids
+    SELECT t.object_id AS id, array_agg(s.spectrum_id ORDER BY s.spectrum_id) AS ids,
+           bool_or(s.do_not_use AND s.science_hash <> s.do_not_use_hash) AS marked_changed
     FROM targets t
     JOIN spectra s ON s.target_name = t.target_name
     WHERE t.object_id IN (SELECT id FROM ids)
@@ -10564,13 +10573,14 @@ BEGIN
            -- assignable (needs_review is NOT NULL) should one ever go nullable.
            COALESCE(
              o.is_active
-             AND o.last_inspected_at IS NOT NULL
-             AND o.reviewed_spectrum_ids IS NOT NULL
-             AND COALESCE(o.redshift_quality, 0) BETWEEN 1 AND 3
-             AND COALESCE(c.ids, '{}'::integer[])
-                 IS DISTINCT FROM
-                 (SELECT COALESCE(array_agg(DISTINCT r ORDER BY r), '{}'::integer[])
-                  FROM unnest(o.reviewed_spectrum_ids) AS r),
+             AND (COALESCE(c.marked_changed, false)
+                  OR (o.last_inspected_at IS NOT NULL
+                      AND o.reviewed_spectrum_ids IS NOT NULL
+                      AND COALESCE(o.redshift_quality, 0) BETWEEN 1 AND 3
+                      AND COALESCE(c.ids, '{}'::integer[])
+                          IS DISTINCT FROM
+                          (SELECT COALESCE(array_agg(DISTINCT r ORDER BY r), '{}'::integer[])
+                           FROM unnest(o.reviewed_spectrum_ids) AS r))),
              false) AS flag
     FROM objects o
     JOIN ids ON ids.id = o.object_id
@@ -12242,8 +12252,10 @@ GRANT EXECUTE ON FUNCTION public.apply_object_reconciliation(TEXT, JSONB, JSONB,
 --                     target's comments -> its object (else removal would
 --                     cascade-delete them)
 --   flag_audit_log    target / spectrum rows -> paired new target / spectrum
---   spectra.dq_flags  copied onto the paired new spectrum when it has none;
---                     both set and different is reported, never overwritten
+--   spectra.do_not_use  the mark, its note, author and time are copied onto
+--                     the paired new spectrum when that has none. Its science
+--                     hash stays the old spectrum's, so the object needs
+--                     review: the new one is another reduction
 --   reviewed_spectrum_ids  old paired spectrum ids replaced by the new ones, so
 --                     the needs-review badge clears once the old observation
 --                     is removed instead of flagging every reviewed object
@@ -12301,8 +12313,8 @@ BEGIN
 
   -- Serialize against itself and against deploys touching these targets.
   PERFORM 1 FROM targets WHERE observation IN (p_old, p_new) FOR UPDATE;
-  -- DQ edits lock only the spectrum row, so lock the spectra too: the
-  -- dq_flags snapshot in _rm_spair must stay current until the copy below.
+  -- Marking a spectrum locks only its row, so lock the spectra too: the marks
+  -- in _rm_spair must stay current until the copy below.
   PERFORM 1 FROM spectra s JOIN targets t ON t.target_name = s.target_name
   WHERE t.observation IN (p_old, p_new) FOR UPDATE OF s;
 
@@ -12324,7 +12336,7 @@ BEGIN
     WHERE o.source_key IS NOT NULL;
   CREATE TEMP TABLE _rm_spair ON COMMIT DROP AS
     SELECT so.spectrum_id AS old_sid, sn.spectrum_id AS new_sid,
-           so.dq_flags AS old_dq, sn.dq_flags AS new_dq
+           so.do_not_use AS old_mark, sn.do_not_use AS new_mark
     FROM _rm_tpair p
     JOIN spectra so ON so.target_name = p.old_tid
     JOIN spectra sn ON sn.target_name = p.new_tid
@@ -12381,9 +12393,7 @@ BEGIN
                           WHERE old_obj IS DISTINCT FROM new_obj)),
     'spectra', jsonb_build_object(
       'paired', (SELECT count(*) FROM _rm_spair),
-      'dq_copy', (SELECT count(*) FROM _rm_spair WHERE old_dq <> 0 AND new_dq = 0),
-      'dq_conflict', (SELECT count(*) FROM _rm_spair
-                      WHERE old_dq <> 0 AND new_dq <> 0 AND old_dq <> new_dq)),
+      'marks_copy', (SELECT count(*) FROM _rm_spair WHERE old_mark AND NOT new_mark)),
     'comments', jsonb_build_object(
       'to_new_target', (SELECT count(*) FROM comments c JOIN _rm_tpair p ON p.old_id = c.target_id),
       'to_object', (SELECT count(*) FROM comments c JOIN _rm_old o ON o.target_id = c.target_id
@@ -12451,11 +12461,14 @@ BEGIN
   UPDATE flag_audit_log a SET spectrum_id = p.new_sid
   FROM _rm_spair p WHERE a.spectrum_id = p.old_sid;
 
-  UPDATE spectra s SET dq_flags = p.old_dq
+  UPDATE spectra s
+  SET do_not_use = true, do_not_use_note = so.do_not_use_note, do_not_use_by = so.do_not_use_by,
+      do_not_use_at = so.do_not_use_at, do_not_use_hash = so.do_not_use_hash
   FROM _rm_spair p
-  WHERE s.spectrum_id = p.new_sid AND p.old_dq <> 0 AND p.new_dq = 0 AND s.dq_flags = 0;
+  JOIN spectra so ON so.spectrum_id = p.old_sid
+  WHERE s.spectrum_id = p.new_sid AND p.old_mark AND NOT p.new_mark;
   GET DIAGNOSTICS v_n = ROW_COUNT;
-  v_applied := v_applied || jsonb_build_object('dq_copied', v_n);
+  v_applied := v_applied || jsonb_build_object('marks_copied', v_n);
 
   -- Swap old paired spectrum ids for their new counterparts in every reviewed
   -- set, then recompute the badge for those objects.
@@ -13445,8 +13458,8 @@ BEGIN
                           AND p.redshift_auto = o.redshift_auto)
     ),
     ins_spectra AS (
-      INSERT INTO dr_spectra (tag, spectrum_id, grating, fits_path, signal_to_noise, created_at, updated_at, target_name, thumbnail_svg_fnu, thumbnail_svg_flambda, file_hash, science_hash, file_size, exposure_time, crds_context, cal_version, cfpipe_version, date_obs, reduced_at, redshift_auto, chi2_min, confidence, dq_flags, deploy_status, program_slug, observation, spectrum_name, search_text, is_public, filter, mode)
-      SELECT p_tag, s.spectrum_id, s.grating, s.fits_path, s.signal_to_noise, s.created_at, s.updated_at, s.target_name, s.thumbnail_svg_fnu, s.thumbnail_svg_flambda, s.file_hash, s.science_hash, s.file_size, s.exposure_time, s.crds_context, s.cal_version, s.cfpipe_version, s.date_obs, s.reduced_at, s.redshift_auto, s.chi2_min, s.confidence, s.dq_flags, s.deploy_status, s.program_slug, s.observation, s.spectrum_name, s.search_text, s.is_public, s.filter, s.mode
+      INSERT INTO dr_spectra (tag, spectrum_id, grating, fits_path, signal_to_noise, created_at, updated_at, target_name, thumbnail_svg_fnu, thumbnail_svg_flambda, file_hash, science_hash, file_size, exposure_time, crds_context, cal_version, cfpipe_version, date_obs, reduced_at, redshift_auto, chi2_min, confidence, dq_flags, deploy_status, program_slug, observation, spectrum_name, search_text, is_public, filter, mode, do_not_use, do_not_use_note, do_not_use_by, do_not_use_at, do_not_use_hash, wave_min, wave_max, gap_min, gap_max, extraction, exposures, has_stuck_shutter, has_bkg_override)
+      SELECT p_tag, s.spectrum_id, s.grating, s.fits_path, s.signal_to_noise, s.created_at, s.updated_at, s.target_name, s.thumbnail_svg_fnu, s.thumbnail_svg_flambda, s.file_hash, s.science_hash, s.file_size, s.exposure_time, s.crds_context, s.cal_version, s.cfpipe_version, s.date_obs, s.reduced_at, s.redshift_auto, s.chi2_min, s.confidence, s.dq_flags, s.deploy_status, s.program_slug, s.observation, s.spectrum_name, s.search_text, s.is_public, s.filter, s.mode, s.do_not_use, s.do_not_use_note, s.do_not_use_by, s.do_not_use_at, s.do_not_use_hash, s.wave_min, s.wave_max, s.gap_min, s.gap_max, s.extraction, s.exposures, s.has_stuck_shutter, s.has_bkg_override
       FROM spectra s JOIN pub p ON p.spectrum_id = s.spectrum_id
       RETURNING 1
     ),
@@ -14821,7 +14834,10 @@ BEGIN
              'cfpipe_version', s.cfpipe_version, 'crds_context', s.crds_context,
              'cal_version', s.cal_version, 'date_obs', s.date_obs, 'reduced_at', s.reduced_at,
              'redshift_auto', s.redshift_auto, 'chi2_min', s.chi2_min, 'confidence', s.confidence,
-             'dq_flags', s.dq_flags, 'program_slug', s.program_slug, 'observation', s.observation,
+             'do_not_use', s.do_not_use, 'wave_min', s.wave_min, 'wave_max', s.wave_max,
+             'gap_min', s.gap_min, 'gap_max', s.gap_max, 'extraction', s.extraction,
+             'has_stuck_shutter', s.has_stuck_shutter, 'has_bkg_override', s.has_bkg_override,
+             'program_slug', s.program_slug, 'observation', s.observation,
              'mode', s.mode,
              -- the frozen target's field: an objectless spectrum has no object row
              'field', COALESCE(t.field, o.field))
@@ -18327,7 +18343,8 @@ GRANT EXECUTE ON FUNCTION public.release_data_schema(text) TO authenticated, ser
 -- table -> column -> type for a release or snapshot schema, in the compiler's
 -- types, read from the schema's own columns. A release schema (rel_*) is
 -- filtered by the columns of its day; its bitmask columns are the data
--- model's (spectra.dq_flags, lines.flags). A snapshot schema (snap_*) holds
+-- model's (lines.flags, and spectra.dq_flags in a release from before
+-- do_not_use). A snapshot schema (snap_*) holds
 -- the live catalog's tables: those take the live whitelist
 -- (catalog_query_whitelist) cut to the columns the snapshot has, plus on
 -- objects the counts and the search blob (objects are read through
@@ -19287,7 +19304,7 @@ REVOKE ALL ON FUNCTION public.get_admin_exposures(p_field text, p_filter text, p
 REVOKE ALL ON FUNCTION public.get_admin_storage_facets() FROM PUBLIC, anon;
 REVOKE ALL ON FUNCTION public.get_admin_storage_objects(p_product_type text, p_status text, p_field text, p_observation text, p_backend text, p_sort_column text, p_sort_direction text, p_page integer, p_page_size integer, p_search text) FROM PUBLIC, anon;
 REVOKE ALL ON FUNCTION public.get_csv_export_objects(p_program_slugs text[], p_filter_programs text[], p_fields text[], p_gratings text[], p_gratings_mode text, p_redshift_quality integer[], p_redshift_min double precision, p_redshift_max double precision, p_max_snr_min double precision, p_max_snr_max double precision, p_max_exposure_time_min double precision, p_max_exposure_time_max double precision, p_search text, p_inspected_only boolean, p_needs_review boolean, p_list_ids integer[], p_list_ids_mode text, p_coord_ra double precision, p_coord_dec double precision, p_radius_degrees double precision, p_has_photometry boolean, p_photo_z_min double precision, p_photo_z_max double precision, p_comment_search text, p_comment_search_scope text, p_comment_user_id uuid, p_include_unpublished boolean, p_line text, p_line_snr_min double precision, p_line_snr_max double precision, p_line_include_stale boolean, p_band text, p_band_mag_min double precision, p_band_mag_max double precision, p_band_snr_min double precision, p_band_snr_max double precision, p_line_columns jsonb, p_band_columns jsonb, p_object_ids integer[], p_after_object_name text, p_page_size integer) FROM PUBLIC, anon;
-REVOKE ALL ON FUNCTION public.get_csv_export_spectra(p_program_slugs text[], p_filter_programs text[], p_fields text[], p_gratings text[], p_gratings_mode text, p_observations text[], p_redshift_quality integer[], p_redshift_min double precision, p_redshift_max double precision, p_max_snr_min double precision, p_max_snr_max double precision, p_max_exposure_time_min double precision, p_max_exposure_time_max double precision, p_dq_flags_include_any integer, p_dq_flags_include_all integer, p_dq_flags_exclude integer, p_list_ids integer[], p_list_ids_mode text, p_search text, p_inspected_only boolean, p_needs_review boolean, p_has_photometry boolean, p_comment_search text, p_comment_search_scope text, p_comment_user_id uuid, p_coord_ra double precision, p_coord_dec double precision, p_radius_degrees double precision, p_include_unpublished boolean, p_line text, p_line_snr_min double precision, p_line_snr_max double precision, p_line_include_stale boolean, p_band text, p_band_mag_min double precision, p_band_mag_max double precision, p_band_snr_min double precision, p_band_snr_max double precision, p_line_columns jsonb, p_band_columns jsonb, p_spectrum_ids integer[], p_after_id integer, p_page_size integer) FROM PUBLIC, anon;
+REVOKE ALL ON FUNCTION public.get_csv_export_spectra(p_program_slugs text[], p_filter_programs text[], p_fields text[], p_gratings text[], p_gratings_mode text, p_observations text[], p_redshift_quality integer[], p_redshift_min double precision, p_redshift_max double precision, p_max_snr_min double precision, p_max_snr_max double precision, p_max_exposure_time_min double precision, p_max_exposure_time_max double precision, p_do_not_use boolean, p_list_ids integer[], p_list_ids_mode text, p_search text, p_inspected_only boolean, p_needs_review boolean, p_has_photometry boolean, p_comment_search text, p_comment_search_scope text, p_comment_user_id uuid, p_coord_ra double precision, p_coord_dec double precision, p_radius_degrees double precision, p_include_unpublished boolean, p_line text, p_line_snr_min double precision, p_line_snr_max double precision, p_line_include_stale boolean, p_band text, p_band_mag_min double precision, p_band_mag_max double precision, p_band_snr_min double precision, p_band_snr_max double precision, p_line_columns jsonb, p_band_columns jsonb, p_spectrum_ids integer[], p_after_id integer, p_page_size integer) FROM PUBLIC, anon;
 REVOKE ALL ON FUNCTION public.get_database_overview(p_include_unpublished boolean) FROM PUBLIC, anon;
 REVOKE ALL ON FUNCTION public.get_deploy_scope_version(p_scope_type text, p_scope_key text) FROM PUBLIC, anon;
 REVOKE ALL ON FUNCTION public.get_download_stats(p_days integer) FROM PUBLIC, anon;
@@ -19295,7 +19312,7 @@ REVOKE ALL ON FUNCTION public.get_field_object_markers(p_field text, p_include_u
 REVOKE ALL ON FUNCTION public.get_field_shutters(p_field text, p_cursor integer, p_page_size integer, p_ra_min double precision, p_ra_max double precision, p_dec_min double precision, p_dec_max double precision) FROM PUBLIC, anon;
 REVOKE ALL ON FUNCTION public.get_filtered_object_ids(p_program_slugs text[], p_filter_programs text[], p_fields text[], p_gratings text[], p_gratings_mode text, p_observations text[], p_redshift_quality integer[], p_redshift_min double precision, p_redshift_max double precision, p_max_snr_min double precision, p_max_snr_max double precision, p_max_exposure_time_min double precision, p_max_exposure_time_max double precision, p_search text, p_inspected_only boolean, p_needs_review boolean, p_list_ids integer[], p_list_ids_mode text, p_coord_ra double precision, p_coord_dec double precision, p_radius_degrees double precision, p_has_photometry boolean, p_photo_z_min double precision, p_photo_z_max double precision, p_comment_search text, p_comment_search_scope text, p_comment_user_id uuid, p_sort_column text, p_sort_direction text, p_include_unpublished boolean, p_line text, p_line_snr_min double precision, p_line_snr_max double precision, p_line_include_stale boolean, p_band text, p_band_mag_min double precision, p_band_mag_max double precision, p_band_snr_min double precision, p_band_snr_max double precision, p_line_columns jsonb, p_band_columns jsonb, p_object_ids integer[]) FROM PUBLIC, anon;
 REVOKE ALL ON FUNCTION public.get_filtered_objects_paginated(p_program_slugs text[], p_filter_programs text[], p_fields text[], p_gratings text[], p_gratings_mode text, p_observations text[], p_redshift_quality integer[], p_redshift_min double precision, p_redshift_max double precision, p_max_snr_min double precision, p_max_snr_max double precision, p_max_exposure_time_min double precision, p_max_exposure_time_max double precision, p_search text, p_inspected_only boolean, p_needs_review boolean, p_list_ids integer[], p_list_ids_mode text, p_coord_ra double precision, p_coord_dec double precision, p_radius_degrees double precision, p_has_photometry boolean, p_photo_z_min double precision, p_photo_z_max double precision, p_comment_search text, p_comment_search_scope text, p_comment_user_id uuid, p_sort_column text, p_sort_direction text, p_page integer, p_page_size integer, p_include_unpublished boolean, p_line text, p_line_snr_min double precision, p_line_snr_max double precision, p_line_include_stale boolean, p_band text, p_band_mag_min double precision, p_band_mag_max double precision, p_band_snr_min double precision, p_band_snr_max double precision, p_include_count boolean, p_after_sort_text text, p_after_sort_num double precision, p_after_tiebreak text[], p_viewer_id uuid, p_object_ids integer[], p_line_columns jsonb, p_band_columns jsonb, p_measurements_display_only boolean) FROM PUBLIC, anon;
-REVOKE ALL ON FUNCTION public.get_filtered_spectra_paginated(p_program_slugs text[], p_filter_programs text[], p_fields text[], p_gratings text[], p_gratings_mode text, p_observations text[], p_redshift_quality integer[], p_redshift_min double precision, p_redshift_max double precision, p_max_snr_min double precision, p_max_snr_max double precision, p_max_exposure_time_min double precision, p_max_exposure_time_max double precision, p_dq_flags_include_any integer, p_dq_flags_include_all integer, p_dq_flags_exclude integer, p_list_ids integer[], p_list_ids_mode text, p_search text, p_inspected_only boolean, p_needs_review boolean, p_has_photometry boolean, p_comment_search text, p_comment_search_scope text, p_comment_user_id uuid, p_coord_ra double precision, p_coord_dec double precision, p_radius_degrees double precision, p_sort_column text, p_sort_direction text, p_page integer, p_page_size integer, p_include_thumbnails boolean, p_include_unpublished boolean, p_line text, p_line_snr_min double precision, p_line_snr_max double precision, p_line_include_stale boolean, p_band text, p_band_mag_min double precision, p_band_mag_max double precision, p_band_snr_min double precision, p_band_snr_max double precision, p_include_count boolean, p_after_sort_text text, p_after_sort_num double precision, p_after_tiebreak text[], p_spectrum_ids integer[], p_line_columns jsonb, p_band_columns jsonb, p_measurements_display_only boolean) FROM PUBLIC, anon;
+REVOKE ALL ON FUNCTION public.get_filtered_spectra_paginated(p_program_slugs text[], p_filter_programs text[], p_fields text[], p_gratings text[], p_gratings_mode text, p_observations text[], p_redshift_quality integer[], p_redshift_min double precision, p_redshift_max double precision, p_max_snr_min double precision, p_max_snr_max double precision, p_max_exposure_time_min double precision, p_max_exposure_time_max double precision, p_do_not_use boolean, p_list_ids integer[], p_list_ids_mode text, p_search text, p_inspected_only boolean, p_needs_review boolean, p_has_photometry boolean, p_comment_search text, p_comment_search_scope text, p_comment_user_id uuid, p_coord_ra double precision, p_coord_dec double precision, p_radius_degrees double precision, p_sort_column text, p_sort_direction text, p_page integer, p_page_size integer, p_include_thumbnails boolean, p_include_unpublished boolean, p_line text, p_line_snr_min double precision, p_line_snr_max double precision, p_line_include_stale boolean, p_band text, p_band_mag_min double precision, p_band_mag_max double precision, p_band_snr_min double precision, p_band_snr_max double precision, p_include_count boolean, p_after_sort_text text, p_after_sort_num double precision, p_after_tiebreak text[], p_spectrum_ids integer[], p_line_columns jsonb, p_band_columns jsonb, p_measurements_display_only boolean) FROM PUBLIC, anon;
 REVOKE ALL ON FUNCTION public.get_lifecycle_status() FROM PUBLIC, anon;
 REVOKE ALL ON FUNCTION public.get_line_fits_for_sync(p_program_slugs text[], p_updated_since timestamp with time zone, p_limit integer, p_include_unpublished boolean, p_include_counts boolean, p_after_id integer) FROM PUBLIC, anon;
 REVOKE ALL ON FUNCTION public.get_lists_for_sync(p_user_id uuid, p_include_unpublished boolean) FROM PUBLIC, anon;

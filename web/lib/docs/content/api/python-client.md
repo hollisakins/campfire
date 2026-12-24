@@ -7,7 +7,7 @@ The client needs a free account (`campfire login`, or an API key), except to rea
 The two main queries:
 
 - **`query_objects`**: one row per object (sky position), with its redshift, redshift quality and tags, and aggregates over its spectra (`max_snr`, `n_spectra`). Use it to select a sample.
-- **`query_spectra`**: one row per spectrum, with `spectrum_name`, `grating`, `fits_path`, `dq_flags` and the pipeline versions. Use it to reach individual files.
+- **`query_spectra`**: one row per spectrum, with `spectrum_name`, `grating`, `fits_path`, `do_not_use` and the pipeline versions. Use it to reach individual files.
 
 `cf.get_object(object_name)` returns one object with its spectra and photometry attached, as an [`Object`](#object).
 
@@ -22,9 +22,8 @@ This page is organized by topic:
 7. [Imaging: cutouts and shutters](#imaging-cutouts-and-shutters)
 8. [Calibration and stacking](#calibration-and-stacking)
 9. [Plotting helpers](#plotting-helpers)
-10. [Flag filtering](#flag-filtering)
-11. [Metadata and tags](#metadata-and-tags)
-12. [Error handling](#error-handling)
+10. [Metadata and tags](#metadata-and-tags)
+11. [Error handling](#error-handling)
 
 ---
 
@@ -179,7 +178,7 @@ cf.query_objects(
     redshift_range=None,     # (min, max)
     redshift_quality=None,   # list[int | str], e.g. [3, 4] or ['probable', 'secure']
     max_snr_range=None,      # (min, max) of the object's highest spectrum S/N
-    dq_flags=None,           # data quality flags of its spectra (see Flag filtering)
+    do_not_use=None,         # bool: with a spectrum marked do-not-use (True) or not marked (False)
     tags=None,               # list[str]: tag slugs, e.g. ['lrd', 'blagn']
     inspected_only=None,     # bool
     staleness=None,          # bool: objects marked as needing review (local catalog only)
@@ -241,7 +240,7 @@ See [Predicate trees](/docs/api/rest#predicate-trees-q) for the node types and o
 
 ### `query_spectra()`
 
-One row per spectrum. The redshift and inspection filters (`redshift_range`, `redshift_quality`, `inspected_only`, `tags`) apply through the spectrum's object; `dq_flags` applies to each spectrum.
+One row per spectrum. The redshift and inspection filters (`redshift_range`, `redshift_quality`, `inspected_only`, `tags`) apply through the spectrum's object; `do_not_use` applies to each spectrum: `do_not_use=False` leaves out those an inspector marked as [not to use](/docs/inspection/flags) for measurements.
 
 ```python
 cf.query_spectra(
@@ -254,17 +253,17 @@ cf.query_spectra(
 )
 ```
 
-Columns: `spectrum_id`, `spectrum_name`, `target_name`, `object_id`, `object_name`, `grating`, `filter`, `fits_path`, `signal_to_noise`, `exposure_time`, `cfpipe_version`, `crds_context`, `cal_version`, `date_obs`, `reduced_at`, `redshift_auto`, `dq_flags`, `program_slug`, `observation`, `field`, `local_path`.
+Columns: `spectrum_id`, `spectrum_name`, `target_name`, `object_id`, `object_name`, `grating`, `filter`, `fits_path`, `signal_to_noise`, `exposure_time`, `cfpipe_version`, `crds_context`, `cal_version`, `date_obs`, `reduced_at`, `redshift_auto`, `do_not_use`, `wave_min`, `wave_max`, `gap_min`, `gap_max`, `extraction`, `has_stuck_shutter`, `has_bkg_override`, `program_slug`, `observation`, `field`, `local_path`.
+
+`wave_min` and `wave_max` are the first and last wavelength with valid data, and `gap_min` and `gap_max` the detector gap, in µm. `extraction`, `has_stuck_shutter` and `has_bkg_override` say [how the spectrum was made](/docs/inspection/flags#what-the-reduction-records).
 
 The pipeline version, CRDS context, `jwst` version, observation date and reduction time are those of each spectrum's FITS file, so a sample can be restricted to one calibration without opening any file. `cfpipe_version`, `crds_context` and `reduced_after` are applied in SQL to a local catalog; through the API they filter the returned page only, so sync first to filter the whole catalog. `obj.spectra.provenance()` summarizes the versions and contexts of a set of spectra and says whether they differ.
 
 ```python
-from campfire.flags import DQFlags
-
 good = cf.query_spectra(
     gratings=['PRISM'],
     inspected_only=True,
-    dq_flags=~DQFlags.CONTAMINATION & ~DQFlags.LOW_SNR,
+    do_not_use=False,
 )
 spec = cf.open_spectrum(good[0]['spectrum_name'])
 ```
@@ -364,7 +363,7 @@ One catalog row. `.open()` (or `.data`) loads its FITS file as a [`SpectrumData`
 
 ```python
 s = obj.spectra[0]
-s.spectrum_name, s.grating, s.signal_to_noise, s.dq_flags, s.downloaded
+s.spectrum_name, s.grating, s.signal_to_noise, s.do_not_use, s.wave_min, s.wave_max, s.downloaded
 
 spec = s.open()       # SpectrumData
 s.plot()              # quick-look plot, the same as s.open().plot()
@@ -638,41 +637,6 @@ from campfire import convert_flux_units, get_emission_lines, EMISSION_LINES
 
 flambda = convert_flux_units(fnu, wavelength, to_unit='flambda')
 lines = get_emission_lines(redshift=6.69, wave_min=1.0, wave_max=5.0)
-```
-
----
-
-## Flag filtering
-
-Data quality flags are bitmasks. The client combines them with numpy-style operators.
-
-```python
-from campfire.flags import DQFlags
-
-DQFlags.CHIP_GAP | DQFlags.LOW_SNR      # any of these flags
-DQFlags.CHIP_GAP & DQFlags.LOW_SNR      # all of these flags
-~DQFlags.CONTAMINATION                  # not this flag
-```
-
-To exclude several flags, combine the negations: `~DQFlags.CONTAMINATION & ~DQFlags.LOW_SNR`. The form `~(A | B)` is not supported.
-
-```python
-# Spectra without contamination or low S/N
-results = cf.query_spectra(dq_flags=~DQFlags.CONTAMINATION & ~DQFlags.LOW_SNR)
-
-# Objects, by the flags of their spectra
-objects = cf.query_objects(dq_flags=~DQFlags.CONTAMINATION & ~DQFlags.LOW_SNR)
-```
-
-The flags are defined under [Flags](/docs/inspection/flags).
-
-```python
-from campfire import list_flags, decode_flags, encode_flags
-
-list_flags()                                             # every flag
-list_flags('dq_flags')                                   # one kind
-decode_flags(3, 'dq_flags')                              # ['CHIP_GAP', 'CONTAMINATION']
-encode_flags(['CHIP_GAP', 'CONTAMINATION'], 'dq_flags')  # 3
 ```
 
 ---

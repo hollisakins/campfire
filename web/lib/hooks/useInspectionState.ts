@@ -8,8 +8,8 @@ import type { MapObjectMarker } from '@/lib/actions/map';
  * Object-level inspection state.
  *
  * - Saves go to PATCH /api/objects/[id]/inspect with `expected_version`.
- * - Quality + redshift override are the only writable fields; per-spectrum
- *   DQ flags get their own PATCH (/api/spectra/[id]/dq).
+ * - Quality + redshift override are the only writable fields; a spectrum's
+ *   do-not-use mark has its own PATCH (/api/spectra/[id]/mark).
  * - 409 surfaces via `saveError` as a refresh prompt (no merge UI).
  */
 

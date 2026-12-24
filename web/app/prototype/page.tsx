@@ -111,7 +111,7 @@ export default function PrototypePage() {
               },
               {
                 section: 'Data Quality',
-                filters: [{ name: 'Quality Flags', type: 'Multi-select with mode', notes: 'DQ bit flags' }],
+                filters: [{ name: 'Do not use', type: 'Yes / no', notes: "An inspector's mark on a spectrum" }],
               },
             ].map((group) => (
               <div key={group.section}>
