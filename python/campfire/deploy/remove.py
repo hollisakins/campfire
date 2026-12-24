@@ -17,7 +17,7 @@ data release that still needs the live bytes refuses the removal up front.
 
 Refuses to run if any spectrum of the observation was inspected (it is in its
 object's ``reviewed_spectrum_ids``, the set stamped at the object's last
-inspection, or it carries ``dq_flags``, or its object was inspected where that
+inspection, or it carries the do-not-use mark, or its object was inspected where that
 set cannot speak for it: the set holds published spectra only, so a draft
 that existed at the inspection counts, and an inspected object with no set
 counts whole) unless ``force=True``.
@@ -126,7 +126,7 @@ def _fetch_live_objects(sb: Client, obs_name: str) -> list[dict]:
 def _fetch_inspected(sb: Client, obs_name: str) -> list[dict]:
     """The observation's inspected spectra: ``[{spectrum_name, why}]``. A spectrum is
     inspected when its object's last inspection covered it
-    (objects.reviewed_spectrum_ids) or it carries DQ flags. The stamp
+    (objects.reviewed_spectrum_ids) or it is marked do-not-use. The stamp
     (``stamp_reviewed_spectra``) holds published spectra only, so a spectrum
     of an inspected object (``last_inspected_at`` set) also counts when it is
     not published and its row existed at that inspection, or when the object
@@ -150,7 +150,7 @@ def _fetch_inspected(sb: Client, obs_name: str) -> list[dict]:
 
     targets = paged('targets', 'target_id, target_name, object_id', 'target_id')
     object_of = {t['target_name']: t['object_id'] for t in targets}
-    spectra = paged('spectra', 'spectrum_id, spectrum_name, target_name, dq_flags, deploy_status, created_at',
+    spectra = paged('spectra', 'spectrum_id, spectrum_name, target_name, do_not_use, deploy_status, created_at',
                     'spectrum_id')
     object_ids = sorted({o for o in object_of.values() if o is not None})
     reviewed: dict[int, set[int]] = {}
@@ -172,8 +172,8 @@ def _fetch_inspected(sb: Client, obs_name: str) -> list[dict]:
         created = _utc(s.get('created_at'))
         if s['spectrum_id'] in reviewed.get(oid, set()):
             out.append({'spectrum_name': s['spectrum_name'], 'why': 'reviewed at the last inspection'})
-        elif s.get('dq_flags'):
-            out.append({'spectrum_name': s['spectrum_name'], 'why': f"dq_flags=0x{s['dq_flags']:x}"})
+        elif s.get('do_not_use'):
+            out.append({'spectrum_name': s['spectrum_name'], 'why': 'marked do-not-use'})
         elif at is not None and oid in unstamped:
             out.append({'spectrum_name': s['spectrum_name'],
                         'why': 'its object was inspected (no record of the spectra it covered)'})
@@ -515,8 +515,7 @@ def _remove_checked(sb, obs: dict, obs_name: str, config: dict, *, dry_run: bool
     if inspected and not force:
         n = len(inspected)
         spectra_were = "1 spectrum of this observation was" if n == 1 else f"{n} spectra of this observation were"
-        carry = "carries" if n == 1 else "carry"
-        print(f"\n  REFUSED: {spectra_were} inspected or {carry} DQ flags.")
+        print(f"\n  REFUSED: {spectra_were} inspected or marked do-not-use.")
         for row in inspected[:5]:
             print(f"    {row['spectrum_name']}: {row['why']}")
         if len(inspected) > 5:
@@ -524,7 +523,7 @@ def _remove_checked(sb, obs: dict, obs_name: str, config: dict, *, dry_run: bool
         print("  Pass --force to proceed anyway.")
         # a refusal, not a success: the CLI exits non-zero (Codex on #602)
         raise RemovalRefused(f"{obs_name}: {n} {'spectrum' if n == 1 else 'spectra'} inspected or "
-                             f"DQ-flagged (--force overrides)")
+                             f"marked do-not-use (--force overrides)")
 
     if not targets and not n_shutters and not n_objects:
         # Nothing left, but an earlier removal may have stopped before the end

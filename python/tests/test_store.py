@@ -94,7 +94,7 @@ def sample_spectra():
             "date_obs": "2024-01-01",
             "reduced_at": "2026-06-01T00:00:00+00:00",
             "redshift_auto": 2.54,
-            "dq_flags": 0,
+            "do_not_use": False,
             "program_slug": "ember-uds",
             "observation": "ember_uds_p4",
             "field": "uds",
@@ -118,7 +118,7 @@ def sample_spectra():
             "date_obs": "2024-01-02",
             "reduced_at": "2026-06-10T00:00:00+00:00",
             "redshift_auto": 2.54,
-            "dq_flags": 0,
+            "do_not_use": False,
             "program_slug": "ember-uds",
             "observation": "ember_uds_p4",
             "field": "uds",
@@ -134,7 +134,7 @@ def sample_spectra():
             "file_hash": "sha256:ccc",
             "file_size": 512,
             "signal_to_noise": 5.0,
-            "dq_flags": 2,
+            "do_not_use": True,
             "program_slug": "ember-cosmos",
             "observation": "ember_cosmos_p1",
             "field": "cosmos",
@@ -347,19 +347,13 @@ class TestQueryObjects:
         assert obj["member_target_names"] == ["ember_uds_p4_100"]
         assert obj["is_active"] is True and obj["has_photometry"] is False
 
-    def test_dq_flags_filter(self, store, sample_objects, sample_spectra):
+    def test_do_not_use_filter(self, store, sample_objects, sample_spectra):
+        """An object matches on any of its spectra: True on a marked one,
+        False on one that is not (a row synced without the column is not marked)."""
         store.upsert_objects(sample_objects)
         store.upsert_spectra(sample_spectra)
-        from campfire.flags import DQFlags
-        from campfire.flags import parse_flag_input
-        q = parse_flag_input(~DQFlags.CONTAMINATION, DQFlags)
-        results = store.query_objects(dq_flags={
-            "include_any": q.include_any,
-            "include_all": q.include_all,
-            "exclude": q.exclude,
-        })
-        names = {o["object_name"] for o in results}
-        assert "CAMPFIRE-J0002+0002" not in names
+        assert [o["object_name"] for o in store.query_objects(do_not_use=True)] == ["CAMPFIRE-J0002+0002"]
+        assert "CAMPFIRE-J0002+0002" not in {o["object_name"] for o in store.query_objects(do_not_use=False)}
 
 
 class TestTagFilters:
@@ -469,11 +463,23 @@ class TestQuerySpectra:
         store.upsert_spectra(sample_spectra)
         assert [r["spectrum_id"] for r in store.query_spectra(tags=["lae"])] == [20]
 
-    def test_dq_flags_exclude(self, store, sample_objects, sample_spectra):
+    def test_do_not_use_filter(self, store, sample_objects, sample_spectra):
         store.upsert_objects(sample_objects)
         store.upsert_spectra(sample_spectra)
-        rows = store.query_spectra(dq_flags={"exclude": 2})
-        assert all(r["dq_flags"] & 2 == 0 for r in rows)
+        marked = store.query_spectra(do_not_use=True)
+        kept = store.query_spectra(do_not_use=False)
+        assert [r["do_not_use"] for r in marked] == [True]
+        assert len(kept) == len(sample_spectra) - 1 and not any(r["do_not_use"] for r in kept)
+
+    def test_exposure_booleans_stay_unknown(self, store, sample_objects, sample_spectra):
+        """A spectrum whose exposures are not recorded has neither True nor False."""
+        store.upsert_objects(sample_objects)
+        store.upsert_spectra([
+            {**sample_spectra[0], "has_stuck_shutter": True, "has_bkg_override": False},
+            {**sample_spectra[1], "has_stuck_shutter": None, "has_bkg_override": None},
+            sample_spectra[2]])
+        rows = {r["spectrum_id"]: (r["has_stuck_shutter"], r["has_bkg_override"]) for r in store.query_spectra()}
+        assert rows == {10: (True, False), 11: (None, None), 20: (None, None)}
 
     def test_redshift_filter_through_object(self, store, sample_objects, sample_spectra):
         store.upsert_objects(sample_objects)

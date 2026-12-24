@@ -13,8 +13,6 @@ import { activeBandsOf, activeLinesOf, distanceReferenceOf, normalizeFilters, ro
 import { measurementSort } from './spectra-types';
 import { resolveSelection } from '@/lib/server/catalog-query';
 import { displayParams } from '@/lib/catalog-query/selection';
-import { DQ_FLAGS } from '@/lib/flags';
-import type { FlagDef } from '@/lib/flags';
 import { generateDownloadUrls } from '@/lib/r2';
 import { hmacBase64Url } from '@/lib/server/worker-token';
 import { urlForRequest } from '@/lib/server/request-host';
@@ -124,7 +122,7 @@ interface SpectraCsvRow {
   program_slug: string;
   program_name: string | null;
   distance: number | null;
-  dq_flags: number;
+  do_not_use: boolean;
   lists: string | null;        // semicolon-separated list slugs
 }
 
@@ -241,13 +239,6 @@ export async function generateCSV(
   }
 }
 
-/**
- * Expand a bitmask into individual 0/1 values for each flag definition
- */
-function expandBitmask(bitmask: number, flags: FlagDef[]): number[] {
-  return flags.map(flag => (bitmask & flag.value) !== 0 ? 1 : 0);
-}
-
 type CsvSortValue = string | number | null | undefined;
 
 // Sortable columns per mode, keyed by SortColumn. Doubles as the whitelist the
@@ -350,7 +341,7 @@ function spectraRowsToCsv(rows: SpectraCsvRow[], includeDistance: boolean, shown
     'fits_path',
     'program_slug',
     'program_name',
-    ...DQ_FLAGS.map(f => `dq_${f.key}`),
+    'do_not_use',
     'tags',
   ];
 
@@ -382,7 +373,7 @@ function spectraRowsToCsv(rows: SpectraCsvRow[], includeDistance: boolean, shown
       escapeCsvValue(row.fits_path),
       escapeCsvValue(row.program_slug),
       escapeCsvValue(row.program_name || ''),
-      ...expandBitmask(row.dq_flags, DQ_FLAGS),
+      row.do_not_use ? 1 : 0,
       escapeCsvValue(row.lists || ''),
     );
 

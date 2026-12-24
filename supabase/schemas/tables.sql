@@ -177,7 +177,7 @@ CREATE TABLE IF NOT EXISTS "public"."flag_audit_log" (
     "id" integer NOT NULL,
     -- Phase D: target_id was the original (and only) subject column. Now nullable
     -- so rows can attribute changes to either an object (object-level inspection)
-    -- or a single spectrum (per-spectrum DQ flag edits) instead. Existing
+    -- or a single spectrum (its do-not-use mark) instead. Existing
     -- pre-Phase-D rows keep their target_id; new writes set exactly one of the
     -- three subject columns (enforced by the flag_audit_log_subject_check).
     "target_id" integer,
@@ -341,6 +341,8 @@ CREATE TABLE IF NOT EXISTS "public"."spectra" (
     -- JSON by scripts/backfill_zfit_scalars.py).
     "chi2_min" double precision,
     "confidence" double precision,
+    -- The nine data-quality flags do_not_use replaced. Nothing reads or writes
+    -- them; the values stay until they have been exported.
     "dq_flags" integer NOT NULL DEFAULT 0,
     -- B1 (#217): deploy lifecycle. 'published' is the only status visible to
     -- non-admins; 'draft' (admin-only draft, written by B2) and 'revoked'
@@ -393,7 +395,30 @@ CREATE TABLE IF NOT EXISTS "public"."spectra" (
     -- How the spectrum was taken: an MSA slitlet, a fixed slit, or an aperture
     -- on an IFU cube (its file then carries the cube). Deploy writes it from
     -- the summary (the pipeline reads EXP_TYPE and the EXPOSURES table).
-    "mode" "text" NOT NULL DEFAULT 'msa' CONSTRAINT "spectra_mode_check" CHECK (("mode" = ANY (ARRAY['msa'::"text", 'fixed_slit'::"text", 'ifu'::"text"])))
+    "mode" "text" NOT NULL DEFAULT 'msa' CONSTRAINT "spectra_mode_check" CHECK (("mode" = ANY (ARRAY['msa'::"text", 'fixed_slit'::"text", 'ifu'::"text"]))),
+    -- An inspector's mark: do not use this spectrum for measurements (the
+    -- object's redshift has its own quality). do_not_use and the note are what
+    -- a user writes; who, when and the science hash it was set or last
+    -- confirmed on are stamped by stamp_do_not_use. A marked spectrum whose
+    -- science_hash has moved on puts its object up for review.
+    "do_not_use" boolean NOT NULL DEFAULT false,
+    "do_not_use_note" "text" CONSTRAINT "spectra_do_not_use_note_check" CHECK (("length"("do_not_use_note") <= 1000)),
+    "do_not_use_by" "text",
+    "do_not_use_at" timestamp with time zone,
+    "do_not_use_hash" "text",
+    -- What the file covers and how it was made
+    -- (campfire_pipeline.metadata.coverage), written by deploy from the
+    -- summary; NULL on a row from before the columns.
+    "wave_min" double precision,
+    "wave_max" double precision,
+    "gap_min" double precision,
+    "gap_max" double precision,
+    "extraction" "text",
+    -- One entry per combined exposure: {name, exptime, bkg, bkg_override,
+    -- stuck}. The two booleans are derived from it (set_spectrum_exposure_flags).
+    "exposures" "jsonb",
+    "has_stuck_shutter" boolean,
+    "has_bkg_override" boolean
 );
 COMMENT ON COLUMN "public"."spectra"."filter" IS 'NIRSpec filter paired with grating (CLEAR, F070LP, F100LP, F170LP, F290LP; #683); (target_name, grating, filter) is the spectrum''s unique key. Written by deploy; filled from fits_path by set_spectrum_filter when NULL (spectrum_filter_from_path).';
 COMMENT ON COLUMN "public"."spectra"."is_public" IS 'Planner-visible access scope (Catalog Read Model phase 1, #533): the program''s is_public, trigger-maintained (sync_row_is_public on program_slug changes; propagate_program_is_public when a program flips). select_spectra_by_access tests (NOT link AND is_public) OR program_slug = ANY(scope); same row set, real statistics.';
@@ -442,7 +467,10 @@ COMMENT ON COLUMN "public"."spectra"."redshift_auto" IS 'Phase A: per-grating zf
 
 
 
-COMMENT ON COLUMN "public"."spectra"."dq_flags" IS 'Phase A: per-spectrum DQ bitmask. Populated in Phase B by deploy pipeline; backfilled from targets.dq_flags by Phase D.1c migration.';
+COMMENT ON COLUMN "public"."spectra"."dq_flags" IS 'Retired: the data-quality flags set before do_not_use. Neither read nor written.';
+COMMENT ON COLUMN "public"."spectra"."do_not_use" IS 'Set by an inspector: do not use this spectrum for measurements. Independent of the object''s redshift quality.';
+COMMENT ON COLUMN "public"."spectra"."do_not_use_hash" IS 'science_hash the mark was set or last confirmed on; the object needs review once science_hash differs (recompute_needs_review).';
+COMMENT ON COLUMN "public"."spectra"."exposures" IS 'The exposures combined in the spectrum, from the EXPOSURES table of its spec.fits: [{name, exptime, bkg (exposure numbers subtracted as background, [] = left out, null = not recorded), bkg_override, stuck (shutters masked as stuck closed)}].';
 
 
 
@@ -1972,6 +2000,19 @@ CREATE TABLE IF NOT EXISTS "public"."dr_spectra" (
     "is_public" boolean NOT NULL DEFAULT false,
     "filter" "text" NOT NULL,
     "mode" "text" NOT NULL DEFAULT 'msa',
+    "do_not_use" boolean NOT NULL DEFAULT false,
+    "do_not_use_note" "text",
+    "do_not_use_by" "text",
+    "do_not_use_at" timestamp with time zone,
+    "do_not_use_hash" "text",
+    "wave_min" double precision,
+    "wave_max" double precision,
+    "gap_min" double precision,
+    "gap_max" double precision,
+    "extraction" "text",
+    "exposures" "jsonb",
+    "has_stuck_shutter" boolean,
+    "has_bkg_override" boolean,
     CONSTRAINT "dr_spectra_pkey" PRIMARY KEY ("tag", "spectrum_id"),
     CONSTRAINT "dr_spectra_tag_spectrum_id_key" UNIQUE ("tag", "spectrum_name")
 );

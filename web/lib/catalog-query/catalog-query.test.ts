@@ -106,17 +106,15 @@ describe('the pills as a tree', () => {
     expect(legacyNodes({ coordinate_search: { ra: 150.1, dec: 2.2, radius: 6, radius_unit: 'arcmin' } }, 'objects')).toEqual([
       { cone: { ra: 150.1, dec: 2.2, radius: 0.1 } },
     ]);
-    expect(legacyNodes({ dq_flags: [1, 4], dq_flags_mode: 'none' }, 'objects')).toEqual([]);
   });
 
   it('moves to the spectra root with the spectra view', () => {
-    expect(legacyNodes({ programs: ['p'], fields: ['f'], gratings: ['PRISM'], max_snr_min: 5, redshift_min: 4, dq_flags: [1, 4], dq_flags_mode: 'any' }, 'spectra')).toEqual([
+    expect(legacyNodes({ programs: ['p'], fields: ['f'], gratings: ['PRISM'], max_snr_min: 5, redshift_min: 4 }, 'spectra')).toEqual([
       { col: 'program_slug', op: 'in', v: ['p'] },
       { exists: 'targets', where: [{ col: 'field', op: 'in', v: ['f'] }] },
       { exists: 'objects', where: [{ col: 'redshift', op: 'gte', v: 4 }] },
       { col: 'signal_to_noise', op: 'gte', v: 5 },
       { col: 'grating', op: 'in', v: ['PRISM'] },
-      { col: 'dq_flags', op: 'anybits', v: 5 },
     ]);
   });
 
@@ -124,7 +122,7 @@ describe('the pills as a tree', () => {
     const all = {
       ...DEFAULT_FILTERS, programs: ['p'], fields: ['f'], observations: ['o'], redshift_quality: [3, 4], redshift_min: 1, redshift_max: 2,
       max_snr_min: 3, max_exposure_time_max: 5000, gratings: ['PRISM', 'G395M'], gratings_mode: 'all' as const, list_ids: [1, 2], list_ids_mode: 'none' as const,
-      dq_flags: [1], inspected_only: true, needs_review: true, has_photometry: false,
+      inspected_only: true, needs_review: true, has_photometry: false,
       coordinate_search: { ra: 1, dec: 2, radius: 1, radius_unit: 'arcmin' as const }, line: 'OIII5007', line_snr_min: 3, band: 'f444w', band_snr_min: 5,
     };
     for (const root of ['objects', 'spectra'] as const) {
@@ -280,7 +278,7 @@ describe('the one selection path', () => {
     ...DEFAULT_FILTERS,
     programs: ['p1'], fields: ['cosmos'], gratings: ['PRISM'], observations: ['o1'], redshift_quality: [3],
     redshift_min: 1, redshift_max: 5, max_snr_min: 2, max_snr_max: 50, max_exposure_time_min: 10, max_exposure_time_max: 1e5,
-    list_ids: [7], dq_flags: [1], inspected_only: true, needs_review: false, has_photometry: true,
+    list_ids: [7], inspected_only: true, needs_review: false, has_photometry: true,
     coordinate_search: { ra: 150, dec: 2, radius: 10, radius_unit: 'arcsec' as const },
     line: 'OIII5007', line_snr_min: 5, band: 'f444w', band_mag_max: 27,
   };
@@ -289,7 +287,7 @@ describe('the one selection path', () => {
     for (const root of ['objects', 'spectra'] as const) {
       const keys = Object.keys({ ...selectionParams(everything, ['p1'], 'u'), ...displayParams(everything, root) });
       for (const k of ['p_filter_programs', 'p_fields', 'p_gratings', 'p_observations', 'p_redshift_quality', 'p_redshift_min',
-        'p_max_snr_min', 'p_max_exposure_time_min', 'p_list_ids', 'p_dq_flags_include_any', 'p_inspected_only',
+        'p_max_snr_min', 'p_max_exposure_time_min', 'p_list_ids', 'p_do_not_use', 'p_inspected_only',
         'p_needs_review', 'p_has_photometry']) {
         expect(keys).not.toContain(k);
       }

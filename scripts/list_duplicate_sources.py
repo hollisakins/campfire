@@ -20,7 +20,7 @@ keeps those spectra.
 
 To remove the targets of an observation, rerun it for them (the script prints
 the command), then ``campfire deploy --obs <obs>``, which prunes what the
-reduction no longer has. Targets with comments or DQ flags are kept by the
+reduction no longer has. Targets with comments or a do-not-use mark are kept by the
 prune and named in its plan.
 
     python scripts/list_duplicate_sources.py                    # every observation here

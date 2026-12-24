@@ -6,7 +6,7 @@ import { getRequestIdentity } from '@/lib/auth/identity';
  * PATCH /api/objects/[id]/inspect
  *
  * Object-level inspection writes (redshift_inspected / redshift_quality).
- * Per-spectrum DQ flags go to /api/spectra/[id]/dq instead.
+ * A spectrum's do-not-use mark goes to /api/spectra/[id]/mark instead.
  *
  * Body:
  *   { redshift_inspected?: number | null,

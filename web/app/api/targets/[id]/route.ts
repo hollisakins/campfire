@@ -4,7 +4,7 @@ import { NextResponse } from 'next/server';
  * PATCH /api/targets/[id]
  *
  * Removed — inspection state lives on objects now. Use PATCH
- * /api/objects/[id]/inspect or PATCH /api/spectra/[id]/dq.
+ * /api/objects/[id]/inspect or PATCH /api/spectra/[id]/mark.
  */
 export async function PATCH() {
   return NextResponse.json(
@@ -12,7 +12,7 @@ export async function PATCH() {
       error: 'gone',
       message:
         'Target inspection has moved to PATCH /api/objects/[id]/inspect. ' +
-        'Per-spectrum DQ flags go to PATCH /api/spectra/[id]/dq.',
+        'A spectrum\'s do-not-use mark goes to PATCH /api/spectra/[id]/mark.',
     },
     { status: 410 }
   );

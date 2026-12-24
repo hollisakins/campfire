@@ -4,7 +4,7 @@
  *
  *   Object    properties (redshift, quality, position, field, program, tag, …)
  *             and measurements keyed by band (magnitude, S/N, flux)
- *   Spectrum  properties (grating, S/N, exposure time, quality flags, …)
+ *   Spectrum  properties (grating, S/N, exposure time, do not use, …)
  *             and measurements keyed by line (S/N, flux, rest EW, …)
  *
  * An object has many spectra; a spectrum has exactly one object. At the
@@ -116,13 +116,18 @@ export const PROPERTIES: PropertyDef[] = [
   { key: 'exptime', scope: 'spectrum', label: 'Exp. time', kind: 'range', primary: true, unit: 's', range: { min: 0, max: 50000, step: 100, precision: 0, side: 'min', quick: [{ label: '≥ 1000', min: 1000, max: null }, { label: '≥ 5000', min: 5000, max: null }, { label: '≥ 10000', min: 10000, max: null }] }, shapes: { spectra: direct('exposure_time') } },
   { key: 'program', scope: 'spectrum', label: 'Program', kind: 'choice', primary: true, choices: 'program', shapes: { spectra: direct('program_slug') } },
   { key: 'observation', scope: 'spectrum', label: 'Observation', kind: 'choice', primary: true, choices: 'observation', shapes: { spectra: direct('observation') } },
-  { key: 'dq_flags', scope: 'spectrum', label: 'Quality flags', kind: 'flags', primary: true, choices: 'dq_flags', shapes: { spectra: direct('dq_flags') } },
+  { key: 'do_not_use', scope: 'spectrum', label: 'Do not use', kind: 'bool', primary: true, shapes: { spectra: direct('do_not_use') } },
   { key: 'n_detected', scope: 'spectrum', label: 'Lines detected', kind: 'range', range: { min: 0, max: 50, step: 1, precision: 0, side: 'min', quick: nQuick }, shapes: { spectra: via(['line_fits'], 'n_detected') } },
   { key: 'fresh', scope: 'spectrum', label: 'Fresh line fit', kind: 'bool', shapes: { spectra: { via: ['line_fits'], col: 'stale_redshift', invert: true } } },
   { key: 'confidence', scope: 'spectrum', label: 'Redshift fit confidence', kind: 'range', range: { min: 0, max: 1, step: 0.01, precision: 2, side: 'min', quick: [{ label: '≥ 0.5', min: 0.5, max: null }, { label: '≥ 0.9', min: 0.9, max: null }, { label: '≥ 0.99', min: 0.99, max: null }] }, shapes: { spectra: direct('confidence') } },
   { key: 'redshift_auto', scope: 'spectrum', label: 'Auto redshift', kind: 'range', range: { min: 0, max: 15, step: 0.1, precision: 2, quick: zQuick }, shapes: { spectra: direct('redshift_auto') } },
   { key: 'z_fit', scope: 'spectrum', label: 'Fitted redshift', kind: 'range', range: { min: 0, max: 15, step: 0.1, precision: 3, quick: zQuick }, shapes: { spectra: via(['line_fits'], 'z_fit') } },
   { key: 'sigma_v', scope: 'spectrum', label: 'Velocity dispersion', kind: 'range', unit: 'km/s', range: { min: 0, max: 5000, step: 10, precision: 0, quick: kmsQuick }, shapes: { spectra: via(['line_fits'], 'sigma_v') } },
+  { key: 'wave_min', scope: 'spectrum', label: 'Shortest wavelength', kind: 'range', unit: 'µm', range: { min: 0, max: 6, step: 0.01, precision: 3, side: 'max' }, shapes: { spectra: direct('wave_min') } },
+  { key: 'wave_max', scope: 'spectrum', label: 'Longest wavelength', kind: 'range', unit: 'µm', range: { min: 0, max: 6, step: 0.01, precision: 3, side: 'min' }, shapes: { spectra: direct('wave_max') } },
+  { key: 'extraction', scope: 'spectrum', label: 'Extraction', kind: 'choice', choices: 'extraction', shapes: { spectra: direct('extraction') } },
+  { key: 'stuck_shutter', scope: 'spectrum', label: 'Stuck shutter', kind: 'bool', shapes: { spectra: direct('has_stuck_shutter') } },
+  { key: 'bkg_override', scope: 'spectrum', label: 'Background override', kind: 'bool', shapes: { spectra: direct('has_bkg_override') } },
   // Line (the clauses of a line measurement)
   { key: 'snr', scope: 'line', label: 'S/N', kind: 'range', primary: true, range: { min: 0, max: 1000, step: 1, precision: 1, side: 'min', quick: snrQuick }, shapes: { lines: direct('snr') } },
   { key: 'flux', scope: 'line', label: 'Flux', kind: 'range', unit: 'erg/s/cm²', range: { min: 0, max: 1e-12, step: 1e-18, precision: 3, side: 'min', quick: [{ label: '≥ 1e-19', min: 1e-19, max: null }, { label: '≥ 1e-18', min: 1e-18, max: null }, { label: '≥ 1e-17', min: 1e-17, max: null }] }, shapes: { lines: direct('flux') } },
@@ -868,7 +873,7 @@ export function describeItem(item: Item, label: ValueLabel = plain): string {
     case 'property': {
       const v = describeValue(item.def, item.value, label);
       if (item.def.kind === 'position') return v;
-      if (item.value.kind === 'bool') return item.value.value ? item.def.label : `not ${item.def.label.toLowerCase()}`;
+      if (item.value.kind === 'bool') return item.value.value ? item.def.label : item.def.key === 'do_not_use' ? 'not marked do not use' : `not ${item.def.label.toLowerCase()}`;
       return `${item.def.label}: ${v}`;
     }
     case 'measurement': {

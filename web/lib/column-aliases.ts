@@ -32,8 +32,9 @@
  * Old columns with no new one: `line_fits.target_id` (dropped; it was the
  * copy of the fit's spectrum's target name) reads as an exists over the fit's
  * spectrum on `target_name`, the same rows. `targets.redshift_auto`,
- * `targets.dq_flags` and `targets.spectral_features` were dropped with no
- * equivalent: a tree naming them is refused as before for unknown columns.
+ * `targets.spectral_features` and `dq_flags` (targets and spectra) were
+ * dropped with no equivalent: a tree naming them is refused as before for
+ * unknown columns.
  */
 import type { TreeTable } from '@/lib/catalog-query/catalogue';
 

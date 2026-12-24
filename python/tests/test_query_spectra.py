@@ -3,7 +3,6 @@
 import pytest
 
 from campfire.db.store import LocalStore
-from campfire.flags import DQFlags, parse_flag_input
 
 
 @pytest.fixture
@@ -54,7 +53,7 @@ def store(tmp_path):
             "object_name": "OBJ-A",
             "grating": "PRISM",
             "fits_path": "obs1/obs1_prism_a_spec.fits",
-            "dq_flags": 0,
+            "do_not_use": False,
             "program_slug": "prog-a",
             "observation": "obs1",
             "field": "cosmos",
@@ -67,7 +66,7 @@ def store(tmp_path):
             "object_name": "OBJ-A",
             "grating": "G395M",
             "fits_path": "obs1/obs1_g395m_a_spec.fits",
-            "dq_flags": 2,  # CONTAMINATION
+            "do_not_use": True,
             "program_slug": "prog-a",
             "observation": "obs1",
             "field": "cosmos",
@@ -80,7 +79,7 @@ def store(tmp_path):
             "object_name": "OBJ-B",
             "grating": "PRISM",
             "fits_path": "obs2/obs2_prism_b_spec.fits",
-            "dq_flags": 0,
+            "do_not_use": False,
             "program_slug": "prog-b",
             "observation": "obs2",
             "field": "uds",
@@ -108,13 +107,8 @@ def test_query_spectra_field_filter(store):
     assert len(rows) == 2
 
 
-def test_query_spectra_dq_flags_exclude(store):
-    q = parse_flag_input(~DQFlags.CONTAMINATION, DQFlags)
-    rows = store.query_spectra(dq_flags={
-        "include_any": q.include_any,
-        "include_all": q.include_all,
-        "exclude": q.exclude,
-    })
+def test_query_spectra_leaves_out_do_not_use(store):
+    rows = store.query_spectra(do_not_use=False)
     names = {r["spectrum_name"] for r in rows}
     assert "obs1_g395m_a" not in names
     assert "obs1_prism_a" in names

@@ -6,6 +6,7 @@ the pipeline and the deploy script.  Deploy reads the ECSV instead of
 re-scanning individual FITS files.
 """
 
+import json
 from collections import defaultdict
 from datetime import datetime, timezone
 from pathlib import Path
@@ -447,6 +448,7 @@ def generate_observation_summary(obs_name: str, obs_dir: Path,
         'redshift_auto', 'redshift_confidence', 'chi2_min',
         'redshift_best',
         'n_pix', 'exposure_time', 'signal_to_noise',
+        'wave_min', 'wave_max', 'gap_min', 'gap_max', 'extraction', 'exposures',
         'program_id', 'pi_name', 'date_obs',
         'spec_file', 'zfit_file',
         'cfpipe_version', 'reduced_at', 'cal_version', 'crds_context',
@@ -462,6 +464,13 @@ def generate_observation_summary(obs_name: str, obs_dir: Path,
     # Keep science_hash a plain string column ('' when a product lacks it) so
     # the ECSV round-trips without an object-dtype column; deploy maps '' to NULL.
     table_data['science_hash'] = [v or '' for v in table_data['science_hash']]
+    # The same for what metadata/coverage.py reads: NaN and '' for missing, and
+    # the exposure list as JSON text.
+    for col in ('wave_min', 'wave_max', 'gap_min', 'gap_max'):
+        table_data[col] = [np.nan if v is None else v for v in table_data[col]]
+    table_data['extraction'] = [v or '' for v in table_data['extraction']]
+    table_data['exposures'] = ['' if v is None else json.dumps(v, separators=(',', ':'))
+                               for v in table_data['exposures']]
 
     summary = Table(table_data)
 

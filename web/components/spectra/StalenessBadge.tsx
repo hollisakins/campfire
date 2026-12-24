@@ -3,13 +3,12 @@
 import React, { useEffect, useRef, useState } from 'react';
 import { AlertTriangle } from 'lucide-react';
 
-// P3: one rule, one reason. The server
-// maintains objects.needs_review — true iff a quality 1-3 object's published
-// member spectra differ from the set the inspector saw at sign-off — and
-// "Mark as reviewed" is a sign-off with no value change, which re-stamps the
-// reviewed set and clears the flag.
+// The server maintains objects.needs_review: a quality 1-3 object's published
+// member spectra differ from the set the inspector saw at sign-off, or a
+// spectrum marked do not use has been reprocessed. "Mark as reviewed" is a
+// sign-off with no value change, which clears either reason.
 const REASON_COPY =
-  'This object has new or removed spectra since its last inspection, and its redshift is not secure. Take another look.';
+  'The spectra of this object have changed since its last inspection. Take another look.';
 
 interface StalenessBadgeProps {
   /** objects.needs_review as served; nothing renders when false. */

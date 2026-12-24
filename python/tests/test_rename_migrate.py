@@ -20,7 +20,7 @@ def _report(**over):
         'old_program': 'cosmos_ddt', 'new_program': 'dd6585',
         'targets': {'old': 336, 'new': 340, 'paired': 330, 'old_only': 6,
                     'new_only': 10, 'object_mismatch': 0},
-        'spectra': {'paired': 600, 'dq_copy': 3, 'dq_conflict': 0},
+        'spectra': {'paired': 600, 'marks_copy': 3},
         'comments': {'to_new_target': 5, 'to_object': 1, 'stranded': 0},
         'audit': {'targets': 2, 'spectra': 4},
         'reviewed_objects': 80, 'grants': 2, 'share_links': 0,
@@ -54,6 +54,7 @@ def test_report_names_blockers_and_at_risk_objects():
     assert 'J100000.00+020000.0' in text
     assert 'BLOCKER: 1 object(s)' in text
     assert '330 paired of 336 old / 340 new' in text
+    assert 'do-not-use marks to copy: 3' in text
 
 
 def _run(args, sb):

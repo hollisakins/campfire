@@ -212,7 +212,31 @@ export interface DbTarget {
   distance?: number | null;          // Only present when coordinate search is active (in degrees)
 }
 
-export interface Spectrum {
+/** An inspector's mark: do not use this spectrum for measurements. It is
+ *  separate from the object's redshift quality. */
+export interface SpectrumMark {
+  do_not_use?: boolean;
+  do_not_use_note?: string | null;
+  do_not_use_by?: string | null;
+  do_not_use_at?: string | null;
+  /** Reprocessed since the mark was set or last reviewed. */
+  do_not_use_changed?: boolean;
+}
+
+/** One exposure of a spectrum as its file records it (an entry of `spectra.exposures`). */
+export interface CombinedExposure {
+  name: string;
+  exptime: number | null;
+  /** The exposure numbers subtracted as background; empty for an exposure
+   *  left out of the spectrum, null when not recorded. */
+  bkg: number[] | null;
+  /** The background was chosen by hand. */
+  bkg_override: boolean;
+  /** The slitlet's shutters masked as stuck closed, numbered from 1. */
+  stuck: number[];
+}
+
+export interface Spectrum extends SpectrumMark {
   /** spectra.spectrum_id, the integer key. */
   spectrum_id: number;
   /** Stable filename-derived name (basename of fits_path with `_spec.fits` stripped). */
@@ -233,7 +257,17 @@ export interface Spectrum {
    *  row that predates the columns (the fit summary then fetches the sidecar). */
   chi2_min?: number | null;
   confidence?: number | null;
-  dq_flags?: number;
+  /** Microns: the valid range, and the detector gap when there is one. Null
+   *  (or absent, in an older release) when not recorded. */
+  wave_min?: number | null;
+  wave_max?: number | null;
+  gap_min?: number | null;
+  gap_max?: number | null;
+  /** `optimal`, the boxcar used instead, or `aperture` for an IFU spectrum. */
+  extraction?: string | null;
+  exposures?: CombinedExposure[] | null;
+  has_stuck_shutter?: boolean | null;
+  has_bkg_override?: boolean | null;
   // Pre-generated SVG thumbnails (included when p_include_thumbnails=true in RPC)
   thumbnail_svg_fnu?: string | null;
   thumbnail_svg_flambda?: string | null;
@@ -921,9 +955,8 @@ export function formatActivityField(fieldName: string, value: number | null): st
     case 'redshift_inspected':
       return value.toFixed(4);
 
-    case 'dq_flags':
-      // Bitmask — display the numeric value; the badge UI decodes per-bit
-      return `${value}`;
+    case 'do_not_use':
+      return value ? 'marked' : 'not marked';
 
     default:
       return `${value}`;
@@ -934,6 +967,8 @@ export function formatFieldName(fieldName: string): string {
   const names: Record<string, string> = {
     'redshift_quality': 'Redshift Quality',
     'redshift_inspected': 'Redshift (Manual)',
+    'do_not_use': 'Do Not Use',
+    // history from before the do-not-use mark
     'dq_flags': 'Data Quality',
   };
   return names[fieldName] || fieldName;

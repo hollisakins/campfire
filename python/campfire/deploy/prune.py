@@ -14,7 +14,7 @@ those rows and the deploy deletes them after writing the new catalog:
   that follows, which soft-deletes any left without spectra.
 
 A row carrying user state is never pruned: a target with comments or flag
-history, a spectrum with DQ flags or flag history. It stays, with a warning;
+history, a spectrum marked do-not-use or with a flag history. It stays, with a warning;
 ``deploy rename-migrate`` / ``deploy remove`` are the explicit paths for those.
 Object-level inspection is not user state *of the row* (it lives on the
 object, and survives on any object that keeps another member). That includes
@@ -129,7 +129,7 @@ def plan_prune(sb, obs_name: str, targets: list[dict], spectra: list[dict]) -> P
     by_name = {r['target_name']: r for r in live}
     stale_t = {name for name in by_name if name not in new_targets}
 
-    rows = _in_batches(sb, 'spectra', 'spectrum_id, target_name, grating, filter, spectrum_name, dq_flags',
+    rows = _in_batches(sb, 'spectra', 'spectrum_id, target_name, grating, filter, spectrum_name, do_not_use',
                        'target_name', by_name)
     stale_s = [r for r in rows if r['target_name'] in stale_t or spectrum_key(r) not in new_keys]
 
@@ -144,7 +144,7 @@ def plan_prune(sb, obs_name: str, targets: list[dict], spectra: list[dict]) -> P
                  if r.get('field_name') not in INSPECTION_FIELDS}
     s_flagged = {r['spectrum_id'] for r in _in_batches(sb, 'flag_audit_log', 'spectrum_id', 'spectrum_id', s_ids)}
     keep_t = {t for t in stale_t if by_name[t]['target_id'] in commented | t_flagged}
-    keep_s = {r['spectrum_id'] for r in stale_s if (r.get('dq_flags') or 0) or r['spectrum_id'] in s_flagged}
+    keep_s = {r['spectrum_id'] for r in stale_s if r.get('do_not_use') or r['spectrum_id'] in s_flagged}
     # a kept spectrum keeps its target; a kept target keeps all its spectra
     keep_t |= {r['target_name'] for r in stale_s if r['spectrum_id'] in keep_s and r['target_name'] in stale_t}
     keep_s |= {r['spectrum_id'] for r in stale_s if r['target_name'] in keep_t}

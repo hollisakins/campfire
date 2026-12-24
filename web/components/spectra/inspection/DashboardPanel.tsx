@@ -22,6 +22,8 @@ interface DashboardPanelProps {
   redshiftSectionRef?: React.RefObject<RedshiftSectionHandle | null>;
   onSave: () => void;
   onSaveAndNext: () => void;
+  /** After a spectrum's do-not-use mark changed. */
+  onMarkSaved: () => void;
 }
 
 export const DashboardPanel: React.FC<DashboardPanelProps> = ({
@@ -35,6 +37,7 @@ export const DashboardPanel: React.FC<DashboardPanelProps> = ({
   redshiftSectionRef,
   onSave,
   onSaveAndNext,
+  onMarkSaved,
 }) => {
   const memberTargetIds = object.member_targets.map(m => m.target_id);
 
@@ -57,7 +60,7 @@ export const DashboardPanel: React.FC<DashboardPanelProps> = ({
       </div>
 
       <div className="flex-1 overflow-y-auto">
-        <MemberSpectraTable object={object} />
+        <MemberSpectraTable object={object} canEdit={canEdit} onMarkSaved={onMarkSaved} />
         <RedshiftSection
           ref={redshiftSectionRef}
           state={inspectionState}

@@ -28,7 +28,9 @@ const COLUMNS: Record<Scope, Record<string, string>> = {
   spectra: {
     spectrum_id: 'spectrum_id', spectrum_name: 'spectrum_name', target_name: 'target_name', grating: 'grating', filter: 'filter',
     signal_to_noise: 'signal_to_noise', exposure_time: 'exposure_time', redshift_auto: 'redshift_auto',
-    chi2_min: 'chi2_min', confidence: 'confidence', dq_flags: 'dq_flags', program_slug: 'program_slug',
+    chi2_min: 'chi2_min', confidence: 'confidence', do_not_use: 'do_not_use',
+    wave_min: 'wave_min', wave_max: 'wave_max', gap_min: 'gap_min', gap_max: 'gap_max', extraction: 'extraction',
+    has_stuck_shutter: 'has_stuck_shutter', has_bkg_override: 'has_bkg_override', program_slug: 'program_slug',
     observation: 'observation', date_obs: 'date_obs', cfpipe_version: 'cfpipe_version',
     cal_version: 'cal_version', crds_context: 'crds_context',
   },

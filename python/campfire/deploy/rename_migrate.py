@@ -60,8 +60,7 @@ def format_report(r: dict) -> str:
     if t.get('object_mismatch'):
         lines.append(f"                    {t['object_mismatch']} pair(s) sit in different objects")
     lines += [
-        f"    Spectra:        {s.get('paired', 0)} paired; DQ flags to copy: {s.get('dq_copy', 0)}"
-        + (f", conflicts left as-is: {s['dq_conflict']}" if s.get('dq_conflict') else ''),
+        f"    Spectra:        {s.get('paired', 0)} paired; do-not-use marks to copy: {s.get('marks_copy', 0)}",
         f"    Comments:       {c.get('to_new_target', 0)} to new target, "
         f"{c.get('to_object', 0)} to object (unpaired target)"
         + (f", {c['stranded']} stranded (no object)" if c.get('stranded') else ''),

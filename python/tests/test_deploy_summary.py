@@ -71,6 +71,29 @@ def test_get_spectra_records_omits_science_hash_for_old_ecsv():
     assert 'science_hash' not in r1
 
 
+def test_get_spectra_records_carries_the_coverage_columns():
+    """Wavelength range, gap, extraction and the per-exposure list ride into
+    the upsert when the summary has them; a missing value is NULL, and a file
+    with no exposure table (``null``) is not one with no exposures."""
+    t = _spectra_table()
+    t['wave_min'], t['wave_max'] = [0.6, 0.97], [5.3, 1.84]
+    t['gap_min'], t['gap_max'] = [math.nan, 1.41], [math.nan, 1.44]
+    t['extraction'] = ['optimal', '']
+    t['exposures'] = ['[{"name": "jw1_nrs1", "exptime": 100.0, "bkg": [2, 3], "stuck": [1]}]', 'null']
+    r1, r2 = get_spectra_records(t, 'obs1')
+    assert (r1['wave_min'], r1['wave_max'], r1['gap_min'], r1['gap_max']) == (0.6, 5.3, None, None)
+    assert (r2['gap_min'], r2['gap_max']) == (1.41, 1.44)
+    assert (r1['extraction'], r2['extraction']) == ('optimal', None)
+    assert r1['exposures'][0]['stuck'] == [1] and r2['exposures'] is None
+
+
+def test_get_spectra_records_leaves_the_coverage_columns_alone_for_an_old_summary():
+    """A summary from before them has no such columns: the keys are absent, so
+    the upsert keeps what the backfill wrote."""
+    r1, _ = get_spectra_records(_spectra_table(), 'obs1')
+    assert not {'wave_min', 'gap_min', 'extraction', 'exposures', 'do_not_use'} & set(r1)
+
+
 def test_get_spectra_records_sanitizes_non_finite():
     records = get_spectra_records(_spectra_table(), 'obs1')
 

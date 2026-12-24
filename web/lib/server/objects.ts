@@ -148,7 +148,7 @@ export async function loadObjectHeader(objectName: string): Promise<{
         ? Promise.resolve({ data: [], error: null })
         : supabase
             .from('spectra')
-            .select('spectrum_id, spectrum_name, target_name, grating, filter, fits_path, cfpipe_version, signal_to_noise, exposure_time, created_at, updated_at, redshift_auto, chi2_min, confidence, dq_flags, deploy_status')
+            .select('spectrum_id, spectrum_name, target_name, grating, filter, fits_path, cfpipe_version, signal_to_noise, exposure_time, created_at, updated_at, redshift_auto, chi2_min, confidence, do_not_use, do_not_use_note, do_not_use_by, do_not_use_at, do_not_use_hash, science_hash, wave_min, wave_max, gap_min, gap_max, extraction, exposures, has_stuck_shutter, has_bkg_override, deploy_status')
             .in('target_name', targetNames),
       slugs.length === 0
         ? Promise.resolve({ data: [] as { program_slug: string; program_name: string | null }[] })
@@ -156,7 +156,11 @@ export async function loadObjectHeader(objectName: string): Promise<{
     ]);
     if (spectraError) return { object: null, error: spectraError.message, isAuthenticated: true };
     const spectraByTarget = new Map<string, Spectrum[]>();
-    for (const s of (spectraRows || []) as Spectrum[]) {
+    for (const { do_not_use_hash, science_hash, ...row } of spectraRows || []) {
+      const s = {
+        ...row,
+        do_not_use_changed: row.do_not_use && science_hash !== null && do_not_use_hash !== null && science_hash !== do_not_use_hash,
+      } as unknown as Spectrum;
       const list = spectraByTarget.get(s.target_name) ?? [];
       list.push(s);
       spectraByTarget.set(s.target_name, list);

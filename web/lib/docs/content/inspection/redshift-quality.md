@@ -26,7 +26,7 @@ Use this when you **cannot determine any redshift** from the available data. Com
 
 - **No spectral features** - Featureless continuum or pure noise
 - **Severe contamination** - Another source dominates the extraction
-- **Data quality issues** - Chip gaps, stuck shutters, or other problems affecting key wavelengths
+- **Data quality issues** - Detector gaps, stuck shutters, or other problems affecting key wavelengths
 
 > **Note:** "Impossible" means you can't measure a redshift, not that the automated fit is wrong. If you can identify features but they suggest a different redshift, override the value and mark as Tentative or higher.
 

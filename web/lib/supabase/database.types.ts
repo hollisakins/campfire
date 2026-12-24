@@ -510,14 +510,14 @@ isOneToOne: false
                   ]
                 },"dr_spectra": {
                   Row: {
-                    "cal_version": string | null,"cfpipe_version": string | null,"chi2_min": number | null,"confidence": number | null,"crds_context": string | null,"created_at": string | null,"date_obs": string | null,"deploy_status": string,"dq_flags": number,"exposure_time": number | null,"file_hash": string | null,"file_size": number | null,"filter": string,"fits_path": string,"grating": string,"is_public": boolean,"mode": string,"observation": string,"program_slug": string,"redshift_auto": number | null,"reduced_at": string | null,"science_hash": string | null,"search_text": string | null,"signal_to_noise": number | null,"spectrum_id": number,"spectrum_name": string | null,"tag": string,"target_name": string,"thumbnail_svg_flambda": string | null,"thumbnail_svg_fnu": string | null,"updated_at": string
+                    "cal_version": string | null,"cfpipe_version": string | null,"chi2_min": number | null,"confidence": number | null,"crds_context": string | null,"created_at": string | null,"date_obs": string | null,"deploy_status": string,"do_not_use": boolean,"do_not_use_at": string | null,"do_not_use_by": string | null,"do_not_use_hash": string | null,"do_not_use_note": string | null,"dq_flags": number,"exposure_time": number | null,"exposures": Json | null,"extraction": string | null,"file_hash": string | null,"file_size": number | null,"filter": string,"fits_path": string,"gap_max": number | null,"gap_min": number | null,"grating": string,"has_bkg_override": boolean | null,"has_stuck_shutter": boolean | null,"is_public": boolean,"mode": string,"observation": string,"program_slug": string,"redshift_auto": number | null,"reduced_at": string | null,"science_hash": string | null,"search_text": string | null,"signal_to_noise": number | null,"spectrum_id": number,"spectrum_name": string | null,"tag": string,"target_name": string,"thumbnail_svg_flambda": string | null,"thumbnail_svg_fnu": string | null,"updated_at": string,"wave_max": number | null,"wave_min": number | null
                   }
                   ComputedFields: never
                   Insert: {
-                    "cal_version"?: string | null,"cfpipe_version"?: string | null,"chi2_min"?: number | null,"confidence"?: number | null,"crds_context"?: string | null,"created_at"?: string | null,"date_obs"?: string | null,"deploy_status": string,"dq_flags": number,"exposure_time"?: number | null,"file_hash"?: string | null,"file_size"?: number | null,"filter": string,"fits_path": string,"grating": string,"is_public"?: boolean,"mode"?: string,"observation": string,"program_slug": string,"redshift_auto"?: number | null,"reduced_at"?: string | null,"science_hash"?: string | null,"search_text"?: string | null,"signal_to_noise"?: number | null,"spectrum_id": number,"spectrum_name"?: string | null,"tag": string,"target_name": string,"thumbnail_svg_flambda"?: string | null,"thumbnail_svg_fnu"?: string | null,"updated_at": string
+                    "cal_version"?: string | null,"cfpipe_version"?: string | null,"chi2_min"?: number | null,"confidence"?: number | null,"crds_context"?: string | null,"created_at"?: string | null,"date_obs"?: string | null,"deploy_status": string,"do_not_use"?: boolean,"do_not_use_at"?: string | null,"do_not_use_by"?: string | null,"do_not_use_hash"?: string | null,"do_not_use_note"?: string | null,"dq_flags": number,"exposure_time"?: number | null,"exposures"?: Json | null,"extraction"?: string | null,"file_hash"?: string | null,"file_size"?: number | null,"filter": string,"fits_path": string,"gap_max"?: number | null,"gap_min"?: number | null,"grating": string,"has_bkg_override"?: boolean | null,"has_stuck_shutter"?: boolean | null,"is_public"?: boolean,"mode"?: string,"observation": string,"program_slug": string,"redshift_auto"?: number | null,"reduced_at"?: string | null,"science_hash"?: string | null,"search_text"?: string | null,"signal_to_noise"?: number | null,"spectrum_id": number,"spectrum_name"?: string | null,"tag": string,"target_name": string,"thumbnail_svg_flambda"?: string | null,"thumbnail_svg_fnu"?: string | null,"updated_at": string,"wave_max"?: number | null,"wave_min"?: number | null
                   }
                   Update: {
-                    "cal_version"?: string | null,"cfpipe_version"?: string | null,"chi2_min"?: number | null,"confidence"?: number | null,"crds_context"?: string | null,"created_at"?: string | null,"date_obs"?: string | null,"deploy_status"?: string,"dq_flags"?: number,"exposure_time"?: number | null,"file_hash"?: string | null,"file_size"?: number | null,"filter"?: string,"fits_path"?: string,"grating"?: string,"is_public"?: boolean,"mode"?: string,"observation"?: string,"program_slug"?: string,"redshift_auto"?: number | null,"reduced_at"?: string | null,"science_hash"?: string | null,"search_text"?: string | null,"signal_to_noise"?: number | null,"spectrum_id"?: number,"spectrum_name"?: string | null,"tag"?: string,"target_name"?: string,"thumbnail_svg_flambda"?: string | null,"thumbnail_svg_fnu"?: string | null,"updated_at"?: string
+                    "cal_version"?: string | null,"cfpipe_version"?: string | null,"chi2_min"?: number | null,"confidence"?: number | null,"crds_context"?: string | null,"created_at"?: string | null,"date_obs"?: string | null,"deploy_status"?: string,"do_not_use"?: boolean,"do_not_use_at"?: string | null,"do_not_use_by"?: string | null,"do_not_use_hash"?: string | null,"do_not_use_note"?: string | null,"dq_flags"?: number,"exposure_time"?: number | null,"exposures"?: Json | null,"extraction"?: string | null,"file_hash"?: string | null,"file_size"?: number | null,"filter"?: string,"fits_path"?: string,"gap_max"?: number | null,"gap_min"?: number | null,"grating"?: string,"has_bkg_override"?: boolean | null,"has_stuck_shutter"?: boolean | null,"is_public"?: boolean,"mode"?: string,"observation"?: string,"program_slug"?: string,"redshift_auto"?: number | null,"reduced_at"?: string | null,"science_hash"?: string | null,"search_text"?: string | null,"signal_to_noise"?: number | null,"spectrum_id"?: number,"spectrum_name"?: string | null,"tag"?: string,"target_name"?: string,"thumbnail_svg_flambda"?: string | null,"thumbnail_svg_fnu"?: string | null,"updated_at"?: string,"wave_max"?: number | null,"wave_min"?: number | null
                   }
                   Relationships: [
                     
@@ -609,12 +609,6 @@ isOneToOne: false
       referencedRelation: "spectra"
       referencedColumns: ["spectrum_id"]
     },{
-      foreignKeyName: "flag_audit_log_spectrum_id_fkey"
-      columns: ["spectrum_id"]
-isOneToOne: false
-      referencedRelation: "spectrum_flag_summary"
-      referencedColumns: ["spectrum_id"]
-    },{
       foreignKeyName: "flag_audit_log_target_id_fkey"
       columns: ["target_id"]
 isOneToOne: false
@@ -667,12 +661,6 @@ isOneToOne: false
       columns: ["spectrum_id"]
 isOneToOne: true
       referencedRelation: "spectra"
-      referencedColumns: ["spectrum_id"]
-    },{
-      foreignKeyName: "line_fits_spectrum_id_fkey"
-      columns: ["spectrum_id"]
-isOneToOne: true
-      referencedRelation: "spectrum_flag_summary"
       referencedColumns: ["spectrum_id"]
     }
                   ]
@@ -1092,14 +1080,14 @@ isOneToOne: false
                   ]
                 },"spectra": {
                   Row: {
-                    "cal_version": string | null,"cfpipe_version": string | null,"chi2_min": number | null,"confidence": number | null,"crds_context": string | null,"created_at": string | null,"date_obs": string | null,"deploy_status": string,"dq_flags": number,"exposure_time": number | null,"file_hash": string | null,"file_size": number | null,"filter": string,"fits_path": string,"grating": string,"is_public": boolean,"mode": string,"observation": string,"program_slug": string,"redshift_auto": number | null,"reduced_at": string | null,"science_hash": string | null,"search_text": string | null,"signal_to_noise": number | null,"spectrum_id": number,"spectrum_name": string | null,"target_name": string,"thumbnail_svg_flambda": string | null,"thumbnail_svg_fnu": string | null,"updated_at": string
+                    "cal_version": string | null,"cfpipe_version": string | null,"chi2_min": number | null,"confidence": number | null,"crds_context": string | null,"created_at": string | null,"date_obs": string | null,"deploy_status": string,"do_not_use": boolean,"do_not_use_at": string | null,"do_not_use_by": string | null,"do_not_use_hash": string | null,"do_not_use_note": string | null,"dq_flags": number,"exposure_time": number | null,"exposures": Json | null,"extraction": string | null,"file_hash": string | null,"file_size": number | null,"filter": string,"fits_path": string,"gap_max": number | null,"gap_min": number | null,"grating": string,"has_bkg_override": boolean | null,"has_stuck_shutter": boolean | null,"is_public": boolean,"mode": string,"observation": string,"program_slug": string,"redshift_auto": number | null,"reduced_at": string | null,"science_hash": string | null,"search_text": string | null,"signal_to_noise": number | null,"spectrum_id": number,"spectrum_name": string | null,"target_name": string,"thumbnail_svg_flambda": string | null,"thumbnail_svg_fnu": string | null,"updated_at": string,"wave_max": number | null,"wave_min": number | null
                   }
                   ComputedFields: never
                   Insert: {
-                    "cal_version"?: string | null,"cfpipe_version"?: string | null,"chi2_min"?: number | null,"confidence"?: number | null,"crds_context"?: string | null,"created_at"?: string | null,"date_obs"?: string | null,"deploy_status"?: string,"dq_flags"?: number,"exposure_time"?: number | null,"file_hash"?: string | null,"file_size"?: number | null,"filter": string,"fits_path": string,"grating": string,"is_public"?: boolean,"mode"?: string,"observation": string,"program_slug": string,"redshift_auto"?: number | null,"reduced_at"?: string | null,"science_hash"?: string | null,"search_text"?: never,"signal_to_noise"?: number | null,"spectrum_id"?: number,"spectrum_name"?: never,"target_name": string,"thumbnail_svg_flambda"?: string | null,"thumbnail_svg_fnu"?: string | null,"updated_at"?: string
+                    "cal_version"?: string | null,"cfpipe_version"?: string | null,"chi2_min"?: number | null,"confidence"?: number | null,"crds_context"?: string | null,"created_at"?: string | null,"date_obs"?: string | null,"deploy_status"?: string,"do_not_use"?: boolean,"do_not_use_at"?: string | null,"do_not_use_by"?: string | null,"do_not_use_hash"?: string | null,"do_not_use_note"?: string | null,"dq_flags"?: number,"exposure_time"?: number | null,"exposures"?: Json | null,"extraction"?: string | null,"file_hash"?: string | null,"file_size"?: number | null,"filter": string,"fits_path": string,"gap_max"?: number | null,"gap_min"?: number | null,"grating": string,"has_bkg_override"?: boolean | null,"has_stuck_shutter"?: boolean | null,"is_public"?: boolean,"mode"?: string,"observation": string,"program_slug": string,"redshift_auto"?: number | null,"reduced_at"?: string | null,"science_hash"?: string | null,"search_text"?: never,"signal_to_noise"?: number | null,"spectrum_id"?: number,"spectrum_name"?: never,"target_name": string,"thumbnail_svg_flambda"?: string | null,"thumbnail_svg_fnu"?: string | null,"updated_at"?: string,"wave_max"?: number | null,"wave_min"?: number | null
                   }
                   Update: {
-                    "cal_version"?: string | null,"cfpipe_version"?: string | null,"chi2_min"?: number | null,"confidence"?: number | null,"crds_context"?: string | null,"created_at"?: string | null,"date_obs"?: string | null,"deploy_status"?: string,"dq_flags"?: number,"exposure_time"?: number | null,"file_hash"?: string | null,"file_size"?: number | null,"filter"?: string,"fits_path"?: string,"grating"?: string,"is_public"?: boolean,"mode"?: string,"observation"?: string,"program_slug"?: string,"redshift_auto"?: number | null,"reduced_at"?: string | null,"science_hash"?: string | null,"search_text"?: never,"signal_to_noise"?: number | null,"spectrum_id"?: number,"spectrum_name"?: never,"target_name"?: string,"thumbnail_svg_flambda"?: string | null,"thumbnail_svg_fnu"?: string | null,"updated_at"?: string
+                    "cal_version"?: string | null,"cfpipe_version"?: string | null,"chi2_min"?: number | null,"confidence"?: number | null,"crds_context"?: string | null,"created_at"?: string | null,"date_obs"?: string | null,"deploy_status"?: string,"do_not_use"?: boolean,"do_not_use_at"?: string | null,"do_not_use_by"?: string | null,"do_not_use_hash"?: string | null,"do_not_use_note"?: string | null,"dq_flags"?: number,"exposure_time"?: number | null,"exposures"?: Json | null,"extraction"?: string | null,"file_hash"?: string | null,"file_size"?: number | null,"filter"?: string,"fits_path"?: string,"gap_max"?: number | null,"gap_min"?: number | null,"grating"?: string,"has_bkg_override"?: boolean | null,"has_stuck_shutter"?: boolean | null,"is_public"?: boolean,"mode"?: string,"observation"?: string,"program_slug"?: string,"redshift_auto"?: number | null,"reduced_at"?: string | null,"science_hash"?: string | null,"search_text"?: never,"signal_to_noise"?: number | null,"spectrum_id"?: number,"spectrum_name"?: never,"target_name"?: string,"thumbnail_svg_flambda"?: string | null,"thumbnail_svg_fnu"?: string | null,"updated_at"?: string,"wave_max"?: number | null,"wave_min"?: number | null
                   }
                   Relationships: [
                     {
@@ -1292,12 +1280,6 @@ isOneToOne: true
       referencedRelation: "spectra"
       referencedColumns: ["spectrum_id"]
     },{
-      foreignKeyName: "line_fits_spectrum_id_fkey"
-      columns: ["spectrum_id"]
-isOneToOne: true
-      referencedRelation: "spectrum_flag_summary"
-      referencedColumns: ["spectrum_id"]
-    },{
       foreignKeyName: "spectra_target_id_fkey"
       columns: ["target_name"]
 isOneToOne: false
@@ -1348,20 +1330,6 @@ isOneToOne: false
                   ComputedFields: never
                   Relationships: [
                     
-                  ]
-                },"spectrum_flag_summary": {
-                  Row: {
-                    "dq_flags_labels": (string)[] | null,"grating": string | null,"spectrum_id": number | null,"target_name": string | null
-                  }
-                  ComputedFields: never
-                  Relationships: [
-                    {
-      foreignKeyName: "spectra_target_id_fkey"
-      columns: ["target_name"]
-isOneToOne: false
-      referencedRelation: "targets"
-      referencedColumns: ["target_name"]
-    }
                   ]
                 }
           }
@@ -1826,8 +1794,8 @@ isOneToOne: false
             }[]
                            },
 "get_csv_export_spectra":
-{ Args: { "p_after_id"?: number,"p_band"?: string,"p_band_columns"?: Json,"p_band_mag_max"?: number,"p_band_mag_min"?: number,"p_band_snr_max"?: number,"p_band_snr_min"?: number,"p_comment_search"?: string,"p_comment_search_scope"?: string,"p_comment_user_id"?: string,"p_coord_dec"?: number,"p_coord_ra"?: number,"p_dq_flags_exclude"?: number,"p_dq_flags_include_all"?: number,"p_dq_flags_include_any"?: number,"p_fields"?: (string)[],"p_filter_programs"?: (string)[],"p_gratings"?: (string)[],"p_gratings_mode"?: string,"p_has_photometry"?: boolean,"p_include_unpublished"?: boolean,"p_inspected_only"?: boolean,"p_line"?: string,"p_line_columns"?: Json,"p_line_include_stale"?: boolean,"p_line_snr_max"?: number,"p_line_snr_min"?: number,"p_list_ids"?: (number)[],"p_list_ids_mode"?: string,"p_max_exposure_time_max"?: number,"p_max_exposure_time_min"?: number,"p_max_snr_max"?: number,"p_max_snr_min"?: number,"p_needs_review"?: boolean,"p_observations"?: (string)[],"p_page_size"?: number,"p_program_slugs": (string)[],"p_radius_degrees"?: number,"p_redshift_max"?: number,"p_redshift_min"?: number,"p_redshift_quality"?: (number)[],"p_search"?: string,"p_spectrum_ids"?: (number)[] }; Returns: {
-              "band_columns": Json,"band_mag": number,"band_snr": number,"dec": number,"distance": number,"dq_flags": number,"exposure_time": number,"field": string,"filter": string,"fits_path": string,"grating": string,"last_inspected_at": string,"last_inspected_by": string,"line_columns": Json,"line_snr": number,"lists": string,"observation": string,"program_name": string,"program_slug": string,"ra": number,"redshift": number,"redshift_auto": number,"redshift_quality": number,"signal_to_noise": number,"spectrum_id": number,"spectrum_name": string,"target_name": string
+{ Args: { "p_after_id"?: number,"p_band"?: string,"p_band_columns"?: Json,"p_band_mag_max"?: number,"p_band_mag_min"?: number,"p_band_snr_max"?: number,"p_band_snr_min"?: number,"p_comment_search"?: string,"p_comment_search_scope"?: string,"p_comment_user_id"?: string,"p_coord_dec"?: number,"p_coord_ra"?: number,"p_do_not_use"?: boolean,"p_fields"?: (string)[],"p_filter_programs"?: (string)[],"p_gratings"?: (string)[],"p_gratings_mode"?: string,"p_has_photometry"?: boolean,"p_include_unpublished"?: boolean,"p_inspected_only"?: boolean,"p_line"?: string,"p_line_columns"?: Json,"p_line_include_stale"?: boolean,"p_line_snr_max"?: number,"p_line_snr_min"?: number,"p_list_ids"?: (number)[],"p_list_ids_mode"?: string,"p_max_exposure_time_max"?: number,"p_max_exposure_time_min"?: number,"p_max_snr_max"?: number,"p_max_snr_min"?: number,"p_needs_review"?: boolean,"p_observations"?: (string)[],"p_page_size"?: number,"p_program_slugs": (string)[],"p_radius_degrees"?: number,"p_redshift_max"?: number,"p_redshift_min"?: number,"p_redshift_quality"?: (number)[],"p_search"?: string,"p_spectrum_ids"?: (number)[] }; Returns: {
+              "band_columns": Json,"band_mag": number,"band_snr": number,"dec": number,"distance": number,"do_not_use": boolean,"exposure_time": number,"field": string,"filter": string,"fits_path": string,"grating": string,"last_inspected_at": string,"last_inspected_by": string,"line_columns": Json,"line_snr": number,"lists": string,"observation": string,"program_name": string,"program_slug": string,"ra": number,"redshift": number,"redshift_auto": number,"redshift_quality": number,"signal_to_noise": number,"spectrum_id": number,"spectrum_name": string,"target_name": string
             }[]
                            },
 "get_database_overview":
@@ -1867,7 +1835,7 @@ isOneToOne: false
             }[]
                            },
 "get_filtered_spectra_paginated":
-{ Args: { "p_after_sort_num"?: number,"p_after_sort_text"?: string,"p_after_tiebreak"?: (string)[],"p_band"?: string,"p_band_columns"?: Json,"p_band_mag_max"?: number,"p_band_mag_min"?: number,"p_band_snr_max"?: number,"p_band_snr_min"?: number,"p_comment_search"?: string,"p_comment_search_scope"?: string,"p_comment_user_id"?: string,"p_coord_dec"?: number,"p_coord_ra"?: number,"p_dq_flags_exclude"?: number,"p_dq_flags_include_all"?: number,"p_dq_flags_include_any"?: number,"p_fields"?: (string)[],"p_filter_programs"?: (string)[],"p_gratings"?: (string)[],"p_gratings_mode"?: string,"p_has_photometry"?: boolean,"p_include_count"?: boolean,"p_include_thumbnails"?: boolean,"p_include_unpublished"?: boolean,"p_inspected_only"?: boolean,"p_line"?: string,"p_line_columns"?: Json,"p_line_include_stale"?: boolean,"p_line_snr_max"?: number,"p_line_snr_min"?: number,"p_list_ids"?: (number)[],"p_list_ids_mode"?: string,"p_max_exposure_time_max"?: number,"p_max_exposure_time_min"?: number,"p_max_snr_max"?: number,"p_max_snr_min"?: number,"p_measurements_display_only"?: boolean,"p_needs_review"?: boolean,"p_observations"?: (string)[],"p_page"?: number,"p_page_size"?: number,"p_program_slugs": (string)[],"p_radius_degrees"?: number,"p_redshift_max"?: number,"p_redshift_min"?: number,"p_redshift_quality"?: (number)[],"p_search"?: string,"p_sort_column"?: string,"p_sort_direction"?: string,"p_spectrum_ids"?: (number)[] }; Returns: {
+{ Args: { "p_after_sort_num"?: number,"p_after_sort_text"?: string,"p_after_tiebreak"?: (string)[],"p_band"?: string,"p_band_columns"?: Json,"p_band_mag_max"?: number,"p_band_mag_min"?: number,"p_band_snr_max"?: number,"p_band_snr_min"?: number,"p_comment_search"?: string,"p_comment_search_scope"?: string,"p_comment_user_id"?: string,"p_coord_dec"?: number,"p_coord_ra"?: number,"p_do_not_use"?: boolean,"p_fields"?: (string)[],"p_filter_programs"?: (string)[],"p_gratings"?: (string)[],"p_gratings_mode"?: string,"p_has_photometry"?: boolean,"p_include_count"?: boolean,"p_include_thumbnails"?: boolean,"p_include_unpublished"?: boolean,"p_inspected_only"?: boolean,"p_line"?: string,"p_line_columns"?: Json,"p_line_include_stale"?: boolean,"p_line_snr_max"?: number,"p_line_snr_min"?: number,"p_list_ids"?: (number)[],"p_list_ids_mode"?: string,"p_max_exposure_time_max"?: number,"p_max_exposure_time_min"?: number,"p_max_snr_max"?: number,"p_max_snr_min"?: number,"p_measurements_display_only"?: boolean,"p_needs_review"?: boolean,"p_observations"?: (string)[],"p_page"?: number,"p_page_size"?: number,"p_program_slugs": (string)[],"p_radius_degrees"?: number,"p_redshift_max"?: number,"p_redshift_min"?: number,"p_redshift_quality"?: (number)[],"p_search"?: string,"p_sort_column"?: string,"p_sort_direction"?: string,"p_spectrum_ids"?: (number)[] }; Returns: {
               "has_more": boolean,"next_sort_num": number,"next_sort_text": string,"next_tiebreak": (string)[],"page": number,"page_size": number,"targets": Json,"total_count": number
             }[]
                            },

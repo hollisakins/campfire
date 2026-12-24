@@ -6,6 +6,7 @@ ECSV per observation; this module reads it and builds the records needed
 for Supabase upserts and upload planning.
 """
 
+import json
 import math
 import re
 import sys
@@ -275,7 +276,9 @@ def get_spectra_records(summary: Table, obs_name: str) -> list[dict]:
         science_hash (when the summary carries the column; P0b),
         cfpipe_version, crds_context, cal_version, date_obs, reduced_at,
         redshift_auto (per-grating zfit; Phase B),
-        mode (msa, fixed_slit, ifu; when the summary carries the column)
+        mode (msa, fixed_slit, ifu; when the summary carries the column),
+        wave_min, wave_max, gap_min, gap_max, extraction, exposures (when the
+        summary carries them)
 
     All provenance fields are carried verbatim from the FITS primary header
     (via the summary ECSV) — never recomputed — so a flux value traces back to
@@ -288,10 +291,10 @@ def get_spectra_records(summary: Table, obs_name: str) -> list[dict]:
     upsert built from the same summary, which it does by construction).
     `program_slug` is omitted for old ECSVs whose metadata lacks it.
 
-    `dq_flags` is intentionally absent: the pipeline does not produce
-    per-spectrum DQ. New rows pick up the column default (0); existing rows
-    keep whatever the inspection API has set (PostgREST upsert only updates
-    columns present in the request body).
+    `do_not_use` is intentionally absent: inspectors set it, and an existing
+    row keeps theirs (PostgREST upsert only updates columns present in the
+    request body). A changed `science_hash` is what puts a marked spectrum's
+    object up for review.
     """
     meta_program_slug = _clean_str(summary.meta.get('program_slug'))
     # cfpipe_version is the single pipeline-version string. Prefer the per-row
@@ -322,6 +325,10 @@ def get_spectra_records(summary: Table, obs_name: str) -> list[dict]:
     # How the spectrum was taken (msa, fixed_slit, ifu). Summaries written
     # before the column leave the row's value alone (msa on a new row).
     has_mode = 'mode' in summary.colnames
+    # Wavelength range, detector gap, extraction and the exposure list
+    # (campfire_pipeline.metadata.coverage). An older summary has none of them
+    # and leaves the row's values alone.
+    has_coverage = 'wave_min' in summary.colnames
     # #683: the NIRSpec filter (G140M takes F070LP or F100LP) is part of the
     # spectrum's unique key, so every record carries one (summary_row_filter).
 
@@ -392,6 +399,12 @@ def get_spectra_records(summary: Table, obs_name: str) -> list[dict]:
         rec['filter'] = filt
         if has_mode:
             rec['mode'] = _clean_str(row['mode']) or 'msa'
+        if has_coverage:
+            for col in ('wave_min', 'wave_max', 'gap_min', 'gap_max'):
+                rec[col] = _finite_or_none(row[col])
+            rec['extraction'] = _clean_str(row['extraction'])
+            exposures = _clean_str(row['exposures'])
+            rec['exposures'] = json.loads(exposures) if exposures else None
 
         records.append(rec)
     return records

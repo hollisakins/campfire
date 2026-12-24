@@ -52,10 +52,10 @@ def _t(i, src):
     return {'target_id': i, 'target_name': f'{OBS}_{src}', 'observation': OBS}
 
 
-def _s(i, src, grating='PRISM', filt='CLEAR', dq=0):
+def _s(i, src, grating='PRISM', filt='CLEAR'):
     sid = f'{OBS}_{grating.lower()}_{filt.lower()}_{src}'
     return {'spectrum_id': i, 'target_name': f'{OBS}_{src}', 'grating': grating, 'filter': filt,
-            'spectrum_name': sid, 'dq_flags': dq}
+            'spectrum_name': sid, 'do_not_use': False}
 
 
 def _f(i, key, ptype):
@@ -157,9 +157,9 @@ def test_deleted_comments_do_not_count():
     assert [t['target_name'] for t in plan.targets] == [f'{OBS}_125699']
 
 
-def test_a_spectrum_with_dq_flags_keeps_itself_and_its_target():
+def test_a_spectrum_marked_do_not_use_keeps_itself_and_its_target():
     sb = _sb_two_sources()
-    sb.db['spectra'][1]['dq_flags'] = 4
+    sb.db['spectra'][1]['do_not_use'] = True
     plan = pr.plan_prune(sb, OBS, *_records((100, 'PRISM', 'CLEAR')))
     assert plan.empty
     assert plan.kept == [f'{OBS}_125699']

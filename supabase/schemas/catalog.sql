@@ -112,7 +112,14 @@ SELECT s.spectrum_id,
        s.redshift_auto,
        s.chi2_min,
        s.confidence,
-       s.dq_flags,
+       s.do_not_use,
+       s.wave_min,
+       s.wave_max,
+       s.gap_min,
+       s.gap_max,
+       s.extraction,
+       s.has_stuck_shutter,
+       s.has_bkg_override,
        s.date_obs,
        s.reduced_at,
        s.cfpipe_version,
@@ -143,7 +150,14 @@ COMMENT ON COLUMN "catalog"."spectra"."exposure_time" IS 'Effective exposure tim
 COMMENT ON COLUMN "catalog"."spectra"."redshift_auto" IS 'Redshift derived from automatic template-fitting of this spectrum.';
 COMMENT ON COLUMN "catalog"."spectra"."chi2_min" IS 'Chi-squared of the best template fit.';
 COMMENT ON COLUMN "catalog"."spectra"."confidence" IS 'Confidence of the template-fit redshift.';
-COMMENT ON COLUMN "catalog"."spectra"."dq_flags" IS 'Data quality flags of the spectrum (bitmask; the bits are listed in model_columns and a release''s docs/data-model.md).';
+COMMENT ON COLUMN "catalog"."spectra"."do_not_use" IS 'Marked by an inspector as not to be used for measurements, for example because of contamination. Independent of the redshift quality of the object.';
+COMMENT ON COLUMN "catalog"."spectra"."wave_min" IS 'Shortest wavelength with valid data. [um]';
+COMMENT ON COLUMN "catalog"."spectra"."wave_max" IS 'Longest wavelength with valid data. [um]';
+COMMENT ON COLUMN "catalog"."spectra"."gap_min" IS 'Short-wavelength edge of the gap between the two detectors. Empty if the spectrum has no gap. [um]';
+COMMENT ON COLUMN "catalog"."spectra"."gap_max" IS 'Long-wavelength edge of that gap. [um]';
+COMMENT ON COLUMN "catalog"."spectra"."extraction" IS 'How the 1D spectrum was extracted: optimal (weighted by the spatial profile), boxcar-3px (the fallback where the optimal extraction failed), or aperture (IFU).';
+COMMENT ON COLUMN "catalog"."spectra"."has_stuck_shutter" IS 'Whether a stuck closed shutter of the slitlet was masked in any of the exposures (the EXPOSURES table of the spec.fits lists them).';
+COMMENT ON COLUMN "catalog"."spectra"."has_bkg_override" IS 'Whether the background exposures were chosen by hand for any of the exposures (the EXPOSURES table of the spec.fits lists them).';
 COMMENT ON COLUMN "catalog"."spectra"."date_obs" IS 'Date of the observation.';
 COMMENT ON COLUMN "catalog"."spectra"."reduced_at" IS 'Time the spectrum was reduced (UTC).';
 COMMENT ON COLUMN "catalog"."spectra"."cfpipe_version" IS 'Version of the CAMPFIRE pipeline that reduced it.';
@@ -628,15 +642,22 @@ FROM (VALUES ('objects'::text, 'object_id'::text, 1::integer, 'int64'::text, NUL
              ('spectra', 'redshift_auto', 14, 'float64', NULL, 'Redshift derived from automatic template-fitting of this spectrum.', false, ARRAY['catalog', 'release'], NULL, NULL),
              ('spectra', 'chi2_min', 15, 'float64', NULL, 'Chi-squared of the best template fit.', false, ARRAY['catalog', 'release'], NULL, NULL),
              ('spectra', 'confidence', 16, 'float64', NULL, 'Confidence of the template-fit redshift.', false, ARRAY['catalog', 'release'], NULL, NULL),
-             ('spectra', 'dq_flags', 17, 'int64', NULL, 'Data quality flags of the spectrum (bitmask; the bits are listed in model_columns and a release''s docs/data-model.md).', false, ARRAY['catalog', 'release'], NULL, '{"1": "chip_gap: spectrum affected by a detector chip gap", "2": "contamination: contamination from a nearby source or open shutter", "4": "stuck_shutter: possible stuck closed shutter", "8": "multiple_sources: multiple sources in the slitlet", "16": "no_detection: no source detected in the spectrum", "32": "low_snr: low signal-to-noise ratio", "64": "spectral_overlap: spectral overlap in a grating spectrum", "128": "prism_corrupted: PRISM data corrupted or unusable", "256": "grating_corrupted: grating data corrupted or unusable"}'),
-             ('spectra', 'date_obs', 18, 'string', NULL, 'Date of the observation.', false, ARRAY['catalog', 'release'], NULL, NULL),
-             ('spectra', 'reduced_at', 19, 'timestamp', NULL, 'Time the spectrum was reduced (UTC).', false, ARRAY['catalog', 'release'], NULL, NULL),
-             ('spectra', 'cfpipe_version', 20, 'string', NULL, 'Version of the CAMPFIRE pipeline that reduced it.', false, ARRAY['catalog', 'release'], NULL, NULL),
-             ('spectra', 'cal_version', 21, 'string', NULL, 'Version of the calibration software (the jwst package for JWST data).', false, ARRAY['catalog', 'release'], NULL, NULL),
-             ('spectra', 'crds_context', 22, 'string', NULL, 'CRDS calibration context.', false, ARRAY['catalog', 'release'], NULL, NULL),
-             ('spectra', 'file_size', 23, 'int64', 'byte', 'Size of the spec.fits file.', false, ARRAY['catalog', 'release'], NULL, NULL),
-             ('spectra', 'file_hash', 24, 'string', NULL, 'sha256 of the spec.fits as reduced (including all header info).', false, ARRAY['catalog', 'release'], NULL, NULL),
-             ('spectra', 'science_hash', 25, 'string', NULL, 'sha256 of the science content within spec.fits (extensions with data, science-relevant header keywords).', false, ARRAY['catalog', 'release'], NULL, NULL),
+             ('spectra', 'do_not_use', 17, 'bool', NULL, 'Marked by an inspector as not to be used for measurements, for example because of contamination. Independent of the redshift quality of the object.', false, ARRAY['catalog', 'release'], NULL, NULL),
+             ('spectra', 'wave_min', 18, 'float64', 'um', 'Shortest wavelength with valid data.', false, ARRAY['catalog', 'release'], NULL, NULL),
+             ('spectra', 'wave_max', 19, 'float64', 'um', 'Longest wavelength with valid data.', false, ARRAY['catalog', 'release'], NULL, NULL),
+             ('spectra', 'gap_min', 20, 'float64', 'um', 'Short-wavelength edge of the gap between the two detectors. Empty if the spectrum has no gap.', false, ARRAY['catalog', 'release'], NULL, NULL),
+             ('spectra', 'gap_max', 21, 'float64', 'um', 'Long-wavelength edge of that gap.', false, ARRAY['catalog', 'release'], NULL, NULL),
+             ('spectra', 'extraction', 22, 'string', NULL, 'How the 1D spectrum was extracted: optimal (weighted by the spatial profile), boxcar-3px (the fallback where the optimal extraction failed), or aperture (IFU).', false, ARRAY['catalog', 'release'], NULL, NULL),
+             ('spectra', 'has_stuck_shutter', 23, 'bool', NULL, 'Whether a stuck closed shutter of the slitlet was masked in any of the exposures (the EXPOSURES table of the spec.fits lists them).', false, ARRAY['catalog', 'release'], NULL, NULL),
+             ('spectra', 'has_bkg_override', 24, 'bool', NULL, 'Whether the background exposures were chosen by hand for any of the exposures (the EXPOSURES table of the spec.fits lists them).', false, ARRAY['catalog', 'release'], NULL, NULL),
+             ('spectra', 'date_obs', 25, 'string', NULL, 'Date of the observation.', false, ARRAY['catalog', 'release'], NULL, NULL),
+             ('spectra', 'reduced_at', 26, 'timestamp', NULL, 'Time the spectrum was reduced (UTC).', false, ARRAY['catalog', 'release'], NULL, NULL),
+             ('spectra', 'cfpipe_version', 27, 'string', NULL, 'Version of the CAMPFIRE pipeline that reduced it.', false, ARRAY['catalog', 'release'], NULL, NULL),
+             ('spectra', 'cal_version', 28, 'string', NULL, 'Version of the calibration software (the jwst package for JWST data).', false, ARRAY['catalog', 'release'], NULL, NULL),
+             ('spectra', 'crds_context', 29, 'string', NULL, 'CRDS calibration context.', false, ARRAY['catalog', 'release'], NULL, NULL),
+             ('spectra', 'file_size', 30, 'int64', 'byte', 'Size of the spec.fits file.', false, ARRAY['catalog', 'release'], NULL, NULL),
+             ('spectra', 'file_hash', 31, 'string', NULL, 'sha256 of the spec.fits as reduced (including all header info).', false, ARRAY['catalog', 'release'], NULL, NULL),
+             ('spectra', 'science_hash', 32, 'string', NULL, 'sha256 of the science content within spec.fits (extensions with data, science-relevant header keywords).', false, ARRAY['catalog', 'release'], NULL, NULL),
              ('line_fits', 'spectrum_id', 1, 'int64', NULL, 'Numeric identifier of the fitted spectrum (spectra.spectrum_id): the key of this table.', true, ARRAY['catalog', 'release'], NULL, NULL),
              ('line_fits', 'spectrum_name', 2, 'string', NULL, 'Name of the fitted spectrum (spectra.spectrum_name).', false, ARRAY['catalog', 'release'], NULL, NULL),
              ('line_fits', 'target_name', 3, 'string', NULL, 'Target of the fitted spectrum (spectra.target_name).', false, ARRAY['catalog', 'release'], NULL, NULL),
@@ -823,7 +844,7 @@ GRANT SELECT ON TABLE "catalog"."model_columns" TO "anon", "authenticated", "ser
 
 CREATE OR REPLACE VIEW "catalog"."model_version" AS
 SELECT v.major, v.minor
-FROM (VALUES (2::integer, 1::integer)) AS v(major, minor);
+FROM (VALUES (3::integer, 0::integer)) AS v(major, minor);
 ALTER VIEW "catalog"."model_version" OWNER TO "postgres";
 COMMENT ON VIEW "catalog"."model_version" IS 'Version of the live catalog''s tables as (major, minor): the same as public.catalog_model_version().';
 REVOKE ALL ON TABLE "catalog"."model_version" FROM PUBLIC, "anon", "authenticated";
@@ -838,7 +859,7 @@ CREATE OR REPLACE FUNCTION public.catalog_model_version()
 RETURNS TABLE (major integer, minor integer)
 LANGUAGE sql IMMUTABLE
 SET search_path = public, pg_temp
-AS $$ SELECT 2, 1 $$;
+AS $$ SELECT 3, 0 $$;
 
 COMMENT ON FUNCTION public.catalog_model_version() IS 'Version of the live catalog tables as (major, minor), from model/model.json (catalog.model_version reports the same). A new major is a breaking change (rename, removal, changed meaning); a minor adds columns or tables. Major 0 is the tables before the primary data model; major 1 the tables under its names.';
 

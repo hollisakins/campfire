@@ -1062,7 +1062,7 @@ def pointings(ctx, config_path, obs, dry_run, local):
 @deploy_group.command()
 @shared_options
 @click.option('--force', is_flag=True,
-              help='Proceed even if spectra of the observation were inspected or carry DQ flags.')
+              help='Proceed even if spectra of the observation were inspected or marked do-not-use.')
 @click.option('--supabase-only', is_flag=True,
               help='Leave the stored files, only clean up Supabase.')
 @click.option('--auto-approve', is_flag=True,
@@ -1079,7 +1079,7 @@ def remove(ctx, config_path, obs, dry_run, local, force, supabase_only,
     (preserving inspection state). Preserves the observations row and
     deployments history.
 
-    Refuses if any spectrum was inspected or carries DQ flags, unless --force.
+    Refuses if any spectrum was inspected or marked do-not-use, unless --force.
     """
     from campfire.deploy.remove import RemovalLeaseLost, RemovalRefused, remove_observation
 
@@ -1115,7 +1115,7 @@ def rename_migrate(ctx, config_path, old, new, do_apply, force, yes, local):
 
     Run after deploying NEW while OLD is still live, and before
     `campfire deploy remove --obs OLD`. Moves comments, flag history,
-    per-spectrum DQ flags, reviewed-spectrum sets, program grants and
+    do-not-use marks, reviewed-spectrum sets, program grants and
     observation share links, pairing targets by source id. Prints the plan
     unless --apply.
     """

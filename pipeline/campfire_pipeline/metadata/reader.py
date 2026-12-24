@@ -13,6 +13,7 @@ import numpy as np
 from astropy.io import fits
 
 from campfire_pipeline.common.io import log
+from .coverage import read_coverage
 from .science_hash import science_hash
 
 
@@ -291,6 +292,8 @@ def read_fits_metadata(fits_path: Path, obs_name: str) -> dict:
 
             'n_pix': n_valid,
             'signal_to_noise': max_sn,
+
+            **read_coverage(hdul),
 
             'fits_filename': fits_path.name,
             'file_size': fits_path.stat().st_size,

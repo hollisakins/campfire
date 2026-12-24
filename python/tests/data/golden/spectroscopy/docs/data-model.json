@@ -299,21 +299,52 @@
      "description": "Confidence of the template-fit redshift."
     },
     {
-     "name": "dq_flags",
-     "type": "int64",
+     "name": "do_not_use",
+     "type": "bool",
      "unit": null,
-     "description": "Data quality flags of the spectrum (bitmask; the bits are listed in model_columns and a release's docs/data-model.md).",
-     "bits": {
-      "1": "chip_gap: spectrum affected by a detector chip gap",
-      "2": "contamination: contamination from a nearby source or open shutter",
-      "4": "stuck_shutter: possible stuck closed shutter",
-      "8": "multiple_sources: multiple sources in the slitlet",
-      "16": "no_detection: no source detected in the spectrum",
-      "32": "low_snr: low signal-to-noise ratio",
-      "64": "spectral_overlap: spectral overlap in a grating spectrum",
-      "128": "prism_corrupted: PRISM data corrupted or unusable",
-      "256": "grating_corrupted: grating data corrupted or unusable"
-     }
+     "description": "Marked by an inspector as not to be used for measurements, for example because of contamination. Independent of the redshift quality of the object."
+    },
+    {
+     "name": "wave_min",
+     "type": "float64",
+     "unit": "um",
+     "description": "Shortest wavelength with valid data."
+    },
+    {
+     "name": "wave_max",
+     "type": "float64",
+     "unit": "um",
+     "description": "Longest wavelength with valid data."
+    },
+    {
+     "name": "gap_min",
+     "type": "float64",
+     "unit": "um",
+     "description": "Short-wavelength edge of the gap between the two detectors. Empty if the spectrum has no gap."
+    },
+    {
+     "name": "gap_max",
+     "type": "float64",
+     "unit": "um",
+     "description": "Long-wavelength edge of that gap."
+    },
+    {
+     "name": "extraction",
+     "type": "string",
+     "unit": null,
+     "description": "How the 1D spectrum was extracted: optimal (weighted by the spatial profile), boxcar-3px (the fallback where the optimal extraction failed), or aperture (IFU)."
+    },
+    {
+     "name": "has_stuck_shutter",
+     "type": "bool",
+     "unit": null,
+     "description": "Whether a stuck closed shutter of the slitlet was masked in any of the exposures (the EXPOSURES table of the spec.fits lists them)."
+    },
+    {
+     "name": "has_bkg_override",
+     "type": "bool",
+     "unit": null,
+     "description": "Whether the background exposures were chosen by hand for any of the exposures (the EXPOSURES table of the spec.fits lists them)."
     },
     {
      "name": "date_obs",

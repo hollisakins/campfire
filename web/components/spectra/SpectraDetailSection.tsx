@@ -19,6 +19,8 @@ interface SpectraDetailSectionProps {
   onToggleExpand: (spectrumId: number) => void;
   onExpandAll: () => void;
   onCollapseAll: () => void;
+  /** After a do-not-use mark changed, with the object's review state. */
+  onMarkSaved?: (needsReview: boolean | null) => void;
 }
 
 interface FlatCard {
@@ -37,6 +39,7 @@ export const SpectraDetailSection: React.FC<SpectraDetailSectionProps> = ({
   onToggleExpand,
   onExpandAll,
   onCollapseAll,
+  onMarkSaved,
 }) => {
   const cards: FlatCard[] = useMemo(
     () =>
@@ -131,6 +134,7 @@ export const SpectraDetailSection: React.FC<SpectraDetailSectionProps> = ({
             expanded={expanded.has(spectrum.spectrum_id)}
             onToggle={() => onToggleExpand(spectrum.spectrum_id)}
             objectRedshift={objectRedshift}
+            onMarkSaved={onMarkSaved}
           />
         ))}
       </div>

@@ -10,12 +10,12 @@ function text(photo: Partial<ObjectDetail>): string {
     redshift_auto: 2.1234,
     member_targets: [{
       target_name: 't1', observation: 'obs1', program_slug: 'p1',
-      spectra: [{ grating: 'PRISM', signal_to_noise: 5, redshift_auto: 2.1234, dq_flags: 0 }],
+      spectra: [{ grating: 'PRISM', signal_to_noise: 5, redshift_auto: 2.1234, spectrum_id: 1 }],
     }],
     photo_z: null, photo_z_err_lo: null, photo_z_err_hi: null, photometry: null,
     ...photo,
   } as unknown as ObjectDetail;
-  return renderToString(<MemberSpectraTable object={object} />).replace(/<!-- -->/g, '').replace(/<[^>]+>/g, ' ');
+  return renderToString(<MemberSpectraTable object={object} canEdit={false} />).replace(/<!-- -->/g, '').replace(/<[^>]+>/g, ' ');
 }
 
 describe('the photo-z of the inspected object', () => {

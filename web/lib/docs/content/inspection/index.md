@@ -4,13 +4,13 @@ Every spectrum in CAMPFIRE is fit for a redshift automatically. The automated fi
 
 ## What inspection records
 
-For each object, an inspection records three things.
+An inspection records three things.
 
 | Quantity | Meaning | Described in |
 |---|---|---|
 | **Redshift** | The automated redshift, or the value the inspector entered in its place. | below |
 | **Redshift quality** | How reliable the redshift is, in five levels from not inspected to secure. | [Redshift Quality](/docs/inspection/redshift-quality) |
-| **Flags** | Problems with the data that affect the spectrum, such as contamination or a detector gap. | [Flags](/docs/inspection/flags) |
+| **Do not use** | A mark on a spectrum that should not be used for measurements, such as a contaminated one. | [Do Not Use](/docs/inspection/flags) |
 
 An object that has not been inspected has redshift quality "Not Inspected" and carries only the automated redshift. Not every object has been inspected, and the fraction that has is stated on each data release's page.
 
@@ -29,13 +29,13 @@ Inspection requires an account with inspection access, which can be requested fr
 1. **Open an object.** Use the catalog to find objects that have not been inspected.
 2. **Review all the data.** Check the 1D and 2D spectra in every grating, the redshift fit, and the photometry.
 3. **Assess the redshift.** Decide whether the automated redshift is correct, and how confident you are in it.
-4. **Record flags.** Mark any problems with the data.
+4. **Mark spectra not to use.** Mark any spectrum that should not be used for measurements.
 5. **Save the inspection.** It is recorded with your name and the time.
 6. **Comment if needed.** Use the discussion section for notes or questions.
 
 ### The object page
 
-The object page is a single column of sections, with the redshift, its quality and any flags at the top.
+The object page is a single column of sections, with the redshift and its quality at the top.
 
 | Section | Purpose |
 |-----|---------|
@@ -57,8 +57,6 @@ Accounts with inspection access also have the inspection panel, which stays on s
 
 **Redshift quality.** This is the most important field. Select your confidence in the redshift. See [Redshift Quality](/docs/inspection/redshift-quality).
 
-**Flags.** Mark any problems with the data. See [Flags](/docs/inspection/flags).
-
 ### Good practice
 
 - **Inspect systematically.** Work through objects in order, without selecting the interesting ones.
@@ -69,7 +67,7 @@ Accounts with inspection access also have the inspection panel, which stays on s
 
 ### Working with the plots
 
-A spectrum's header holds its data-quality flags, file details (ⓘ) and download (⤓); click the rest of it to open or close the spectrum. The toolbar above the plot:
+A spectrum's header holds its [do-not-use mark](/docs/inspection/flags) (⊘), file and reduction details (ⓘ) and download (⤓); click the rest of it to open or close the spectrum. The toolbar above the plot:
 
 - **Line markers** draws emission lines at the redshift of the **z** box and slider
 - **Fits** overlays the redshift fit and the line fit; a dot marks a line fit made before the redshift changed or the spectrum was re-reduced

@@ -108,7 +108,7 @@ def sample_objects_response():
     """Sample response from /api/v1/objects endpoint.
 
     One object with inspection state + embedded spectra (each with
-    spectrum_id, spectrum_name, dq_flags, and per-spectrum redshift_auto).
+    spectrum_id, spectrum_name, do_not_use, and per-spectrum redshift_auto).
     """
     return {
         "data": [
@@ -143,7 +143,7 @@ def sample_objects_response():
                         "fits_path": "ember_uds_p4/ember_uds_p4_PRISM_CLEAR_123456_spec.fits",
                         "signal_to_noise": 15.5,
                         "redshift_auto": 2.5400,
-                        "dq_flags": 0,
+                        "do_not_use": False,
                     },
                     {
                         "spectrum_id": 2,
@@ -153,7 +153,7 @@ def sample_objects_response():
                         "fits_path": "ember_uds_p4/ember_uds_p4_G395M_F290LP_123456_spec.fits",
                         "signal_to_noise": 8.2,
                         "redshift_auto": 2.5400,
-                        "dq_flags": 0,
+                        "do_not_use": False,
                     },
                 ],
             },
@@ -181,7 +181,7 @@ def sample_spectra_response():
                 "signal_to_noise": 15.5,
                 "exposure_time": 3600.0,
                 "redshift_auto": 2.5400,
-                "dq_flags": 0,
+                "do_not_use": False,
                 "program_slug": "ember-uds",
                 "observation": "ember_uds_p4",
                 "field": "uds",

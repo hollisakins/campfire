@@ -366,7 +366,7 @@ high_z = objects[objects['redshift'] > 3.0]
 | `has_photometry` | bool | Whether the object is matched to a photometric catalog |
 | `photo_z`, `photo_z_err_lo`, `photo_z_err_hi` | float | Photometric redshift of the match |
 | `last_inspected_at`, `last_inspected_by` | str | Time of the last inspection and the inspector's name |
-| `needs_review` | bool | An object of quality 1–3 whose spectra changed since its last inspection |
+| `needs_review` | bool | An object of quality 1–3 whose spectra changed since its last inspection, or one with a reprocessed spectrum marked do not use |
 | `last_data_change_at` | str | Bookkeeping column, no longer filled |
 
 Tags are not in `objects.csv`: use `cf.query_objects(tags=[...])` or `cf.get_tags()` in Python.
@@ -389,7 +389,11 @@ Tags are not in `objects.csv`: use `cf.query_objects(tags=[...])` or `cf.get_tag
 | `crds_context`, `cal_version` | str | CRDS context and `jwst` version of the calibration |
 | `date_obs`, `reduced_at` | str | Observation date and reduction time (FITS `CMPFRTIM`) |
 | `redshift_auto` | float | Automatic redshift of this spectrum |
-| `dq_flags` | int | Data quality bitmask (see [Flags](/docs/inspection/flags)) |
+| `do_not_use` | bool | An inspector marked the spectrum as one [not to use](/docs/inspection/flags) for measurements |
+| `wave_min`, `wave_max` | float | First and last wavelength with valid data (µm) |
+| `gap_min`, `gap_max` | float | The detector gap (µm), empty when there is none |
+| `extraction` | str | `optimal`, `boxcar-3px` or `aperture` (FITS `CMPFROPT`) |
+| `has_stuck_shutter`, `has_bkg_override` | bool | In at least one exposure, a shutter was stuck closed, or the background exposures were chosen by hand; empty when the exposures are not recorded |
 | `program_slug`, `observation`, `field` | str | Program, observation and field |
 | `local_path` | str | Path of the downloaded file under `products/`, if downloaded |
 

@@ -165,7 +165,7 @@ describe('a snapshot (workspace/1), read by an account without one of its progra
   const tables = {
     objects: [{ object_id: 1, object_name: 'J1', field: 'uds', ra: 34.4, dec: -5.2, redshift: 3.1, redshift_quality: 3, n_targets: 1, n_spectra: 1, programs: ['open'], gratings: ['PRISM'], max_snr: 12, max_exposure_time: 1000, version: 2, search_text: 'J1 open_1 open open_p1' }],
     targets: [{ target_id: 10, target_name: 'open_1', object_id: 1, program_slug: 'open', observation: 'open_p1', field: 'uds', ra: 34.4, dec: -5.2, max_snr: 12, max_exposure_time: 1000 }],
-    spectra: [{ spectrum_id: 100, spectrum_name: 'open_p1_prism_clear_1', target_name: 'open_1', grating: 'PRISM', filter: 'CLEAR', fits_path: 'spectra/open_p1/open_p1_prism_clear_1_spec.fits', signal_to_noise: 12, exposure_time: 1000, program_slug: 'open', observation: 'open_p1', dq_flags: 0 }],
+    spectra: [{ spectrum_id: 100, spectrum_name: 'open_p1_prism_clear_1', target_name: 'open_1', grating: 'PRISM', filter: 'CLEAR', fits_path: 'spectra/open_p1/open_p1_prism_clear_1_spec.fits', signal_to_noise: 12, exposure_time: 1000, program_slug: 'open', observation: 'open_p1', do_not_use: true, do_not_use_note: 'Overlap', wave_min: 0.6, wave_max: 5.3, extraction: 'optimal', exposures: [{ name: 'e1_nrs1', exptime: 500, bkg: [2], bkg_override: true, stuck: [1] }], has_stuck_shutter: true, has_bkg_override: true }],
     programs: [{ program_slug: 'open', program_name: 'Open Survey' }],
     manifest: [
       { storage_key: 'data/products/nirspec/open_p1/open_p1_prism_clear_1_spec.fits', product_type: 'nirspec_spec', program_slug: 'open', archive_key: 'archive/aa/spec.fits', content_hash: 'aa', byte_state: 'stamped' },
@@ -182,6 +182,11 @@ describe('a snapshot (workspace/1), read by an account without one of its progra
     const payload = await make().object('J1');
     expect(payload!.object).toMatchObject({ n_targets: 1, n_spectra: 1, programs: ['open'], gratings: ['PRISM'], max_snr: 12, redshift: 3.1 });
     expect(payload!.object.member_targets.map((m) => m.program_name)).toEqual(['Open Survey']);
+    // the mark and the reduction details as the snapshot froze them
+    expect(payload!.object.member_targets[0].spectra[0]).toMatchObject({
+      do_not_use: true, do_not_use_note: 'Overlap', wave_min: 0.6, wave_max: 5.3, gap_min: null, extraction: 'optimal',
+      exposures: [{ name: 'e1_nrs1', bkg: [2], bkg_override: true, stuck: [1] }],
+    });
     // the row is the authority: a value the members would not give is shown as it is
     const odd = workspace1(fakeReader('snapshot', { ...tables, objects: [{ ...tables.objects[0], n_spectra: 7, gratings: ['G140M'] }] }));
     expect((await odd.list({ ...list, viewMode: 'objects' })).spectra[0]).toMatchObject({ n_spectra: 7, gratings: ['G140M'] });

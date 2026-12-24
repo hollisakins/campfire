@@ -283,6 +283,13 @@ export const InspectionModeOverlay: React.FC<InspectionModeOverlayProps> = ({
     }
   }, [inspectionState, deleteCachedObject, currentObject.object_name]);
 
+  // The mark is saved on its own, without touching the draft: only the cached
+  // copy of the object is out of date.
+  const handleMarkSaved = useCallback(
+    () => deleteCachedObject(currentObject.object_name),
+    [deleteCachedObject, currentObject.object_name],
+  );
+
   const handleSaveAndNext = useCallback(() => {
     handleNavigate(queue.next);
   }, [handleNavigate, queue.next]);
@@ -447,7 +454,7 @@ export const InspectionModeOverlay: React.FC<InspectionModeOverlayProps> = ({
       {!canEdit && queueReady && !queue.isEmpty && (
         <div className="absolute top-14 left-1/2 -translate-x-1/2 px-4 py-2 bg-amber-100 dark:bg-amber-900 text-amber-800 dark:text-amber-200 text-sm rounded-lg shadow-lg z-10">
           Read-only: your account doesn&apos;t have inspection access, so ratings and
-          flags are disabled. Request access from your{' '}
+          marks are disabled. Request access from your{' '}
           <a href="/profile" className="underline hover:no-underline">profile page</a>.
         </div>
       )}
@@ -516,6 +523,7 @@ export const InspectionModeOverlay: React.FC<InspectionModeOverlayProps> = ({
             redshiftSectionRef={redshiftSectionRef}
             onSave={handleSave}
             onSaveAndNext={handleSaveAndNext}
+            onMarkSaved={handleMarkSaved}
           />
         </div>
       )}

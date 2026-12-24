@@ -114,7 +114,14 @@ function spectrumOf(s: Row, files: SpectrumFiles | undefined): Spectrum {
     redshift_auto: num(s.redshift_auto),
     chi2_min: num(s.chi2_min),
     confidence: num(s.confidence),
-    dq_flags: Number(s.dq_flags ?? 0),
+    do_not_use: s.do_not_use === true,
+    wave_min: num(s.wave_min),
+    wave_max: num(s.wave_max),
+    gap_min: num(s.gap_min),
+    gap_max: num(s.gap_max),
+    extraction: str(s.extraction),
+    has_stuck_shutter: s.has_stuck_shutter === true,
+    has_bkg_override: s.has_bkg_override === true,
   };
 }
 

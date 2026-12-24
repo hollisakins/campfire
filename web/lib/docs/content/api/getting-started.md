@@ -87,7 +87,7 @@ The options are listed in the [CLI Reference](/docs/api/cli#downloading-files).
 
 Three things to know:
 
-1. **`query_objects` and `query_spectra`.** An *object* is one sky position, with its redshift, redshift quality and tags. A *spectrum* is one extraction at that position, with its `spectrum_name`, `grating` and data quality flags. An object usually has several spectra, from several gratings and programs.
+1. **`query_objects` and `query_spectra`.** An *object* is one sky position, with its redshift, redshift quality and tags. A *spectrum* is one extraction at that position, with its `spectrum_name`, `grating` and wavelength range. An object usually has several spectra, from several gratings and programs.
 
 2. **`Object` has everything attached.** `cf.get_object(object_name)` returns an `Object` whose `.spectra` is a `SpectrumCollection` that can be filtered like a numpy array, and whose `.photometry` is a `Photometry` (or `None`).
 
@@ -121,7 +121,7 @@ J001352.92-301912.4 a2744  7.973281                4 17.3938312530518
 J001401.10-301828.5 a2744  7.907672                4 22.6837329864502
 ```
 
-Every filter (tags, cone search, data quality flags, programs, fields, gratings, observations, photometry, text search, predicate trees) is listed in the [Python Client reference](/docs/api/python-client#querying). Two more examples:
+Every filter (tags, cone search, the do-not-use mark, programs, fields, gratings, observations, photometry, text search, predicate trees) is listed in the [Python Client reference](/docs/api/python-client#querying). Two more examples:
 
 ```python
 # Filter by tag

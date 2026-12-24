@@ -52,6 +52,7 @@ Objects (one row per sky position, across programs), filtered.
 | `list_ids_mode` | string | `any` (default), `all` or `none` of `lists` |
 | `inspected_only` | boolean | Only inspected objects |
 | `needs_review` | boolean | Only objects marked as needing review |
+| `do_not_use` | boolean | `true`: objects with a spectrum marked [do not use](/docs/inspection/flags); `false`: objects with a spectrum that is not |
 | `has_photometry` | boolean | Only objects matched to a photometric catalog |
 | `search` | string | Text search on the object name and its target names |
 | `ra`, `dec`, `radius` | float | Cone search: center in degrees, radius in arcseconds. `ra` and `dec` alone set the position the `distance` column and sort measure from |
@@ -99,15 +100,9 @@ A row has more columns than shown, among them `programs`, `n_targets`, `redshift
 
 ### GET /spectra/list
 
-Spectra, one row per spectrum, filtered. It takes the parameters of `/objects` except `photo_z_min` and `photo_z_max`, plus the data quality flags as bitmasks:
+Spectra, one row per spectrum, filtered. It takes the parameters of `/objects` except `photo_z_min` and `photo_z_max`. `do_not_use` applies to each spectrum: `false` leaves out the spectra marked [do not use](/docs/inspection/flags).
 
-| Parameter | Type | Description |
-|---|---|---|
-| `dq_flags_include_any` (or `dq_flags`) | int | Spectra with any of these bits |
-| `dq_flags_include_all` | int | Spectra with all of these bits |
-| `dq_flags_exclude` | int | Spectra with none of these bits |
-
-Each row has `spectrum_id`, `spectrum_name`, `target_name`, `parent_object_name`, `grating`, `filter`, `fits_path`, `signal_to_noise`, `exposure_time`, `redshift_auto`, `dq_flags`, among others. Sort columns: `target_name`, `spectrum_name` (default), `field`, `observation`, `program_slug`, `ra`, `dec`, `redshift`, `redshift_quality`, `redshift_auto`, `signal_to_noise`, `exposure_time`, `grating`, `distance`, `line_snr`, `band_mag`, `band_snr` and the `line_snr:<line>` forms. Paging is the same as for `/objects`.
+Each row has `spectrum_id`, `spectrum_name`, `target_name`, `parent_object_name`, `grating`, `filter`, `fits_path`, `signal_to_noise`, `exposure_time`, `redshift_auto`, `do_not_use`, `wave_min`, `wave_max`, `extraction`, among others. Sort columns: `target_name`, `spectrum_name` (default), `field`, `observation`, `program_slug`, `ra`, `dec`, `redshift`, `redshift_quality`, `redshift_auto`, `signal_to_noise`, `exposure_time`, `grating`, `distance`, `line_snr`, `band_mag`, `band_snr` and the `line_snr:<line>` forms. Paging is the same as for `/objects`.
 
 ### Predicate trees (`q`)
 

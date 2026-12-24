@@ -169,6 +169,21 @@ describe('GET /api/v1/objects filter parameters', () => {
     expect(call.p_coord_ra).toBe(150);
   });
 
+  it('selects objects by the do-not-use mark of their spectra', async () => {
+    rpcResults = [page([]), page([])];
+    await getP('do_not_use=true');
+    await getP('do_not_use=false');
+    expect(rpcCalls.map((c) => c.p_tree)).toEqual([true, false].map((v) => (
+      { v: 1, and: [{ exists: 'spectra', where: [{ col: 'do_not_use', op: 'eq', v }] }] })));
+  });
+
+  it('refuses the retired quality-flag parameters instead of ignoring them', async () => {
+    const res = await getP('dq_flags_exclude=2');
+    expect(res.status).toBe(400);
+    expect((await res.json()).error).toContain('do_not_use');
+    expect(rpcCalls).toHaveLength(0);
+  });
+
   it('lists everything in scope through the list RPC when nothing selects', async () => {
     rpcResults = [page([])];
     const res = await getP('redshift_min=abc&sort=redshift');

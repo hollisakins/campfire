@@ -58,7 +58,7 @@ export const docsNav: DocPage[] = [
     title: 'Visual Inspection',
     slug: 'inspection',
     icon: Search,
-    description: 'How redshift quality, features and flags are assigned',
+    description: 'How redshift quality is assigned and spectra are marked',
     children: [
       {
         title: 'Overview',
@@ -71,9 +71,9 @@ export const docsNav: DocPage[] = [
         description: 'Understanding the five quality levels',
       },
       {
-        title: 'Flags',
+        title: 'Do Not Use',
         slug: 'inspection/flags',
-        description: 'Data quality flags and object classifications',
+        description: 'Spectra not to use, and object classifications',
       },
     ],
   },

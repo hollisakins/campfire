@@ -105,7 +105,6 @@ export function parseFiltersFromURL(searchParams: URLSearchParams, root?: TreeRo
     band_snr_min: parseNumber('band_snr_min'),
     band_snr_max: parseNumber('band_snr_max'),
     list_ids: parseNumberArray('tags'),
-    dq_flags: parseNumberArray('dq_flags'),
     inspected_only: parseBoolean('inspected'),
     needs_review: parseBoolean('needs_review'),
     has_photometry: parseBoolean('has_photometry'),
@@ -113,7 +112,6 @@ export function parseFiltersFromURL(searchParams: URLSearchParams, root?: TreeRo
     search_scope: searchScope,
     // Filter modes (default to 'any')
     gratings_mode: parseMode('gratings_mode'),
-    dq_flags_mode: parseMode('dq_flags_mode'),
     list_ids_mode: parseMode('tags_mode'),
     conditions: [],
     show_lines: [],

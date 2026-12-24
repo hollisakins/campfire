@@ -25,8 +25,8 @@ import {
  * Python API. Objects carry inspection state and embed their member spectra.
  *
  * Query parameters mirror /api/v1/targets's vocabulary where it still makes
- * sense. `spectral_features` is gone (Phase E); `dq_flags` resolves to
- * per-spectrum filtering via the underlying RPC.
+ * sense. `spectral_features` is gone (Phase E). `do_not_use=true` selects
+ * the objects with a spectrum marked do not use, `false` those with one that is not.
  *
  * Pagination (perf T2-F, #511, decision D-F): keyset. Each response carries
  * `pagination.next_cursor` (null on the last page); pass it back as

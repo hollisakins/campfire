@@ -66,19 +66,18 @@ END;
 $$;
 
 
--- 3. log_spectrum_dq_changes
---    Logs per-spectrum dq_flags changes into flag_audit_log
---    (subject = spectrum_id). DQ flags are now per-spectrum; target-level
---    DQ logging is gone with the targets-list view.
-DROP FUNCTION IF EXISTS public.log_spectrum_dq_changes CASCADE;
+-- 3. log_spectrum_mark_changes
+--    Logs the do-not-use mark being set or cleared into flag_audit_log
+--    (subject = spectrum_id; 1 = marked).
+DROP FUNCTION IF EXISTS public.log_spectrum_mark_changes CASCADE;
 
-CREATE OR REPLACE FUNCTION public.log_spectrum_dq_changes() RETURNS trigger
+CREATE OR REPLACE FUNCTION public.log_spectrum_mark_changes() RETURNS trigger
 LANGUAGE plpgsql SECURITY DEFINER
 AS $$
 BEGIN
-    IF OLD.dq_flags IS DISTINCT FROM NEW.dq_flags THEN
+    IF OLD.do_not_use IS DISTINCT FROM NEW.do_not_use THEN
         INSERT INTO flag_audit_log (spectrum_id, user_id, field_name, old_value, new_value)
-        VALUES (NEW.spectrum_id, auth.uid(), 'dq_flags', OLD.dq_flags, NEW.dq_flags);
+        VALUES (NEW.spectrum_id, auth.uid(), 'do_not_use', OLD.do_not_use::int, NEW.do_not_use::int);
     END IF;
     RETURN NEW;
 END;
@@ -305,53 +304,87 @@ END;
 $$;
 
 
--- 5b. enforce_spectra_dq_user_update_scope
---     Mirrors enforce_object_user_update_scope for the spectra table.
---     Non-admin users authenticated under `update_spectra_dq_by_access`
---     RLS may update spectra whose parent target is in an accessible
---     program, but only to change dq_flags. This trigger rejects any
---     other column delta for non-admin callers so PostgREST writes can't
---     rewrite fits_path, thumbnails, provenance, etc.
-DROP FUNCTION IF EXISTS public.enforce_spectra_dq_user_update_scope CASCADE;
+-- 5b. enforce_spectra_user_update_scope
+--     Mirrors enforce_object_user_update_scope for the spectra table. A
+--     non-admin inspector (update_spectra_mark_by_access) may change the
+--     do-not-use mark and its note, and nothing else, so PostgREST writes
+--     can't rewrite fits_path, thumbnails, provenance, etc. The comparison is
+--     over the whole row: a new column is closed to them until it is listed
+--     here.
+DROP FUNCTION IF EXISTS public.enforce_spectra_user_update_scope CASCADE;
 
-CREATE OR REPLACE FUNCTION public.enforce_spectra_dq_user_update_scope() RETURNS trigger
+CREATE OR REPLACE FUNCTION public.enforce_spectra_user_update_scope() RETURNS trigger
 LANGUAGE plpgsql SECURITY DEFINER
+SET search_path = public
 AS $$
+DECLARE
+    -- The mark, its trigger-kept timestamp column, and the generated columns
+    -- (not yet computed in a BEFORE trigger; their inputs are compared).
+    v_open constant text[] := ARRAY['do_not_use', 'do_not_use_note', 'do_not_use_hash',
+                                    'updated_at', 'spectrum_name', 'search_text'];
 BEGIN
     -- Service role (no JWT) and admins can write any column.
     IF auth.uid() IS NULL OR public.is_admin() THEN
         RETURN NEW;
     END IF;
 
-    -- Non-admin users may only change dq_flags. updated_at is maintained
-    -- by bump_spectra_updated_at; allow it through.
-    IF OLD.grating IS DISTINCT FROM NEW.grating
-       OR OLD.fits_path IS DISTINCT FROM NEW.fits_path
-       OR OLD.signal_to_noise IS DISTINCT FROM NEW.signal_to_noise
-       OR OLD.target_name IS DISTINCT FROM NEW.target_name
-       OR OLD.thumbnail_svg_fnu IS DISTINCT FROM NEW.thumbnail_svg_fnu
-       OR OLD.thumbnail_svg_flambda IS DISTINCT FROM NEW.thumbnail_svg_flambda
-       OR OLD.file_hash IS DISTINCT FROM NEW.file_hash
-       OR OLD.file_size IS DISTINCT FROM NEW.file_size
-       OR OLD.exposure_time IS DISTINCT FROM NEW.exposure_time
-       OR OLD.crds_context IS DISTINCT FROM NEW.crds_context
-       OR OLD.cal_version IS DISTINCT FROM NEW.cal_version
-       OR OLD.cfpipe_version IS DISTINCT FROM NEW.cfpipe_version
-       OR OLD.date_obs IS DISTINCT FROM NEW.date_obs
-       OR OLD.redshift_auto IS DISTINCT FROM NEW.redshift_auto
-       -- zfit scalars on the row (perf T2-D2, #508): deploy / backfill only.
-       OR OLD.chi2_min IS DISTINCT FROM NEW.chi2_min
-       OR OLD.confidence IS DISTINCT FROM NEW.confidence
-       OR OLD.created_at IS DISTINCT FROM NEW.created_at
-       OR OLD.program_slug IS DISTINCT FROM NEW.program_slug
-       OR OLD.observation IS DISTINCT FROM NEW.observation
-       OR OLD.is_public IS DISTINCT FROM NEW.is_public
-       OR OLD.filter IS DISTINCT FROM NEW.filter
-    THEN
-        RAISE EXCEPTION 'Non-admin updates to spectra may only change dq_flags'
+    -- do_not_use_hash moves only to the current content: a sign-off confirms
+    -- the object's marks as the user (recompute_needs_review_from_objects).
+    IF (to_jsonb(OLD) - v_open) IS DISTINCT FROM (to_jsonb(NEW) - v_open)
+       OR (OLD.do_not_use_hash IS DISTINCT FROM NEW.do_not_use_hash
+           AND NEW.do_not_use_hash IS DISTINCT FROM NEW.science_hash) THEN
+        RAISE EXCEPTION 'Non-admin updates to spectra may only change the do-not-use mark'
             USING ERRCODE = '42501';  -- insufficient_privilege
     END IF;
 
+    RETURN NEW;
+END;
+$$;
+
+
+-- 5c. stamp_do_not_use
+--     Who set the do-not-use mark, when, and the science hash it was set on.
+--     Runs after enforce_spectra_user_update_scope (triggers fire by name), so
+--     a user never supplies them; a service or admin write that carries its
+--     own do_not_use_at keeps it (a mark moved to a renamed observation).
+DROP FUNCTION IF EXISTS public.stamp_do_not_use CASCADE;
+
+CREATE OR REPLACE FUNCTION public.stamp_do_not_use() RETURNS trigger
+LANGUAGE plpgsql SECURITY DEFINER
+SET search_path = public
+AS $$
+BEGIN
+    NEW.do_not_use_note := NULLIF(btrim(NEW.do_not_use_note), '');
+    IF NOT NEW.do_not_use THEN
+        NEW.do_not_use_note := NULL;
+        NEW.do_not_use_by := NULL;
+        NEW.do_not_use_at := NULL;
+        NEW.do_not_use_hash := NULL;
+    ELSIF TG_OP = 'INSERT' THEN
+        NEW.do_not_use_at := COALESCE(NEW.do_not_use_at, now());
+        NEW.do_not_use_hash := COALESCE(NEW.do_not_use_hash, NEW.science_hash);
+    ELSIF (NOT OLD.do_not_use OR OLD.do_not_use_note IS DISTINCT FROM NEW.do_not_use_note)
+          AND OLD.do_not_use_at IS NOT DISTINCT FROM NEW.do_not_use_at THEN
+        NEW.do_not_use_by := (SELECT COALESCE(p.full_name, p.username)
+                              FROM user_profiles p WHERE p.user_id = auth.uid());
+        NEW.do_not_use_at := now();
+        NEW.do_not_use_hash := NEW.science_hash;
+    END IF;
+    RETURN NEW;
+END;
+$$;
+
+
+-- 5c'. set_spectrum_exposure_flags: the two booleans derived from exposures.
+DROP FUNCTION IF EXISTS public.set_spectrum_exposure_flags CASCADE;
+
+CREATE OR REPLACE FUNCTION public.set_spectrum_exposure_flags() RETURNS trigger
+LANGUAGE plpgsql
+SET search_path = ''
+AS $$
+BEGIN
+    NEW.has_stuck_shutter := jsonb_path_exists(NEW.exposures, '$[*].stuck[*]');
+    NEW.has_bkg_override := jsonb_path_exists(NEW.exposures, '$[*] ? (@.bkg_override == true)');
     RETURN NEW;
 END;
 $$;
@@ -837,9 +870,9 @@ BEGIN
             JOIN targets t ON t.target_name = o.target_name
             WHERE t.object_id IS NOT NULL), '{}'::integer[]);
     ELSE
-        -- Only a publication flip or a re-targeting changes an object's
-        -- published member set; everything else (hashes, flags, timestamps)
-        -- is not a membership event.
+        -- A publication flip or a re-targeting changes an object's published
+        -- member set. A new science hash, or the mark itself, matters on a
+        -- spectrum marked do-not-use only.
         v_ids := COALESCE(ARRAY(
             SELECT DISTINCT t.object_id
             FROM old_rows o
@@ -847,7 +880,10 @@ BEGIN
             JOIN targets t ON t.target_name IN (o.target_name, n.target_name)
             WHERE t.object_id IS NOT NULL
               AND (o.deploy_status IS DISTINCT FROM n.deploy_status
-                   OR o.target_name IS DISTINCT FROM n.target_name)), '{}'::integer[]);
+                   OR o.target_name IS DISTINCT FROM n.target_name
+                   OR ((o.do_not_use OR n.do_not_use)
+                       AND (o.do_not_use, o.do_not_use_hash, o.science_hash)
+                           IS DISTINCT FROM (n.do_not_use, n.do_not_use_hash, n.science_hash)))), '{}'::integer[]);
     END IF;
     PERFORM public.recompute_needs_review(v_ids);
     RETURN NULL;
@@ -914,7 +950,22 @@ CREATE OR REPLACE FUNCTION public.recompute_needs_review_from_objects() RETURNS 
 LANGUAGE plpgsql SECURITY DEFINER
 SET search_path = public
 AS $$
+DECLARE
+    v_signed integer[];
 BEGIN
+    -- A sign-off confirms the marks on the object's spectra as they are now:
+    -- those the user can see, like the reviewed set (stamp_reviewed_spectra).
+    v_signed := ARRAY(SELECT n.object_id FROM old_rows o JOIN new_rows n ON n.object_id = o.object_id
+                      WHERE n.last_inspected_at IS NOT NULL
+                        AND n.last_inspected_at IS DISTINCT FROM o.last_inspected_at);
+    IF cardinality(v_signed) > 0 THEN
+        UPDATE spectra s SET do_not_use_hash = s.science_hash
+        WHERE s.target_name IN (SELECT t.target_name FROM targets t WHERE t.object_id = ANY (v_signed))
+          AND s.do_not_use AND s.deploy_status = 'published'
+          AND s.do_not_use_hash IS DISTINCT FROM s.science_hash
+          AND (auth.uid() IS NULL OR s.program_slug = ANY (public.accessible_program_slugs()));
+    END IF;
+
     -- The rule's own inputs: quality, sign-off (last_inspected_at, which
     -- stamp_reviewed_spectra turns into a fresh reviewed set — in the list so
     -- "mark as reviewed" recomputes too), the reviewed set, activity.
@@ -1106,11 +1157,21 @@ CREATE TRIGGER refresh_object_aggregate_mismatches_objects_update
   FOR EACH STATEMENT EXECUTE FUNCTION public.refresh_object_aggregate_mismatches_from_objects();
 
 
--- Per-spectrum DQ flag changes
-DROP TRIGGER IF EXISTS track_spectrum_dq_changes ON public.spectra;
-CREATE TRIGGER track_spectrum_dq_changes
-  AFTER UPDATE OF dq_flags ON public.spectra
-  FOR EACH ROW EXECUTE FUNCTION public.log_spectrum_dq_changes();
+-- The do-not-use mark
+DROP TRIGGER IF EXISTS track_spectrum_mark_changes ON public.spectra;
+CREATE TRIGGER track_spectrum_mark_changes
+  AFTER UPDATE OF do_not_use ON public.spectra
+  FOR EACH ROW EXECUTE FUNCTION public.log_spectrum_mark_changes();
+
+DROP TRIGGER IF EXISTS stamp_do_not_use_trigger ON public.spectra;
+CREATE TRIGGER stamp_do_not_use_trigger
+  BEFORE INSERT OR UPDATE OF do_not_use, do_not_use_note ON public.spectra
+  FOR EACH ROW EXECUTE FUNCTION public.stamp_do_not_use();
+
+DROP TRIGGER IF EXISTS set_spectrum_exposure_flags_trigger ON public.spectra;
+CREATE TRIGGER set_spectrum_exposure_flags_trigger
+  BEFORE INSERT OR UPDATE OF exposures, has_stuck_shutter, has_bkg_override ON public.spectra
+  FOR EACH ROW EXECUTE FUNCTION public.set_spectrum_exposure_flags();
 
 
 -- Keep spectra.updated_at fresh only when user-visible columns change, so
@@ -1144,7 +1205,14 @@ CREATE TRIGGER sync_photometry_object_trigger
 DROP TRIGGER IF EXISTS bump_spectra_updated_at_trigger ON public.spectra;
 CREATE TRIGGER bump_spectra_updated_at_trigger
   BEFORE UPDATE OF
-    dq_flags,
+    do_not_use,
+    -- Coverage and exposures: written by deploy and the backfill.
+    wave_min,
+    wave_max,
+    gap_min,
+    gap_max,
+    extraction,
+    exposures,
     redshift_auto,
     signal_to_noise,
     thumbnail_svg_fnu,
@@ -1211,12 +1279,12 @@ CREATE TRIGGER set_spectrum_filter_trigger
   BEFORE INSERT OR UPDATE OF fits_path, filter ON public.spectra
   FOR EACH ROW EXECUTE FUNCTION public.set_spectrum_filter();
 
--- Belt-and-suspenders for update_spectra_dq_by_access — restricts non-admin
--- writes to dq_flags only. See enforce_spectra_dq_user_update_scope function.
-DROP TRIGGER IF EXISTS enforce_spectra_dq_user_update_scope_trigger ON public.spectra;
-CREATE TRIGGER enforce_spectra_dq_user_update_scope_trigger
+-- Belt-and-suspenders for update_spectra_mark_by_access — restricts non-admin
+-- writes to the do-not-use mark. See enforce_spectra_user_update_scope.
+DROP TRIGGER IF EXISTS enforce_spectra_user_update_scope_trigger ON public.spectra;
+CREATE TRIGGER enforce_spectra_user_update_scope_trigger
   BEFORE UPDATE ON public.spectra
-  FOR EACH ROW EXECUTE FUNCTION public.enforce_spectra_dq_user_update_scope();
+  FOR EACH ROW EXECUTE FUNCTION public.enforce_spectra_user_update_scope();
 
 
 -- Row-local RLS scope columns (perf T2-A, #504). See section 5d above.
@@ -1427,13 +1495,15 @@ REVOKE ALL ON FUNCTION public.bump_object_version() FROM PUBLIC, anon;
 REVOKE ALL ON FUNCTION public.bump_spectra_updated_at() FROM PUBLIC, anon;
 REVOKE ALL ON FUNCTION public.enforce_object_user_update_scope() FROM PUBLIC, anon;
 REVOKE ALL ON FUNCTION public.enforce_profile_role_update_scope() FROM PUBLIC, anon;
-REVOKE ALL ON FUNCTION public.enforce_spectra_dq_user_update_scope() FROM PUBLIC, anon;
+REVOKE ALL ON FUNCTION public.enforce_spectra_user_update_scope() FROM PUBLIC, anon;
+REVOKE ALL ON FUNCTION public.stamp_do_not_use() FROM PUBLIC, anon;
+REVOKE ALL ON FUNCTION public.set_spectrum_exposure_flags() FROM PUBLIC, anon;
 REVOKE ALL ON FUNCTION public.handle_new_user() FROM PUBLIC, anon;
 REVOKE ALL ON FUNCTION public.journal_sync_deletions() FROM PUBLIC, anon;
 REVOKE ALL ON FUNCTION public.log_list_member_relink() FROM PUBLIC, anon;
 REVOKE ALL ON FUNCTION public.log_list_membership_change() FROM PUBLIC, anon;
 REVOKE ALL ON FUNCTION public.log_object_inspection_changes() FROM PUBLIC, anon;
-REVOKE ALL ON FUNCTION public.log_spectrum_dq_changes() FROM PUBLIC, anon;
+REVOKE ALL ON FUNCTION public.log_spectrum_mark_changes() FROM PUBLIC, anon;
 REVOKE ALL ON FUNCTION public.pin_redshift_on_signoff() FROM PUBLIC, anon;
 REVOKE ALL ON FUNCTION public.propagate_target_publication_to_shutters() FROM PUBLIC, anon;
 REVOKE ALL ON FUNCTION public.sync_observation_pointings() FROM PUBLIC, anon;

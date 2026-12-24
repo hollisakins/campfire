@@ -37,17 +37,17 @@ INSERT INTO targets (target_name, field, ra, dec, program_slug, observation, obj
   ('zzz_rm_old_2', 'zzz_rm_field', 150.10, 2.0, 'zzz_rm_oldp', 'zzz_rm_old', (SELECT object_id FROM objects WHERE object_name = 'ZZZ-RM-B')),
   ('zzz_rm_old_3', 'zzz_rm_field', 150.20, 2.0, 'zzz_rm_oldp', 'zzz_rm_old', (SELECT object_id FROM objects WHERE object_name = 'ZZZ-RM-C')),
   ('zzz_rm_x_3',   'zzz_rm_field', 150.20, 2.0, 'zzz_rm_newp', 'zzz_rm_x',   (SELECT object_id FROM objects WHERE object_name = 'ZZZ-RM-C'));
-INSERT INTO spectra (target_name, grating, filter, fits_path, deploy_status, dq_flags) VALUES
-  ('zzz_rm_old_1', 'PRISM', 'CLEAR', '/tmp/zzz_rm_old_1_prism.fits', 'published', 4),
-  ('zzz_rm_old_2', 'PRISM', 'CLEAR', '/tmp/zzz_rm_old_2_prism.fits', 'published', 0);
+INSERT INTO spectra (target_name, grating, filter, fits_path, deploy_status, science_hash, do_not_use, do_not_use_note, do_not_use_by, do_not_use_at) VALUES
+  ('zzz_rm_old_1', 'PRISM', 'CLEAR', '/tmp/zzz_rm_old_1_prism.fits', 'published', 'sha256:' || repeat('a', 64), true, 'overlap', 'RM Inspector', '2026-01-02'),
+  ('zzz_rm_old_2', 'PRISM', 'CLEAR', '/tmp/zzz_rm_old_2_prism.fits', 'published', 'sha256:' || repeat('a', 64), false, NULL, NULL, NULL);
 UPDATE objects SET redshift_quality = 3, last_inspected_at = clock_timestamp()
 WHERE object_name IN ('ZZZ-RM-A', 'ZZZ-RM-B');
 
 -- The re-reduction, deployed under the new name: new_1 joins A.
 INSERT INTO targets (target_name, field, ra, dec, program_slug, observation, object_id) VALUES
   ('zzz_rm_new_1', 'zzz_rm_field', 150.00, 2.0, 'zzz_rm_newp', 'zzz_rm_new', (SELECT object_id FROM objects WHERE object_name = 'ZZZ-RM-A'));
-INSERT INTO spectra (target_name, grating, filter, fits_path, deploy_status) VALUES
-  ('zzz_rm_new_1', 'PRISM', 'CLEAR', '/tmp/zzz_rm_new_1_prism.fits', 'published');
+INSERT INTO spectra (target_name, grating, filter, fits_path, deploy_status, science_hash) VALUES
+  ('zzz_rm_new_1', 'PRISM', 'CLEAR', '/tmp/zzz_rm_new_1_prism.fits', 'published', 'sha256:' || repeat('b', 64));
 
 INSERT INTO comments (target_id, user_id, content) VALUES
   ((SELECT target_id FROM targets WHERE target_name = 'zzz_rm_old_1'), '00000000-0000-0000-0000-0000000f2b02', 'on old_1'),
@@ -102,7 +102,7 @@ BEGIN
   IF r->'at_risk_objects' <> '["ZZZ-RM-B"]'::jsonb THEN
     RAISE EXCEPTION 'expected B at risk, got %', r->'at_risk_objects';
   END IF;
-  IF (r->'spectra'->>'dq_copy')::int <> 1 OR (r->'comments'->>'to_new_target')::int <> 1
+  IF (r->'spectra'->>'marks_copy')::int <> 1 OR (r->'comments'->>'to_new_target')::int <> 1
      OR (r->'comments'->>'to_object')::int <> 1 OR (r->>'grants')::int <> 1
      OR (r->>'share_links')::int <> 1 OR (r->>'reviewed_objects')::int <> 1 THEN
     RAISE EXCEPTION 'plan counts wrong: %', r;
@@ -145,8 +145,14 @@ BEGIN
      OR (SELECT target_id FROM comments WHERE content = 'on old_3') IS NOT NULL THEN
     RAISE EXCEPTION 'unpaired comment not moved to its object';
   END IF;
-  IF (SELECT dq_flags FROM spectra WHERE spectrum_id = new_sid) <> 4 THEN
-    RAISE EXCEPTION 'dq_flags not copied';
+  -- the mark comes with its author and time, on the old content's hash: the
+  -- new reduction needs review
+  IF (SELECT (do_not_use, do_not_use_note, do_not_use_by, do_not_use_at, do_not_use_hash) FROM spectra WHERE spectrum_id = new_sid)
+     IS DISTINCT FROM (true, 'overlap'::text, 'RM Inspector'::text, '2026-01-02'::timestamptz, 'sha256:' || repeat('a', 64)) THEN
+    RAISE EXCEPTION 'the do-not-use mark was not carried over';
+  END IF;
+  IF NOT (SELECT needs_review FROM objects WHERE object_id = a) THEN
+    RAISE EXCEPTION 'a mark carried onto another reduction must put the object up for review';
   END IF;
   IF (SELECT observation FROM share_links WHERE token = 'zzz-rm-token') <> 'zzz_rm_new' THEN
     RAISE EXCEPTION 'share link not repointed';
@@ -157,7 +163,7 @@ BEGIN
 
   -- 5. Idempotent.
   r := public.migrate_renamed_observation('zzz_rm_old', 'zzz_rm_new', true);
-  IF (r->'written'->>'comments_to_new_target')::int <> 0 OR (r->'written'->>'dq_copied')::int <> 0
+  IF (r->'written'->>'comments_to_new_target')::int <> 0 OR (r->'written'->>'marks_copied')::int <> 0
      OR (r->'written'->>'grants')::int <> 0 OR (r->'written'->>'reviewed_objects')::int <> 0 THEN
     RAISE EXCEPTION 'second apply wrote again: %', r->'written';
   END IF;
@@ -170,9 +176,11 @@ BEGIN
                  WHERE user_id = '00000000-0000-0000-0000-0000000f2b02' AND program_slug = 'zzz_rm_newp') THEN
     RAISE EXCEPTION 'grant not copied';
   END IF;
-  -- 6. Removing the old observation's spectra clears A's badge: the reviewed
-  --    set now names the new spectrum, which is A's only remaining member.
+  -- 6. Removing the old observation's spectra leaves A up for review because of
+  --    the carried mark alone: the reviewed set names the new spectrum, A's
+  --    only remaining member, so clearing the mark clears the badge.
   DELETE FROM spectra WHERE target_name LIKE 'zzz_rm_old_%';
+  UPDATE spectra SET do_not_use = false WHERE target_name = 'zzz_rm_new_1';
   IF (SELECT needs_review FROM objects WHERE object_name = 'ZZZ-RM-A') THEN
     RAISE EXCEPTION 'A still needs review after the old spectra are gone';
   END IF;

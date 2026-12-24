@@ -53,6 +53,12 @@ describe('GET /api/v1/spectra/list', () => {
     expect(rpcCalls.map((c) => c.p_sort_column)).toEqual(['spectrum_name', 'target_name', 'spectrum_name']);
   });
 
+  it('filters each spectrum by its do-not-use mark', async () => {
+    const res = await get('?do_not_use=false');
+    expect(res.status).toBe(200);
+    expect(rpcCalls[0].p_tree).toEqual({ v: 1, and: [{ col: 'do_not_use', op: 'eq', v: false }] });
+  });
+
   it('reads old column names in q as the new ones', async () => {
     const q = { and: [{ col: 'spectrum_id', op: 'eq', v: 't1_prism_clear' }, { col: 'target_id', op: 'eq', v: 't1' }, { col: 'id', op: 'eq', v: 7 }] };
     const res = await get(`?q=${encodeURIComponent(JSON.stringify(q))}`);

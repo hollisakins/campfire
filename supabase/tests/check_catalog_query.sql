@@ -343,6 +343,7 @@ SELECT set_config('request.jwt.claims', '{"sub":"22222222-2222-2222-2222-2222222
 SET LOCAL ROLE authenticated;
 UPDATE pg_temp.cq_scope SET slugs = public.accessible_program_slugs();
 RESET ROLE;
+SELECT set_config('request.jwt.claims', '{"role":"service_role"}', true);
 SET LOCAL ROLE service_role;
 DO $$
 DECLARE
@@ -573,14 +574,13 @@ RESET ROLE;
 -- ------------------------------------------------------------------ 11 (every pill's tree form, both roots; the spectra list's id path)
 -- The portal and the REST API select only through the tree (one selection
 -- path, web/lib/server/catalog-query.ts): each pill is its tree form
--- (web/lib/catalog-query/legacy.ts legacyNodes, the API's photo_z and DQ
--- bitmasks in api-params.ts), so each form must select exactly what the
+-- (web/lib/catalog-query/legacy.ts legacyNodes, the API's photo_z in
+-- api-params.ts), so each form must select exactly what the
 -- legacy parameter selected, as a viewer, on the objects and the spectra
 -- root. Then the spectra list given the tree's ids returns the plain
 -- filter's page, whatever the sort and with or without the count (its id
 -- path narrows the join by the ids' targets and objects).
-UPDATE spectra SET dq_flags = 5 WHERE fits_path = '/tmp/cq_b_g395m.fits';
-UPDATE spectra SET dq_flags = 1 WHERE fits_path = '/tmp/cq_cq-a.fits';
+UPDATE spectra SET do_not_use = true WHERE fits_path = '/tmp/cq_b_g395m.fits';
 UPDATE objects SET needs_review = true WHERE object_name = 'CQ-B';
 UPDATE objects SET photo_z = 5.2 WHERE object_name IN ('CQ-A', 'CQ-B');
 UPDATE objects SET photo_z = 1.5 WHERE object_name = 'CQ-C';
@@ -701,9 +701,8 @@ BEGIN
     jsonb_build_object('p_needs_review', true, 'tree', '{"exists": "objects", "where": [{"col": "needs_review", "op": "eq", "v": true}]}'::jsonb),
     jsonb_build_object('p_has_photometry', true, 'tree', '{"exists": "objects", "where": [{"col": "has_photometry", "op": "eq", "v": true}]}'::jsonb),
     jsonb_build_object('p_gratings', '["G395M"]'::jsonb, 'tree', '{"col": "grating", "op": "in", "v": ["G395M"]}'::jsonb),
-    jsonb_build_object('p_dq_flags_include_any', 4, 'tree', '{"col": "dq_flags", "op": "anybits", "v": 4}'::jsonb),
-    jsonb_build_object('p_dq_flags_include_all', 5, 'tree', '{"col": "dq_flags", "op": "allbits", "v": 5}'::jsonb),
-    jsonb_build_object('p_dq_flags_exclude', 1, 'tree', '{"col": "dq_flags", "op": "nobits", "v": 1}'::jsonb),
+    jsonb_build_object('p_do_not_use', true, 'tree', '{"col": "do_not_use", "op": "eq", "v": true}'::jsonb),
+    jsonb_build_object('p_do_not_use', false, 'tree', '{"col": "do_not_use", "op": "eq", "v": false}'::jsonb),
     jsonb_build_object('p_list_ids', jsonb_build_array(list_id), 'tree', jsonb_build_object('exists', 'object_list_members', 'where', jsonb_build_array(jsonb_build_object('col', 'list_id', 'op', 'in', 'v', jsonb_build_array(list_id))))),
     jsonb_build_object('p_coord_ra', 158.1, 'p_coord_dec', 2.0, 'p_radius_degrees', 0.06, 'tree', '{"exists": "targets", "where": [{"cone": {"ra": 158.1, "dec": 2.0, "radius": 0.06}}]}'::jsonb),
     jsonb_build_object('p_line', 'OIII5007', 'p_line_snr_min', 5, 'tree', '{"exists": "lines", "where": [{"col": "line", "op": "eq", "v": "OIII5007"}, {"col": "snr", "op": "gte", "v": 5}, {"exists": "line_fits", "where": [{"col": "stale_redshift", "op": "eq", "v": false}]}]}'::jsonb),
