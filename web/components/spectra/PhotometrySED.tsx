@@ -111,7 +111,6 @@ export const PhotometrySED: React.FC<PhotometrySEDProps> = ({
   }, [bandData]);
 
   // Auto-scale y-axis: 10% padding on faint side, 50% on bright side
-  // (matches generate_sed.py convention)
   const yRange: [number, number] = useMemo(() => {
     let brightest = 40;
     let faintest = 0;

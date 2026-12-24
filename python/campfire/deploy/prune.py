@@ -171,7 +171,7 @@ def plan_prune(sb, obs_name: str, targets: list[dict], spectra: list[dict]) -> P
     prune_sources = {_source_of(t['target_name'], obs_name) for t in plan.targets} - {None}
     types = SPECTRUM_PRODUCTS + EXPOSURE_PRODUCTS
     registered = _paged(lambda lo, hi: sb.table('storage_objects')
-                        .select('id, storage_key, backend, bucket, product_type, content_hash')
+                        .select('id, storage_key, product_type, content_hash')
                         .eq('observation', obs_name).eq('root', 'live')
                         .in_('product_type', list(types)).order('id').range(lo, hi))
     for r in registered:
@@ -211,13 +211,11 @@ def releasable_files(sb, files: list[dict]) -> tuple[list[dict], int]:
     return free, len(files) - len(free)
 
 
-def can_delete_files(config: dict, files: list[dict]) -> bool:
-    """Whether this machine has write keys for the storage *files* live in."""
+def can_delete_files(config: dict) -> bool:
+    """Whether this machine has write keys for the data store."""
     from campfire.deploy.backend import resolve_backend
-    from campfire.deploy.remove import storage_purpose
     try:
-        for purpose in {storage_purpose(r) for r in files}:
-            resolve_backend(config, purpose)
+        resolve_backend(config, 'osn')
     except ValueError:
         return False
     return True

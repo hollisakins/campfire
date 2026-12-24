@@ -23,7 +23,7 @@
 // (lib/host-aliases.ts); the token does not cover the origin.
 import 'server-only';
 
-import { resolveObjectBackends, presignResolvedStable, type ResolvedObject } from '@/lib/r2';
+import { resolveObjects, presignResolvedStable, type ResolvedObject } from '@/lib/r2';
 import { urlForRequest } from './request-host';
 import { hmacBase64Url } from './worker-token';
 
@@ -78,7 +78,7 @@ export async function frontUrlsFor(keys: string[]): Promise<Map<string, string |
   if (!cdnFrontBase() || keys.length === 0) {
     return new Map<string, string | null>(keys.map((k) => [k, null]));
   }
-  return frontUrlsForResolved(keys, await resolveObjectBackends(keys));
+  return frontUrlsForResolved(keys, await resolveObjects(keys));
 }
 
 /** Same as frontUrlsFor, for a caller that has already resolved the keys

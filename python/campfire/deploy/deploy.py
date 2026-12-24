@@ -5,7 +5,7 @@ Each public function follows the same pattern:
   1. Load ECSV (primary metadata source)
   2. Filter by source IDs if requested
   3. Discover / generate content
-  4. Upload to R2
+  4. Upload to OSN
   5. Upsert to Supabase
 """
 
@@ -257,7 +257,7 @@ def _deploy_intermediates_only(
 
     # The intermediates deployment row FKs observations(observation), whose own
     # program_slug is NOT NULL with an FK to programs(program_slug). Without a program we
-    # cannot create that FK target, so insert_deployment would crash *after* the R2
+    # cannot create that FK target, so insert_deployment would crash *after* the
     # uploads and registry writes have already happened — orphaning cloud objects
     # with no deployment record. Fail fast before doing any work (#237).
     if not program_slug:
@@ -625,7 +625,7 @@ def _check_plan_remote(sb, plan: NirspecDeployPlan, store, config: dict, *,
         plan.prune = plan_prune(sb, plan.obs_name, plan.targets, plan.spectra)
         if plan.supabase_only:
             plan.prune_files_left = '--supabase-only'
-        elif not can_delete_files(config, plan.prune.files):
+        elif plan.prune.files and not can_delete_files(config):
             plan.prune_files_left = 'no OSN write keys on this machine'
         if plan.prune.refused:
             plan.warnings.append("Prune refused: " + plan.prune.refused)

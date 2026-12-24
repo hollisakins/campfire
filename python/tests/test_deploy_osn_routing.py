@@ -1,17 +1,17 @@
 """Unit tests for deploy → OSN routing (epic #210 / #216).
 
-Pure/mocked: the presign request carries the ``backend`` field, the OSN-host
-guard rejects R2 URLs (a web deployment that predates OSN upload support), and
-canonical NIRSpec keys map to ``backend='osn'`` registry rows with the right
-identity. The full upload + registry round-trip is exercised live against local
-Supabase in CI (``campfire deploy --obs … --local``).
+Pure/mocked: the presign request carries the ``backend`` field, an upload names
+a (bucket, backend) pair that exists, and canonical NIRSpec keys map to
+``backend='osn'`` registry rows with the right identity. The full upload +
+registry round-trip is exercised live against local Supabase in CI
+(``campfire deploy --obs … --local``).
 """
 import types
 
 import pytest
 
 from campfire.deploy import r2 as r2mod
-from campfire.deploy.r2 import UploadTask, _assert_presigned_backend_osn
+from campfire.deploy.r2 import UploadTask
 from campfire.deploy.registry import row_for_key
 from campfire_layout import KeyScheme, Scope, storage_key
 
@@ -19,21 +19,6 @@ OSN_URL = (
     "https://uaz1.osn.mghpcc.org/campfire-jwst/"
     "data/products/nirspec/o/x_spec.fits?X-Amz-Signature=abc"
 )
-R2_URL = (
-    "https://acct.r2.cloudflarestorage.com/campfire/"
-    "data/products/nirspec/o/x_spec.fits?X-Amz-Signature=abc"
-)
-
-
-# --- OSN-host guard ---------------------------------------------------------
-
-def test_assert_presigned_backend_osn_passes_for_osn_hosts():
-    _assert_presigned_backend_osn({"k1": OSN_URL, "k2": OSN_URL})  # no raise
-
-
-def test_assert_presigned_backend_osn_raises_on_any_r2_host():
-    with pytest.raises(RuntimeError, match="predates OSN upload support"):
-        _assert_presigned_backend_osn({"k1": OSN_URL, "k2": R2_URL})
 
 
 # --- presign request carries the backend ------------------------------------
@@ -66,17 +51,20 @@ def test_request_presigned_urls_sends_backend(monkeypatch, tmp_path):
     assert urls == {task.r2_key: OSN_URL}
 
 
-def test_upload_files_parallel_threads_backend_and_guards(monkeypatch, tmp_path):
+@pytest.mark.parametrize("pair", [
+    {"backend": "r2"},                            # data files on R2: the retired bucket
+    {"backend": "osn", "bucket_id": "tiles"},
+    {"backend": "osn", "bucket_id": "other"},
+])
+def test_upload_files_parallel_refuses_a_destination_that_does_not_exist(pair):
+    with pytest.raises(ValueError, match="bucket on backend"):
+        r2mod.upload_files_parallel({}, [], **pair)
+
+
+def test_upload_files_parallel_threads_backend(monkeypatch, tmp_path):
     f = tmp_path / "x.fits"
     f.write_bytes(b"\x00")
     task = UploadTask(f, "data/products/nirspec/o/x_spec.fits", "application/fits")
-
-    # A web deployment without OSN support signs R2 → the guard must abort.
-    monkeypatch.setattr(r2mod, "request_presigned_urls", lambda *a, **k: {task.r2_key: R2_URL})
-    with pytest.raises(RuntimeError, match="predates OSN upload support"):
-        r2mod.upload_files_parallel({}, [task], backend="osn")
-
-    # With OSN URLs the backend is threaded through and the upload proceeds.
     seen = {}
 
     def fake_presign(config, tasks, **kw):

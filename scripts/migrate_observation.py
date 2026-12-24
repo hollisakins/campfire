@@ -27,11 +27,8 @@ Usage:
         --old-obs rubies_uds_p11,rubies_uds_p12,rubies_uds_p13 \
         --new-obs rubies_uds_p1
 
-    # Delete old observations after verifying migration
-    python scripts/migrate_observation.py \
-        --old-obs rubies_uds_p11,rubies_uds_p12,rubies_uds_p13 \
-        --new-obs rubies_uds_p1 \
-        --delete-old
+    # Then remove each old observation's data
+    campfire deploy remove --obs rubies_uds_p11
 """
 
 import argparse
@@ -45,7 +42,6 @@ import astropy.units as u
 # Add the unified campfire package to path (also pip-installed via -e ./python)
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), '..', 'python'))
 from campfire.deploy.config import load_config as load_deploy_config
-from campfire.deploy.r2 import get_r2_client
 from supabase import create_client, Client
 
 
@@ -246,123 +242,6 @@ def run_migration(
     print("\nMigration complete.")
 
 
-def list_r2_keys(r2_client, bucket: str, prefix: str) -> list[str]:
-    """List all object keys under a prefix in R2."""
-    keys = []
-    continuation_token = None
-    while True:
-        kwargs = {'Bucket': bucket, 'Prefix': prefix}
-        if continuation_token:
-            kwargs['ContinuationToken'] = continuation_token
-        resp = r2_client.list_objects_v2(**kwargs)
-        for obj in resp.get('Contents', []):
-            keys.append(obj['Key'])
-        if not resp.get('IsTruncated'):
-            break
-        continuation_token = resp['NextContinuationToken']
-    return keys
-
-
-def delete_r2_keys(r2_client, bucket: str, keys: list[str]) -> int:
-    """Delete keys from R2 in batches of 1000 (S3 API limit)."""
-    deleted = 0
-    batch_size = 1000
-    for i in range(0, len(keys), batch_size):
-        batch = keys[i:i + batch_size]
-        r2_client.delete_objects(
-            Bucket=bucket,
-            Delete={'Objects': [{'Key': k} for k in batch]},
-        )
-        deleted += len(batch)
-    return deleted
-
-
-def run_delete(
-    client: Client,
-    config: dict,
-    old_obs_list: list[str],
-):
-    """Delete old observation data after migration is verified."""
-    r2_client = get_r2_client(config)
-    bucket = config['r2']['bucket_name']
-
-    for old_obs in old_obs_list:
-        print(f"\nPreparing to delete old observation: {old_obs}")
-
-        old_objects = fetch_objects(client, old_obs)
-
-        print(f"  Objects: {len(old_objects)}")
-
-        # Check for remaining comments
-        old_target_ids = [o['target_id'] for o in old_objects]
-        comments = fetch_comments(client, old_target_ids)
-        if comments:
-            print(f"  WARNING: {len(comments)} comments still linked to old objects.")
-            print("  These will be CASCADE deleted with the objects.")
-            resp = input("  Continue? [y/N]: ")
-            if resp.lower() != 'y':
-                print(f"  Skipping {old_obs}.")
-                continue
-
-        # Inventory R2 files
-        r2_prefixes = [f'spectra/{old_obs}/', f'rgb/{old_obs}/', f'sed/{old_obs}/']
-        all_r2_keys = []
-        for prefix in r2_prefixes:
-            keys = list_r2_keys(r2_client, bucket, prefix)
-            if keys:
-                print(f"  R2 {prefix}: {len(keys)} files")
-                all_r2_keys.extend(keys)
-
-        target_names = [o['target_name'] for o in old_objects]
-        print(f"\n  Will delete:")
-        print(f"    {len(old_objects)} objects (+ cascade: comments, audit log)")
-        print(f"    Associated spectra")
-        print(f"    Shutters for '{old_obs}'")
-        print(f"    Observation record '{old_obs}'")
-        if all_r2_keys:
-            print(f"    {len(all_r2_keys)} R2 files")
-
-        resp = input(f"\n  Type '{old_obs}' to confirm deletion: ")
-        if resp != old_obs:
-            print(f"  Skipping {old_obs}.")
-            continue
-
-        # Delete in dependency order
-        print("  Deleting...")
-
-        batch_size = 500
-        for i in range(0, len(target_names), batch_size):
-            batch = target_names[i:i + batch_size]
-            client.table('spectra').delete().in_('target_name', batch).execute()
-        print(f"    Deleted spectra")
-
-        client.table('shutters').delete().eq('observation', old_obs).execute()
-        print(f"    Deleted shutters")
-
-        for i in range(0, len(target_names), batch_size):
-            batch = target_names[i:i + batch_size]
-            client.table('targets').delete().in_('target_name', batch).execute()
-        print(f"    Deleted {len(target_names)} targets")
-
-        client.table('observations').delete().eq('observation', old_obs).execute()
-        print(f"    Deleted observation '{old_obs}'")
-
-        if all_r2_keys:
-            print(f"    Deleting {len(all_r2_keys)} R2 files...")
-            deleted = delete_r2_keys(r2_client, bucket, all_r2_keys)
-            print(f"    Deleted {deleted} R2 files")
-
-    # Refresh caches once at the end
-    try:
-        client.rpc('refresh_filter_options').execute()
-        client.rpc('refresh_programs_overview').execute()
-        print("\n  Refreshed materialized views")
-    except Exception as e:
-        print(f"\n  Warning: Failed to refresh views: {e}")
-
-    print("\nDeletion complete.")
-
-
 def main():
     parser = argparse.ArgumentParser(
         description='Move target comments between redefined observations.',
@@ -383,11 +262,6 @@ def main():
         help='Show stats and migration plan without making changes',
     )
     parser.add_argument(
-        '--delete-old',
-        action='store_true',
-        help='Delete old observation data (run after verifying migration)',
-    )
-    parser.add_argument(
         '--match-radius',
         type=float,
         default=MATCH_RADIUS_ARCSEC,
@@ -404,16 +278,13 @@ def main():
         config['supabase']['service_role_key'],
     )
 
-    if args.delete_old:
-        run_delete(client, config, old_obs_list)
-    else:
-        run_migration(
-            client,
-            old_obs_list,
-            new_obs_list,
-            dry_run=args.dry_run,
-            match_radius=args.match_radius,
-        )
+    run_migration(
+        client,
+        old_obs_list,
+        new_obs_list,
+        dry_run=args.dry_run,
+        match_radius=args.match_radius,
+    )
 
 
 if __name__ == '__main__':

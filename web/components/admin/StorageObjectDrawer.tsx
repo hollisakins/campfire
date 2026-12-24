@@ -16,7 +16,6 @@ import {
   type HeadResult,
   type BucketObject,
 } from '@/lib/actions/storage-registry';
-import type { DataBackend } from '@/lib/storage';
 
 // ---------------------------------------------------------------------------
 // Right-side slide-over drawer: full provenance for one registry object, plus
@@ -107,7 +106,7 @@ export function StorageObjectDrawer({ id, onClose }: { id: number; onClose: () =
     if (!obj) return;
     setListLoading(true);
     setListError(null);
-    const res = await listBucketObjects(obj.backend as DataBackend, parentPrefix(obj.storage_key));
+    const res = await listBucketObjects(parentPrefix(obj.storage_key));
     setListLoading(false);
     if (res.error) setListError(res.error);
     else setListing(res.objects);

@@ -6,7 +6,7 @@ import { RELEASE_SIGN_IN_ERROR } from '@/lib/server/release-data';
 import { parseDrTag } from '@/lib/dr/tag';
 import { releaseTables } from '@/lib/dr-releases';
 import { getReadableRelease } from '@/lib/server/dr-releases';
-import { getBucketNameForBackend, getS3ClientForBackend } from '@/lib/storage';
+import { getDataBucket, getDataClient } from '@/lib/storage';
 
 export const runtime = 'nodejs';
 
@@ -54,9 +54,9 @@ export async function GET(request: NextRequest) {
     if (!prebuilt) return notFound();
     const clean = (s: string) => s.replace(/[^A-Za-z0-9._-]+/g, '-').replace(/^-+|-+$/g, '');
     const url = await getSignedUrl(
-      getS3ClientForBackend('osn'),
+      getDataClient(),
       new GetObjectCommand({
-        Bucket: getBucketNameForBackend('osn'),
+        Bucket: getDataBucket(),
         Key: prebuilt.storageKey,
         ResponseContentDisposition: `attachment; filename="${clean(tag)}_${table}.ecsv.gz"`,
       }),

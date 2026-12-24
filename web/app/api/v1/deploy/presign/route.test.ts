@@ -1,8 +1,8 @@
 // POST /api/v1/deploy/presign — the retain-on-supersede gate (P2, narrowed to
 // frozen release members by P4e) around the PUT presign: a retained copy is
 // made before signing and a copy that cannot be made answers 409 with nothing
-// signed; the legacy R2 backend skips the lookup; the writable-key allowlist
-// refuses archive keys.
+// signed. Data is signed for OSN only, tiles for R2 only, and the writable-key
+// allowlist refuses archive keys.
 import { describe, it, expect, beforeEach, vi } from 'vitest';
 import { NextRequest } from 'next/server';
 
@@ -10,13 +10,14 @@ vi.mock('server-only', () => ({}));
 vi.mock('@/lib/api-auth', () => ({ validateAuth: async () => 'admin-1' }));
 vi.mock('@/lib/api-helpers', () => ({ isAdminUser: async () => true }));
 vi.mock('@/lib/storage', () => ({
-  getS3Client: () => ({ tag: 'r2' }),
-  getBucketName: () => 'r2-bucket',
+  getTilesClient: () => ({ tag: 'r2' }),
+  getTilesBucket: () => 'campfire-tiles',
   getOsnWriteClient: () => ({ tag: 'osn' }),
   getOsnWriteBucket: () => 'campfire-jwst',
 }));
 vi.mock('@aws-sdk/s3-request-presigner', () => ({
-  getSignedUrl: async (_c: unknown, cmd: { input: { Key: string } }) => `https://signed/${cmd.input.Key}`,
+  getSignedUrl: async (c: { tag: string }, cmd: { input: { Bucket: string; Key: string } }) =>
+    `https://${c.tag}/${cmd.input.Bucket}/${cmd.input.Key}`,
 }));
 vi.mock('@/lib/supabase/service', () => ({ createServiceClient: () => ({ marker: 'service' }) }));
 
@@ -54,12 +55,32 @@ describe('allowlist', () => {
   });
 });
 
+describe('destination', () => {
+  const TILE = 'cosmos/f444w/3/1/2.png';
+
+  it('refuses data for any backend but OSN, named or left out', async () => {
+    for (const backend of ['r2', undefined, 's3']) {
+      const res = await post({ bucket: 'data', backend, uploads: [{ key: SPEC }] });
+      expect(res.status).toBe(400);
+    }
+    expect(planRetain).not.toHaveBeenCalled();
+  });
+
+  it('signs tiles for the tiles bucket, without the retain lookup, and never for OSN', async () => {
+    const res = await post({ bucket: 'tiles', uploads: [{ key: TILE }] });
+    expect(res.status).toBe(200);
+    expect((await res.json()).urls[TILE]).toBe(`https://r2/campfire-tiles/${TILE}`);
+    expect((await post({ bucket: 'tiles', backend: 'osn', uploads: [{ key: TILE }] })).status).toBe(400);
+    expect(planRetain).not.toHaveBeenCalled();
+  });
+});
+
 describe('retain gate', () => {
   it('an overwrite no frozen release needs is signed without a copy', async () => {
     planRetain.mockResolvedValue([{ key: SPEC, action: 'skip-unreferenced', row: { storage_key: SPEC, content_hash: 'sha256:x' } }]);
     const res = await post({ bucket: 'data', backend: 'osn', uploads: [{ key: SPEC, content_type: 'application/fits' }] });
     expect(res.status).toBe(200);
-    expect((await res.json()).urls[SPEC]).toBe(`https://signed/${SPEC}`);
+    expect((await res.json()).urls[SPEC]).toBe(`https://osn/campfire-jwst/${SPEC}`);
     expect(planRetain).toHaveBeenCalledTimes(1);
     expect(executeRetains).toHaveBeenCalledWith([], expect.anything());
   });
@@ -87,12 +108,6 @@ describe('retain gate', () => {
     expect(body.error).toBe('retain_failed');
     expect(body.failed).toHaveLength(2);
     expect(body.urls).toBeUndefined();
-  });
-
-  it('the legacy R2 backend skips the lookup', async () => {
-    const res = await post({ bucket: 'data', backend: 'r2', uploads: [{ key: 'spectra/ember_egs_p1/ember_egs_p1_prism_clear_15182_spec.fits' }] });
-    expect(res.status).toBe(200);
-    expect(planRetain).not.toHaveBeenCalled();
   });
 
   it('passes the client-planned hashes through to the plan', async () => {

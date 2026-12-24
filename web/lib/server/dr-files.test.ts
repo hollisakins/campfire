@@ -81,7 +81,7 @@ function member(storage_key: string, over: Row = {}): Row {
   return {
     tag: 'DR-t', storage_key, product_type: 'nirspec_spec', component: 'nirspec', program_slug: 'pub',
     archive_key: null, content_hash: 'sha256:' + 'c'.repeat(64), stamped_hash: null, size_bytes: 10,
-    backend: 'osn', bucket: 'data', byte_state: 'pending', ...over,
+    byte_state: 'pending', ...over,
   };
 }
 

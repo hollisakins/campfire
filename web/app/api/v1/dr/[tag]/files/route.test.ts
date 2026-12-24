@@ -13,8 +13,8 @@ type Principal = { userId: string; access: { isAdmin: boolean; accessibleSlugs: 
 let principal: Principal = null;
 vi.mock('@/lib/api-auth', () => ({ authenticateApiRequest: async () => principal }));
 vi.mock('@/lib/storage', () => ({
-  getS3ClientForBackend: () => ({ tag: 'osn' }),
-  getBucketNameForBackend: () => 'campfire-jwst',
+  getDataClient: () => ({ tag: 'osn' }),
+  getDataBucket: () => 'campfire-jwst',
 }));
 vi.mock('@aws-sdk/s3-request-presigner', () => ({
   getSignedUrl: async (_c: unknown, cmd: { input: { Key: string } }) => `https://signed/${cmd.input.Key}`,

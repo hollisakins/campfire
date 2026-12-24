@@ -35,7 +35,7 @@ vi.mock('@/lib/server/dr-releases', () => ({
 vi.mock('@aws-sdk/s3-request-presigner', () => ({
   getSignedUrl: async (_c: unknown, cmd: { input: { Key: string } }) => `https://osn.example/${cmd.input.Key}`,
 }));
-vi.mock('@/lib/storage', () => ({ getBucketNameForBackend: () => 'data', getS3ClientForBackend: () => ({}) }));
+vi.mock('@/lib/storage', () => ({ getDataBucket: () => 'data', getDataClient: () => ({}) }));
 vi.mock('@aws-sdk/client-s3', () => ({ GetObjectCommand: class { input: unknown; constructor(input: unknown) { this.input = input; } } }));
 
 import { GET } from './route';

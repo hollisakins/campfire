@@ -3,7 +3,7 @@ Photometric catalog cross-matching and deployment.
 
 Cross-matches photometric catalogs to object centroids and populates
 the catalog_matches table. Also generates P(z) + template SED
-JSON sidecars for upload to R2.
+JSON sidecars for upload.
 
 Config-driven via $CAMPFIRE_ROOT/config/photometry.toml with per-field
 sections specifying catalog paths, column mappings, and flux units
@@ -971,7 +971,7 @@ def _reconcile_existing_rows(
       (key in *upsert_keys*) → no action; the upsert handles it.
     - Else if the row's catalog source is matched to a different object now
       (key in *key_to_obj* but points elsewhere) → re-route: update the FK
-      in place. No R2 upload — photo_z and payload are unchanged.
+      in place. No upload — photo_z and payload are unchanged.
     - Else (catalog source absent from current match set) → delete. Genuine
       orphan: catalog source removed upstream, or all candidate centroids
       drifted out of match radius.
@@ -1155,13 +1155,13 @@ def deploy_field_photometry(
 
     Cross-matches the configured photometric catalog against object centroids
     in the field, upserts `catalog_matches` rows on
-    `(field, catalog_name, catalog_id)`, and uploads P(z) sidecars to R2.
+    `(field, catalog_name, catalog_id)`, and uploads P(z) sidecars.
 
     Args:
         client: Supabase client (service role)
         field: Field name
         photometry_config_path: Path to photometry.toml
-        deploy_config: Deploy config dict (for R2 upload credentials)
+        deploy_config: Deploy config dict (for upload credentials)
         include_photoz: Whether to extract photo-z and upload P(z) sidecars
         dry_run: Print stats without writing
         restrict_to_object_db_ids: When set, limits upserts and sidecar uploads
@@ -1460,7 +1460,7 @@ def deploy_field_photometry(
     #   1. Object lost a catalog source it used to own (centroid drift) and
     #      no other object now owns it → delete.
     #   2. Object lost a source that dedup re-assigned to an unchanged object
-    #      → re-route the FK in place (no R2 upload).
+    #      → re-route the FK in place (no upload).
     #   3. Object's prior row is being re-upserted by this run → no action.
     if restrict_to_object_db_ids is not None and restrict_to_object_db_ids:
         upsert_keys: set[tuple[int, str]] = {

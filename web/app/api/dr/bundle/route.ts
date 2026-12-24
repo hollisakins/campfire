@@ -6,7 +6,7 @@ import { RELEASE_SIGN_IN_ERROR } from '@/lib/server/release-data';
 import { parseDrTag } from '@/lib/dr/tag';
 import { releaseBundle } from '@/lib/dr-releases';
 import { getReadableRelease } from '@/lib/server/dr-releases';
-import { getBucketNameForBackend, getS3ClientForBackend } from '@/lib/storage';
+import { getDataBucket, getDataClient } from '@/lib/storage';
 
 const URL_TTL_SECONDS = 3600;
 
@@ -40,9 +40,9 @@ export async function GET(request: NextRequest) {
     const bundle = release ? releaseBundle(release.bundle, tag) : null;
     if (!bundle) return notFound();
     const url = await getSignedUrl(
-      getS3ClientForBackend('osn'),
+      getDataClient(),
       new GetObjectCommand({
-        Bucket: getBucketNameForBackend('osn'),
+        Bucket: getDataBucket(),
         Key: bundle.storageKey,
         ResponseContentDisposition: `attachment; filename="${bundle.name}"`,
       }),

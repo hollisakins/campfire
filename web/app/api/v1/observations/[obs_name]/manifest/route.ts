@@ -93,8 +93,8 @@ export async function GET(
       programName = prog?.program_name ?? null;
     }
 
-    // Generate signed URLs (6-hour expiry = 21600 seconds). Batched so dual-read
-    // resolves every backend in a single registry query (not one per spectrum).
+    // Generate signed URLs (6-hour expiry = 21600 seconds). Batched so the keys
+    // resolve in a single registry query (not one per spectrum).
     const urlExpiresAt = new Date(Date.now() + 21600 * 1000).toISOString();
     const paths = spectraList.map((s: { fits_path: string }) => s.fits_path);
     const signedUrls = await generateDownloadUrls(paths, 21600);

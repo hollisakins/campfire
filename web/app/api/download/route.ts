@@ -24,7 +24,7 @@ async function refuseIfLinkWithoutDownloads(): Promise<NextResponse | null> {
 /**
  * GET /api/download?path=<fits_path>
  *
- * Generates a signed URL for downloading a FITS file from R2.
+ * Generates a signed URL for downloading a FITS file.
  * Requires authentication.
  */
 export async function GET(request: NextRequest) {
@@ -152,8 +152,8 @@ export async function POST(request: NextRequest) {
       );
     }
 
-    // Generate signed URLs for all files. Batched so dual-read resolves every
-    // backend in a single registry query (not one per file).
+    // Generate signed URLs for all files. Batched so the keys resolve in a
+    // single registry query (not one per file).
     const urls: Record<string, string> = {};
     const signedUrls = await generateDownloadUrls(paths, 3600);
     paths.forEach((path: string, i: number) => {

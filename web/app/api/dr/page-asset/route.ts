@@ -5,7 +5,7 @@ import { requestReleaseViewer } from '@/lib/server/dr-viewer';
 import { parseDrTag } from '@/lib/dr/tag';
 import { listReleaseMembers } from '@/lib/server/dr-files';
 import { pageAssetName } from '@/lib/server/dr-releases';
-import { getBucketNameForBackend, getS3ClientForBackend } from '@/lib/storage';
+import { getDataBucket, getDataClient } from '@/lib/storage';
 
 const NAME_RE = /^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$/;
 const URL_TTL_SECONDS = 3600;
@@ -32,8 +32,8 @@ export async function GET(request: NextRequest) {
     const member = members.find((m) => pageAssetName(m.storageKey) === name);
     if (!member) return NextResponse.json({ error: 'Not found' }, { status: 404 });
     const url = await getSignedUrl(
-      getS3ClientForBackend(member.backend),
-      new GetObjectCommand({ Bucket: getBucketNameForBackend(member.backend), Key: member.archiveKey }),
+      getDataClient(),
+      new GetObjectCommand({ Bucket: getDataBucket(), Key: member.archiveKey }),
       { expiresIn: URL_TTL_SECONDS },
     );
     return NextResponse.redirect(url, {

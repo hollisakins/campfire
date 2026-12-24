@@ -417,7 +417,7 @@ def _field_deploy_products(field, product_names, tiles, filter_names, no_mosaics
 @click.option('--source-ids', multiple=True, type=str, default=None,
               cls=_VariadicOption, callback=_parse_source_ids,
               help='Deploy only specific source IDs.')
-@click.option('--supabase-only', is_flag=True, help='Skip R2 uploads, only update Supabase.')
+@click.option('--supabase-only', is_flag=True, help='Skip file uploads, only update Supabase.')
 @click.option('--force-overwrite', is_flag=True, help='Reset inspection data for existing objects.')
 @click.option('--auto-approve', is_flag=True, help='Skip confirmation prompts.')
 @click.option('--steal-lease', 'steal_lease', is_flag=True,
@@ -1064,7 +1064,7 @@ def pointings(ctx, config_path, obs, dry_run, local):
 @click.option('--force', is_flag=True,
               help='Proceed even if spectra of the observation were inspected or carry DQ flags.')
 @click.option('--supabase-only', is_flag=True,
-              help='Skip R2 deletion, only clean up Supabase.')
+              help='Leave the stored files, only clean up Supabase.')
 @click.option('--auto-approve', is_flag=True,
               help='Skip confirmation prompts.')
 @click.option('--skip-rebuild', is_flag=True,
@@ -1072,12 +1072,12 @@ def pointings(ctx, config_path, obs, dry_run, local):
 @click.pass_context
 def remove(ctx, config_path, obs, dry_run, local, force, supabase_only,
            auto_approve, skip_rebuild):
-    """Un-deploy observation data from Supabase + R2.
+    """Un-deploy observation data from the archive.
 
-    Wipes targets, spectra and shutters for the observation and
-    the matching R2 prefixes (spectra/, rgb/, sed/), then reconciles the
-    objects table for the affected field (preserving inspection state).
-    Preserves the observations row and deployments history.
+    Wipes targets, spectra and shutters for the observation and its stored
+    files, then reconciles the objects table for the affected field
+    (preserving inspection state). Preserves the observations row and
+    deployments history.
 
     Refuses if any spectrum was inspected or carries DQ flags, unless --force.
     """

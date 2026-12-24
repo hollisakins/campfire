@@ -34,7 +34,7 @@ const URL_TTL_SECONDS = 21600; // 6 hours
  * Authorizes exactly like POST /api/v1/storage/presign (layout allowlist via
  * isKnownKey, then filter_accessible_storage_keys under the caller's program
  * scope; admins see unpublished rows too), then answers with a 302 to a fresh
- * presigned url on the object's home backend, so `curl -L` downloads the
+ * presigned url on the data store, so `curl -L` downloads the
  * bytes directly from the store. curl drops the Authorization header when it
  * follows a redirect to another host, which is what the store needs: a
  * presigned url must arrive without a second credential on the request.

@@ -316,7 +316,7 @@ def test_remove_stops_mid_batch_when_the_lease_is_lost(monkeypatch):
     # Codex on #602: re-checked before EVERY batch, not once before the helper
     rm, deleted = _remove_env(monkeypatch, _lease_client([True, False]))
     wiped = []
-    monkeypatch.setattr(rm, '_delete_r2_prefixes', lambda *a, **k: wiped.append(a) or {})
+    monkeypatch.setattr(rm, '_delete_live_objects', lambda *a, **k: wiped.append(a) or 0)
     with pytest.raises(rm.RemovalLeaseLost, match='deleted so far: spectra batch 1; stopped before targets batch 1'):
         rm.remove_observation('obs1', {}, supabase_only=False, auto_approve=True, skip_rebuild=True)
     assert deleted == ['spectra batch 1'] and not wiped
@@ -326,18 +326,18 @@ def test_remove_keeps_the_bucket_when_the_lease_is_lost_after_the_rows(monkeypat
     rm, deleted = _remove_env(monkeypatch, _lease_client([True, True, None]))
     wiped = []
 
-    def fake_prefixes(config, obs, check=lambda step: None):
-        check('prefix data/products/nirspec/obs1/')
+    def fake_files(sb, config, obs, check=lambda step: None):
+        check('files batch 1')
         wiped.append(obs)
-        return {}
-    monkeypatch.setattr(rm, '_delete_r2_prefixes', fake_prefixes)
-    with pytest.raises(rm.RemovalLeaseLost, match='its rows were deleted; bucket pages deleted: none; stopped before bucket prefix'):
+        return 1
+    monkeypatch.setattr(rm, '_delete_live_objects', fake_files)
+    with pytest.raises(rm.RemovalLeaseLost,
+                       match='its rows were deleted; stored files deleted: none; stopped before files batch 1'):
         rm.remove_observation('obs1', {}, supabase_only=False, auto_approve=True, skip_rebuild=True)
     assert deleted == ['spectra batch 1', 'targets batch 1'] and not wiped
 
 
-def test_remove_rechecks_the_lease_before_every_bucket_page(monkeypatch):
-    # Codex on #602: one prefix can span many delete_objects pages
+def test_delete_prefix_deletes_every_page():
     from campfire.deploy import r2
 
     class Paged:
@@ -345,22 +345,13 @@ def test_remove_rechecks_the_lease_before_every_bucket_page(monkeypatch):
             self.deleted = []
 
         def get_paginator(self, name):
-            pages = [{'Contents': [{'Key': 'k1'}]}, {'Contents': [{'Key': 'k2'}]}]
+            pages = [{'Contents': [{'Key': 'k1'}]}, {}, {'Contents': [{'Key': 'k2'}]}]
             return type('P', (), {'paginate': lambda self, **kw: iter(pages)})()
 
         def delete_objects(self, Bucket, Delete):
             self.deleted.extend(o['Key'] for o in Delete['Objects'])
     store = Paged()
-    beats = iter([True, False])
-    with pytest.raises(RuntimeError, match='lost'):
-        def guard(n):
-            if not next(beats):
-                raise RuntimeError('lease lost')
-        r2.delete_r2_prefix(store, 'b', 'p/', before_page=guard)
-    assert store.deleted == ['k1']
-    # and without a callback it still deletes every page
-    store2 = Paged()
-    assert r2.delete_r2_prefix(store2, 'b', 'p/') == 2 and store2.deleted == ['k1', 'k2']
+    assert r2.delete_r2_prefix(store, 'b', 'p/') == 2 and store.deleted == ['k1', 'k2']
 
 
 def test_remove_reports_a_claim_conflict(monkeypatch):
@@ -575,13 +566,13 @@ def test_an_unconfirmable_lease_says_so(monkeypatch):
 
 
 def test_a_rerun_finishes_a_removal_that_stopped_before_the_bucket(monkeypatch):
-    # rows gone, prefixes still there: the rerun deletes them instead of
+    # rows gone, files still there: the rerun deletes them instead of
     # reporting "No data to remove"
     rm, deleted = _remove_env(monkeypatch, _lease_client([True, True, True]))
     monkeypatch.setattr(rm, '_fetch_targets', lambda sb, o: [])
     monkeypatch.setattr(rm, '_count_spectra', lambda sb, ids: 0)
     wiped = []
-    monkeypatch.setattr(rm, '_delete_r2_prefixes', lambda config, obs, check=None: wiped.append(obs) or {'x': 2})
+    monkeypatch.setattr(rm, '_delete_live_objects', lambda sb, config, obs, check=None: wiped.append(obs) or 2)
     rm.remove_observation('obs1', {}, supabase_only=False, auto_approve=True, skip_rebuild=True)
     assert wiped == ['obs1'] and deleted == ['spectra batch 1', 'targets batch 1']
 
@@ -593,7 +584,7 @@ def test_a_rerun_finishes_a_supabase_only_removal(monkeypatch):
     monkeypatch.setattr(rm, '_fetch_targets', lambda sb, o: [])
     monkeypatch.setattr(rm, '_count_spectra', lambda sb, ids: 0)
     wiped = []
-    monkeypatch.setattr(rm, '_delete_r2_prefixes', lambda config, obs, check=None: wiped.append(obs) or {})
+    monkeypatch.setattr(rm, '_delete_live_objects', lambda sb, config, obs, check=None: wiped.append(obs) or 0)
     rm.remove_observation('obs1', {}, supabase_only=True, auto_approve=True, skip_rebuild=True)
     assert deleted == ['spectra batch 1', 'targets batch 1'] and wiped == []
 

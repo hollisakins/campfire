@@ -733,7 +733,7 @@ def _patch_cli(monkeypatch, client, s3=None, backend='osn'):
     monkeypatch.setattr(sb, 'get_supabase_client', lambda config: client)
     monkeypatch.setattr(dcli, '_gate_admin', lambda config, **k: None)
     monkeypatch.setattr(be, 'resolve_backend',
-                        lambda config, purpose='data': type('B', (), {'backend': backend, 'bucket': BUCKET})())
+                        lambda config, purpose: type('B', (), {'backend': backend, 'bucket': BUCKET})())
     monkeypatch.setattr(be, 'make_s3_client', lambda bcfg, **k: s3)
     monkeypatch.setattr(B, 'science_hash_of', lambda data: 'sha256:' + '0' * 64)
 
@@ -824,7 +824,7 @@ def test_cli_bytes_refuses_a_non_osn_backend(monkeypatch):
     _patch_cli(monkeypatch, client, s3=_s3(), backend='r2')
     res = CliRunner().invoke(main_cli.cli, ['dr', 'archive', '--tag', TAG])
     assert res.exit_code == 2 and 'needs OSN credentials' in res.output
-    assert 'osn: resolves to r2' in res.output
+    assert '[r2_osn] resolves to r2, not OSN' in res.output
 
 
 def test_cli_bytes_status(monkeypatch):

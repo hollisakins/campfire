@@ -5,11 +5,7 @@ import { frontUrlFor } from '@/lib/server/cdn-front';
 import { promises as fs } from 'fs';
 import path from 'path';
 import { GetObjectCommand } from '@aws-sdk/client-s3';
-import {
-  getS3ClientForBackend,
-  getBucketNameForBackend,
-  type DataBackend,
-} from '@/lib/storage';
+import { getDataBucket, getDataClient } from '@/lib/storage';
 import { isKnownKey, parseKey } from '@/lib/layout';
 import { imagingProductTypes } from '@/lib/imaging-instruments';
 
@@ -52,7 +48,7 @@ const FITS_ALLOWED_PRODUCTS = new Set([
  * from the local filesystem — so the viewer works before a field is deployed.
  */
 export async function GET(request: NextRequest) {
-  const { user, supabase } = await getRequestIdentity();
+  const { user } = await getRequestIdentity();
   if (!user) return new Response('Unauthorized', { status: 401 });
 
   if (!(await isAdminUser(user.id))) return new Response('Forbidden', { status: 403 });
@@ -94,18 +90,9 @@ export async function GET(request: NextRequest) {
   if (resolve) return resolveJson(await frontUrlFor(key));
 
   try {
-    // Each object records its home backend in the registry; default OSN (where
-    // canonical exposures live). Admin RLS lets the admin see draft rows.
-    const { data: soRow } = await supabase
-      .from('storage_objects')
-      .select('backend')
-      .eq('storage_key', key)
-      .maybeSingle();
-    const backend: DataBackend = soRow?.backend === 'r2' ? 'r2' : 'osn';
-
-    const obj = await getS3ClientForBackend(backend).send(
+    const obj = await getDataClient().send(
       new GetObjectCommand({
-        Bucket: getBucketNameForBackend(backend),
+        Bucket: getDataBucket(),
         Key: key,
         Range: rangeHeader ?? undefined,
       }),

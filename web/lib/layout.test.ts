@@ -16,7 +16,6 @@ import {
   isWritableKey,
   isCompressedKey,
   toCanonicalKey,
-  toLegacyKey,
   keyForParsed,
   archiveKey,
   archivePool,
@@ -168,7 +167,6 @@ describe('archive keys (P1): read-only, root-preserving', () => {
       const livePk = parseRelpath(c.relpath);
       expect(livePk.root).toBe('live');
       expect(keyForParsed(livePk)).toBe(c.live_canonical);
-      expect(() => toLegacyKey(c.key)).toThrow();
       expect(isReadableKey(c.key)).toBe(true);
       expect(isKnownKey(c.key)).toBe(true);
       expect(isWritableKey(c.key)).toBe(false);

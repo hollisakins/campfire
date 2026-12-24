@@ -134,7 +134,6 @@ def patched(monkeypatch):
     monkeypatch.setattr(r2, "request_presigned_urls", rec.request_presigned_urls)
     monkeypatch.setattr(r2, "upload_files_presigned", rec.upload_files_presigned)
     monkeypatch.setattr(r2, "create_transfer_session", lambda *a, **k: object())
-    monkeypatch.setattr(r2, "_assert_presigned_backend_osn", lambda urls: None)
     return rec
 
 
@@ -178,7 +177,6 @@ def test_permanent_failure_still_reported(monkeypatch):
     monkeypatch.setattr(r2, "request_presigned_urls", rec.request_presigned_urls)
     monkeypatch.setattr(r2, "upload_files_presigned", rec.upload_files_presigned)
     monkeypatch.setattr(r2, "create_transfer_session", lambda *a, **k: object())
-    monkeypatch.setattr(r2, "_assert_presigned_backend_osn", lambda urls: None)
 
     ok, failed, msgs = r2.upload_files_parallel(
         {"supabase": {"_auth_mode": "login"}}, _tasks(2), backend="osn",

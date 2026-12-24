@@ -7,11 +7,7 @@ import {
   ListObjectsV2Command,
 } from '@aws-sdk/client-s3';
 import { getSignedUrl } from '@aws-sdk/s3-request-presigner';
-import {
-  getS3ClientForBackend,
-  getBucketNameForBackend,
-  type DataBackend,
-} from '@/lib/storage';
+import { getDataBucket, getDataClient } from '@/lib/storage';
 import type { Database } from '@/lib/supabase/database.types';
 
 // The generated Args type marks defaulted RPC parameters optional and
@@ -335,9 +331,8 @@ function basename(key: string): string {
 
 // Presign a GET for one or more registry objects, by id (never a client-
 // supplied key — mirrors presignExposurePngs). Presigns the object's EXACT
-// recorded key on its recorded backend; deliberately does NOT route through
-// r2.ts's dual-read resolver (which fails open to R2 under the legacy key and
-// is gated by OSN_READ_ENABLED) — an admin download wants the literal object.
+// recorded key, not lib/r2's canonical form of it — an admin download wants
+// the literal object.
 // No status filter: admins may pull superseded/revoked/draft objects (RLS
 // already allows them to see those rows). ResponseContentDisposition forces a
 // download with the real filename cross-origin, so a plain navigation works
@@ -352,7 +347,7 @@ export async function presignStorageObjectDownload(
     const supabase = await requireAdmin();
     const { data, error } = await supabase
       .from('storage_objects')
-      .select('id, storage_key, backend')
+      .select('id, storage_key')
       .in('id', idList);
     if (error || !data) {
       for (const id of idList) out[id] = { url: null, filename: '', error: error?.message ?? 'Not found' };
@@ -363,11 +358,10 @@ export async function presignStorageObjectDownload(
       const key = row.storage_key as string;
       const filename = basename(key);
       try {
-        const backend: DataBackend = row.backend === 'r2' ? 'r2' : 'osn';
         const url = await getSignedUrl(
-          getS3ClientForBackend(backend),
+          getDataClient(),
           new GetObjectCommand({
-            Bucket: getBucketNameForBackend(backend),
+            Bucket: getDataBucket(),
             Key: key,
             ResponseContentDisposition: `attachment; filename="${filename}"`,
           }),
@@ -419,19 +413,18 @@ export async function headStorageObject(id: number): Promise<HeadResult> {
     const supabase = await requireAdmin();
     const { data: row, error } = await supabase
       .from('storage_objects')
-      .select('storage_key, backend, size_bytes, content_hash')
+      .select('storage_key, size_bytes, content_hash')
       .eq('id', id)
       .single();
     if (error || !row) return { ...empty, error: error?.message ?? 'Not found' };
 
     const registrySize = Number(row.size_bytes);
     const registryHash = row.content_hash as string;
-    const backend: DataBackend = row.backend === 'r2' ? 'r2' : 'osn';
 
     try {
-      const head = await getS3ClientForBackend(backend).send(
+      const head = await getDataClient().send(
         new HeadObjectCommand({
-          Bucket: getBucketNameForBackend(backend),
+          Bucket: getDataBucket(),
           Key: row.storage_key as string,
         }),
       );
@@ -478,21 +471,20 @@ export interface BucketListing {
   error?: string;
 }
 
-// List the actual bucket under a prefix (the web tier's first LIST capability).
+// List the data store under a prefix (the web tier's first LIST capability).
 // Cross-marks which listed keys are registered in storage_objects, exposing the
-// registry's blind corners — tiles / rgb / sed / out-of-band writes that sit in
-// the bucket with no row. Admin-only; read creds already configured.
+// registry's blind corners — out-of-band writes that sit in the bucket with no
+// row. Admin-only; read creds already configured.
 export async function listBucketObjects(
-  backend: DataBackend,
   prefix: string,
   continuationToken?: string,
 ): Promise<BucketListing> {
   try {
     const supabase = await requireAdmin();
 
-    const res = await getS3ClientForBackend(backend).send(
+    const res = await getDataClient().send(
       new ListObjectsV2Command({
-        Bucket: getBucketNameForBackend(backend),
+        Bucket: getDataBucket(),
         Prefix: prefix,
         MaxKeys: 100,
         ContinuationToken: continuationToken,
@@ -502,13 +494,13 @@ export async function listBucketObjects(
     const contents = res.Contents ?? [];
     const keys = contents.map((c) => c.Key).filter(Boolean) as string[];
 
-    // Which of these keys are registered (on this backend)?
+    // Which of these keys are registered?
     const registered = new Set<string>();
     if (keys.length) {
       const { data: rows } = await supabase
         .from('storage_objects')
         .select('storage_key')
-        .eq('backend', backend)
+        .eq('backend', 'osn')
         .in('storage_key', keys);
       for (const r of rows ?? []) registered.add(r.storage_key as string);
     }

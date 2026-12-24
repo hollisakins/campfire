@@ -17,10 +17,12 @@ from campfire.deploy.config import load_config
 from campfire.deploy.cli import _gate_admin
 from tests.fakes import FakePostgrest
 
+_STORAGE_ENV = (
+    "CAMPFIRE_S3_OSN_ENDPOINT", "CAMPFIRE_S3_OSN_ACCESS_KEY_ID",
+    "CAMPFIRE_S3_OSN_SECRET_ACCESS_KEY", "CAMPFIRE_S3_OSN_BUCKET_NAME",
+)
 _SUPABASE_ENV = (
-    "CAMPFIRE_SUPABASE_URL", "CAMPFIRE_SUPABASE_SERVICE_ROLE_KEY",
-    "CAMPFIRE_R2_ACCOUNT_ID", "CAMPFIRE_R2_ACCESS_KEY_ID",
-    "CAMPFIRE_R2_SECRET_ACCESS_KEY", "CAMPFIRE_R2_BUCKET_NAME",
+    "CAMPFIRE_SUPABASE_URL", "CAMPFIRE_SUPABASE_SERVICE_ROLE_KEY", *_STORAGE_ENV,
 )
 
 
@@ -116,7 +118,7 @@ def test_env_service_role_key_ignored_without_optin(monkeypatch):
     assert sb["supabase_token"] == "login.jwt"
     assert "service_role_key" not in sb
     # Storage is still resolved from env, independently of the auth mode.
-    assert config["r2"]["access_key_id"] == "x"
+    assert config["r2_osn"]["access_key_id"] == "x"
 
 
 def test_explicit_service_role_via_env(monkeypatch):
@@ -159,14 +161,13 @@ def test_login_is_default_and_resolves_storage(monkeypatch):
     # Logged in, storage creds present, no explicit mode -> login, and storage is
     # still available for the maintenance/direct paths.
     _clear_env(monkeypatch)
-    for var in ("CAMPFIRE_R2_ACCOUNT_ID", "CAMPFIRE_R2_ACCESS_KEY_ID",
-                "CAMPFIRE_R2_SECRET_ACCESS_KEY", "CAMPFIRE_R2_BUCKET_NAME"):
+    for var in _STORAGE_ENV:
         monkeypatch.setenv(var, "x")
     monkeypatch.setattr("campfire.auth.tokens.TokenManager", _LoginTM)
 
     config = load_config()
     assert config["supabase"]["_auth_mode"] == "login"
-    assert config["r2"]["bucket_name"] == "x"
+    assert config["r2_osn"]["bucket_name"] == "x"
 
 
 @pytest.mark.parametrize("kind, says", [
@@ -203,18 +204,17 @@ def test_local_mode_never_uses_configured_storage(monkeypatch):
     # The deploy config of a deploy machine names production's buckets; local
     # mode must not pick them up.
     _clear_env(monkeypatch)
-    for var in ("CAMPFIRE_S3_OSN_ENDPOINT", "CAMPFIRE_S3_OSN_ACCESS_KEY_ID",
-                "CAMPFIRE_S3_OSN_SECRET_ACCESS_KEY", "CAMPFIRE_S3_OSN_BUCKET_NAME"):
+    for var in _STORAGE_ENV:
         monkeypatch.setenv(var, "https://prod.example" if var.endswith("ENDPOINT") else "prod")
     monkeypatch.delenv("CAMPFIRE_LOCAL_S3_ENDPOINT", raising=False)
     config = load_config(local=True)
-    assert not {"r2", "r2_osn", "r2_tiles"} & set(config)
+    assert not {"r2_osn", "r2_tiles"} & set(config)
 
     monkeypatch.setenv("CAMPFIRE_LOCAL_S3_ENDPOINT", "http://127.0.0.1:54380/storage/v1/s3/")
     monkeypatch.setenv("CAMPFIRE_LOCAL_S3_ACCESS_KEY_ID", "local-id")
     monkeypatch.setenv("CAMPFIRE_LOCAL_S3_SECRET_ACCESS_KEY", "local-secret")
     config = load_config(local=True)
-    for section, bucket in (("r2", "data"), ("r2_osn", "data"), ("r2_tiles", "tiles")):
+    for section, bucket in (("r2_osn", "data"), ("r2_tiles", "tiles")):
         assert config[section]["endpoint"] == "http://127.0.0.1:54380/storage/v1/s3"
         assert config[section]["bucket_name"] == bucket
         assert config[section]["access_key_id"] == "local-id"

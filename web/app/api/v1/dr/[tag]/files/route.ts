@@ -7,7 +7,7 @@ import { drPagesMode } from '@/lib/dr-pages';
 import { releaseDataSignedOut } from '@/lib/server/release-data';
 import { releaseBundle } from '@/lib/dr-releases';
 import { createServiceClient } from '@/lib/supabase/service';
-import { getBucketNameForBackend, getS3ClientForBackend } from '@/lib/storage';
+import { getDataBucket, getDataClient } from '@/lib/storage';
 import {
   fetchLedger,
   fetchProgramRoster,
@@ -87,8 +87,8 @@ export async function GET(request: NextRequest, context: { params: Promise<{ tag
       (r) => r.state === 'ready' && r.storage_key && fileVisible(r.stream, r.partition, open),
     );
 
-    const client = getS3ClientForBackend('osn');
-    const bucket = getBucketNameForBackend('osn');
+    const client = getDataClient();
+    const bucket = getDataBucket();
     const files = await Promise.all(
       held.map(async (r) => ({
         stream: r.stream,

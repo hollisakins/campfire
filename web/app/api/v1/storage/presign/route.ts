@@ -102,7 +102,7 @@ export async function POST(request: NextRequest) {
       (r: { storage_key: string }) => r.storage_key
     );
 
-    // Batched dual-read presign: one registry lookup resolves every key's backend.
+    // Batched presign: one registry lookup resolves every key.
     const urls: Record<string, string> = {};
     const signedUrls = await generateDownloadUrls(allowed, URL_TTL_SECONDS);
     allowed.forEach((key, i) => {

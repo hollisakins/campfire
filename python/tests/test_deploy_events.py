@@ -37,9 +37,9 @@ def test_envelope_partial_false_and_absent_counts_omitted():
 
 def test_envelope_supabase_only_and_extra_keys():
     m = deploy_event_metadata(
-        "nirspec", observation="o", supabase_only=True, spectra=3, r2_objects_deleted=0)
+        "nirspec", observation="o", supabase_only=True, spectra=3, storage_objects_deleted=0)
     assert m["flags"]["supabase_only"] is True
-    assert m["spectra"] == 3 and m["r2_objects_deleted"] == 0   # extra folds through
+    assert m["spectra"] == 3 and m["storage_objects_deleted"] == 0   # extra folds through
 
 
 # --- log_deploy_event forwards field → p_field ------------------------------

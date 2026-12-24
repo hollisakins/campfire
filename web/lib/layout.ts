@@ -494,8 +494,8 @@ export function deriveSibling(key: string, targetProductType: string, opts?: { b
 }
 
 /** Rewrite *key* into the CANONICAL scheme (`data/` + relpath), regardless of the
- * input scheme. Used by dual-read (#215) to look an object up in the registry,
- * whose rows hold canonical keys after the R2->OSN re-key. `parseKey` accepts
+ * input scheme: the key files are stored and registered under, while some
+ * catalog rows (`spectra.fits_path`) hold the bare form. `parseKey` accepts
  * either scheme, so passing an already-canonical key is idempotent. Throws
  * `LayoutError` for unknown/unsafe keys. */
 export function toCanonicalKey(key: string, opts?: { bucket?: Bucket }): string {
@@ -531,15 +531,6 @@ export function keyForParsed(pk: ParsedKey, scheme: KeyScheme = 'canonical'): st
     return archiveKey(pk.productType, pk.scope, pk.filename, pk.rootId, pk.pool ?? ARCHIVE_ROOT);
   }
   throw new LayoutError(`a '${pk.root}' path has no storage key`);
-}
-
-/** Rewrite *key* into the LEGACY scheme (today's bare key on R2). The dual-read
- * R2 fallback signs against this. Idempotent on an already-legacy key. Throws
- * `LayoutError` for unknown/unsafe keys. */
-export function toLegacyKey(key: string, opts?: { bucket?: Bucket }): string {
-  const pk = parseKey(key, opts);
-  if (pk.root !== 'live') throw new LayoutError(`an archive key has no legacy (R2) form: '${key}'`);
-  return storageKey(pk.productType, pk.scope, pk.filename, 'legacy');
 }
 
 /** True iff *key* addresses an object stored gzipped in the bucket (nircam_mosaic

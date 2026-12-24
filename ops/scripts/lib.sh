@@ -57,6 +57,8 @@ env_get() { ( load_env "$1" >/dev/null 2>&1 && printenv "$2" ) || true; }
 # Keys the staging web server may hold. Anything else in web-dev.env stops
 # staging: a production key copied by mistake is refused rather than used.
 # Add a key here (in a reviewed PR) when staging genuinely needs it.
+# (Nothing reads OSN_READ_ENABLED or S3_OSN_BACKEND now: allowed while the VM's
+# file still has them.)
 DEV_WEB_ALLOWED_KEYS="SUPABASE_URL SUPABASE_SERVICE_ROLE_KEY SUPABASE_JWT_SECRET JWT_SECRET CRON_SECRET
   S3_OSN_ACCESS_KEY_ID S3_OSN_SECRET_ACCESS_KEY S3_OSN_BUCKET_NAME S3_OSN_ENDPOINT S3_OSN_REGION
   S3_OSN_FORCE_PATH_STYLE S3_OSN_BACKEND OSN_READ_ENABLED WORKER_JWT_SECRET CDN_FRONT_URL

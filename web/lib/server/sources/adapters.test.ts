@@ -15,7 +15,7 @@ vi.mock('@/lib/server/dr-files', async () => {
   return {
     canonicalOrNull: canonical,
     archivedMember: (row: Record<string, string | null>) =>
-      row.archive_key ? { storageKey: row.storage_key, archiveKey: row.archive_key, contentHash: row.content_hash, backend: 'osn', bucket: 'b', productType: row.product_type, component: 'nirspec', programSlug: row.program_slug, sizeBytes: 1 } : null,
+      row.archive_key ? { storageKey: row.storage_key, archiveKey: row.archive_key, contentHash: row.content_hash, productType: row.product_type, component: 'nirspec', programSlug: row.program_slug, sizeBytes: 1 } : null,
     releaseFrontUrls: async (m: Map<string, unknown>) => new Map([...m.keys()].map((k) => [k, null])),
     publicFrontUrls: async (keys: string[]) => new Map(keys.map((k) => [k, `https://front.test/o/${k}`])),
   };

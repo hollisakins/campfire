@@ -596,17 +596,12 @@ def after_publication(sb, s3, zenodo, fake, bundles, out: Path) -> None:
 SIDECARS = ('spectrum_json', 'spectrum_1d_json', 'zfit', 'nirspec_lines_json')
 
 
-def sidecar_keys(fits_path: str, osn_keys: set[str]) -> list[str]:
-    """Where the portal reads the four sidecars of a spectrum (web/lib/r2.ts,
-    resolveObjectBackends): the canonical key when the registry homes it on
-    OSN, otherwise the key derived from the spectrum's own path."""
+def sidecar_keys(fits_path: str) -> list[str]:
+    """Where the portal reads the four sidecars of a spectrum (web/lib/r2.ts):
+    their canonical keys."""
     from campfire_layout.bijection import KeyScheme, derive_sibling, key_for_parsed, parse_key
-    out = []
-    for product in SIDECARS:
-        key = derive_sibling(fits_path, product)
-        canonical = key_for_parsed(parse_key(key), scheme=KeyScheme.CANONICAL)
-        out.append(canonical if canonical in osn_keys else key)
-    return out
+    return [key_for_parsed(parse_key(derive_sibling(fits_path, product)), scheme=KeyScheme.CANONICAL)
+            for product in SIDECARS]
 
 
 def sidecars(args) -> None:
@@ -621,13 +616,11 @@ def sidecars(args) -> None:
         s3.head_bucket(Bucket=BUCKET)
     except Exception:  # noqa: BLE001
         s3.create_bucket(Bucket=BUCKET)
-    osn = {r['storage_key'] for r in sb.table('storage_objects').select('storage_key')
-           .eq('backend', 'osn').eq('root', 'live').like('storage_key', '%/nirspec/%').execute().data or []}
     paths = [r['fits_path'] for r in sb.table('spectra').select('fits_path').not_.is_('fits_path', 'null')
              .order('spectrum_id').execute().data or []]
     count = 0
     for path in paths:
-        for key in sidecar_keys(path, osn):
+        for key in sidecar_keys(path):
             s3.put_object(Bucket=BUCKET, Key=key, Body=synth.spectrum_sidecar(key), ContentType='application/json')
             count += 1
     print(f"wrote {count} sidecar files for {len(paths)} spectra into the local bucket '{BUCKET}'")
@@ -649,11 +642,11 @@ def web_env(args) -> None:
         'NEXT_PUBLIC_SUPABASE_URL': stack.api_url, 'NEXT_PUBLIC_SUPABASE_ANON_KEY': stack.anon_key,
         'SUPABASE_SERVICE_ROLE_KEY': stack.service_role_key, 'SUPABASE_JWT_SECRET': LOCAL_JWT_SECRET,
         'JWT_SECRET': secrets.token_hex(24), 'WORKER_JWT_SECRET': secrets.token_hex(18),
-        'NEXT_PUBLIC_APP_URL': 'http://localhost:3000', 'NEXT_PUBLIC_DR_PAGES': 'public', 'OSN_READ_ENABLED': 'true',
+        'NEXT_PUBLIC_APP_URL': 'http://localhost:3000', 'NEXT_PUBLIC_DR_PAGES': 'public',
+        # the local object store stands in for OSN
+        'S3_OSN_ENDPOINT': stack.s3_url, 'S3_OSN_REGION': stack.s3_region, 'S3_OSN_ACCESS_KEY_ID': stack.s3_key_id,
+        'S3_OSN_SECRET_ACCESS_KEY': stack.s3_secret, 'S3_OSN_BUCKET_NAME': BUCKET, 'S3_OSN_FORCE_PATH_STYLE': 'true',
     }
-    for prefix in ('S3_OSN_', 'S3_'):      # the local object store stands in for OSN
-        values |= {f'{prefix}ENDPOINT': stack.s3_url, f'{prefix}REGION': stack.s3_region, f'{prefix}ACCESS_KEY_ID': stack.s3_key_id,
-                   f'{prefix}SECRET_ACCESS_KEY': stack.s3_secret, f'{prefix}BUCKET_NAME': BUCKET, f'{prefix}FORCE_PATH_STYLE': 'true'}
     path.write_text('# LOCAL ONLY: the local Supabase stack, for `npm run dev` (scripts/dr_rehearsal). Never commit.\n'
                     + ''.join(f'export {k}="{v}"\n' for k, v in values.items()))
     path.chmod(0o600)

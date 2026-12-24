@@ -57,9 +57,8 @@ def _env(monkeypatch, refuse=()):
     return log
 
 
-def _rows(n, backend='osn', bucket='data'):
-    return [{'id': i, 'storage_key': f'data/products/nirspec/obs1/k{i}', 'backend': backend, 'bucket': bucket}
-            for i in range(n)]
+def _rows(n):
+    return [{'id': i, 'storage_key': f'data/products/nirspec/obs1/k{i}'} for i in range(n)]
 
 
 def test_deletes_bytes_then_rows_per_batch(monkeypatch):
@@ -68,20 +67,17 @@ def test_deletes_bytes_then_rows_per_batch(monkeypatch):
     sb = FakeSB(_rows(3))
     steps = []
     assert rm._delete_live_objects(sb, {}, 'obs1', check=steps.append) == 3
-    # OSN rows go to the osn purpose's physical bucket, two batches
+    # the data store's physical bucket, two batches
     assert [(p, b, len(k)) for p, b, k in log] == [('osn', 'phys-osn', 2), ('osn', 'phys-osn', 1)]
     # each batch's rows dropped with exactly that batch's keys
     assert [keys for _n, keys in sb.rpcs] == [k for _p, _b, k in log]
     assert all(n == 'remove_observation_storage_rows' for n, _k in sb.rpcs)
     # the lease is checked before every batch
-    assert steps == ['files phys-osn batch 1', 'files phys-osn batch 2']
+    assert steps == ['files batch 1', 'files batch 2']
 
 
-def test_r2_rows_use_their_logical_bucket(monkeypatch):
-    log = _env(monkeypatch)
-    sb = FakeSB(_rows(1, backend='r2', bucket='data') + _rows(1, backend='r2', bucket='tiles'))
-    rm._delete_live_objects(sb, {}, 'obs1')
-    assert sorted(p for p, _b, _k in log) == ['data', 'tiles']
+def test_no_registered_files_needs_no_write_keys():
+    assert rm._delete_live_objects(FakeSB([]), {}, 'obs1') == 0
 
 
 def test_refused_keys_keep_their_rows(monkeypatch):
