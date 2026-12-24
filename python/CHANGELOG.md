@@ -317,15 +317,19 @@ pip install campfire-jwst==X.Y.Z
   `photometry`).
 - A corrupt or cut-short gzipped download (a mosaic) is reported as a failed
   download, and no partial file is left behind.
-- **Shutter positions are corrected to the catalog the field's NIRCam mosaics
-  are aligned to.** `campfire deploy --obs` and `campfire deploy shutters` read
-  it from `[<field>.nircam.align]` in `fields.toml`; the `reference_catalog` of
-  `imaging.toml` is no longer read, and that file has no use left (#811).
-  When a field has such a catalog but the correction cannot be made (the
-  catalog or the observation's `<obs>_msacat.csv` is not on the machine, too few
-  sources match), the positions in the database now stay as they are, where raw
+- **The catalog that shutter positions are corrected to is named in
+  `fields.toml`.** Set `shutter_catalog` in `[<field>.nircam]` to a file in
+  `reference/nircam/<field>/astrom_cats/` (FITS or ECSV). The
+  `reference_catalog` of `imaging.toml` is no longer read, and that file has no
+  use left: move the setting before the next deploy (#811). When only one of
+  this catalog and the observation's `<obs>_msacat.csv` is there, or too few
+  sources match, the positions in the database now stay as they are, where raw
   ones used to replace them; the plan says why. `--skip-astrometry` still writes
   raw positions.
+- **Shutters outside the shutter catalog's coverage are no longer moved by an
+  extrapolated fit**, which could be wrong by tenths of an arcsecond when the
+  catalog covers part of an observation. They take the correction of the
+  nearest matched source.
 - **The shutter correction no longer loses precision in some fields.** The fit
   was done in RA and Dec themselves, and rounding moved the result by up to
   about 0.04" at the RA and Dec of EGS. The formula is the same.
