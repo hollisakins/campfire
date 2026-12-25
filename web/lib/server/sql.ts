@@ -140,14 +140,17 @@ async function newestRelease(client: Client): Promise<{ name: string; schema: st
 // The connection
 // ---------------------------------------------------------------------------
 
-let password: string | null = null;
+// The call, not its answer: each one sets a new password, so requests that
+// arrive together must share one.
+let password: Promise<string> | null = null;
 
 /** SQL_DATABASE_URL names the database and the role, without a password. */
 async function connect(): Promise<{ client: Client; received: () => number }> {
   const url = process.env.SQL_DATABASE_URL;
   if (!url) throw new SqlError('SQL access is not available on this server.', 503);
   for (let attempt = 0; ; attempt++) {
-    password ??= await newPassword();
+    const current = (password ??= newPassword());
+    const forget = () => { if (password === current) password = null; };
     let received = 0;
     // The result is parsed whole, so a caller could fill the server's memory:
     // stop reading at the limit.
@@ -157,7 +160,7 @@ async function connect(): Promise<{ client: Client; received: () => number }> {
       if (received > MAX_BYTES) stream.destroy();
     });
     const target = new URL(url);
-    target.password = password;
+    target.password = await current.catch((err) => { forget(); throw err; });
     const client = new Client({
       connectionString: target.href, stream: () => stream, application_name: 'campfire-sql', connectionTimeoutMillis: CONNECT_TIMEOUT_MS,
     });
@@ -169,7 +172,7 @@ async function connect(): Promise<{ client: Client; received: () => number }> {
       await client.end().catch(() => {});
       // another web server asked for a password since
       if (attempt > 0 || !(err instanceof DatabaseError) || !['28P01', '28000'].includes(err.code ?? '')) throw err;
-      password = null;
+      forget();
     }
   }
 }
@@ -199,13 +202,14 @@ const DRIVER_PARSED = new Set<number>([
 const INT8_ARRAY = 1016;
 const NUMERIC_ARRAY = 1231;
 
-function getTypeParser(oid: number): (v: string) => unknown {
+export function getTypeParser(oid: number): (v: string) => unknown {
   const own = PARSERS.get(oid);
   if (own) return own;
   if (oid === INT8_ARRAY || oid === NUMERIC_ARRAY) {
-    const parse = types.getTypeParser(INT8_ARRAY as number) as (v: string) => (string | null)[];
+    const parse = types.getTypeParser(INT8_ARRAY as number) as (v: string) => unknown[];
     const item = oid === INT8_ARRAY ? asBigint : asNumber;
-    return (v) => parse(v).map((x) => (x === null ? null : item(String(x))));
+    const convert = (x: unknown): unknown => (Array.isArray(x) ? x.map(convert) : x === null ? null : item(String(x)));
+    return (v) => convert(parse(v));
   }
   return DRIVER_PARSED.has(oid) ? types.getTypeParser(oid) : (v) => v;
 }
