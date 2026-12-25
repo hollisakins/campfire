@@ -25,13 +25,37 @@ second-guess a number.
 
 1. **Dry run**: `scripts/release-pr.sh <args> --dry-run`. If it errors, report
    the error and stop; don't work around it.
-2. **Show** the user the title, the Included, Issues closed, Migrations and
-   Versions sections, the staging line, and the release commit's diff, briefly.
-   Wait for a yes.
-3. **Open it**: `scripts/release-pr.sh <args>`. Report the PR URL.
-4. **Remind the user**: merge with a merge commit once CI passes and the
-   staging boxes are ticked; after the merge, check the release-tag run, and
-   reinstall `cfpipe` from the tag for clean provenance if the pipeline was
-   released.
+2. **Collect the manual steps**: what a person must do before the release PR
+   merges, or once it is on production. The script can't find them; it leaves a
+   TODO.
+   - Read the description of **every** PR merged since the last release, in
+     full. Don't search for headings or keywords: `## Before the release` and
+     `## After the release` are the rule, but steps also sit under "Rollout",
+     "To know before merging" or in one sentence of a paragraph. List them
+     from GitHub, because "Included" leaves out PRs merged into another PR's
+     branch (page on until a page is empty):
+     `gh api "repos/hollisakins/campfire/pulls?state=closed&sort=updated&direction=desc&per_page=100&page=1" --jq '.[] | select(.merged_at > "<when the last release PR merged>") | "=== #\(.number) into \(.base.ref): \(.title)\n\(.body)"'`
+   - Read the last release PR's "Manual steps" too: an unticked box is still
+     owed.
+   - A step is anything the merge doesn't do by itself (it applies the
+     migrations, swaps the web image, tags and publishes the versions):
+     backfills, SQL, checks that must pass first, settings on the VM, storage
+     to clean up, config to push, machines to update, data to deploy again,
+     people to tell, a flag this script needs.
+   - Drop a step that a later PR did or made obsolete. If you can't tell
+     whether it is still needed, keep it and say so.
+   - Write two checklists, before and after, in the order to do them, each
+     step with its PR number and exact command.
+3. **Show** the user the title, the Included, Issues closed, Migrations and
+   Versions sections, the staging line, the release commit's diff, briefly, and
+   the manual steps in full. Ask which are already done. Wait for a yes.
+4. **Open it**: `scripts/release-pr.sh <args>`, then replace the TODO under
+   "Manual steps" in the PR's description with the two checklists ("None." only
+   if step 2 found nothing). Report the PR URL.
+5. **Remind the user**: merge with a merge commit once CI passes and the
+   staging boxes and every "before" step are ticked; after the merge, check the
+   release-tag run, and reinstall `cfpipe` from the tag for clean provenance if
+   the pipeline was released. Then go through the "after" steps with them: the
+   release is finished when those boxes are ticked.
 
 Never push a tag or a branch by hand, and never merge the PR yourself.
