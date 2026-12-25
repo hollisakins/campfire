@@ -61,7 +61,7 @@ regenerate the seed) are in `README.md`. This file holds the rules.
 ## Catalog model version
 
 `catalog_model_version()` is the version of the live catalog's tables, as
-`(major, minor)`; `catalog.model_version` reports the same to the SQL login.
+`(major, minor)`; `catalog.model_version` reports the same to a SQL query.
 Both are generated from `catalog_version` in `model/model.json`. Clients
 compare the major with the one they were written for (`GET /api/v1/version`
 reports it; `begin_deploy_scope` refuses a writer that states another, or
@@ -160,8 +160,8 @@ is the one switch for what a signed-out caller reads of a release: its page
 field's layout figure in `dr_manifest`) always; its rows (`release_query`,
 `release_neighbors`, `release_summary`, `dr_mosaics`, `dr_fields`, the rest
 of the program-less `dr_manifest`) only while it is true. The anon policies
-(`anon_select_dr_*`) read it; the SQL login's (`reader_select_dr_*`, TO
-`campfire_reader` alone) do not. Reopening is that function's body and its
+(`anon_select_dr_*`) read it; those of the SQL
+endpoint's role (`reader_select_dr_*`, TO `campfire_reader` alone) do not. Reopening is that function's body and its
 migration; never add a second switch, a per-table flag or a grant that
 follows it. The web reads the same function. Guard:
 `check_release_account_gate.sql` (both values). How a data model's tables join is
@@ -256,16 +256,19 @@ program is public or the viewer holds access to it. When adding or changing tabl
   observation) instead reads through its parent: `EXISTS (SELECT 1 FROM
   <parent> WHERE <key>)`, which runs under the caller's own policy on the
   parent. Add it to `check_access_matrix.sql`.
-- **The public SQL login** (`campfire_reader`) reads the views of schema
-  `catalog` and no live table. A table or column it should read goes into
-  `model/model.json` on the catalog surface, with the view's SQL: a row
-  predicate on stored columns that admits what a signed-out reader of the
-  portal may see (the views run as their owner, under no RLS), and aggregates
-  over public published members only; then regenerate. Give the new view's row
-  rule a line in the reference list of `check_reader_role.sql` (3b). A function
-  a view calls is checked against the reader, so it needs a grant to
-  `campfire_reader` and a place in that guard's allowlist, and must be plain
-  IMMUTABLE SQL over its arguments. Contract: `reader-role.md` (this directory).
+- **`campfire_reader` runs callers' SQL** (`POST /api/v1/sql`,
+  `web/lib/server/sql.ts`): it reads the views of schema `catalog`, the
+  registry rows of published releases and the release schemas, and no live
+  table. The views run as their owner, under no RLS, so each states its own
+  row predicate, over `sql_reader_programs()`: the programs the service role
+  recorded for the connection (`sql_session_open`), none when it recorded
+  nothing. Never take an identity from a setting there: the SQL can change
+  any setting. A table or column it should read goes into `model/model.json`
+  on the catalog surface, with the view's SQL and that predicate, aggregates
+  over the same members; then regenerate. Give the new view's row rule a line
+  in the reference list of `check_reader_role.sql` (3b). A function a view
+  calls needs a grant to `campfire_reader` and a place in that guard's
+  allowlist.
 - **SECURITY DEFINER functions scope their own rows.** Several filter helpers
   (`object_line_values`, `object_band_values`, `identify_files`, …) bypass RLS for
   performance. They take explicit `p_program_slugs` / `p_include_unpublished`

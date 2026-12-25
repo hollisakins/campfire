@@ -59,6 +59,20 @@ Files you changed on your machine are counted on their own line. The sync also n
 
 ---
 
+## Querying in SQL
+
+### `campfire sql QUERY`
+
+Runs one `SELECT` on the server's catalog and prints the rows. The tables and limits are under [SQL Access](/docs/api/sql).
+
+```bash
+campfire sql "SELECT object_name, redshift FROM objects WHERE redshift > 9"
+campfire sql --csv "SELECT * FROM spectra WHERE grating = 'G395M'" > g395m.csv
+campfire sql --json - < query.sql       # the query from standard input
+```
+
+---
+
 ## Downloading files
 
 ### `campfire pull`

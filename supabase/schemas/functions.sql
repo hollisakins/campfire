@@ -323,6 +323,69 @@ $$;
 
 GRANT EXECUTE ON FUNCTION public.accessible_program_slugs() TO authenticated;
 
+-- The SQL endpoint's connections (sql_sessions, tables.sql). The service role
+-- opens a session for a connection of campfire_reader before it sends the
+-- caller's SQL, with the programs the account may read (NULL when it may not
+-- read the live catalog), and closes it after. Rows a crash left are removed
+-- by the next open; a reused backend id is overwritten by its own open.
+CREATE OR REPLACE FUNCTION public.sql_session_open(p_backend_pid integer, p_user_id uuid, p_program_slugs text[])
+RETURNS void
+LANGUAGE plpgsql SECURITY DEFINER
+SET search_path = public, pg_temp
+AS $$
+BEGIN
+  DELETE FROM sql_sessions WHERE opened_at < now() - interval '10 minutes';
+  INSERT INTO sql_sessions (backend_pid, user_id, program_slugs) VALUES (p_backend_pid, p_user_id, p_program_slugs)
+  ON CONFLICT (backend_pid) DO UPDATE
+    SET user_id = EXCLUDED.user_id, program_slugs = EXCLUDED.program_slugs, opened_at = now();
+END;
+$$;
+REVOKE ALL ON FUNCTION public.sql_session_open(integer, uuid, text[]) FROM PUBLIC, anon, authenticated;
+GRANT EXECUTE ON FUNCTION public.sql_session_open(integer, uuid, text[]) TO service_role;
+
+CREATE OR REPLACE FUNCTION public.sql_session_close(p_backend_pid integer)
+RETURNS void
+LANGUAGE sql SECURITY DEFINER
+SET search_path = public, pg_temp
+AS $$ DELETE FROM sql_sessions WHERE backend_pid = p_backend_pid; $$;
+REVOKE ALL ON FUNCTION public.sql_session_close(integer) FROM PUBLIC, anon, authenticated;
+GRANT EXECUTE ON FUNCTION public.sql_session_close(integer) TO service_role;
+
+-- A new password for campfire_reader, the role the SQL endpoint connects as.
+-- The web server asks for one when it has none that works, so the password is
+-- in no file. Refused where the database keeps its JWT secret as a setting, as
+-- Supabase's own setup does: every role can read pg_db_role_setting. The local
+-- stack's well-known secret is let through.
+CREATE OR REPLACE FUNCTION public.sql_reader_password()
+RETURNS text
+LANGUAGE plpgsql SECURITY DEFINER
+SET search_path = public, pg_temp
+AS $$
+DECLARE v_password text := replace(gen_random_uuid()::text || gen_random_uuid()::text, '-', '');
+BEGIN
+  IF EXISTS (SELECT 1 FROM pg_db_role_setting, unnest(setconfig) c
+             WHERE c LIKE 'app.settings.jwt_secret=_%'
+               AND c <> 'app.settings.jwt_secret=super-secret-jwt-token-with-at-least-32-characters-long') THEN
+    RAISE EXCEPTION 'app.settings.jwt_secret is a database setting, which any SQL can read: remove it before serving SQL';
+  END IF;
+  EXECUTE format('ALTER ROLE campfire_reader LOGIN PASSWORD %L', v_password);
+  RETURN v_password;
+END;
+$$;
+REVOKE ALL ON FUNCTION public.sql_reader_password() FROM PUBLIC, anon, authenticated;
+GRANT EXECUTE ON FUNCTION public.sql_reader_password() TO service_role;
+
+-- The programs this connection was opened for: the row rule of every view of
+-- schema catalog (model/model.json). NULL, so no row, on any connection the
+-- endpoint did not open.
+CREATE OR REPLACE FUNCTION public.sql_reader_programs()
+RETURNS text[]
+LANGUAGE sql STABLE SECURITY DEFINER
+SET search_path = public, pg_temp
+AS $$ SELECT program_slugs FROM sql_sessions WHERE backend_pid = pg_backend_pid(); $$;
+REVOKE ALL ON FUNCTION public.sql_reader_programs() FROM PUBLIC, anon, authenticated;
+GRANT EXECUTE ON FUNCTION public.sql_reader_programs() TO service_role, campfire_reader;
+
 -- Tag sharing (issue #450). These two helpers are the single authority for
 -- "which lists can the caller see / edit members of": owner + public visibility
 -- + per-user object_list_shares grants. SECURITY DEFINER so RLS policies on
@@ -13295,7 +13358,7 @@ GRANT EXECUTE ON FUNCTION public.dr_parse_components(jsonb) TO authenticated, se
 
 
 -- What the release row says of a release's size. dr_releases is readable
--- whole by every account, the public SQL login and signed-out visitors once
+-- whole by every account and by signed-out visitors once
 -- a release is published, so its counts describe the public data only: the
 -- programs public at the freeze (dr_public_programs). A number that covers
 -- every frozen program would give away, by subtraction, how many proprietary
@@ -17541,7 +17604,7 @@ REVOKE ALL ON FUNCTION public.dr_index_load(text, text, text, jsonb) FROM PUBLIC
 GRANT EXECUTE ON FUNCTION public.dr_index_load(text, text, text, jsonb) TO authenticated, service_role;
 
 
--- Who may read a release's index schema directly (the public SQL login does;
+-- Who may read a release's index schema directly (the SQL endpoint does;
 -- the portal goes through release_query, which checks the release itself):
 -- anon, authenticated and campfire_reader while the release is published or
 -- retired, nobody otherwise. Called when the index is sealed and whenever the

@@ -1,23 +1,27 @@
--- campfire_reader (supabase/reader-role.md): the read-only Postgres login for
--- public data. It reads the live catalog through the views of schema catalog
--- (catalog.sql, generated from model/model.json) and nothing of the live
--- catalog tables.
+-- campfire_reader: the role a caller's own SQL runs as (POST /api/v1/sql,
+-- web/lib/server/sql.ts). It reads the live catalog through the views of
+-- schema catalog (catalog.sql, generated from model/model.json), which show
+-- the programs its connection was opened for (sql_session_open), and nothing
+-- of the live catalog tables.
 --
 --   1. the role exists with its settings (statement timeout, read-only
 --      transactions, search_path catalog, public), no superuser / createrole /
 --      createdb;
 --   2. its grant set is exactly the allowlist: SELECT on the catalog views,
 --      the registry rows of releases and the release schemas; EXECUTE on the
---      two pure functions the views call and on nothing else; no sequence, no
+--      functions the views call and on nothing else; no sequence, no
 --      table of the live catalog, no reader schema, no reader policy on a live
 --      catalog table;
 --   3. on a fixture with a public and a private program, a draft spectrum, an
---      inactive object and an unpublished-object target, the reader sees
---      through catalog the public published rows and not one private, draft
---      or inactive row: on the fixture and, against the reader's former row
---      rules written out here, on the whole seed, view by view; a mixed
---      object's aggregates, its automatic redshift's spectrum, its sign-off
---      set and its redshift_source name public spectra only;
+--      inactive object and an unpublished-object target, a connection opened
+--      for the public programs sees through catalog their published rows and
+--      not one private, draft or inactive row: on the fixture and, against
+--      the row rules written out here, on the whole seed, view by view; a
+--      mixed object's aggregates, its automatic redshift's spectrum, its
+--      sign-off set and its redshift_source name those spectra only;
+--      (3c) one opened for the private program sees that one too, one opened
+--      for an account that may not read live, and one never opened, see no
+--      row of any view, and no setting a caller can change widens it;
 --   4. of a published release the reader sees the registry rows (its row,
 --      docs, a field's mosaics and files, program-less manifest rows) and no
 --      frozen catalog table, and nothing of a release that is not published;
@@ -56,8 +60,9 @@ DECLARE
   -- public: the registry rows of releases (public.releases is the registry
   -- view, check_dr_index.sql), under the reader_select_dr_* policies
   allow text[] := ARRAY['dr_releases','dr_mosaics','dr_fields','dr_manifest','dr_docs','dr_errata','releases'];
-  -- the functions the catalog views call: pure SQL over their arguments
-  allow_fn text[] := ARRAY['line_fit_stale_spectrum', 'redshift_source_rule'];
+  -- the functions the catalog views call: pure SQL over their arguments, and
+  -- the programs of the connection
+  allow_fn text[] := ARRAY['line_fit_stale_spectrum', 'redshift_source_rule', 'sql_reader_programs'];
   got text[]; want text[]; n int; bad text;
 BEGIN
   -- public: exactly the allowlist, and no column of any other relation
@@ -115,9 +120,18 @@ BEGIN
   END IF;
   SELECT string_agg(p.proname, ', ') INTO bad
   FROM pg_proc p JOIN pg_language l ON l.oid = p.prolang
-  WHERE p.pronamespace = 'public'::regnamespace AND p.proname = ANY (allow_fn)
+  WHERE p.pronamespace = 'public'::regnamespace AND p.proname = ANY (allow_fn) AND p.proname <> 'sql_reader_programs'
     AND NOT (l.lanname = 'sql' AND p.provolatile = 'i' AND NOT p.prosecdef);
   IF bad IS NOT NULL THEN RAISE EXCEPTION 'READER 2: allowlisted functions that are not plain IMMUTABLE SQL: %', bad; END IF;
+  -- who opens a connection for whom is the web server's to say
+  SELECT string_agg(f || ' / ' || r, ', ') INTO bad
+  FROM unnest(ARRAY['sql_session_open(integer, uuid, text[])', 'sql_session_close(integer)', 'sql_reader_password()']) f,
+       unnest(ARRAY['anon', 'authenticated', 'campfire_reader']) r
+  WHERE has_function_privilege(r, 'public.' || f, 'EXECUTE');
+  IF bad IS NOT NULL THEN RAISE EXCEPTION 'READER 2: executable: %', bad; END IF;
+  SELECT string_agg(r, ', ') INTO bad FROM unnest(ARRAY['anon', 'authenticated', 'service_role', 'campfire_reader']) r
+  WHERE has_table_privilege(r, 'public.sql_sessions', 'SELECT,INSERT,UPDATE,DELETE');
+  IF bad IS NOT NULL THEN RAISE EXCEPTION 'READER 2: sql_sessions is open to %', bad; END IF;
   SELECT count(*) INTO n FROM information_schema.sequences s
   WHERE has_sequence_privilege('campfire_reader', format('%I.%I', s.sequence_schema, s.sequence_name), 'SELECT,USAGE');
   IF n > 0 THEN RAISE EXCEPTION 'READER 2: sequence privileges'; END IF;
@@ -245,6 +259,9 @@ EXCEPTION WHEN insufficient_privilege THEN
   RETURN 'denied';
 END $$;
 
+-- the connection, opened for the public programs
+SELECT public.sql_session_open(pg_backend_pid(), gen_random_uuid(), (SELECT array_agg(program_slug) FROM public.programs WHERE is_public)) \g /dev/null
+
 CREATE FUNCTION pg_temp.zzz_rr_count(p_sql text) RETURNS int
 LANGUAGE sql AS $$
   SELECT CASE WHEN r = 'denied' THEN -1 ELSE r::int END FROM pg_temp.zzz_rr_text(p_sql) r;
@@ -310,10 +327,8 @@ BEGIN
 END $$;
 
 -- The whole seed: each catalog view's keys, as the reader reads them, are the
--- keys of the rows the reader's former row rules admitted (the reader_select_*
--- policies, written out here; shutters and photometry_bands are new to the
--- reader and follow their parents), an object with a public published
--- spectrum of its own only.
+-- keys of the rows these rules admit, written on the stored is_public columns;
+-- an object with a public published spectrum of its own only.
 DO $$
 DECLARE
   ref text[][] := ARRAY[
@@ -351,7 +366,7 @@ BEGIN
     got := pg_temp.zzz_rr_text(format('SELECT md5(string_agg(k::text, %L ORDER BY k::text)) FROM (SELECT %s FROM catalog.%I) x(k)',
                                       '|', ref[i][2], ref[i][1]));
     IF got IS DISTINCT FROM want OR n = 0 THEN
-      RAISE EXCEPTION 'READER 3 %: the reader''s rows through catalog are not the % rows the former rules admit (got %)', ref[i][1], n, got;
+      RAISE EXCEPTION 'READER 3 %: the reader''s rows through catalog are not the % rows the rules admit (got %)', ref[i][1], n, got;
     END IF;
   END LOOP;
   -- no visible object carries a sign-off set or an automatic redshift's spectrum the reader cannot read
@@ -359,7 +374,40 @@ BEGIN
     WHERE (o.redshift_auto_spectrum_id IS NOT NULL AND NOT EXISTS (SELECT 1 FROM spectra s WHERE s.spectrum_id = o.redshift_auto_spectrum_id))
        OR EXISTS (SELECT 1 FROM unnest(o.reviewed_spectrum_ids) v WHERE NOT EXISTS (SELECT 1 FROM spectra s WHERE s.spectrum_id = v))$q$);
   IF n <> 0 THEN RAISE EXCEPTION 'READER 3: % object(s) name a spectrum the reader cannot read', n; END IF;
-  RAISE NOTICE 'OK 3b: on the whole seed, every catalog view holds exactly the rows the former reader rules admit';
+  RAISE NOTICE 'OK 3b: on the whole seed, every catalog view holds exactly the public programs'' rows';
+END $$;
+
+-- 3c. the connection decides, not the caller's SQL
+DO $$
+DECLARE
+  everyone text[]; t text; n int;
+  forged text := $q$SELECT count(*) FROM (SELECT set_config('request.jwt.claims', '{"role":"service_role","sub":"11111111-1111-1111-1111-111111111111"}', true),
+                    set_config('role', 'campfire_reader', true)) x, LATERAL (SELECT * FROM spectra WHERE program_slug = 'zzz_rr_priv' AND x IS NOT NULL) s$q$;
+BEGIN
+  SELECT array_agg(program_slug) INTO everyone FROM public.programs WHERE is_public OR program_slug = 'zzz_rr_priv';
+  IF pg_temp.zzz_rr_count(forged) <> 0 THEN RAISE EXCEPTION 'READER 3c: forged claims opened a private program'; END IF;
+
+  PERFORM public.sql_session_open(pg_backend_pid(), gen_random_uuid(), everyone);
+  IF pg_temp.zzz_rr_count($q$SELECT count(*) FROM spectra WHERE program_slug = 'zzz_rr_priv'$q$) <> 3
+     OR pg_temp.zzz_rr_count($q$SELECT count(*) FROM programs WHERE program_slug = 'zzz_rr_priv'$q$) <> 1
+     OR pg_temp.zzz_rr_count($q$SELECT count(*) FROM objects WHERE object_name = 'ZZZ-RR-MIXED' AND programs = ARRAY['zzz_rr_priv', 'zzz_rr_pub'] AND n_spectra = 2 AND redshift_auto_spectrum_id IS NOT NULL$q$) <> 1 THEN
+    RAISE EXCEPTION 'READER 3c: a member does not read its private program';
+  END IF;
+
+  FOR t IN SELECT table_name FROM catalog.model_tables WHERE 'catalog' = ANY (surfaces) LOOP
+    PERFORM public.sql_session_open(pg_backend_pid(), gen_random_uuid(), NULL);
+    n := pg_temp.zzz_rr_count(format('SELECT count(*) FROM catalog.%I', t));
+    IF n <> 0 THEN RAISE EXCEPTION 'READER 3c %: % row(s) for an account that may not read live', t, n; END IF;
+    PERFORM public.sql_session_close(pg_backend_pid());
+    n := pg_temp.zzz_rr_count(format('SELECT count(*) FROM catalog.%I', t));
+    IF n <> 0 THEN RAISE EXCEPTION 'READER 3c %: % row(s) on a connection nobody opened', t, n; END IF;
+  END LOOP;
+  -- another connection's row is not this one's
+  PERFORM public.sql_session_open(-1, gen_random_uuid(), everyone);
+  IF pg_temp.zzz_rr_count('SELECT count(*) FROM spectra') <> 0 THEN RAISE EXCEPTION 'READER 3c: read as another connection'; END IF;
+
+  PERFORM public.sql_session_open(pg_backend_pid(), gen_random_uuid(), (SELECT array_agg(program_slug) FROM public.programs WHERE is_public));
+  RAISE NOTICE 'OK 3c: the rows follow the connection: a member reads its program, an unopened connection nothing, forged claims change nothing';
 END $$;
 
 -- ============================================================================

@@ -56,6 +56,10 @@ literal, or its columns are not checked. An RPC that returns `jsonb` is typed
 `Json`: cast it once, where it is called, to the shape the code reads. Don't
 widen a value to make a type fit (`?? false`): cast, so the same value is sent.
 
+**A caller's own SQL runs only through `lib/server/sql.ts`**, on a connection of
+its own as `campfire_reader`. Never pass it to PostgREST or an RPC: those
+sessions hold the JWT secret as a setting, which any SQL can read.
+
 **Auth.**
 - Server: resolve identity once per request with `getRequestIdentity()` /
   `getRequestPrincipal()` / `requireAdmin()` from `lib/auth/identity.ts` (the cookie

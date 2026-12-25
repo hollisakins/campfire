@@ -39,9 +39,8 @@ Containers: `campfire-db`, `campfire-kong`, `campfire-auth`, `campfire-rest`,
   `deploy.sh` applies them. Ad-hoc DDL on this host is a last resort and must
   be mirrored into the schema files the same day.
 - The security group (Jetstream2) is the firewall. Do not add `ufw` rules or
-  publish container ports on `0.0.0.0`; only Caddy listens publicly, plus the
-  `pgbouncer` service of the `reader` profile on 5432 (README, "Public
-  read-only SQL"): the `campfire_reader` login, public rows only.
+  publish container ports on `0.0.0.0`; only Caddy listens publicly. SQL for
+  readers goes through the portal's API (`web/lib/server/sql.ts`).
 - Staging never gets production's secrets or write keys: write
   `/srv/campfire/dev/*.env` from the `*.example` templates, never from
   `.env`/`web.env`. `check_dev_env` (`scripts/lib.sh`) enforces this; extend

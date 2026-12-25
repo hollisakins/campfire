@@ -1684,6 +1684,44 @@ def _pull_provenance(file, yes, dry_run, base_url):
 cli.add_command(cli.commands["pull"], name="download")
 
 
+@cli.command(name="sql")
+@click.argument("query")
+@click.option("--csv", "fmt", flag_value="csv", help="Print CSV")
+@click.option("--json", "fmt", flag_value="json", help="Print a JSON list, one object per row")
+@click.option("--base-url", default=None, help="API base URL")
+def sql(query, fmt, base_url):
+    """Run one SELECT on the CAMPFIRE catalog. QUERY of - reads it from standard input.
+
+    Example: campfire sql "SELECT object_name, redshift FROM objects WHERE redshift > 9"
+    """
+    import csv
+    import json as _json
+
+    from .client import _sql_table
+    from .exceptions import CampfireError
+
+    if query == "-":
+        query = sys.stdin.read()
+    try:
+        result = APIClient(APISession(base_url=base_url or resolve_base_url())).sql(query)
+    except CampfireError as e:
+        click.echo(f"✗ {e}", err=True)
+        sys.exit(1)
+    table = _sql_table(result)
+    if fmt == "json":
+        click.echo(_json.dumps([dict(zip(table.colnames, row)) for row in result["rows"]], indent=2))
+    elif fmt == "csv":
+        writer = csv.writer(sys.stdout, lineterminator="\n")
+        writer.writerow(table.colnames)
+        writer.writerows([_json.dumps(v) if isinstance(v, (list, dict)) else v for v in row]
+                         for row in result["rows"])
+    elif table.colnames:
+        click.echo("\n".join(table.pformat(max_lines=-1, max_width=-1)))
+        click.echo(f"({len(table)} row{'' if len(table) == 1 else 's'})", err=True)
+    if result.get("truncated"):
+        click.echo(f"The query matched more rows than the {len(table)} returned.", err=True)
+
+
 @cli.command(name="identify")
 @click.argument("files", nargs=-1, required=True, type=click.Path(exists=True, dir_okay=False, path_type=Path))
 @click.option("--offline", is_flag=True, help="Only the stores on this machine; do not ask the server")

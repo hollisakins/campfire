@@ -161,6 +161,11 @@ export const docsNav: DocPage[] = [
         description: 'Sync, downloads, releases, citation and provenance',
       },
       {
+        title: 'SQL',
+        slug: 'api/sql',
+        description: 'SQL queries from the command line, Python or HTTP',
+      },
+      {
         title: 'REST API',
         slug: 'api/rest',
         description: 'Direct HTTP endpoint reference',

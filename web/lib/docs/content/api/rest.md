@@ -145,6 +145,16 @@ Every page costs the same, however deep into the result it is. A cursor belongs 
 
 `offset=` is deprecated: it is answered with a `Deprecation` header, costs more the deeper it goes, and cannot be combined with `cursor`.
 
+### POST /sql
+
+Runs one `SELECT` on the catalog. The tables and limits are under [SQL Access](/docs/api/sql).
+
+**Body:** `{"sql": "SELECT object_name, redshift FROM objects WHERE redshift > 9"}`
+
+**Response:** `{"catalog": "live", "columns": [{"name": "object_name", "type": "text"}, {"name": "redshift", "type": "double precision"}], "rows": [["J100027.97+021149.6", 9.81]], "truncated": false}`
+
+An error carries `error` and, for a mistake in the query, Postgres's `code`, `hint` and `position` (the character of the query it points at). `408`: the query took longer than 30 s. `413`: the answer is too large. `429`: too many queries at once; try again after the one that is running.
+
 ---
 
 ## Spectra
@@ -547,5 +557,6 @@ Refreshes an access token.
 | 401 | Missing or invalid credentials |
 | 403 | No access to the resource |
 | 404 | Not found, or not readable by you |
+| 408, 413, 429 | A SQL query that took too long, returned too much, or has to wait |
 | 426 | Python client too old |
 | 500 | Server error |

@@ -4218,7 +4218,7 @@ REVOKE ALL ON SEQUENCE "public"."object_list_shares_id_seq" FROM "anon";
 GRANT ALL ON SEQUENCE "public"."object_list_shares_id_seq" TO "authenticated";
 GRANT ALL ON SEQUENCE "public"."object_list_shares_id_seq" TO "service_role";
 
--- campfire_reader (supabase/roles.sql, reader-role.md): the live catalog is
+-- campfire_reader (supabase/roles.sql): the live catalog is
 -- read through the views of schema catalog (catalog.sql), never these tables.
 -- Here: the registry rows of published releases, under the reader_select_dr_*
 -- policies in policies.sql. A release's catalog tables are read in its own
@@ -4233,6 +4233,27 @@ GRANT SELECT ON TABLE "public"."dr_fields" TO "campfire_reader";
 GRANT SELECT ON TABLE "public"."dr_manifest" TO "campfire_reader";
 GRANT SELECT ON TABLE "public"."dr_docs" TO "campfire_reader";
 GRANT SELECT ON TABLE "public"."dr_errata" TO "campfire_reader";
+
+
+
+-- sql_sessions: which programs the SQL of one database connection may read
+-- (POST /api/v1/sql, web/lib/server/sql.ts). The endpoint opens a connection
+-- as campfire_reader for each query, has the service role write its row here
+-- (sql_session_open) and only then sends the caller's SQL, which can neither
+-- write nor read this table. A setting would not do: the caller's SQL can
+-- change any setting (set_config), so it could name another account.
+CREATE TABLE IF NOT EXISTS "public"."sql_sessions" (
+    "backend_pid" integer NOT NULL,
+    "user_id" "uuid" NOT NULL,
+    "program_slugs" "text"[],
+    "opened_at" timestamp with time zone DEFAULT "now"() NOT NULL,
+    CONSTRAINT "sql_sessions_pkey" PRIMARY KEY ("backend_pid")
+);
+ALTER TABLE "public"."sql_sessions" OWNER TO "postgres";
+ALTER TABLE "public"."sql_sessions" ENABLE ROW LEVEL SECURITY;
+COMMENT ON TABLE "public"."sql_sessions" IS 'The open connections of the SQL endpoint and the programs each may read. Written by sql_session_open only.';
+COMMENT ON COLUMN "public"."sql_sessions"."program_slugs" IS 'The programs the account may read in the live catalog; NULL for an account that may not read it.';
+REVOKE ALL ON TABLE "public"."sql_sessions" FROM "anon", "authenticated", "service_role";
 
 
 

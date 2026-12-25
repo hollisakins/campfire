@@ -369,6 +369,27 @@ class APIClient:
         )
 
     # ------------------------------------------------------------------
+    # SQL
+    # ------------------------------------------------------------------
+    def sql(self, query: str) -> dict:
+        """Run one SELECT as the caller (``POST /api/v1/sql``) and return the
+        answer: ``{"catalog", "columns": [{"name", "type"}], "rows": [[...]],
+        "truncated"}``. The server stops a query itself; the timeout here only
+        outlasts it."""
+        response = self._session.post("/sql", json={"sql": query}, timeout=60)
+        if response.status_code in (400, 408, 413, 429, 503):
+            try:
+                body = response.json()
+            except ValueError:
+                body = {}
+            message = body.get("error") or f"API error: {response.status_code}"
+            if body.get("hint"):
+                message += f" ({body['hint']})"
+            raise (APIError if response.status_code in (429, 503) else ValidationError)(message)
+        _handle_response_error(response, "this server has no SQL endpoint" if response.status_code == 404 else "")
+        return response.json()
+
+    # ------------------------------------------------------------------
     # Metadata / observations
     # ------------------------------------------------------------------
     def get_metadata(self) -> dict:

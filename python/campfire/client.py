@@ -7,8 +7,9 @@ import warnings
 from pathlib import Path
 from typing import Iterable, Iterator, List, Optional, Sequence, Tuple, Union
 
+import numpy as np
 import requests
-from astropy.table import Table
+from astropy.table import Column, MaskedColumn, Table
 
 from .api.client import APIClient
 from .api.session import APISession
@@ -80,6 +81,38 @@ def _plan_filter(q: Optional[dict], filters: Optional[List[str]], legacy: dict):
     if any(legacy.get(k) not in (None, [], ()) for k in _LEGACY_SPECTRA_SELECTION):
         return None, True
     return node, False
+
+
+#: The numpy type of a Postgres one; any other is text, as Postgres writes it.
+_SQL_DTYPES = {
+    "smallint": "int64", "integer": "int64", "bigint": "int64",
+    "real": "float64", "double precision": "float64", "numeric": "float64", "boolean": "bool",
+}
+
+
+def _sql_table(result: dict) -> Table:
+    """The answer of ``POST /sql`` as a table. NULL is masked; an array or a
+    JSON value stays a Python one. A name that repeats (``SELECT o.*, s.*``)
+    gets a number."""
+    table = Table(meta={"truncated": bool(result.get("truncated"))})
+    rows = result["rows"]
+    for i, column in enumerate(result["columns"]):
+        name, n = column["name"], 1
+        while name in table.colnames:
+            n += 1
+            name = f"{column['name']}_{n}"
+        values = [row[i] for row in rows]
+        dtype = _SQL_DTYPES.get(column["type"], "str")
+        if column["type"].endswith("[]") or column["type"] in ("json", "jsonb"):
+            data = np.empty(len(values), dtype=object)
+            data[:] = values
+            table[name] = Column(data)
+            continue
+        null = [v is None for v in values]
+        convert, blank = {"str": (str, ""), "int64": (int, 0), "bool": (bool, False)}.get(dtype, (float, np.nan))
+        data = np.array([blank if v is None else convert(v) for v in values], dtype=dtype)
+        table[name] = MaskedColumn(data, mask=null) if any(null) else Column(data)
+    return table
 
 
 class Campfire:
@@ -904,6 +937,30 @@ class Campfire:
         table = Table(rows=rows, names=columns) if rows else Table(names=columns)
         table.meta["n_spectra"] = len(rows)
         return self._stamp(table)
+
+    def sql(self, query: str) -> Table:
+        """Run one ``SELECT`` on the server and return its rows.
+
+        It reads what your account can read; the tables are listed under
+        "SQL" in the documentation. A query may take 30 s and return 50,000
+        rows: ``table.meta["truncated"]`` says that more matched. NULL is
+        masked.
+
+        Examples
+        --------
+        >>> cf.sql("SELECT object_name, redshift FROM objects WHERE redshift > 9")
+        """
+        if not isinstance(query, str) or not query.strip():
+            raise ValidationError("query must be a SELECT statement")
+        result = self._api.sql(query)
+        table = _sql_table(result)
+        if table.meta["truncated"]:
+            warnings.warn(f"The query matched more rows than the {len(table)} returned.", stacklevel=2)
+        catalog = result.get("catalog")
+        table.meta["channel"] = "live" if catalog == "live" else "dr"
+        if catalog and catalog != "live":
+            table.meta["release"] = catalog
+        return table
 
     def get_spectrum(self, spectrum_name: str) -> Optional[dict]:
         """Return a single spectrum row by its name."""

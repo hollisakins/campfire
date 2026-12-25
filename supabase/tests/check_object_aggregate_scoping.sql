@@ -119,13 +119,14 @@ BEGIN
   RAISE NOTICE 'OK: object aggregate scoping holds (helper + list RPC).';
 END $$;
 
--- The public SQL login's objects (catalog.objects) carry the aggregates the
--- helper gives a reader of the public programs, on every object, the fixture's
+-- The SQL endpoint's objects (catalog.objects) carry the aggregates the
+-- helper gives a reader of the same programs, here the public ones, on every object, the fixture's
 -- mixed object included; catalog_matches.programs is its object's.
 DO $$
 DECLARE n int; pub text[];
 BEGIN
   SELECT array_agg(program_slug) INTO pub FROM programs WHERE is_public;
+  PERFORM public.sql_session_open(pg_backend_pid(), gen_random_uuid(), pub);
   SELECT count(*) INTO n
   FROM catalog.objects c
   CROSS JOIN LATERAL public.object_scoped_aggregates(c.object_id, pub, false) a

@@ -1,12 +1,12 @@
 # Programmatic Access
 
-CAMPFIRE data can be read in four ways besides the portal: the `campfire` command-line tool, the `campfire` Python client, the REST API, and a data release's archive. This page says what each one needs and which to use.
+CAMPFIRE data can be read in five ways besides the portal: the `campfire` command-line tool, the `campfire` Python client, SQL, the REST API, and a data release's archive. This page says what each one needs and which to use.
 
 ## What you need
 
 | Access | Needs |
 |---|---|
-| The [CLI](/docs/api/cli), the [Python client](/docs/api/python-client) and the [REST API](/docs/api/rest) | A free account, with `campfire login` or an API key. Every account reads the public programs. |
+| The [CLI](/docs/api/cli), the [Python client](/docs/api/python-client), [SQL](/docs/api/sql) and the [REST API](/docs/api/rest) | A free account, with `campfire login` or an API key. Every account reads the public programs. |
 | Data of a proprietary program | An account with access to that program, usually given by an access code. See [Getting Started](/docs/getting-started). |
 | A data release: its page under [Releases](/releases) | Nothing. No account. |
 | A data release's archive (tables, documentation and citation) and its data files | A free account, with `campfire login` or an API key. |
@@ -21,6 +21,7 @@ If you make use of proprietary data in CAMPFIRE, consult the PIs of the program.
 |---|---|---|
 | **[CLI](/docs/api/cli)** (`campfire`) | A local copy of the catalog, bulk downloads of spectra and mosaics, releases with `--dr`, citations and provenance | Download data once, then work with your own scripts |
 | **[Python client](/docs/api/python-client)** (`Campfire`) | Queries, spectra as arrays, cutouts, calibration and stacking, plotting; a release with `Campfire(dr=tag)` | Analysis in a notebook or a script |
+| **[SQL](/docs/api/sql)** | One `SELECT` on the catalog, with `campfire sql`, `cf.sql()` or HTTP | Questions the filters do not cover, and AI agents |
 | **[REST API](/docs/api/rest)** | HTTP endpoints for queries, spectra, cutouts and file downloads | Clients in other languages, small integrations |
 | **[Data releases](/docs/releases)** | A frozen, citable version of the catalog or of a field's mosaics, with a DOI. Tables in ECSV and FITS, and every data file with its checksum | Get and cite data for a paper |
 
@@ -105,6 +106,7 @@ export CAMPFIRE_API_URL=https://campfire.hollisakins.com/api/v1
 - [Data Releases](/docs/releases): getting and citing a release
 - [CLI Reference](/docs/api/cli): the `campfire` command
 - [Python Client](/docs/api/python-client): the `Campfire` class
+- [SQL](/docs/api/sql): the tables and the limits
 - [REST API](/docs/api/rest): the HTTP endpoints
 
 Questions and problems: [GitHub issues](https://github.com/hollisakins/campfire/issues), or the CAMPFIRE Slack.

@@ -423,6 +423,12 @@ cf.query_lines(wide=False)   # nested per-line dicts in a `lines` column
 `z_used` / `z_quality` say which redshift the fluxes were fit at; `stale_redshift` /
 `stale_spectrum` flag fits whose inspected redshift or spectrum changed since.
 
+### SQL
+
+`cf.sql("SELECT ...")` and `campfire sql "SELECT ..."` run one `SELECT` on the
+server's catalog (`POST /api/v1/sql`), not on the local one: up to 50,000 rows,
+30 s. The tables: https://campfire-jwst.org/docs/api/sql.
+
 ### Staleness Detection
 
 When spectra are reprocessed on the server, `sync()` detects the change:

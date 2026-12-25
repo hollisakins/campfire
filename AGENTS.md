@@ -10,7 +10,7 @@ CAMPFIRE (COSMOS Archive of Multi-Program, multi-Field, multi-Instrument Reducti
 2. **The archive.** Reductions are published to the cloud by the `campfire` CLI (`campfire push` / `campfire deploy`, in `python/`): bulk files go to object storage (OSN for data products, Cloudflare R2 for `fitsgl` map tiles), and catalog info (targets, spectra, objects, line fits, photometry, etc.) goes to a Postgres database (self-hosted Supabase, `supabase/`). The database is the record of every published reduction, and frozen **data releases** are snapshots of it.
 3. **Access.** The archive is read three ways:
    - the web portal (`web/`, Next.js) at campfire-jwst.org, where collaborators browse, filter, inspect and visually classify spectra and imaging;
-   - a REST API (`/api/v1`, served by the same app) and a read-only SQL login for public data;
+   - a REST API (`/api/v1`, served by the same app), including SQL queries (`campfire sql`);
    - the `campfire` Python client and CLI (`python/`) for bulk work: mirroring the catalog (`campfire sync`), pulling files (`campfire pull`), and reading data releases with citations and provenance (`campfire dr`, `Campfire(dr=tag)`).
 
 Alongside these, `campfire-etc` (`etc/`) is an empirical NIRSpec exposure-time calculator fitted to the archive, served as an MCP server and a portal page.
@@ -96,7 +96,7 @@ Never edit an applied migration, a published ETC model file, or a generated mirr
 ## Documentation
 
 - **The code is the documentation of current behavior.** Rationale lives in module docstrings and comments next to the code it explains; invariants live in tests (`supabase/tests/check_*.sql`, `python/tests/`).
-- **Permanent docs live with their component:** each directory's `README.md` (usage) and `AGENTS.md` (rules), plus a few contracts read by people outside the code: `python/dr-format-v1.md` (data-release format), `supabase/reader-role.md` (public SQL access), `web/design-system.md` (visual language), `ops/README.md` (production runbook). User-facing docs for the portal are in `web/lib/docs/content/`.
+- **Permanent docs live with their component:** each directory's `README.md` (usage) and `AGENTS.md` (rules), plus a few contracts read by people outside the code: `python/dr-format-v1.md` (data-release format), `web/design-system.md` (visual language), `ops/README.md` (production runbook). User-facing docs for the portal are in `web/lib/docs/content/`.
 - **Config comments are not documentation.** A comment on a setting in a config file (`pipeline/campfire_pipeline/data/config_default.toml`, `fields.toml`, ...) says what the setting does, in a line. How the feature works, why it was built and how it was tuned belong in the module's docstring, never around the setting.
 - **`docs/` is temporary.** It holds design docs and plans for work in progress, and nothing in it is a source of truth. A design doc may be out of date the day its work merges: never cite it as current behavior, and don't link to it from code. When the work lands, move whatever rationale is still needed into docstrings, comments or the component's `AGENTS.md`, then delete the doc (git history keeps it).
 

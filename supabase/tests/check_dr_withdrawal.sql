@@ -126,9 +126,9 @@ BEGIN
   IF pg_temp.zzz_as('authenticated', usr, $q$SELECT dr_release_notice('a2744-v0.2')->>'tag'$q$) <> 'a2744-v0.2' THEN
     RAISE EXCEPTION 'NOTICE: a signed-in reader got no notice';
   END IF;
-  -- the public SQL login executes no function
+  -- the SQL endpoint's role executes no function
   IF pg_temp.zzz_as('campfire_reader', NULL, $q$SELECT dr_release_notice('a2744-v0.2')::text$q$) NOT LIKE 'ERR:%' THEN
-    RAISE EXCEPTION 'NOTICE: the public SQL login may execute it';
+    RAISE EXCEPTION 'NOTICE: the SQL endpoint may execute it';
   END IF;
   -- a replacement that is not readable is not named
   UPDATE dr_releases SET state = 'ready' WHERE tag = 'a2744-v0.3';

@@ -258,7 +258,7 @@ BEGIN
     RAISE EXCEPTION 'a withdrawn release is listed';
   END IF;
   -- the schema itself follows the release: closed to the public roles (the
-  -- public SQL login reads it directly) while the release is not readable
+  -- SQL endpoint reads it directly) while the release is not readable
   PERFORM dr_index_reader_grants('DR-zzz-ix');
   FOREACH got IN ARRAY ARRAY['anon', 'authenticated', 'campfire_reader'] LOOP
     IF pg_temp.zzz_as(got, NULL, 'SELECT count(*)::text FROM rel_dr_zzz_ix.objects') NOT LIKE 'ERR:%' THEN

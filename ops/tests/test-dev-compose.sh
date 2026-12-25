@@ -26,7 +26,7 @@ else ok "every container is campfire-dev-*"; fi
 code "$DEV" | grep -q '^name: campfire-dev$' && ok "project name campfire-dev" || bad "project name is not campfire-dev"
 
 # 2. Production names and paths.
-PROD_NAMES='(^|[^/a-z-])campfire-(db|kong|auth|rest|web|caddy|meta|studio|pgbouncer)\b'   # not the image repo .../campfire-web
+PROD_NAMES='(^|[^/a-z-])campfire-(db|kong|auth|rest|web|caddy|meta|studio)\b'   # not the image repo .../campfire-web
 if code "$DEV" | grep -nE "${PROD_NAMES}|/srv/campfire/db\b|[^-]web\.env\b|\./\.env\b"; then
   bad "docker-compose.dev.yml names a production container, path or env file"
 else ok "no production container, data path or env file"; fi

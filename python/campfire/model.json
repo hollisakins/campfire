@@ -111,23 +111,23 @@
     "from": [
      "public.objects o",
      "CROSS JOIN LATERAL (",
-     "  SELECT array_agg(DISTINCT s.program_slug ORDER BY s.program_slug) FILTER (WHERE s.is_public) AS programs,",
-     "         array_agg(DISTINCT s.observation ORDER BY s.observation) FILTER (WHERE s.is_public) AS observations,",
-     "         array_agg(DISTINCT s.grating ORDER BY s.grating) FILTER (WHERE s.is_public) AS gratings,",
-     "         array_agg(DISTINCT s.filter ORDER BY s.filter) FILTER (WHERE s.is_public) AS filters,",
-     "         count(DISTINCT s.target_name) FILTER (WHERE s.is_public) AS n_targets,",
-     "         count(*) FILTER (WHERE s.is_public) AS n_spectra,",
-     "         max(s.signal_to_noise) FILTER (WHERE s.is_public) AS max_snr,",
-     "         max(s.exposure_time) FILTER (WHERE s.is_public) AS max_exposure_time,",
-     "         array_agg(s.spectrum_id) FILTER (WHERE s.is_public) AS visible_ids,",
+     "  SELECT array_agg(DISTINCT s.program_slug ORDER BY s.program_slug) FILTER (WHERE s.program_slug = ANY ((SELECT public.sql_reader_programs())::text[])) AS programs,",
+     "         array_agg(DISTINCT s.observation ORDER BY s.observation) FILTER (WHERE s.program_slug = ANY ((SELECT public.sql_reader_programs())::text[])) AS observations,",
+     "         array_agg(DISTINCT s.grating ORDER BY s.grating) FILTER (WHERE s.program_slug = ANY ((SELECT public.sql_reader_programs())::text[])) AS gratings,",
+     "         array_agg(DISTINCT s.filter ORDER BY s.filter) FILTER (WHERE s.program_slug = ANY ((SELECT public.sql_reader_programs())::text[])) AS filters,",
+     "         count(DISTINCT s.target_name) FILTER (WHERE s.program_slug = ANY ((SELECT public.sql_reader_programs())::text[])) AS n_targets,",
+     "         count(*) FILTER (WHERE s.program_slug = ANY ((SELECT public.sql_reader_programs())::text[])) AS n_spectra,",
+     "         max(s.signal_to_noise) FILTER (WHERE s.program_slug = ANY ((SELECT public.sql_reader_programs())::text[])) AS max_snr,",
+     "         max(s.exposure_time) FILTER (WHERE s.program_slug = ANY ((SELECT public.sql_reader_programs())::text[])) AS max_exposure_time,",
+     "         array_agg(s.spectrum_id) FILTER (WHERE s.program_slug = ANY ((SELECT public.sql_reader_programs())::text[])) AS visible_ids,",
      "         array_agg(s.spectrum_id ORDER BY s.spectrum_id) AS member_ids,",
      "         array_agg(s.spectrum_name ORDER BY s.spectrum_id) AS member_names,",
      "         array_agg(s.redshift_auto ORDER BY s.spectrum_id) AS member_z_autos,",
-     "         array_agg(s.is_public ORDER BY s.spectrum_id) AS member_in_view",
+     "         array_agg(s.program_slug = ANY ((SELECT public.sql_reader_programs())::text[]) ORDER BY s.spectrum_id) AS member_in_view",
      "  FROM public.targets t JOIN public.spectra s ON s.target_name = t.target_name",
      "  WHERE t.object_id = o.object_id AND s.deploy_status = 'published') a"
     ],
-    "where": "o.is_public AND o.is_active AND o.has_published_spectrum AND a.n_spectra > 0"
+    "where": "o.programs && (SELECT public.sql_reader_programs()) AND o.is_active AND o.has_published_spectrum AND a.n_spectra > 0"
    },
    "release": {
     "stream": "objects",
@@ -397,9 +397,9 @@
     "from": [
      "public.spectra s",
      "JOIN public.targets t ON t.target_name = s.target_name",
-     "LEFT JOIN public.objects o ON o.object_id = t.object_id AND o.is_public AND o.is_active AND o.has_published_spectrum"
+     "LEFT JOIN public.objects o ON o.object_id = t.object_id AND o.programs && (SELECT public.sql_reader_programs()) AND o.is_active AND o.has_published_spectrum"
     ],
-    "where": "s.is_public AND s.deploy_status = 'published'"
+    "where": "s.program_slug = ANY ((SELECT public.sql_reader_programs())::text[]) AND s.deploy_status = 'published'"
    },
    "release": {
     "stream": "spectra",
@@ -704,7 +704,7 @@
      "public.line_fits f",
      "JOIN public.spectra s ON s.spectrum_id = f.spectrum_id"
     ],
-    "where": "s.is_public AND s.deploy_status = 'published'"
+    "where": "s.program_slug = ANY ((SELECT public.sql_reader_programs())::text[]) AND s.deploy_status = 'published'"
    },
    "release": {
     "stream": "line_fits",
@@ -1005,9 +1005,9 @@
      "public.lines l",
      "JOIN public.line_fits f ON f.spectrum_id = l.spectrum_id",
      "JOIN public.spectra s ON s.spectrum_id = l.spectrum_id",
-     "LEFT JOIN public.objects o ON o.object_id = l.object_id AND o.is_public AND o.is_active AND o.has_published_spectrum"
+     "LEFT JOIN public.objects o ON o.object_id = l.object_id AND o.programs && (SELECT public.sql_reader_programs()) AND o.is_active AND o.has_published_spectrum"
     ],
-    "where": "s.is_public AND s.deploy_status = 'published'"
+    "where": "s.program_slug = ANY ((SELECT public.sql_reader_programs())::text[]) AND s.deploy_status = 'published'"
    },
    "release": {
     "stream": "line_fits",
@@ -1445,9 +1445,9 @@
     ],
     "where": [
      "EXISTS (SELECT 1 FROM public.catalog_matches m JOIN public.objects o ON o.object_id = m.object_id",
-     "        WHERE m.match_id = p.match_id AND o.is_public AND o.is_active AND o.has_published_spectrum",
+     "        WHERE m.match_id = p.match_id AND o.programs && (SELECT public.sql_reader_programs()) AND o.is_active AND o.has_published_spectrum",
      "          AND EXISTS (SELECT 1 FROM public.targets t JOIN public.spectra s ON s.target_name = t.target_name",
-     "                      WHERE t.object_id = o.object_id AND s.is_public AND s.deploy_status = 'published'))"
+     "                      WHERE t.object_id = o.object_id AND s.program_slug = ANY ((SELECT public.sql_reader_programs())::text[]) AND s.deploy_status = 'published'))"
     ]
    },
    "columns": [
@@ -1538,9 +1538,9 @@
      "JOIN public.objects o ON o.object_id = m.object_id"
     ],
     "where": [
-     "o.is_public AND o.is_active AND o.has_published_spectrum",
+     "o.programs && (SELECT public.sql_reader_programs()) AND o.is_active AND o.has_published_spectrum",
      "AND EXISTS (SELECT 1 FROM public.targets t JOIN public.spectra s ON s.target_name = t.target_name",
-     "            WHERE t.object_id = o.object_id AND s.is_public AND s.deploy_status = 'published')"
+     "            WHERE t.object_id = o.object_id AND s.program_slug = ANY ((SELECT public.sql_reader_programs())::text[]) AND s.deploy_status = 'published')"
     ],
     "order_by": [
      "m.catalog_name",
@@ -1608,7 +1608,7 @@
     "from": [
      "public.programs p"
     ],
-    "where": "p.is_public"
+    "where": "p.program_slug = ANY ((SELECT public.sql_reader_programs())::text[])"
    },
    "release": {
     "builder": "dr_draft.program_tables"
@@ -1680,7 +1680,7 @@
     "from": [
      "public.observations ob"
     ],
-    "where": "EXISTS (SELECT 1 FROM public.programs p WHERE p.program_slug = ob.program_slug AND p.is_public)"
+    "where": "ob.program_slug = ANY ((SELECT public.sql_reader_programs())::text[])"
    },
    "release": {
     "builder": "dr_draft.program_tables"
@@ -1750,8 +1750,8 @@
      "public.pointings pt"
     ],
     "where": [
-     "EXISTS (SELECT 1 FROM public.observations ob JOIN public.programs p ON p.program_slug = ob.program_slug",
-     "        WHERE ob.observation = pt.observation AND p.is_public)"
+     "EXISTS (SELECT 1 FROM public.observations ob",
+     "        WHERE ob.observation = pt.observation AND ob.program_slug = ANY ((SELECT public.sql_reader_programs())::text[]))"
     ]
    },
    "release": {
@@ -1950,7 +1950,7 @@
     ],
     "where": [
      "EXISTS (SELECT 1 FROM public.targets t",
-     "        WHERE t.target_name = sh.target_name AND t.is_public AND t.has_published_spectrum)"
+     "        WHERE t.target_name = sh.target_name AND t.program_slug = ANY ((SELECT public.sql_reader_programs())::text[]) AND t.has_published_spectrum)"
     ]
    },
    "release": {
@@ -2234,7 +2234,7 @@
     "from": [
      "public.mosaics ms"
     ],
-    "where": "ms.deploy_status = 'published'",
+    "where": "ms.deploy_status = 'published' AND (SELECT public.sql_reader_programs()) IS NOT NULL",
     "group_by": [
      "ms.instrument",
      "ms.field",
@@ -2512,7 +2512,7 @@
     "from": [
      "public.fields f"
     ],
-    "where": "EXISTS (SELECT 1 FROM public.mosaics ms WHERE ms.field = f.field AND ms.deploy_status = 'published')"
+    "where": "EXISTS (SELECT 1 FROM public.mosaics ms WHERE ms.field = f.field AND ms.deploy_status = 'published') AND (SELECT public.sql_reader_programs()) IS NOT NULL"
    },
    "release": {
     "builder": "dr_bundle.field_rows"
