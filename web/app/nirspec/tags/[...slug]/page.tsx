@@ -4,9 +4,11 @@ import React, { useState } from 'react';
 import Link from 'next/link';
 import { SignInLink } from '@/components/auth/SignInLink';
 import { useParams, useRouter } from 'next/navigation';
+import { useQueryClient } from '@tanstack/react-query';
 import { Breadcrumbs } from '@/components/ui/Breadcrumbs';
 import { Card } from '@/components/ui/Card';
 import { Button } from '@/components/ui/Button';
+import { AddFromCatalogDialog } from '@/components/lists/AddFromCatalogDialog';
 import { ListBadge } from '@/components/lists/ListBadge';
 import { ListForm } from '@/components/lists/ListForm';
 import { ListMembersTable } from '@/components/lists/ListMembersTable';
@@ -31,12 +33,14 @@ export default function ListDetailPage() {
   const params = useParams();
   const router = useRouter();
   const slug = Array.isArray(params.slug) ? params.slug.join('/') : (params.slug as string);
-  const { user, loading: authLoading } = useAuth();
+  const { user, userProfile, loading: authLoading } = useAuth();
+  const queryClient = useQueryClient();
 
   const [page, setPage] = useState(1);
   const [isEditing, setIsEditing] = useState(false);
   const [deleting, setDeleting] = useState(false);
   const [leaving, setLeaving] = useState(false);
+  const [addingFromCatalog, setAddingFromCatalog] = useState(false);
 
   const { data, isLoading, refetch } = useListDetailQuery(slug, page, !authLoading && !!user);
   const list = data?.list ?? null;
@@ -72,6 +76,12 @@ export default function ListDetailPage() {
       setLeaving(false);
     } else {
       router.push('/nirspec/tags');
+    }
+  };
+
+  const handleAdded = () => {
+    for (const key of ['listDetail', 'listsOverview', 'myLists', 'listsMembership']) {
+      queryClient.invalidateQueries({ queryKey: [key] });
     }
   };
 
@@ -251,10 +261,21 @@ export default function ListDetailPage() {
 
         {/* Members Table */}
         <div>
-          <h2 className="text-lg font-semibold text-text-primary mb-4 flex items-center gap-2">
-            <Tag className="w-5 h-5 text-primary" />
-            Members
-          </h2>
+          <div className="mb-4 flex items-center justify-between">
+            <h2 className="text-lg font-semibold text-text-primary flex items-center gap-2">
+              <Tag className="w-5 h-5 text-primary" />
+              Members
+            </h2>
+            {canManage && userProfile?.can_comment && (
+              <button
+                type="button"
+                onClick={() => setAddingFromCatalog(true)}
+                className="px-2 py-1.5 text-sm text-text-secondary hover:text-text-primary transition-colors"
+              >
+                Add from a catalog
+              </button>
+            )}
+          </div>
           <ListMembersTable
             members={members}
             totalMembers={totalMembers}
@@ -264,6 +285,14 @@ export default function ListDetailPage() {
           />
         </div>
       </div>
+
+      {addingFromCatalog && (
+        <AddFromCatalogDialog
+          list={list}
+          onClose={() => setAddingFromCatalog(false)}
+          onAdded={handleAdded}
+        />
+      )}
     </div>
   );
 }
