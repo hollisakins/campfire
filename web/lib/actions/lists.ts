@@ -3,6 +3,7 @@
 import { createClient } from '@/lib/supabase/server';
 import { getAccessContext } from '@/lib/auth/access-context';
 import { getRequestIdentity } from '@/lib/auth/identity';
+import { createServiceClient } from '@/lib/supabase/service';
 import {
   createOwnList,
   deleteOwnList,
@@ -172,6 +173,45 @@ export async function addObjectToList(
   if (own?.length) return {};
 
   return { error: 'Another object at this position already has this tag', conflict: true };
+}
+
+/** Most names list_members_edit takes from one call of addObjectsToOwnList. */
+const MAX_NAMES_PER_ADD = 1000;
+
+/**
+ * Add objects, by name, to one of the user's own lists: the same write as
+ * `cf.tag_objects` (POST /api/v1/lists/members). list_members_edit checks the
+ * user, the list and the user's program access itself, so it runs as the
+ * service role. `refused` are the objects not added: another object at the
+ * same position holds the tag, or the object is gone.
+ */
+export async function addObjectsToOwnList(
+  slug: string,
+  objectNames: string[],
+): Promise<{ added: number; refused: string[]; error?: string }> {
+  const nothing = { added: 0, refused: [] };
+  const { user } = await getRequestIdentity();
+  if (!user) return { ...nothing, error: 'Not authenticated' };
+  if (objectNames.length === 0 || objectNames.length > MAX_NAMES_PER_ADD) {
+    return { ...nothing, error: `Between 1 and ${MAX_NAMES_PER_ADD} objects at a time` };
+  }
+
+  const { data, error } = await createServiceClient().rpc('list_members_edit', {
+    p_user_id: user.id,
+    p_list_slug: slug,
+    p_action: 'add',
+    p_object_names: objectNames,
+    p_program_slugs: (await getAccessContext(user.id)).accessibleSlugs,
+  });
+  const result = data as { error?: string; changed?: string[]; conflict?: string[]; not_found?: string[] } | null;
+  if (error || !result || result.error) {
+    console.error('addObjectsToOwnList error:', error ?? result?.error);
+    return { ...nothing, error: 'The objects could not be added to this tag' };
+  }
+  return {
+    added: result.changed?.length ?? 0,
+    refused: [...(result.conflict ?? []), ...(result.not_found ?? [])],
+  };
 }
 
 /**
