@@ -39,8 +39,8 @@ interface Result {
 const PLACEHOLDER = 'id, RA, Dec\n101, 150.11632, 2.20583\n102, 10:00:31.20, +02:14:05.1';
 const MAX_FILE_BYTES = 50 * 1024 * 1024;
 const NAMES_PER_CALL = 1000;
-/** Table lines drawn at once: the doubtful ones come first. */
-const MAX_LINES = 500;
+/** Table lines drawn at first, and per "Show more": the doubtful ones come first. */
+const LINES_PER_STEP = 500;
 
 const signed = (arcsec: number) => `${arcsec < 0 ? '−' : '+'}${Math.abs(arcsec).toFixed(2)}″`;
 const plural = (n: number, noun: string) => `${n.toLocaleString('en-US')} ${noun}${n === 1 ? '' : 's'}`;
@@ -72,6 +72,7 @@ export function AddFromCatalogDialog({ list, onClose, onAdded }: AddFromCatalogD
   const [result, setResult] = useState<Result | null>(null);
   const [checked, setChecked] = useState<ReadonlySet<string>>(new Set());
   const [busy, setBusy] = useState<'matching' | 'adding' | null>(null);
+  const [lines, setLines] = useState(LINES_PER_STEP);
   const [error, setError] = useState<string | null>(null);
   const fileInput = useRef<HTMLInputElement>(null);
 
@@ -114,6 +115,7 @@ export function AddFromCatalogDialog({ list, onClose, onAdded }: AddFromCatalogD
       const matches = resolveMatches(pairs).sort(inReviewOrder);
       setResult({ ...catalog, matches, matched: new Set(pairs.map((p) => p.row)).size, radius: r });
       setChecked(new Set(matches.filter((m) => m.clear && !m.tagged).map((m) => m.object_name)));
+      setLines(LINES_PER_STEP);
     } catch (err) {
       setError(err instanceof Error ? err.message : 'The catalog could not be matched.');
     } finally {
@@ -263,7 +265,7 @@ export function AddFromCatalogDialog({ list, onClose, onAdded }: AddFromCatalogD
                   </tr>
                 </thead>
                 <tbody>
-                  {result.matches.slice(0, MAX_LINES).map((m) => (
+                  {result.matches.slice(0, lines).map((m) => (
                     <tr key={m.object_name} className="border-b border-border last:border-0">
                       <td className="px-3 py-1.5">
                         <input
@@ -305,10 +307,14 @@ export function AddFromCatalogDialog({ list, onClose, onAdded }: AddFromCatalogD
                   ))}
                 </tbody>
               </table>
-              {result.matches.length > MAX_LINES && (
-                <p className="px-3 py-2 text-xs text-text-secondary border-t border-border">
-                  and {(result.matches.length - MAX_LINES).toLocaleString('en-US')} more
-                </p>
+              {result.matches.length > lines && (
+                <button
+                  type="button"
+                  onClick={() => setLines(lines + LINES_PER_STEP)}
+                  className="w-full px-3 py-2 text-left text-sm text-text-secondary border-t border-border hover:bg-card-hover hover:text-text-primary transition-colors"
+                >
+                  Show more ({(result.matches.length - lines).toLocaleString('en-US')})
+                </button>
               )}
             </div>
           )}
