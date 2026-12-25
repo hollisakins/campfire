@@ -25,11 +25,13 @@ import { createServiceClient } from '@/lib/supabase/service';
  */
 
 export const MAX_ROWS = 50_000;
-/** What the database may send for one query, in bytes. */
-export const MAX_BYTES = 32 * 1024 * 1024;
+/** What the database may send for one query, in bytes. Parsed and written out
+ *  as JSON it takes several times that, and MAX_TOTAL of them at once have to
+ *  fit in the web container (mem_limit in ops/docker-compose.dev.yml). */
+export const MAX_BYTES = 16 * 1024 * 1024;
 const TIMEOUT_S = 30;
 const MAX_PER_USER = 2;
-const MAX_TOTAL = 6;
+const MAX_TOTAL = 4;
 const CONNECT_TIMEOUT_MS = 5_000;
 
 export interface SqlResult {
@@ -51,7 +53,8 @@ export class SqlError extends Error {
 const running = new Map<string, number>();
 let total = 0;
 
-export async function runSql(access: Pick<AccessContext, 'userId' | 'canReadLive' | 'accessibleSlugs'>, sql: string): Promise<SqlResult> {
+/** `signal`: the caller has gone, so the query stops and its place is free. */
+export async function runSql(access: Pick<AccessContext, 'userId' | 'canReadLive' | 'accessibleSlugs'>, sql: string, signal?: AbortSignal): Promise<SqlResult> {
   const mine = running.get(access.userId) ?? 0;
   if (mine >= MAX_PER_USER || total >= MAX_TOTAL) {
     throw new SqlError(mine >= MAX_PER_USER ? `You have ${mine} queries running; wait for one to finish.` : 'The server is busy; try again in a moment.', 429);
@@ -59,7 +62,7 @@ export async function runSql(access: Pick<AccessContext, 'userId' | 'canReadLive
   running.set(access.userId, mine + 1);
   total += 1;
   try {
-    return await query(access, sql);
+    return await query(access, sql, signal);
   } finally {
     total -= 1;
     const left = (running.get(access.userId) ?? 1) - 1;
@@ -70,8 +73,8 @@ export async function runSql(access: Pick<AccessContext, 'userId' | 'canReadLive
 
 const PREFIX = 'DECLARE result NO SCROLL CURSOR FOR ';
 
-async function query(access: Pick<AccessContext, 'userId' | 'canReadLive' | 'accessibleSlugs'>, sql: string): Promise<SqlResult> {
-  const { client, received } = await connect();
+async function query(access: Pick<AccessContext, 'userId' | 'canReadLive' | 'accessibleSlugs'>, sql: string, signal?: AbortSignal): Promise<SqlResult> {
+  const { client, received } = await connect(signal);
   const service = createServiceClient();
   let pid: number | null = null;
   try {
@@ -86,6 +89,7 @@ async function query(access: Pick<AccessContext, 'userId' | 'canReadLive' | 'acc
     const catalog = access.canReadLive ? { name: 'live', schema: 'catalog' } : await newestRelease(client);
     await client.query('BEGIN READ ONLY');
     await client.query(`SET LOCAL statement_timeout = '${TIMEOUT_S}s';
+      SET LOCAL client_connection_check_interval = '1s'; -- a query stops once its connection is closed
       SET LOCAL search_path = ${catalog ? `${client.escapeIdentifier(catalog.schema)}, ` : ''}public`);
 
     try {
@@ -145,7 +149,7 @@ async function newestRelease(client: Client): Promise<{ name: string; schema: st
 let password: Promise<string> | null = null;
 
 /** SQL_DATABASE_URL names the database and the role, without a password. */
-async function connect(): Promise<{ client: Client; received: () => number }> {
+async function connect(signal?: AbortSignal): Promise<{ client: Client; received: () => number }> {
   const url = process.env.SQL_DATABASE_URL;
   if (!url) throw new SqlError('SQL access is not available on this server.', 503);
   for (let attempt = 0; ; attempt++) {
@@ -161,8 +165,11 @@ async function connect(): Promise<{ client: Client; received: () => number }> {
     });
     const target = new URL(url);
     target.password = await current.catch((err) => { forget(); throw err; });
+    signal?.throwIfAborted();
+    signal?.addEventListener('abort', () => stream.destroy(), { once: true });
     const client = new Client({
       connectionString: target.href, stream: () => stream, application_name: 'campfire-sql', connectionTimeoutMillis: CONNECT_TIMEOUT_MS,
+      query_timeout: (TIMEOUT_S + 5) * 1000, // for a database that stopped answering
     });
     client.on('error', () => {}); // a lost connection rejects the query that was running
     try {

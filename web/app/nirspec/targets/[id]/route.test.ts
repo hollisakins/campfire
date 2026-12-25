@@ -1,0 +1,58 @@
+// GET /nirspec/targets/<name>: an object's name is its position, so the
+// redirect to it goes to a visitor who may read the target, or by what a link
+// preview may show, and signed out no answer tells a hidden name from a wrong one.
+import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { NextRequest } from 'next/server';
+
+vi.mock('server-only', () => ({}));
+
+const OBJECT: Record<string, string> = { open_1: 'J1', closed_1: 'J2' };
+const PROGRAM: Record<string, string> = { open_1: 'open', closed_1: 'closed' };
+// The rows a client may read: by the database's policies, or every one of them.
+const client = (reads: () => string[]) => ({
+  from: () => {
+    let name = '';
+    let programs = reads();
+    const q = {
+      select: () => q,
+      eq: (column: string, value: string) => { if (column === 'target_name') name = value; return q; },
+      in: (_: string, only: string[]) => { programs = programs.filter((p) => only.includes(p)); return q; },
+      maybeSingle: async () => ({ data: programs.includes(PROGRAM[name]) ? { objects: { object_name: OBJECT[name] } } : null, error: null }),
+    };
+    return q;
+  },
+});
+let mine: string[] | null;
+let preview: string[];
+vi.mock('@/lib/auth/identity', () => ({ getRequestIdentity: async () => ({ user: mine && { id: 'u' }, supabase: client(() => mine ?? []) }) }));
+vi.mock('@/lib/supabase/service', () => ({ createServiceClient: () => client(() => ['open', 'closed']) }));
+vi.mock('@/lib/server/public-programs', () => ({ previewProgramSlugs: async () => preview }));
+
+import { GET } from './route';
+
+const get = async (name: string, query = '') => {
+  const res = await GET(new NextRequest(`http://localhost/nirspec/targets/${name}${query}`), { params: Promise.resolve({ id: name }) });
+  return [res.status, res.headers.get('location'), await res.text()] as const;
+};
+
+beforeEach(() => { mine = null; preview = ['open']; });
+
+describe('GET /nirspec/targets/[id]', () => {
+  it('signed out, leads to an object only for what a preview may show, and to the sign-in page for any other name', async () => {
+    expect((await get('open_1', '?grating=prism&sort=z')).slice(0, 2)).toEqual([307, '/nirspec/objects/J1?sort=z']);
+    expect((await get('closed_1', '?a=1')).slice(0, 2)).toEqual([307, `/login?redirect=${encodeURIComponent('/nirspec/targets/closed_1?a=1')}`]);
+    expect((await get('nothing')).slice(0, 2)).toEqual([307, `/login?redirect=${encodeURIComponent('/nirspec/targets/nothing')}`]);
+    preview = [];
+    expect((await get('open_1'))[1]).toMatch(/^\/login/);
+  });
+
+  it('signed in, reads as the viewer', async () => {
+    mine = ['open'];
+    expect((await get('open_1'))[1]).toBe('/nirspec/objects/J1');
+    const hidden = await get('closed_1');
+    expect(hidden[0]).toBe(404);
+    expect(hidden).toEqual(await get('nothing'));
+    mine = ['open', 'closed'];
+    expect((await get('closed_1'))[1]).toBe('/nirspec/objects/J2');
+  });
+});

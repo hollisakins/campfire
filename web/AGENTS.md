@@ -71,7 +71,9 @@ sessions hold the JWT secret as a setting, which any SQL can read.
   from `useAuth()` in the browser). Its menus and pages offer the releases and
   never say that anything is withheld; a live page is a plain 404 (`LiveGate`). What the docs and the Updates feed say
   about the live catalog is marked live (`lib/docs/live.ts`, `live: true` in an
-  update) and shown only to who can read it.
+  update) and shown only to who can read it. A link or section of the live
+  catalog in a page everyone gets carries `data-live`: it is not seen until the
+  answer is known.
 - Never call `supabase.auth.getUser()` or read `SUPABASE_SERVICE_ROLE_KEY`
   directly; ESLint rejects both. Use `createServiceClient()` from
   `lib/supabase/service.ts`, and only where the code scopes rows itself.

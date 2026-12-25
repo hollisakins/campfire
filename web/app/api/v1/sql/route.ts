@@ -29,8 +29,9 @@ export async function POST(request: NextRequest) {
   if (sql.length > MAX_SQL_LENGTH) return NextResponse.json({ error: 'The query is too long' }, { status: 400, headers });
 
   try {
-    return NextResponse.json(await runSql(principal.access, sql), { headers });
+    return NextResponse.json(await runSql(principal.access, sql, request.signal), { headers });
   } catch (err) {
+    if (request.signal.aborted) return new NextResponse(null, { status: 499, headers }); // nobody is waiting
     if (err instanceof SqlError) {
       return NextResponse.json({ error: err.message, ...err.detail }, {
         status: err.status, headers: err.status === 429 ? { ...headers, 'Retry-After': '5' } : headers,

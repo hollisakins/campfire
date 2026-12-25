@@ -20,6 +20,7 @@ import { RangeEditor, rangeText } from '@/components/ui/RangeEditor';
 import { CoordinateSearchChip, type CoordinateSearchValue } from '@/components/ui/CoordinateSearchChip';
 import { Popover, isInsidePopover } from '@/components/ui/Popover';
 import { convertRadiusToDegrees } from '@/lib/utils/coordinate-parser';
+import { useCatalogLinks } from '@/lib/sources/client';
 import { describeNode, isExists, isOr, type TreeNode, type TreeRoot } from '@/lib/catalog-query/tree';
 import {
   MEASUREMENTS, addToCard, appendAt, cardContentsPath, compileChoice, compileMeasurement, compileProperty, describeItem, nodeAt, propertiesOf,
@@ -161,6 +162,7 @@ export function PropertyChip({ def, items, level, ctx, extraCheckbox, onOpenAdva
   /** Mount with the dropdown open: a chip the user just asked for. */
   defaultOpen?: boolean;
 }) {
+  const links = useCatalogLinks();
   const first = items[0];
   // a replacement is written against the table its node already sits in
   // (an object's property at the spectra root lives inside `exists objects`)
@@ -208,7 +210,7 @@ export function PropertyChip({ def, items, level, ctx, extraCheckbox, onOpenAdva
         mode={state.mode}
         onModeChange={def.multi || def.kind === 'flags' ? (mode) => commitState({ mode }) : undefined}
         searchable={SEARCHABLE.has(def.choices ?? '')}
-        footerLink={def.choices === 'program' || def.choices === 'observation' ? { label: 'Browse all programs', href: '/nirspec/metadata' } : undefined}
+        footerLink={def.choices === 'program' || def.choices === 'observation' ? { label: 'Browse all programs', href: links.metadata() } : undefined}
         extraCheckbox={extraCheckbox}
         shortcut={def.choices === 'quality' ? { label: 'All inspected', values: [1, 2, 3, 4] } : undefined}
         defaultOpen={defaultOpen}
