@@ -14,9 +14,13 @@ Please also acknowledge the PIs of the JWST programs whose observations you used
 
 If you make use of proprietary data made available to you in CAMPFIRE, consult the PIs of the program.
 
+<!-- live -->
+
 ## Visual inspection
 
 Spectroscopic redshifts in CAMPFIRE are graded by visual inspection, and the catalog becomes more useful as more objects are inspected. If you would like permissions to submit inspections, please [make a request](/profile). For more information on how redshift quality flags are assigned, see the [Visual Inspection](/docs/inspection) page.
+
+<!-- /live -->
 
 ## Questions
 

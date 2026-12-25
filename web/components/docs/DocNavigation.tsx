@@ -3,19 +3,12 @@
 import React from 'react';
 import Link from 'next/link';
 import { ChevronLeft, ChevronRight } from 'lucide-react';
-import type { DocPage } from '@/lib/docs/config';
+import { useAuth } from '@/lib/contexts/AuthContext';
+import { getAdjacentPages } from '@/lib/docs/config';
 
-// Only the link fields: DocPage carries a Lucide `icon` component, which a
-// server page cannot hand to this client component (functions don't cross
-// the RSC boundary), so callers pass { slug, title }.
-type DocLink = Pick<DocPage, 'slug' | 'title'>;
-
-interface DocNavigationProps {
-  prev?: DocLink;
-  next?: DocLink;
-}
-
-export default function DocNavigation({ prev, next }: DocNavigationProps) {
+export default function DocNavigation({ slug }: { slug: string }) {
+  const { liveAccess } = useAuth();
+  const { prev, next } = getAdjacentPages(slug, liveAccess);
   if (!prev && !next) {
     return null;
   }

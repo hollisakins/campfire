@@ -1,8 +1,10 @@
 # CLI Reference
 
-The `campfire` command is installed with the Python package (`pip install campfire-jwst`). It keeps a local copy of the catalog, downloads spectra and mosaics, downloads data releases, and writes citations and provenance files.
+The `campfire` command is installed with the Python package (`pip install campfire-jwst`). It downloads data releases, spectra and mosaics, queries the catalog, and writes citations.
 
-Most commands need a free account (`campfire login`). These work without one: `campfire identify --offline`, `campfire verify`, `campfire provenance` (from a catalog already synced), and `campfire cite` for a release already downloaded. Data of proprietary programs need an account with access to them; see [Getting Started](/docs/getting-started).
+Most commands need a free account (`campfire login`). These work without one: `campfire verify`, and `campfire cite` for a release already downloaded. Data of proprietary programs need an account with access to them; see [Getting Started](/docs/getting-started).
+
+<!-- live -->
 
 ## Quick start
 
@@ -12,6 +14,8 @@ campfire sync                           # the catalog, metadata only
 campfire pull spec --obs ceers1         # the spectra of one observation
 campfire status                         # credentials, catalog and downloads
 ```
+
+<!-- /live -->
 
 ---
 
@@ -25,9 +29,11 @@ campfire whoami             # the current account, and the latest data release
 campfire logout             # remove the stored credentials
 ```
 
-API keys are generated at [/profile/api-keys](/profile/api-keys) and start with `sk_`. Credentials are stored in `~/.campfire/credentials` and are used by the CLI, the Python client and the REST API. See [Getting Started](/docs/api/getting-started#2-authenticate).
+API keys are generated at [/profile/api-keys](/profile/api-keys) and start with `sk_`. Credentials are stored in `~/.campfire/credentials` and are used by the CLI, the Python client and the REST API.
 
 ---
+
+<!-- live -->
 
 ## Catalog sync
 
@@ -59,6 +65,8 @@ Files you changed on your machine are counted on their own line. The sync also n
 
 ---
 
+<!-- /live -->
+
 ## Querying in SQL
 
 ### `campfire sql QUERY`
@@ -72,6 +80,8 @@ campfire sql --json - < query.sql       # the query from standard input
 ```
 
 ---
+
+<!-- live -->
 
 ## Downloading files
 
@@ -163,9 +173,11 @@ Available observations (3 total):
 
 ---
 
+<!-- /live -->
+
 ## Data releases
 
-A data release is downloaded into its own directory, `$CAMPFIRE_ROOT/dr/<tag>/`, never into the live tree. See [Data Releases](/docs/releases) for what a release is.
+A data release is downloaded into its own directory, `$CAMPFIRE_ROOT/dr/<tag>/`. See [Data Releases](/docs/releases) for what a release is.
 
 ### `campfire dr list`
 
@@ -180,7 +192,7 @@ campfire pull spec --dr nirspec-26.12 --all
 campfire pull im --dr cosmos-27.01 --field cosmos --filters f444w
 ```
 
-It takes the selection options of a live pull. A release holds final products only, so `--products` accepts `spectra` or `mosaics` only. Every file is checked against the release's sha256, and a pull that stops resumes where it left off.
+It takes the selection options `--obs`, `--program`, `--field`, `--all` and `--grating` for spectroscopy, `--field`, `--all`, `--filters` and `--tile` for imaging, and `--instrument`, `--workers`, `--yes` and `--dry-run` for both. A release holds final products only: spectra, or mosaics. Every file is checked against the release's sha256, and a pull that stops resumes where it left off.
 
 If you have access to a program that was proprietary when the release was frozen (even if it is public now), the pull also gives its data beside the release, named on its own line. `campfire pull spec --dr TAG --public-only` leaves it out.
 
@@ -192,7 +204,7 @@ dr/<tag>/
 ├── release.json         # the release's record
 ├── bundle/              # the release's archive, as downloaded
 ├── meta/campfire.db     # the release's catalog, read by Campfire(dr=tag)
-└── products/            # the data files, at the same paths as in the live tree
+└── products/            # the data files
 ```
 
 ### `campfire cite TAG`
@@ -206,6 +218,8 @@ Prints the release's citation. It reads a downloaded release without contacting 
 | `--json` | The tag, DOI, programs and citation as JSON |
 
 ---
+
+<!-- live -->
 
 ## Provenance and identification
 
@@ -306,6 +320,10 @@ Disk usage: 868.4 MB
 
 `FINALS` counts the downloaded spectra against those available.
 
+<!-- /live -->
+
+## Verification
+
 ### `campfire verify`
 
 Checks the local data directory against the local catalog: files that have disappeared, changed, or are present but not yet recorded. It reads no file contents unless asked.
@@ -347,6 +365,8 @@ $CAMPFIRE_ROOT/
 ```
 
 Credentials are stored in `~/.campfire/credentials`.
+
+<!-- live -->
 
 ### CSV tables
 
@@ -414,6 +434,8 @@ Tags are not in `objects.csv`: use `cf.query_objects(tags=[...])` or `cf.get_tag
 **photometry.csv** has one row per object and photometric catalog: `object_id`, `object_name`, `field`, `catalog_name`, `catalog_id`, `match_distance_arcsec`, `photo_z`, `photo_z_err_lo`, `photo_z_err_hi`, then `f_<band>` and `e_<band>` for each band, in µJy.
 
 **lines.csv** has one row per fitted spectrum: the fit's redshift, kinematics and versions, then `f_<line>`, `e_<line>` (flux and uncertainty, erg s⁻¹ cm⁻²), `ew_<line>`, `ewe_<line>` (rest-frame equivalent width and uncertainty, Å) and `flag_<line>` for each line.
+
+<!-- /live -->
 
 ---
 

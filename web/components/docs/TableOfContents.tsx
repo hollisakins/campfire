@@ -1,6 +1,7 @@
 'use client';
 
 import React, { useEffect, useState, useMemo } from 'react';
+import { useAuth } from '@/lib/contexts/AuthContext';
 import type { TOCItem } from '@/lib/docs/toc';
 
 interface TableOfContentsProps {
@@ -65,7 +66,9 @@ function formatTocText(text: string): React.ReactNode {
   });
 }
 
-export default function TableOfContents({ items }: TableOfContentsProps) {
+export default function TableOfContents({ items: all }: TableOfContentsProps) {
+  const { liveAccess } = useAuth();
+  const items = useMemo(() => all.filter((item) => liveAccess || !item.live), [all, liveAccess]);
   const [activeId, setActiveId] = useState<string>('');
 
   const groups = useMemo(() => groupItemsByH2(items), [items]);

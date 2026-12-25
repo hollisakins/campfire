@@ -7,10 +7,11 @@ import { ChevronRight } from 'lucide-react';
 // through the server graph still gets a client chunk — that put the whole
 // parser (react-markdown + remark + rehype-highlight, 89 kB gz) back into
 // this static route's first-load JS.
+import { LiveOnly } from '@/components/auth/LiveOnly';
 import MarkdownServer from '@/components/docs/MarkdownServer';
 import TableOfContents from '@/components/docs/TableOfContents';
 import DocNavigation from '@/components/docs/DocNavigation';
-import { findDocBySlug, getBreadcrumbs, getAdjacentPages } from '@/lib/docs/config';
+import { findDocBySlug, getBreadcrumbs } from '@/lib/docs/config';
 import { extractHeadings } from '@/lib/docs/toc';
 
 // Import all markdown content
@@ -83,15 +84,9 @@ export default async function DocsPage({ params }: { params: Promise<{ slug?: st
   if (!content || !docPage) notFound();
 
   const breadcrumbs = getBreadcrumbs(slug);
-  const adjacent = getAdjacentPages(slug);
-  // Link fields only — DocPage.icon is a component and can't cross into the
-  // client-rendered DocNavigation.
-  const link = (d?: { slug: string; title: string }) => (d ? { slug: d.slug, title: d.title } : undefined);
-  const prev = link(adjacent.prev);
-  const next = link(adjacent.next);
   const tocItems = extractHeadings(content);
 
-  return (
+  const page = (
     <div className="flex gap-8">
       <article className="flex-1 min-w-0">
         {/* Breadcrumbs */}
@@ -122,10 +117,11 @@ export default async function DocsPage({ params }: { params: Promise<{ slug?: st
         <MarkdownServer content={content} />
 
         {/* Navigation */}
-        <DocNavigation prev={prev} next={next} />
+        <DocNavigation slug={slug} />
       </article>
 
       <TableOfContents items={tocItems} />
     </div>
   );
+  return docPage.live ? <LiveOnly page>{page}</LiveOnly> : page;
 }

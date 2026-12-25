@@ -32,6 +32,8 @@ export interface DocPage {
   slug: string;
   icon?: LucideIcon;
   description?: string;
+  /** About the live catalog: only for a reader who may read it (live.ts). */
+  live?: boolean;
   children?: DocPage[];
 }
 
@@ -143,11 +145,13 @@ export const docsNav: DocPage[] = [
       {
         title: 'Getting Started',
         slug: 'api/getting-started',
+        live: true,
         description: 'Install → first query → first plot, with figures',
       },
       {
         title: 'Recipes',
         slug: 'api/recipes',
+        live: true,
         description: 'End-to-end task examples',
       },
       {
@@ -220,11 +224,17 @@ export function getBreadcrumbs(slug: string): { title: string; slug: string }[] 
   return breadcrumbs;
 }
 
+/** The menu for this reader. */
+export function docsNavFor(liveAccess: boolean): DocPage[] {
+  if (liveAccess) return docsNav;
+  return docsNav.filter((page) => !page.live).map((page) => ({ ...page, children: page.children?.filter((child) => !child.live) }));
+}
+
 // Helper to get previous and next pages for navigation
-export function getAdjacentPages(slug: string): { prev?: DocPage; next?: DocPage } {
+export function getAdjacentPages(slug: string, liveAccess = true): { prev?: DocPage; next?: DocPage } {
   const flatPages: DocPage[] = [];
 
-  for (const page of docsNav) {
+  for (const page of docsNavFor(liveAccess)) {
     flatPages.push(page);
     if (page.children) {
       // Skip the first child if it has the same slug as parent (overview)

@@ -3,6 +3,7 @@ title: "Python client 0.5.0: cursor pagination for catalog walks"
 date: 2026-09-05
 category: client
 summary: "The `/api/v1` list endpoints and the Python client now page with an opaque cursor, so walking the full catalog costs the same per page at any depth. Clients older than 0.5.0 must upgrade to sync."
+live: true
 ---
 
 `cf.iter_objects()` and `cf.iter_spectra()` now follow a server-issued cursor

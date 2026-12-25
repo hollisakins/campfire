@@ -1,19 +1,22 @@
+'use client';
+
 import Link from 'next/link';
 import { ArrowRight, Megaphone } from 'lucide-react';
+import { useAuth } from '@/lib/contexts/AuthContext';
 import type { UpdateEntry } from '@/lib/updates/types';
 import { UpdateRow } from './UpdateRow';
 
-interface UpdatesSectionProps {
-  entries: UpdateEntry[];
-  /** Total number of updates that exist (≥ entries.length). */
-  total: number;
-}
+const LIMIT = 5;
 
 /** Landing-page "Updates" feed: the most recent entries, with older rows
  *  fading out and a link to the full /updates page when more exist. */
-export function UpdatesSection({ entries, total }: UpdatesSectionProps) {
+export function UpdatesSection({ entries: all }: { entries: UpdateEntry[] }) {
+  const { liveAccess } = useAuth();
+  const visible = all.filter((entry) => liveAccess || !entry.live);
+  const entries = visible.slice(0, LIMIT);
   if (entries.length === 0) return null;
 
+  const total = visible.length;
   const hasMore = total > entries.length;
 
   return (

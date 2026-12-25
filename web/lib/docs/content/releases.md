@@ -7,9 +7,13 @@ A CAMPFIRE data release is a frozen, versioned snapshot of the archive, publishe
 
 Releases are versioned with the year and month (YY.MM). Releases include only public data, and are stable: they will not change after publication. The release description and documentation can be updated, with corrections added to the page as dated errata.
 
+<!-- live -->
+
 ## Data releases and the live archive
 
 The **live archive** is the working database. New reductions are added to it often, and redshift quality, flags, and comments change as objects are inspected. The live archive is best for exploring the most recent reductions and redshifts.
+
+<!-- /live -->
 
 A **data release** is a copy of the public data frozen on a given date. Its data are stable, and it has a DOI. A release is preferrable for use in published work, so that the data you cite can be retrieved again exactly.
 
@@ -80,7 +84,13 @@ A NIRSpec release has these tables:
 | `shutters` | Aperture placed on a target: an MSA shutter of its slitlet at one nod position, or a fixed slit |
 | `files` | Data file of the release |
 
-A release carries no photometry. The matches of objects to external photometric catalogs, their photometry and photometric redshifts are in the live archive only.
+A release carries no photometry.
+
+<!-- live -->
+
+The matches of objects to external photometric catalogs, their photometry and photometric redshifts are in the live archive only.
+
+<!-- /live -->
 
 An imaging release has `mosaics` (one row per instrument, tile, filter, pixel scale and epoch, with the path of each image), `mosaic_inputs` (one row per exposure that went into a mosaic), `fields` (the field's center, filters, tiles, epochs and JWST programs) and `files`.
 
@@ -90,7 +100,7 @@ In every table `object_id` and `spectrum_id` are numbers and `object_name` and `
 
 ## Getting a release with the client
 
-With an account, the CLI downloads a release into its own directory, `$CAMPFIRE_ROOT/dr/<tag>/`, separate from the live catalog:
+With an account, the CLI downloads a release into its own directory, `$CAMPFIRE_ROOT/dr/<tag>/`:
 
 ```bash
 campfire login
@@ -100,7 +110,7 @@ campfire pull spec --dr nirspec-26.12 --all --grating PRISM
 campfire pull im --dr cosmos-27.01 --field cosmos --filters f277w f444w
 ```
 
-`--dr` takes the same selection options as a live pull (`--obs`, `--program`, `--field`, `--all`, `--grating` for spectroscopy; `--field`, `--all`, `--filters`, `--tile` for imaging; `--instrument`, `--workers`, `--yes`, `--dry-run` for both). A release holds final products only: spectra, or mosaics. Every file is checked against the release's sha256, and a pull that stops resumes where it left off. With access to a program that was proprietary when the release was frozen, the pull also fetches that program's data beside the release: every table then has a `release_part` column (`public` or `proprietary`), and the citation names the proprietary data on a line of its own. `--public-only` leaves it out. See the [CLI Reference](/docs/api/cli#data-releases).
+`--dr` takes the selection options of `campfire pull` (`--obs`, `--program`, `--field`, `--all`, `--grating` for spectroscopy; `--field`, `--all`, `--filters`, `--tile` for imaging; `--instrument`, `--workers`, `--yes`, `--dry-run` for both). A release holds final products only: spectra, or mosaics. Every file is checked against the release's sha256, and a pull that stops resumes where it left off. With access to a program that was proprietary when the release was frozen, the pull also fetches that program's data beside the release: every table then has a `release_part` column (`public` or `proprietary`), and the citation names the proprietary data on a line of its own. `--public-only` leaves it out. See the [CLI Reference](/docs/api/cli#data-releases).
 
 Once downloaded, a NIRSpec release is read in Python without credentials:
 
@@ -113,7 +123,7 @@ print(cf.release['doi'])
 print(cf.cite())
 ```
 
-The client then reads the release and nothing else: a method that needs the live archive raises `DRModeError`. See [Reading a data release](/docs/api/python-client#reading-a-data-release).
+The client then reads the release and nothing else. See [Reading a data release](/docs/api/python-client#reading-a-data-release).
 
 ## Citing a release
 
@@ -133,6 +143,8 @@ The release's page also gives the concept DOI ("All versions"), which resolves t
 | `--program SLUG` | Cite the release as read through these programs only |
 | `--obs NAME` | Through the programs of these observations (needs the downloaded release) |
 | `--json` | The tag, DOI, programs and citation as JSON |
+
+<!-- live -->
 
 Work from the live archive has no DOI. For it, write a provenance file (below), and cite the release that holds the data once there is one.
 
@@ -156,6 +168,8 @@ campfire identify ceers1_prism_clear_1027_spec.fits
 ```
 
 For each file it says whether it is in a release and still current in the live archive, in a release but replaced in the live archive since (with the date), in the live archive only, or unknown. It looks in the catalogs on your machine first, then asks the server. Without an account, or with `--offline`, it uses only the catalogs on your machine.
+
+<!-- /live -->
 
 ## Retired, withdrawn and superseded releases
 
