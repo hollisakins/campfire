@@ -1980,6 +1980,9 @@ isOneToOne: false
 "log_deploy_event":
 { Args: { "p_action": string,"p_actor"?: string,"p_affected_count"?: number,"p_deployment_id"?: number,"p_field"?: string,"p_host"?: string,"p_metadata"?: Json,"p_observation"?: string }; Returns: string
                            },
+"match_objects_to_positions":
+{ Args: { "p_dec": (number)[],"p_list_id"?: number,"p_program_slugs": (string)[],"p_ra": (number)[],"p_radius_arcsec": number }; Returns: Json
+                           },
 "measurement_sort_key":
 { Args: { "p_band_columns": Json,"p_line_columns": Json,"p_sort_column": string }; Returns: string
                            },

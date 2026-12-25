@@ -86,6 +86,15 @@ matches = Table({
 print(matches)
 ```
 
+To keep the matches together, put them on a [tag](/docs/api/python-client#metadata-and-tags):
+
+```python
+tag = cf.create_tag('My catalog')
+cf.tag_objects(tag['slug'], matches['campfire_name'])
+```
+
+The portal does the same without Python: open one of your [tags](/nirspec/tags) and choose **Add from a catalog**.
+
 For a few sources, `cf.query_objects(cone_search=(ra, dec, radius_arcsec))` per source is simpler. For a large catalog, first restrict the CAMPFIRE side to the fields it covers, as above.
 
 ---
