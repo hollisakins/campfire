@@ -28,7 +28,7 @@ file registry already keeps. A re-aligned exposure gets a new row.
 - `mosaic_inputs` (step 2) joins on the `wcs_hash` the manifest recorded.
 
 Columns: image size, CTYPE, CRPIX, CRVAL, the CD matrix, the SIP order and
-coefficients, the footprint (four corners). SIP coefficients are arrays: the
+coefficients, the footprint (32 points around the edge). SIP coefficients are arrays: the
 coefficient of u^p v^q is element `p * (order + 1) + q`, from 0.
 
 The header WCS is enough. On 18 aligned NIRCam and MIRI exposures it matches

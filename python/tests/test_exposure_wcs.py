@@ -7,7 +7,7 @@ from astropy.io import fits
 from astropy.wcs import WCS
 
 from campfire.deploy import nircam as nc
-from campfire.exposure_wcs import read_wcs, to_wcs
+from campfire.exposure_wcs import read_wcs, table_ids, to_wcs
 from campfire.storage.hashing import exposure_identity, wcs_hash
 
 from .fakes import FakePostgrest
@@ -70,17 +70,32 @@ def test_pc_and_cdelt_are_the_same_matrix():
         [cd['cd1_1'], cd['cd1_2'], cd['cd2_1'], cd['cd2_2']])
 
 
-def test_the_footprint_is_the_outer_corners_in_order():
+def test_the_footprint_follows_the_edge_of_the_image():
     hdul = exposure()
-    f = np.array(read_wcs(hdul).row['footprint']).reshape(4, 2)
+    f = np.array(read_wcs(hdul).row['footprint']).reshape(32, 2)
     x, y = WCS(hdul['SCI'].header).all_world2pix(f[:, 0], f[:, 1], 1)
-    assert x == pytest.approx([0.5, NX + .5, NX + .5, 0.5], abs=1e-3)
-    assert y == pytest.approx([0.5, 0.5, NY + .5, NY + .5], abs=1e-3)
+    assert x[::8] == pytest.approx([0.5, NX + .5, NX + .5, 0.5], abs=1e-3)
+    assert y[::8] == pytest.approx([0.5, 0.5, NY + .5, NY + .5], abs=1e-3)
+    # the points between the corners are on the distorted edge, in order
+    assert x[:9] == pytest.approx(np.linspace(0.5, NX + .5, 9), abs=1e-3) and y[:8] == pytest.approx(0.5, abs=1e-3)
+    assert y[8:17] == pytest.approx(np.linspace(0.5, NY + .5, 9), abs=1e-3)
+
+
+@pytest.mark.parametrize('kind, axis, column', [('D2IMDIS', 1, 'd2im_tables'), ('CPDIS', 2, 'cpdis_tables')])
+def test_a_lookup_table_on_one_axis_only(kind, axis, column):
+    hdul = exposure(lookup=True)
+    del hdul['SCI'].header[f'{kind}{3 - axis}']
+    del hdul['SCI'].header[f"{ {'D2IMDIS': 'D2IM', 'CPDIS': 'DP'}[kind]}{3 - axis}*"]
+    row, tables = read_wcs(hdul)
+    assert [t is not None for t in row[column]] == [axis == 1, axis == 2]
+    assert len(tables) == 3 and len(table_ids(row)) == 3
+    got = to_wcs(json.loads(json.dumps(row)), tables)
+    assert np.abs(sky(got) - sky(WCS(hdul['SCI'].header, hdul))).max() * 3600 < 1e-8
 
 
 @pytest.mark.parametrize('cards', [
     {'CTYPE1': 'GLON-TAN'}, {'RADESYS': 'FK5'}, {'LONPOLE': 90.0}, {'B_ORDER': None}, {'CUNIT1': 'arcsec'},
-    {'CTYPE1': 'RA---TAN', 'CTYPE2': 'DEC--TAN'}, {'CPDIS1': 'LOOKUP'}])
+    {'CTYPE1': 'RA---TAN', 'CTYPE2': 'DEC--TAN'}, {'CPDIS1': 'POLYNOMIAL'}])
 def test_a_wcs_the_columns_cannot_hold_is_refused(cards):
     with pytest.raises(ValueError):
         read_wcs(exposure(**cards))

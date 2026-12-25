@@ -1251,10 +1251,11 @@ CREATE TABLE IF NOT EXISTS "public"."exposure_wcs" (
     "b_order" smallint,
     "sip_a" double precision[],
     "sip_b" double precision[],
-    -- wcs_lookup_tables.table_id of each axis (HST ACS); NULL without any.
+    -- wcs_lookup_tables.table_id of each axis (HST ACS), a NULL element for an
+    -- axis without one; NULL without any.
     "cpdis_tables" "text"[],
     "d2im_tables" "text"[],
-    -- ra, dec of the image's four corners, in order around it.
+    -- ra, dec of points in order around the image's edge (exposure_wcs.py).
     "footprint" double precision[] NOT NULL,
     "created_at" timestamp with time zone NOT NULL DEFAULT "now"(),
     CONSTRAINT "exposure_wcs_pkey" PRIMARY KEY ("instrument", "field", "filter", "filename", "wcs_hash"),
@@ -1262,7 +1263,7 @@ CREATE TABLE IF NOT EXISTS "public"."exposure_wcs" (
     CONSTRAINT "exposure_wcs_sip_check" CHECK (
         ("cardinality"("sip_a") = ("a_order" + 1) * ("a_order" + 1)) IS NOT FALSE
         AND ("cardinality"("sip_b") = ("b_order" + 1) * ("b_order" + 1)) IS NOT FALSE),
-    CONSTRAINT "exposure_wcs_footprint_check" CHECK (("cardinality"("footprint") = 8))
+    CONSTRAINT "exposure_wcs_footprint_check" CHECK (("cardinality"("footprint") >= 8 AND "cardinality"("footprint") % 2 = 0))
 );
 
 ALTER TABLE "public"."exposure_wcs" OWNER TO "postgres";

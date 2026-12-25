@@ -646,9 +646,9 @@ COMMENT ON COLUMN "catalog"."exposures"."a_order" IS 'Order of the SIP distortio
 COMMENT ON COLUMN "catalog"."exposures"."b_order" IS 'Order of the SIP distortion along the second axis. Empty without one.';
 COMMENT ON COLUMN "catalog"."exposures"."sip_a" IS 'SIP coefficients of the first axis: A_p_q is element p * (a_order + 1) + q, counted from 0.';
 COMMENT ON COLUMN "catalog"."exposures"."sip_b" IS 'SIP coefficients of the second axis: B_p_q is element p * (b_order + 1) + q, counted from 0.';
-COMMENT ON COLUMN "catalog"."exposures"."cpdis_tables" IS 'Lookup tables of the distortion the polynomial leaves, one per axis (HST ACS only; wcs_lookup_tables.table_id).';
-COMMENT ON COLUMN "catalog"."exposures"."d2im_tables" IS 'Lookup tables of the detector-to-image correction, one per axis (HST ACS only; wcs_lookup_tables.table_id).';
-COMMENT ON COLUMN "catalog"."exposures"."footprint" IS 'Outline of the image on the sky: the right ascension and declination of its four corners, in order around it. footprint_distance(footprint, ra, dec) is the distance in degrees from a position to it, 0 inside. [deg]';
+COMMENT ON COLUMN "catalog"."exposures"."cpdis_tables" IS 'Lookup tables of the distortion the polynomial leaves, one per axis, NULL for an axis without one (HST ACS only; wcs_lookup_tables.table_id).';
+COMMENT ON COLUMN "catalog"."exposures"."d2im_tables" IS 'Lookup tables of the detector-to-image correction, one per axis, NULL for an axis without one (HST ACS only; wcs_lookup_tables.table_id).';
+COMMENT ON COLUMN "catalog"."exposures"."footprint" IS 'Outline of the image on the sky: the right ascension and declination of 32 points around its edge (8 a side, which follow the distortion). footprint_distance(footprint, ra, dec) is the distance in degrees from a position to it, 0 inside. [deg]';
 REVOKE ALL ON TABLE "catalog"."exposures" FROM PUBLIC, "anon", "authenticated";
 GRANT SELECT ON TABLE "catalog"."exposures" TO "campfire_reader", "service_role";
 
@@ -973,9 +973,9 @@ FROM (VALUES ('objects'::text, 'object_id'::text, 1::integer, 'int64'::text, NUL
              ('exposures', 'b_order', 27, 'int64', NULL, 'Order of the SIP distortion along the second axis. Empty without one.', false, ARRAY['catalog'], NULL, NULL),
              ('exposures', 'sip_a', 28, 'list<float64>', NULL, 'SIP coefficients of the first axis: A_p_q is element p * (a_order + 1) + q, counted from 0.', false, ARRAY['catalog'], NULL, NULL),
              ('exposures', 'sip_b', 29, 'list<float64>', NULL, 'SIP coefficients of the second axis: B_p_q is element p * (b_order + 1) + q, counted from 0.', false, ARRAY['catalog'], NULL, NULL),
-             ('exposures', 'cpdis_tables', 30, 'list', NULL, 'Lookup tables of the distortion the polynomial leaves, one per axis (HST ACS only; wcs_lookup_tables.table_id).', false, ARRAY['catalog'], NULL, NULL),
-             ('exposures', 'd2im_tables', 31, 'list', NULL, 'Lookup tables of the detector-to-image correction, one per axis (HST ACS only; wcs_lookup_tables.table_id).', false, ARRAY['catalog'], NULL, NULL),
-             ('exposures', 'footprint', 32, 'list<float64>', 'deg', 'Outline of the image on the sky: the right ascension and declination of its four corners, in order around it. footprint_distance(footprint, ra, dec) is the distance in degrees from a position to it, 0 inside.', false, ARRAY['catalog'], NULL, NULL),
+             ('exposures', 'cpdis_tables', 30, 'list', NULL, 'Lookup tables of the distortion the polynomial leaves, one per axis, NULL for an axis without one (HST ACS only; wcs_lookup_tables.table_id).', false, ARRAY['catalog'], NULL, NULL),
+             ('exposures', 'd2im_tables', 31, 'list', NULL, 'Lookup tables of the detector-to-image correction, one per axis, NULL for an axis without one (HST ACS only; wcs_lookup_tables.table_id).', false, ARRAY['catalog'], NULL, NULL),
+             ('exposures', 'footprint', 32, 'list<float64>', 'deg', 'Outline of the image on the sky: the right ascension and declination of 32 points around its edge (8 a side, which follow the distortion). footprint_distance(footprint, ra, dec) is the distance in degrees from a position to it, 0 inside.', false, ARRAY['catalog'], NULL, NULL),
              ('wcs_lookup_tables', 'table_id', 1, 'string', NULL, 'Identifier of the table: the digest of its content.', true, ARRAY['catalog'], NULL, NULL),
              ('wcs_lookup_tables', 'naxis1', 2, 'int64', NULL, 'Width of the table.', false, ARRAY['catalog'], NULL, NULL),
              ('wcs_lookup_tables', 'naxis2', 3, 'int64', NULL, 'Height of the table.', false, ARRAY['catalog'], NULL, NULL),

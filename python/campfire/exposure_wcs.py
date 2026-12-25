@@ -37,19 +37,17 @@ class ExposureWCS(NamedTuple):
 
 def lookup_hdus(hdul) -> dict:
     """``{'cpdis_tables': [hdu, hdu], ...}``: the lookup tables the SCI header
-    names, one per axis; empty for a WCS without any."""
+    names, one per axis (None for an axis without); empty for a WCS without any."""
     header = hdul['SCI'].header
     out = {}
     for column, (kind, record, extname) in _LOOKUPS.items():
-        named = [f'{kind}{axis}' in header for axis in (1, 2)]
-        if not any(named):
-            continue
-        if not all(named):
-            raise ValueError(f'{kind} is set for one axis only')
-        for axis in (1, 2):
+        named = [axis for axis in (1, 2) if f'{kind}{axis}' in header]
+        for axis in named:
             if str(header[f'{kind}{axis}']).strip().lower() != 'lookup':
                 raise ValueError(f'{kind}{axis} is {header[f"{kind}{axis}"]!r}, not a lookup table')
-        out[column] = [hdul[extname, int(header.get(f'{record}{axis}.EXTVER', axis))] for axis in (1, 2)]
+        if named:
+            out[column] = [hdul[extname, int(header.get(f'{record}{axis}.EXTVER', axis))] if axis in named else None
+                           for axis in (1, 2)]
     return out
 
 
@@ -109,9 +107,9 @@ def read_wcs(hdul) -> ExposureWCS:
     for column in _LOOKUPS:
         row[column] = None
     for column, hdus in lookup_hdus(hdul).items():
-        rows = [lookup_table_row(hdu) for hdu in hdus]
-        row[column] = [r['table_id'] for r in rows]
-        tables.update({r['table_id']: r for r in rows})
+        rows = [None if hdu is None else lookup_table_row(hdu) for hdu in hdus]
+        row[column] = [r and r['table_id'] for r in rows]
+        tables.update({r['table_id']: r for r in rows if r})
 
     if not all(np.isfinite(row[k]) for k in LINEAR) or not np.isfinite((row['sip_a'] or []) + (row['sip_b'] or [])).all():
         raise ValueError('non-finite WCS values')
@@ -119,12 +117,19 @@ def read_wcs(hdul) -> ExposureWCS:
     return ExposureWCS(row, tables)
 
 
-def _footprint(wcs) -> list:
-    """ra, dec of the image's four outer corners, in order around it."""
+def _footprint(wcs, n: int = 8) -> list:
+    """ra, dec of points around the image's outer edge, *n* a side, from the
+    corner of the first pixel.
+
+    Distortion bows the edges: over 85 NIRCam and MIRI exposures by up to 0.45
+    arcsec (7 pixels) from the line between two corners, and by 0.007 arcsec
+    (0.12 pixel) from the line between two of these points."""
     nx, ny = wcs.pixel_shape
-    sky = wcs.all_pix2world([[-0.5, -0.5], [nx - 0.5, -0.5], [nx - 0.5, ny - 0.5], [-0.5, ny - 0.5]], 0)
+    t, o = np.arange(n) / n, np.zeros(n)
+    edge = np.concatenate([np.c_[t, o], np.c_[o + 1, t], np.c_[1 - t, o + 1], np.c_[o, 1 - t]])
+    sky = wcs.all_pix2world(edge * [nx, ny] - 0.5, 0)
     if not np.isfinite(sky).all():
-        raise ValueError('the corners are not on the sky')
+        raise ValueError('the edge is not on the sky')
     return np.asarray(sky, dtype=float).ravel().tolist()
 
 
@@ -134,7 +139,7 @@ def _present(value) -> bool:
 
 def table_ids(row: Mapping) -> list:
     """The ``wcs_lookup_tables`` a row of ``exposures`` names (HST ACS only)."""
-    return sorted({t for column in _LOOKUPS if _present(row[column]) for t in row[column]})
+    return sorted({t for column in _LOOKUPS if _present(row[column]) for t in row[column] if t})
 
 
 def to_wcs(row: Mapping, tables: Optional[Mapping] = None):
@@ -172,6 +177,8 @@ def to_wcs(row: Mapping, tables: Optional[Mapping] = None):
         if not _present(row[column]):
             continue
         for axis, table_id in enumerate(row[column], start=1):
+            if table_id is None:
+                continue
             table = (tables or {}).get(table_id)
             if table is None:
                 raise ValueError(f'the lookup table {table_id} is needed (wcs_lookup_tables)')

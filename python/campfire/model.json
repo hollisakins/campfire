@@ -2876,7 +2876,7 @@
      "name": "cpdis_tables",
      "type": "list",
      "unit": null,
-     "description": "Lookup tables of the distortion the polynomial leaves, one per axis (HST ACS only; wcs_lookup_tables.table_id).",
+     "description": "Lookup tables of the distortion the polynomial leaves, one per axis, NULL for an axis without one (HST ACS only; wcs_lookup_tables.table_id).",
      "kind": "join",
      "sql": "w.cpdis_tables",
      "references": {
@@ -2888,7 +2888,7 @@
      "name": "d2im_tables",
      "type": "list",
      "unit": null,
-     "description": "Lookup tables of the detector-to-image correction, one per axis (HST ACS only; wcs_lookup_tables.table_id).",
+     "description": "Lookup tables of the detector-to-image correction, one per axis, NULL for an axis without one (HST ACS only; wcs_lookup_tables.table_id).",
      "kind": "join",
      "sql": "w.d2im_tables",
      "references": {
@@ -2900,7 +2900,7 @@
      "name": "footprint",
      "type": "list<float64>",
      "unit": "deg",
-     "description": "Outline of the image on the sky: the right ascension and declination of its four corners, in order around it. footprint_distance(footprint, ra, dec) is the distance in degrees from a position to it, 0 inside.",
+     "description": "Outline of the image on the sky: the right ascension and declination of 32 points around its edge (8 a side, which follow the distortion). footprint_distance(footprint, ra, dec) is the distance in degrees from a position to it, 0 inside.",
      "kind": "join",
      "sql": "w.footprint"
     }
