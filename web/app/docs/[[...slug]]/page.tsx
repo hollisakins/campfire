@@ -32,6 +32,7 @@ import apiGettingStartedContent from '@/lib/docs/content/api/getting-started.md'
 import apiRecipesContent from '@/lib/docs/content/api/recipes.md';
 import cliContent from '@/lib/docs/content/api/cli.md';
 import pythonClientContent from '@/lib/docs/content/api/python-client.md';
+import sqlContent from '@/lib/docs/content/api/sql.md';
 import restApiContent from '@/lib/docs/content/api/rest.md';
 
 // Content registry
@@ -54,6 +55,7 @@ const contentMap: Record<string, string> = {
   'api/recipes': apiRecipesContent,
   'api/cli': cliContent,
   'api/python-client': pythonClientContent,
+  'api/sql': sqlContent,
   'api/rest': restApiContent,
 };
 
