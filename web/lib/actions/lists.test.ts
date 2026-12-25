@@ -125,3 +125,41 @@ describe('addObjectToList', () => {
     expect(await addObjectToList(LIST, 11, POS.ra, POS.dec)).toEqual({ error: 'row-level security' });
   });
 });
+
+describe('addObjectsToOwnList', () => {
+  /** Runs the action with list_members_edit answering `data`. */
+  async function addNames(names: string[], data: unknown, user: { id: string } | null = { id: USER }) {
+    const rpc = vi.fn(async () => ({ data, error: null }));
+    vi.doMock('@/lib/auth/identity', () => ({ getRequestIdentity: async () => ({ user }) }));
+    vi.doMock('@/lib/auth/access-context', () => ({ getAccessContext: async () => ({ accessibleSlugs: ['pa'] }) }));
+    vi.doMock('@/lib/supabase/service', () => ({ createServiceClient: () => ({ rpc }) }));
+    const { addObjectsToOwnList } = await import('@/lib/actions/lists');
+    return { result: await addObjectsToOwnList('me/lrds', names), rpc };
+  }
+
+  it('adds as the signed-in user, in their programs, and reports what was refused', async () => {
+    const { result, rpc } = await addNames(['J1', 'J2', 'J3', 'J4'], {
+      changed: ['J1'], unchanged: ['J2'], conflict: ['J3'], not_found: ['J4'],
+    });
+    expect(result).toEqual({ added: 1, refused: ['J3', 'J4'] });
+    expect(rpc).toHaveBeenCalledWith('list_members_edit', {
+      p_user_id: USER, p_list_slug: 'me/lrds', p_action: 'add',
+      p_object_names: ['J1', 'J2', 'J3', 'J4'], p_program_slugs: ['pa'],
+    });
+  });
+
+  it('is an error when the database refuses the list', async () => {
+    vi.spyOn(console, 'error').mockImplementation(() => {});
+    const { result } = await addNames(['J1'], { error: 'not_owner' });
+    expect(result).toMatchObject({ added: 0, error: expect.any(String) });
+  });
+
+  it('writes nothing signed out, or for no names or too many', async () => {
+    for (const [names, user] of [[['J1'], null], [[], { id: USER }], [Array(1001).fill('J'), { id: USER }]] as const) {
+      vi.resetModules();
+      const { result, rpc } = await addNames([...names], {}, user);
+      expect(result.error).toBeTruthy();
+      expect(rpc).not.toHaveBeenCalled();
+    }
+  });
+});
