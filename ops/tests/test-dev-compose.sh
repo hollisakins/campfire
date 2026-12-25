@@ -4,6 +4,8 @@
 # network, and the shared images must match production's. No Docker needed:
 #   bash ops/tests/test-dev-compose.sh
 set -uo pipefail
+# `grep -q` stops at its first match, and under pipefail the command piping into
+# it then fails: it reads from a here-string instead.
 
 OPS="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 DEV="${OPS}/docker-compose.dev.yml"
@@ -23,7 +25,7 @@ names="$(code "$DEV" | sed -n 's/^ *container_name: *//p')"
 [[ -n "$names" ]] || bad "no container_name lines found"
 if echo "$names" | grep -vq '^campfire-dev-'; then bad "container not named campfire-dev-*: $(echo "$names" | grep -v '^campfire-dev-' | tr '\n' ' ')"
 else ok "every container is campfire-dev-*"; fi
-code "$DEV" | grep -q '^name: campfire-dev$' && ok "project name campfire-dev" || bad "project name is not campfire-dev"
+grep -q '^name: campfire-dev$' <<<"$(code "$DEV")" && ok "project name campfire-dev" || bad "project name is not campfire-dev"
 
 # 2. Production names and paths.
 PROD_NAMES='(^|[^/a-z-])campfire-(db|kong|auth|rest|web|caddy|meta|studio)\b'   # not the image repo .../campfire-web
@@ -55,7 +57,7 @@ prod_edge="$(awk '/^  [a-z][a-z0-9-]*:$/ {s=$1; sub(":","",s)} /^    networks:.*
 [[ "$prod_edge" == "caddy" ]] && ok "only production's caddy joins campfire-edge" || bad "production services on campfire-edge: ${prod_edge:-none} (want: caddy)"
 
 # 5. Backups mounted read-only.
-code "$DEV" | grep -qE 'BACKUPS_DIR.*:/backups:ro' && ok "backups mounted read-only" || bad "backups not mounted :ro"
+grep -qE 'BACKUPS_DIR.*:/backups:ro' <<<"$(code "$DEV")" && ok "backups mounted read-only" || bad "backups not mounted :ro"
 
 # 6. Shared images match production.
 for pair in db:db auth:auth rest:rest kong-dev:kong; do
@@ -67,7 +69,7 @@ done
 # 7. Every service has a memory and CPU cap.
 for s in $(awk '/^services:/ {f=1; next} /^[a-z]/ {f=0} f && /^  [a-z][a-z0-9-]*:$/ {s=$1; sub(":","",s); print s}' "$DEV"); do
   block="$(awk -v s="  $s:" '$0 == s {f=1; next} f && /^  [a-z]/ {f=0} f' "$DEV")"
-  if echo "$block" | grep -q 'mem_limit:' && echo "$block" | grep -q 'cpus:'; then ok "${s} capped"
+  if grep -q 'mem_limit:' <<<"$block" && grep -q 'cpus:' <<<"$block"; then ok "${s} capped"
   else bad "${s} has no mem_limit/cpus cap"; fi
 done
 
@@ -82,7 +84,7 @@ for f in "${OPS}/scripts/deploy-dev.sh" "${OPS}/scripts/dev-refresh.sh"; do
     bad "${n}: names a production container"
   else ok "${n}: no production container (except the read-only fingerprint)"; fi
   if code "$f" | grep -nE 'deploys\.log|WEB_TAG=.*\.env|persist_tag'; then bad "${n}: writes production deploy state"; else ok "${n}: no production deploy state"; fi
-  code "$f" | grep -q 'check_dev_env' && ok "${n}: runs check_dev_env" || bad "${n}: does not run check_dev_env"
+  grep -q 'check_dev_env' <<<"$(code "$f")" && ok "${n}: runs check_dev_env" || bad "${n}: does not run check_dev_env"
 done
 
 if (( FAILS )); then echo "${FAILS} failure(s)"; exit 1; fi
