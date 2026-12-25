@@ -56,6 +56,7 @@ function NavItem({ item, level = 0 }: { item: DocPage; level?: number }) {
   return (
     <Link
       href={`/docs/${item.slug}`}
+      data-live={item.live}
       className={`
         flex items-center gap-2 px-3 py-2 rounded-lg transition-colors
         ${isActive

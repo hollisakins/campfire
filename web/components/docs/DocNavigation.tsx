@@ -18,6 +18,7 @@ export default function DocNavigation({ slug }: { slug: string }) {
       {prev ? (
         <Link
           href={`/docs/${prev.slug}`}
+          data-live={prev.live}
           className="group flex items-center gap-2 text-text-secondary hover:text-primary transition-colors"
         >
           <ChevronLeft className="w-4 h-4 group-hover:-translate-x-1 transition-transform" />
@@ -34,6 +35,7 @@ export default function DocNavigation({ slug }: { slug: string }) {
       {next ? (
         <Link
           href={`/docs/${next.slug}`}
+          data-live={next.live}
           className="group flex items-center gap-2 text-text-secondary hover:text-primary transition-colors text-right"
         >
           <div>

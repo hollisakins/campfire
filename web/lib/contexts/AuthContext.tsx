@@ -1,6 +1,6 @@
 'use client';
 
-import React, { createContext, useContext, useEffect, useRef, useState } from 'react';
+import React, { createContext, useContext, useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { User, Session } from '@supabase/supabase-js';
 import { useQueryClient } from '@tanstack/react-query';
 import { createClient } from '@/lib/supabase/client';
@@ -43,6 +43,11 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
   const [loading, setLoading] = useState(true);
   const [needsProfileSetup, setNeedsProfileSetup] = useState(false);
   const [liveAccess, setLiveAccess] = useState(true);
+  // `liveAccess` is an answer once loading ends; until then what is marked
+  // `data-live` keeps its place and is not seen (globals.css).
+  useLayoutEffect(() => {
+    if (!loading) document.documentElement.dataset.liveKnown = '';
+  }, [loading]);
 
   // Module singleton (lib/supabase/client.ts) — stable across renders.
   const supabase = createClient();

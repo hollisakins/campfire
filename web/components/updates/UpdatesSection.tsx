@@ -20,7 +20,7 @@ export function UpdatesSection({ entries: all }: { entries: UpdateEntry[] }) {
   const hasMore = total > entries.length;
 
   return (
-    <section className="mb-8" aria-labelledby="updates-heading">
+    <section className="mb-8" data-live={visible.some((entry) => entry.live) || undefined} aria-labelledby="updates-heading">
       <div className="flex items-center justify-between mb-2">
         <div className="flex items-center gap-2">
           <Megaphone className="w-5 h-5 text-primary" />

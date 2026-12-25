@@ -111,7 +111,7 @@ export default function TableOfContents({ items: all }: TableOfContentsProps) {
       </h4>
       <ul className="space-y-0.5 text-sm">
         {groups.map((group) => (
-          <li key={group.parent.id}>
+          <li key={group.parent.id} data-live={group.parent.live}>
             {/* H2 heading - always visible */}
             <a
               href={`#${group.parent.id}`}
@@ -130,7 +130,7 @@ export default function TableOfContents({ items: all }: TableOfContentsProps) {
             {activeH2Id === group.parent.id && group.children.length > 0 && (
               <ul className="ml-3 mt-0.5 space-y-0.5 border-l border-border pl-2">
                 {group.children.map((child) => (
-                  <li key={child.id}>
+                  <li key={child.id} data-live={child.live}>
                     <a
                       href={`#${child.id}`}
                       className={`

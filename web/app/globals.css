@@ -361,3 +361,9 @@ input[type='range'].range-slim::-moz-range-thumb {
 .fitsgl-chrome .fgl-knob-notch {
   stroke: #0e0b13;
 }
+
+/* About the live catalog, in a page that is served before it is known whether
+ * its reader may read that (AuthContext.tsx). */
+html:not([data-live-known]) [data-live] {
+  visibility: hidden;
+}

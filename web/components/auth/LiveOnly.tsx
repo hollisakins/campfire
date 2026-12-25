@@ -7,6 +7,6 @@ import { PlainNotFound } from './LiveGate';
  *  nothing, or the plain 404 when it is the whole page. */
 export function LiveOnly({ page = false, children }: { page?: boolean; children: React.ReactNode }) {
   const { liveAccess } = useAuth();
-  if (liveAccess) return children;
+  if (liveAccess) return <div data-live>{children}</div>;
   return page ? <PlainNotFound /> : null;
 }
