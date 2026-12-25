@@ -577,6 +577,109 @@ COMMENT ON COLUMN "catalog"."fields"."coverage_area_arcmin2" IS 'Area of the sky
 REVOKE ALL ON TABLE "catalog"."fields" FROM PUBLIC, "anon", "authenticated";
 GRANT SELECT ON TABLE "catalog"."fields" TO "campfire_reader", "service_role";
 
+CREATE OR REPLACE VIEW "catalog"."exposures" WITH (security_barrier = true) AS
+SELECT e.instrument,
+       CASE e.instrument WHEN 'nircam' THEN 'JWST' WHEN 'miri' THEN 'JWST' WHEN 'acswfc' THEN 'HST' WHEN 'wfc3ir' THEN 'HST' END AS telescope,
+       e.field,
+       e.filter,
+       e.filename || '.fits' AS exposure,
+       regexp_replace(so.storage_key, '^data/products/', '') AS path,
+       so.size_bytes,
+       e.detector,
+       e.visit,
+       to_char(e.date_obs, 'YYYY-MM-DD') AS date_obs,
+       e.exposure_time,
+       e.review_status = 'excluded' AS excluded,
+       e.mask_regions::text AS mask_regions,
+       w.naxis1,
+       w.naxis2,
+       w.ctype1,
+       w.ctype2,
+       w.crpix1,
+       w.crpix2,
+       w.crval1,
+       w.crval2,
+       w.cd1_1,
+       w.cd1_2,
+       w.cd2_1,
+       w.cd2_2,
+       w.a_order,
+       w.b_order,
+       w.sip_a,
+       w.sip_b,
+       w.cpdis_tables,
+       w.d2im_tables,
+       w.footprint
+FROM public.exposures e
+JOIN public.storage_objects so ON so.storage_key = 'data/products/' || e.instrument || '/' || e.field || '/' || e.filter || '/' || e.filename || '.fits' AND so.root = 'live' AND so.status = 'active'
+JOIN public.deployments d ON d.id = so.deployment_id AND d.status = 'published' AND d.field IS NOT NULL
+LEFT JOIN public.exposure_wcs w ON w.instrument = e.instrument AND w.field = e.field AND w.filter = e.filter AND w.filename = e.filename AND w.wcs_hash = so.wcs_hash
+WHERE (SELECT public.sql_reader_programs()) IS NOT NULL;
+ALTER VIEW "catalog"."exposures" OWNER TO "postgres";
+COMMENT ON VIEW "catalog"."exposures" IS 'One row per calibrated imaging exposure (one detector) that can be downloaded, with its WCS: the exposures the mosaics are built from. Some of them are left out of every mosaic (excluded). The WCS columns are the FITS keywords of the same names and describe the file as it downloads; campfire.exposure_wcs.to_wcs makes an astropy WCS of a row.';
+COMMENT ON COLUMN "catalog"."exposures"."instrument" IS 'Instrument of the exposure (nircam, miri, ...).';
+COMMENT ON COLUMN "catalog"."exposures"."telescope" IS 'Telescope the instrument is on (JWST, HST).';
+COMMENT ON COLUMN "catalog"."exposures"."field" IS 'Field the exposure was reduced for (fields.field).';
+COMMENT ON COLUMN "catalog"."exposures"."filter" IS 'Filter of the exposure.';
+COMMENT ON COLUMN "catalog"."exposures"."exposure" IS 'File name of the calibrated exposure (mosaic_inputs.exposure).';
+COMMENT ON COLUMN "catalog"."exposures"."path" IS 'Path of the file.';
+COMMENT ON COLUMN "catalog"."exposures"."size_bytes" IS 'Size of the file. [byte]';
+COMMENT ON COLUMN "catalog"."exposures"."detector" IS 'Detector of the exposure.';
+COMMENT ON COLUMN "catalog"."exposures"."visit" IS 'Visit of the exposure.';
+COMMENT ON COLUMN "catalog"."exposures"."date_obs" IS 'Date of the exposure (UTC), from its header.';
+COMMENT ON COLUMN "catalog"."exposures"."exposure_time" IS 'Exposure time, from the header. [s]';
+COMMENT ON COLUMN "catalog"."exposures"."excluded" IS 'Whether the exposure is left out of the mosaics.';
+COMMENT ON COLUMN "catalog"."exposures"."mask_regions" IS 'Regions masked by hand or found by the pipeline, as JSON: polygons in pixels of the image, counted from 1. The file carries the same mask (CFMASK).';
+COMMENT ON COLUMN "catalog"."exposures"."naxis1" IS 'Width of the image. [pix]';
+COMMENT ON COLUMN "catalog"."exposures"."naxis2" IS 'Height of the image. [pix]';
+COMMENT ON COLUMN "catalog"."exposures"."ctype1" IS 'Projection of the first axis.';
+COMMENT ON COLUMN "catalog"."exposures"."ctype2" IS 'Projection of the second axis.';
+COMMENT ON COLUMN "catalog"."exposures"."crpix1" IS 'Reference pixel along the first axis, counted from 1. [pix]';
+COMMENT ON COLUMN "catalog"."exposures"."crpix2" IS 'Reference pixel along the second axis, counted from 1. [pix]';
+COMMENT ON COLUMN "catalog"."exposures"."crval1" IS 'Right ascension of the reference pixel (ICRS). [deg]';
+COMMENT ON COLUMN "catalog"."exposures"."crval2" IS 'Declination of the reference pixel (ICRS). [deg]';
+COMMENT ON COLUMN "catalog"."exposures"."cd1_1" IS 'Element 1,1 of the linear transformation. [deg/pix]';
+COMMENT ON COLUMN "catalog"."exposures"."cd1_2" IS 'Element 1,2 of the linear transformation. [deg/pix]';
+COMMENT ON COLUMN "catalog"."exposures"."cd2_1" IS 'Element 2,1 of the linear transformation. [deg/pix]';
+COMMENT ON COLUMN "catalog"."exposures"."cd2_2" IS 'Element 2,2 of the linear transformation. [deg/pix]';
+COMMENT ON COLUMN "catalog"."exposures"."a_order" IS 'Order of the SIP distortion along the first axis. Empty without one.';
+COMMENT ON COLUMN "catalog"."exposures"."b_order" IS 'Order of the SIP distortion along the second axis. Empty without one.';
+COMMENT ON COLUMN "catalog"."exposures"."sip_a" IS 'SIP coefficients of the first axis: A_p_q is element p * (a_order + 1) + q, counted from 0.';
+COMMENT ON COLUMN "catalog"."exposures"."sip_b" IS 'SIP coefficients of the second axis: B_p_q is element p * (b_order + 1) + q, counted from 0.';
+COMMENT ON COLUMN "catalog"."exposures"."cpdis_tables" IS 'Lookup tables of the distortion the polynomial leaves, one per axis (HST ACS only; wcs_lookup_tables.table_id).';
+COMMENT ON COLUMN "catalog"."exposures"."d2im_tables" IS 'Lookup tables of the detector-to-image correction, one per axis (HST ACS only; wcs_lookup_tables.table_id).';
+COMMENT ON COLUMN "catalog"."exposures"."footprint" IS 'Outline of the image on the sky: the right ascension and declination of its four corners, in order around it. footprint_distance(footprint, ra, dec) is the distance in degrees from a position to it, 0 inside. [deg]';
+REVOKE ALL ON TABLE "catalog"."exposures" FROM PUBLIC, "anon", "authenticated";
+GRANT SELECT ON TABLE "catalog"."exposures" TO "campfire_reader", "service_role";
+
+CREATE OR REPLACE VIEW "catalog"."wcs_lookup_tables" WITH (security_barrier = true) AS
+SELECT lt.table_id,
+       lt.naxis1,
+       lt.naxis2,
+       lt.crpix1,
+       lt.crpix2,
+       lt.crval1,
+       lt.crval2,
+       lt.cdelt1,
+       lt.cdelt2,
+       lt.table_values
+FROM public.wcs_lookup_tables lt
+WHERE (SELECT public.sql_reader_programs()) IS NOT NULL;
+ALTER VIEW "catalog"."wcs_lookup_tables" OWNER TO "postgres";
+COMMENT ON VIEW "catalog"."wcs_lookup_tables" IS 'Distortion lookup tables that the WCS of some exposures names (HST ACS). Joins to exposures on cpdis_tables and d2im_tables.';
+COMMENT ON COLUMN "catalog"."wcs_lookup_tables"."table_id" IS 'Identifier of the table: the digest of its content.';
+COMMENT ON COLUMN "catalog"."wcs_lookup_tables"."naxis1" IS 'Width of the table.';
+COMMENT ON COLUMN "catalog"."wcs_lookup_tables"."naxis2" IS 'Height of the table.';
+COMMENT ON COLUMN "catalog"."wcs_lookup_tables"."crpix1" IS 'Reference element along the first axis, counted from 1.';
+COMMENT ON COLUMN "catalog"."wcs_lookup_tables"."crpix2" IS 'Reference element along the second axis, counted from 1.';
+COMMENT ON COLUMN "catalog"."wcs_lookup_tables"."crval1" IS 'Image pixel at the reference element, first axis. [pix]';
+COMMENT ON COLUMN "catalog"."wcs_lookup_tables"."crval2" IS 'Image pixel at the reference element, second axis. [pix]';
+COMMENT ON COLUMN "catalog"."wcs_lookup_tables"."cdelt1" IS 'Image pixels per element along the first axis. [pix]';
+COMMENT ON COLUMN "catalog"."wcs_lookup_tables"."cdelt2" IS 'Image pixels per element along the second axis. [pix]';
+COMMENT ON COLUMN "catalog"."wcs_lookup_tables"."table_values" IS 'The corrections, row by row. [pix]';
+REVOKE ALL ON TABLE "catalog"."wcs_lookup_tables" FROM PUBLIC, "anon", "authenticated";
+GRANT SELECT ON TABLE "catalog"."wcs_lookup_tables" TO "campfire_reader", "service_role";
+
 CREATE OR REPLACE VIEW "catalog"."model_tables" AS
 SELECT v.table_name, v.data_models, v.position, v.description, v.key, v.surfaces
 FROM (VALUES ('objects'::text, ARRAY['spectroscopy/1']::text[], 1::integer, 'One row per object: a sky position observed by one or more spectra, with the collaboration''s redshift for it.'::text, ARRAY['object_id']::text[], ARRAY['catalog', 'release']::text[]),
@@ -593,7 +696,9 @@ FROM (VALUES ('objects'::text, ARRAY['spectroscopy/1']::text[], 1::integer, 'One
              ('files', ARRAY['spectroscopy/1', 'imaging-field/1'], 12, 'One row per file of the release: where it is, how large, and the sha256 that verifies it.', ARRAY['path'], ARRAY['release']),
              ('mosaics', ARRAY['imaging-field/1'], 13, 'One row per mosaic: one filter of one instrument on one tile at one pixel scale (and epoch), with the path of each of its images (in a release, a path of the files table). An epoch whose mosaic is the mosaic of all epochs has a row of its own that names the same files.', ARRAY['instrument', 'field', 'tile', 'filter', 'pixel_scale', 'epoch'], ARRAY['catalog', 'release']),
              ('mosaic_inputs', ARRAY['imaging-field/1'], 14, 'One row per exposure that went into a mosaic, from the mosaic''s manifest file. The exposures are not files of the release; their names are the pipeline''s, which start with the archive''s exposure name.', ARRAY['instrument', 'field', 'tile', 'filter', 'pixel_scale', 'epoch', 'exposure'], ARRAY['release']),
-             ('fields', ARRAY['imaging-field/1'], 15, 'One row per imaging field with a published mosaic: its center and the filters, tiles and epochs of its mosaics. Joins to mosaics on field.', ARRAY['field'], ARRAY['catalog', 'release'])) AS v(table_name, data_models, position, description, key, surfaces);
+             ('fields', ARRAY['imaging-field/1'], 15, 'One row per imaging field with a published mosaic: its center and the filters, tiles and epochs of its mosaics. Joins to mosaics on field.', ARRAY['field'], ARRAY['catalog', 'release']),
+             ('exposures', ARRAY[]::text[], 16, 'One row per calibrated imaging exposure (one detector) that can be downloaded, with its WCS: the exposures the mosaics are built from. Some of them are left out of every mosaic (excluded). The WCS columns are the FITS keywords of the same names and describe the file as it downloads; campfire.exposure_wcs.to_wcs makes an astropy WCS of a row.', ARRAY['instrument', 'field', 'filter', 'exposure'], ARRAY['catalog']),
+             ('wcs_lookup_tables', ARRAY[]::text[], 17, 'Distortion lookup tables that the WCS of some exposures names (HST ACS). Joins to exposures on cpdis_tables and d2im_tables.', ARRAY['table_id'], ARRAY['catalog'])) AS v(table_name, data_models, position, description, key, surfaces);
 ALTER VIEW "catalog"."model_tables" OWNER TO "postgres";
 COMMENT ON VIEW "catalog"."model_tables" IS 'The tables of the data model, in model order: the data models that hold each, its description, its key and its surfaces (catalog: a view of this schema; release: a table of a data release).';
 REVOKE ALL ON TABLE "catalog"."model_tables" FROM PUBLIC, "anon", "authenticated";
@@ -838,7 +943,49 @@ FROM (VALUES ('objects'::text, 'object_id'::text, 1::integer, 'int64'::text, NUL
              ('fields', 'jwst_program_ids', 8, 'list<int64>', NULL, 'JWST program numbers (STScI) of the field''s imaging.', false, ARRAY['catalog', 'release'], NULL, NULL),
              ('fields', 'hst_program_ids', 9, 'list<int64>', NULL, 'HST proposal numbers (STScI) of the field''s imaging.', false, ARRAY['catalog', 'release'], NULL, NULL),
              ('fields', 'roman_program_ids', 10, 'list<int64>', NULL, 'Roman program numbers of the field''s imaging.', false, ARRAY['catalog', 'release'], NULL, NULL),
-             ('fields', 'coverage_area_arcmin2', 11, 'float64', 'arcmin2', 'Area of the sky the field''s mosaics cover.', false, ARRAY['catalog', 'release'], NULL, NULL)) AS v(table_name, column_name, position, type, unit, description, is_key, surfaces, value_labels, bit_labels);
+             ('fields', 'coverage_area_arcmin2', 11, 'float64', 'arcmin2', 'Area of the sky the field''s mosaics cover.', false, ARRAY['catalog', 'release'], NULL, NULL),
+             ('exposures', 'instrument', 1, 'string', NULL, 'Instrument of the exposure (nircam, miri, ...).', true, ARRAY['catalog'], NULL, NULL),
+             ('exposures', 'telescope', 2, 'string', NULL, 'Telescope the instrument is on (JWST, HST).', false, ARRAY['catalog'], NULL, NULL),
+             ('exposures', 'field', 3, 'string', NULL, 'Field the exposure was reduced for (fields.field).', true, ARRAY['catalog'], NULL, NULL),
+             ('exposures', 'filter', 4, 'string', NULL, 'Filter of the exposure.', true, ARRAY['catalog'], NULL, NULL),
+             ('exposures', 'exposure', 5, 'string', NULL, 'File name of the calibrated exposure (mosaic_inputs.exposure).', true, ARRAY['catalog'], NULL, NULL),
+             ('exposures', 'path', 6, 'string', NULL, 'Path of the file.', false, ARRAY['catalog'], NULL, NULL),
+             ('exposures', 'size_bytes', 7, 'int64', 'byte', 'Size of the file.', false, ARRAY['catalog'], NULL, NULL),
+             ('exposures', 'detector', 8, 'string', NULL, 'Detector of the exposure.', false, ARRAY['catalog'], NULL, NULL),
+             ('exposures', 'visit', 9, 'string', NULL, 'Visit of the exposure.', false, ARRAY['catalog'], NULL, NULL),
+             ('exposures', 'date_obs', 10, 'string', NULL, 'Date of the exposure (UTC), from its header.', false, ARRAY['catalog'], NULL, NULL),
+             ('exposures', 'exposure_time', 11, 'float64', 's', 'Exposure time, from the header.', false, ARRAY['catalog'], NULL, NULL),
+             ('exposures', 'excluded', 12, 'bool', NULL, 'Whether the exposure is left out of the mosaics.', false, ARRAY['catalog'], NULL, NULL),
+             ('exposures', 'mask_regions', 13, 'string', NULL, 'Regions masked by hand or found by the pipeline, as JSON: polygons in pixels of the image, counted from 1. The file carries the same mask (CFMASK).', false, ARRAY['catalog'], NULL, NULL),
+             ('exposures', 'naxis1', 14, 'int64', 'pix', 'Width of the image.', false, ARRAY['catalog'], NULL, NULL),
+             ('exposures', 'naxis2', 15, 'int64', 'pix', 'Height of the image.', false, ARRAY['catalog'], NULL, NULL),
+             ('exposures', 'ctype1', 16, 'string', NULL, 'Projection of the first axis.', false, ARRAY['catalog'], NULL, NULL),
+             ('exposures', 'ctype2', 17, 'string', NULL, 'Projection of the second axis.', false, ARRAY['catalog'], NULL, NULL),
+             ('exposures', 'crpix1', 18, 'float64', 'pix', 'Reference pixel along the first axis, counted from 1.', false, ARRAY['catalog'], NULL, NULL),
+             ('exposures', 'crpix2', 19, 'float64', 'pix', 'Reference pixel along the second axis, counted from 1.', false, ARRAY['catalog'], NULL, NULL),
+             ('exposures', 'crval1', 20, 'float64', 'deg', 'Right ascension of the reference pixel (ICRS).', false, ARRAY['catalog'], NULL, NULL),
+             ('exposures', 'crval2', 21, 'float64', 'deg', 'Declination of the reference pixel (ICRS).', false, ARRAY['catalog'], NULL, NULL),
+             ('exposures', 'cd1_1', 22, 'float64', 'deg/pix', 'Element 1,1 of the linear transformation.', false, ARRAY['catalog'], NULL, NULL),
+             ('exposures', 'cd1_2', 23, 'float64', 'deg/pix', 'Element 1,2 of the linear transformation.', false, ARRAY['catalog'], NULL, NULL),
+             ('exposures', 'cd2_1', 24, 'float64', 'deg/pix', 'Element 2,1 of the linear transformation.', false, ARRAY['catalog'], NULL, NULL),
+             ('exposures', 'cd2_2', 25, 'float64', 'deg/pix', 'Element 2,2 of the linear transformation.', false, ARRAY['catalog'], NULL, NULL),
+             ('exposures', 'a_order', 26, 'int64', NULL, 'Order of the SIP distortion along the first axis. Empty without one.', false, ARRAY['catalog'], NULL, NULL),
+             ('exposures', 'b_order', 27, 'int64', NULL, 'Order of the SIP distortion along the second axis. Empty without one.', false, ARRAY['catalog'], NULL, NULL),
+             ('exposures', 'sip_a', 28, 'list<float64>', NULL, 'SIP coefficients of the first axis: A_p_q is element p * (a_order + 1) + q, counted from 0.', false, ARRAY['catalog'], NULL, NULL),
+             ('exposures', 'sip_b', 29, 'list<float64>', NULL, 'SIP coefficients of the second axis: B_p_q is element p * (b_order + 1) + q, counted from 0.', false, ARRAY['catalog'], NULL, NULL),
+             ('exposures', 'cpdis_tables', 30, 'list', NULL, 'Lookup tables of the distortion the polynomial leaves, one per axis (HST ACS only; wcs_lookup_tables.table_id).', false, ARRAY['catalog'], NULL, NULL),
+             ('exposures', 'd2im_tables', 31, 'list', NULL, 'Lookup tables of the detector-to-image correction, one per axis (HST ACS only; wcs_lookup_tables.table_id).', false, ARRAY['catalog'], NULL, NULL),
+             ('exposures', 'footprint', 32, 'list<float64>', 'deg', 'Outline of the image on the sky: the right ascension and declination of its four corners, in order around it. footprint_distance(footprint, ra, dec) is the distance in degrees from a position to it, 0 inside.', false, ARRAY['catalog'], NULL, NULL),
+             ('wcs_lookup_tables', 'table_id', 1, 'string', NULL, 'Identifier of the table: the digest of its content.', true, ARRAY['catalog'], NULL, NULL),
+             ('wcs_lookup_tables', 'naxis1', 2, 'int64', NULL, 'Width of the table.', false, ARRAY['catalog'], NULL, NULL),
+             ('wcs_lookup_tables', 'naxis2', 3, 'int64', NULL, 'Height of the table.', false, ARRAY['catalog'], NULL, NULL),
+             ('wcs_lookup_tables', 'crpix1', 4, 'float64', NULL, 'Reference element along the first axis, counted from 1.', false, ARRAY['catalog'], NULL, NULL),
+             ('wcs_lookup_tables', 'crpix2', 5, 'float64', NULL, 'Reference element along the second axis, counted from 1.', false, ARRAY['catalog'], NULL, NULL),
+             ('wcs_lookup_tables', 'crval1', 6, 'float64', 'pix', 'Image pixel at the reference element, first axis.', false, ARRAY['catalog'], NULL, NULL),
+             ('wcs_lookup_tables', 'crval2', 7, 'float64', 'pix', 'Image pixel at the reference element, second axis.', false, ARRAY['catalog'], NULL, NULL),
+             ('wcs_lookup_tables', 'cdelt1', 8, 'float64', 'pix', 'Image pixels per element along the first axis.', false, ARRAY['catalog'], NULL, NULL),
+             ('wcs_lookup_tables', 'cdelt2', 9, 'float64', 'pix', 'Image pixels per element along the second axis.', false, ARRAY['catalog'], NULL, NULL),
+             ('wcs_lookup_tables', 'table_values', 10, 'list<float64>', 'pix', 'The corrections, row by row.', false, ARRAY['catalog'], NULL, NULL)) AS v(table_name, column_name, position, type, unit, description, is_key, surfaces, value_labels, bit_labels);
 ALTER VIEW "catalog"."model_columns" OWNER TO "postgres";
 COMMENT ON VIEW "catalog"."model_columns" IS 'The columns of the data model''s tables, in table order: type, unit, description, whether the column is part of the key, its surfaces, and the labels of an enumeration or a bitmask. A wide table''s per-band columns are one template row each (<band>_<field>).';
 REVOKE ALL ON TABLE "catalog"."model_columns" FROM PUBLIC, "anon", "authenticated";
@@ -846,7 +993,7 @@ GRANT SELECT ON TABLE "catalog"."model_columns" TO "anon", "authenticated", "ser
 
 CREATE OR REPLACE VIEW "catalog"."model_version" AS
 SELECT v.major, v.minor
-FROM (VALUES (3::integer, 0::integer)) AS v(major, minor);
+FROM (VALUES (3::integer, 1::integer)) AS v(major, minor);
 ALTER VIEW "catalog"."model_version" OWNER TO "postgres";
 COMMENT ON VIEW "catalog"."model_version" IS 'Version of the live catalog''s tables as (major, minor): the same as public.catalog_model_version().';
 REVOKE ALL ON TABLE "catalog"."model_version" FROM PUBLIC, "anon", "authenticated";
@@ -861,7 +1008,7 @@ CREATE OR REPLACE FUNCTION public.catalog_model_version()
 RETURNS TABLE (major integer, minor integer)
 LANGUAGE sql IMMUTABLE
 SET search_path = public, pg_temp
-AS $$ SELECT 3, 0 $$;
+AS $$ SELECT 3, 1 $$;
 
 COMMENT ON FUNCTION public.catalog_model_version() IS 'Version of the live catalog tables as (major, minor), from model/model.json (catalog.model_version reports the same). A new major is a breaking change (rename, removal, changed meaning); a minor adds columns or tables. Major 0 is the tables before the primary data model; major 1 the tables under its names.';
 

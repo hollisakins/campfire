@@ -49,7 +49,9 @@ from campfire.deploy.deploy_plan import (
     FileGroup, NircamDeployPlan, format_bytes, path_size, render_nircam_plan,
 )
 from campfire.deploy.r2 import UploadTask, upload_files_parallel
+from campfire.exposure_wcs import read_wcs
 from campfire.modality import IMAGING
+from campfire.storage.hashing import _wcs_digest_from_hdul
 from campfire.deploy.supabase import (
     ScopeLease, deploy_event_metadata,
     get_supabase_client, get_user_id_from_token, insert_deployment, log_deploy_event,
@@ -397,6 +399,15 @@ def discover_exposures(dirs, filters, profile=None):
     return exposures
 
 
+def _exposure_time(primary, sci):
+    """Effective exposure time in seconds: JWST's ``EFFEXPTM``, HST's ``EXPTIME``."""
+    for header, key in ((primary, 'EFFEXPTM'), (primary, 'EXPTIME'), (sci, 'EXPTIME')):
+        value = header.get(key)
+        if isinstance(value, (int, float)):
+            return float(value)
+    return None
+
+
 def _read_exposure_metadata(path, profile=None):
     """Read header → stage + metadata in a single open."""
     profile = profile or imaging_profile(None)
@@ -407,6 +418,9 @@ def _read_exposure_metadata(path, profile=None):
         'date_obs': None,
         'ra_center': None,
         'dec_center': None,
+        'exposure_time': None,
+        'wcs': None,
+        'wcs_error': None,
         'combine_stamped': False,
         'cfp_algn': None,
     }
@@ -442,6 +456,12 @@ def _read_exposure_metadata(path, profile=None):
                 if ra is not None and dec is not None:
                     info['ra_center'] = float(ra)
                     info['dec_center'] = float(dec)
+                info['exposure_time'] = _exposure_time(hdr0, sci_hdr)
+                try:
+                    wcs = read_wcs(hdul)
+                    info['wcs'] = (_wcs_digest_from_hdul(hdul), wcs)
+                except Exception as e:  # noqa: BLE001 - the exposure deploys without a WCS row
+                    info['wcs_error'] = f'{type(e).__name__}: {e}'
     except Exception:
         pass
     return info
@@ -1007,6 +1027,11 @@ def _build_nircam_plan(field, filters, *, draft, products=None, tiles=None,
                  for t, b, f, kind in png_tasks if kind == 'full'}
 
     fits_tasks = build_fits_upload_tasks(field, exposures, profile)
+    no_wcs = [(k, i.get('wcs_error')) for k, i in sorted(exposures.items()) if not i.get('wcs')]
+    if no_wcs:
+        (filtname, basename), reason = no_wcs[0]
+        warnings.append(f"{len(no_wcs)} exposure(s) without a WCS that can be recorded "
+                        f"(e.g. {filtname}/{basename}: {reason or 'unreadable'})")
     records = []
     for (filtname, basename), info in sorted(exposures.items()):
         dims = full_dims.get((filtname, basename))
@@ -1020,6 +1045,7 @@ def _build_nircam_plan(field, filters, *, draft, products=None, tiles=None,
             'date_obs': info['date_obs'],
             'ra_center': info['ra_center'],
             'dec_center': info['dec_center'],
+            'exposure_time': info.get('exposure_time'),
             'stage': info['stage'],
             'png_path': thumb_r2_keys.get((filtname, basename)),
             'full_png_path': full_r2_keys.get((filtname, basename)),
@@ -1069,6 +1095,8 @@ def _build_nircam_plan(field, filters, *, draft, products=None, tiles=None,
         ],
         manifest_pairs=manifest_pairs,
         records=records,
+        wcs_records=[wcs_record(profile.instrument, field, *key, *info['wcs'])
+                     for key, info in sorted(exposures.items()) if info.get('wcs')],
         mosaics=mosaics,
         cfpipe_version=cfpipe_version,
         cal_version=cal_version,
@@ -1222,6 +1250,7 @@ def _execute_nircam_plan(plan, client, store, config, *, steal_lease=False, chan
 
     # ---- Catalog ------------------------------------------------------------
     print("\nWriting catalog...")
+    insert_exposure_wcs(client, plan.wcs_records)
     n_new = _upsert_exposures(client, plan.records, instrument=instrument)
     print(f"  {len(plan.records):,} exposures ({n_new:,} new)")
 
@@ -1425,6 +1454,29 @@ def _existing_exposure_keys(client, records, batch_size=500, instrument=None):
     return existing
 
 
+def wcs_record(instrument, field, filtname, basename, wcs_hash, wcs):
+    """``(exposure_wcs row, {table_id: wcs_lookup_tables row})`` of one exposure."""
+    return ({'instrument': instrument, 'field': field, 'filter': filtname, 'filename': basename,
+             'wcs_hash': wcs_hash, **wcs.row}, wcs.tables)
+
+
+def insert_exposure_wcs(client, wcs_records, batch_size=500):
+    """Record the WCS of exposures (:func:`wcs_record`), before anything shows it.
+
+    A solution is stored once under its hash and never changed, so one already
+    there is skipped. Rows go in for every exposure on disk, uploaded by this
+    deploy or not: ``campfire push`` sends files without writing the catalog."""
+    tables = {}
+    for _, named in wcs_records:
+        tables.update(named)
+    for table, rows, key, size in (
+            ('wcs_lookup_tables', list(tables.values()), 'table_id', 20),
+            ('exposure_wcs', [row for row, _ in wcs_records],
+             'instrument,field,filter,filename,wcs_hash', batch_size)):
+        for i in range(0, len(rows), size):
+            client.table(table).upsert(rows[i:i + size], on_conflict=key, ignore_duplicates=True).execute()
+
+
 def _upsert_exposures(client, records, batch_size=500, instrument='nircam'):
     """Upsert exposure records, preserving web-triage fields for existing rows.
 
@@ -1476,6 +1528,8 @@ def _upsert_exposures(client, records, batch_size=500, instrument='nircam'):
                 update['ra_center'] = r['ra_center']
             if r.get('dec_center') is not None:
                 update['dec_center'] = r['dec_center']
+            if r.get('exposure_time') is not None:
+                update['exposure_time'] = r['exposure_time']
             update_records.append(update)
         else:
             new = {

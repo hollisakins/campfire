@@ -421,3 +421,37 @@ BEGIN
   PERFORM public.dr_snapshot_build(r.tag) FROM public.dr_releases r WHERE r.scope = 'nirspec' AND r.state = 'published';
   PERFORM set_config('request.jwt.claims', '', true);
 END $$;
+
+-- --- ACS exposures with their WCS (catalog.exposures, catalog.wcs_lookup_tables) ---
+-- The review queue's ACS rows, as a published deploy of the field leaves them:
+-- a file in the registry and the WCS it carries. The 8 pointings step in
+-- declination, so a position is in some of them and not in others.
+WITH dep AS (
+  INSERT INTO public.deployments (field, instrument, status, deployed_by, deployed_at, published_at, completed_at, n_targets)
+  VALUES ('a2744', 'acswfc', 'published', '11111111-1111-1111-1111-111111111111', now() - interval '20 days',
+          now() - interval '20 days', now() - interval '20 days', 8)
+  RETURNING id
+), exp AS (
+  UPDATE public.exposures SET exposure_time = 500 WHERE instrument = 'acswfc' AND field = 'a2744'
+  RETURNING filename, filter
+)
+INSERT INTO public.storage_objects (backend, bucket, storage_key, content_hash, wcs_hash, size_bytes, content_type,
+                                    product_type, instrument, field, filter, deployment_id)
+SELECT 'osn', 'data', format('data/products/acswfc/a2744/%s/%s.fits', filter, filename), 'sha256:' || md5(filename) || md5(filename),
+       'sha256:' || md5(filename || 'wcs') || md5(filename), 168000000, 'application/fits', 'acswfc_exposure', 'acswfc', 'a2744', filter, dep.id
+FROM exp, dep;
+
+INSERT INTO public.wcs_lookup_tables (table_id, naxis1, naxis2, crpix1, crpix2, crval1, crval2, cdelt1, cdelt2, table_values)
+VALUES ('sha256:' || md5('seed x') || md5('seed x'), 2, 2, 1, 1, 1, 1, 4095, 2047, '{0.01,0.02,0.01,0.02}'),
+       ('sha256:' || md5('seed y') || md5('seed y'), 2, 2, 1, 1, 1, 1, 4095, 2047, '{-0.01,-0.01,0.03,0.03}');
+
+INSERT INTO public.exposure_wcs (instrument, field, filter, filename, wcs_hash, naxis1, naxis2, ctype1, ctype2, crpix1, crpix2,
+                                 crval1, crval2, cd1_1, cd1_2, cd2_1, cd2_2, a_order, b_order, sip_a, sip_b, cpdis_tables, footprint)
+SELECT 'acswfc', 'a2744', e.filter, e.filename, so.wcs_hash, 4096, 2048, 'RA---TAN-SIP', 'DEC--TAN-SIP', 2048, 1024,
+       3.586, c.dec, -1.4e-5, 0, 0, 1.4e-5, 2, 2, '{0,0,2e-6,0,-7e-6,0,8e-6,0,0}', '{0,0,-7e-6,0,6e-6,0,-1e-6,0,0}',
+       ARRAY['sha256:' || md5('seed x') || md5('seed x'), 'sha256:' || md5('seed y') || md5('seed y')],
+       ARRAY[3.586 + 0.0331, c.dec - 0.0143, 3.586 - 0.0331, c.dec - 0.0143, 3.586 - 0.0331, c.dec + 0.0143, 3.586 + 0.0331, c.dec + 0.0143]
+FROM (SELECT filename, filter, row_number() OVER (ORDER BY filename) AS i FROM public.exposures
+      WHERE instrument = 'acswfc' AND field = 'a2744') e
+JOIN public.storage_objects so ON so.storage_key = format('data/products/acswfc/a2744/%s/%s.fits', e.filter, e.filename),
+LATERAL (SELECT -30.40 + 0.005 * (e.i - 1) AS dec) c;

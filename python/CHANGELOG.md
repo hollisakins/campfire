@@ -22,6 +22,12 @@ pip install campfire-jwst==X.Y.Z
   and return its rows, up to 50,000. They read what your account can read,
   proprietary programs included. This replaces the passwordless Postgres login
   at `db.campfire-jwst.org`, which is retired.
+- **Which exposures cover a position, and their WCS.** `cf.query_exposures(ra,
+  dec, radius=..., fields=..., filters=..., instruments=...)` lists the
+  calibrated imaging exposures there, and `cf.exposure_wcs(row)` makes an
+  astropy WCS of one without downloading it. Both read the new SQL tables
+  `exposures` and `wcs_lookup_tables`. Deploys of imaging record the WCS and
+  exposure time of every exposure (#309).
 - **An account that reads the data releases only is told so.** Where a server
   keeps the live catalog to internal accounts, `campfire sync` and
   `campfire pull` stop with the server's message, and the client raises

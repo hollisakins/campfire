@@ -2,7 +2,7 @@
  "_comment": "The CAMPFIRE data model: every table of the live catalog (the views of schema catalog) and of a data release, with its columns, types, units and descriptions. Source of truth; scripts/sync_model.py generates supabase/schemas/catalog.sql and python/campfire/model.json from it (--check fails on drift). catalog_version is the live catalog's (major, minor) (catalog_model_version(), catalog.model_version). types maps each model type to its SQL type in a release schema (release_sql), the SQL types a catalog view may give it (live_sql) and its ECSV datatype; a list is written to ECSV as a comma-separated string. A table: description, key, models (the data models that hold it), surfaces ('catalog': a view in schema catalog; 'release': a table of a release), catalog (the view's distinct_on, from, where, group_by and order_by, as SQL) and release (how a release builds it: an export stream, or the builder that makes its rows, with explode (one row per entry of a nested map), group (one row per distinct key), wide (a <key>_<field> column per key of a nested map) and drop (wire keys left out; any other wire key the model does not read fails the build); python/campfire/model.py applies them) or, on a table of the catalog alone, wire (how the mirror shapes the sync stream's rows: explode, as above). A column: name, type, unit (null: dimensionless or not applicable), description, kind (direct: a column of one table; join: a column of a joined table; computed) and sql (its expression in the view), optional values / bits (an enumeration / a bitmask), references (the table and column it refers to), surfaces (when narrower than its table's) and release.from (the export key it is read from, when that differs from its name).",
  "catalog_version": {
   "major": 3,
-  "minor": 0
+  "minor": 1
  },
  "types": {
   "int64": {
@@ -2610,6 +2610,396 @@
      "description": "Area of the sky the field's mosaics cover.",
      "kind": "direct",
      "sql": "f.coverage_area_arcmin2"
+    }
+   ]
+  },
+  "exposures": {
+   "description": "One row per calibrated imaging exposure (one detector) that can be downloaded, with its WCS: the exposures the mosaics are built from. Some of them are left out of every mosaic (excluded). The WCS columns are the FITS keywords of the same names and describe the file as it downloads; campfire.exposure_wcs.to_wcs makes an astropy WCS of a row.",
+   "key": [
+    "instrument",
+    "field",
+    "filter",
+    "exposure"
+   ],
+   "models": [],
+   "surfaces": [
+    "catalog"
+   ],
+   "catalog": {
+    "from": [
+     "public.exposures e",
+     "JOIN public.storage_objects so ON so.storage_key = 'data/products/' || e.instrument || '/' || e.field || '/' || e.filter || '/' || e.filename || '.fits' AND so.root = 'live' AND so.status = 'active'",
+     "JOIN public.deployments d ON d.id = so.deployment_id AND d.status = 'published' AND d.field IS NOT NULL",
+     "LEFT JOIN public.exposure_wcs w ON w.instrument = e.instrument AND w.field = e.field AND w.filter = e.filter AND w.filename = e.filename AND w.wcs_hash = so.wcs_hash"
+    ],
+    "where": "(SELECT public.sql_reader_programs()) IS NOT NULL"
+   },
+   "columns": [
+    {
+     "name": "instrument",
+     "type": "string",
+     "unit": null,
+     "description": "Instrument of the exposure (nircam, miri, ...).",
+     "kind": "direct",
+     "sql": "e.instrument"
+    },
+    {
+     "name": "telescope",
+     "type": "string",
+     "unit": null,
+     "description": "Telescope the instrument is on (JWST, HST).",
+     "kind": "computed",
+     "sql": "CASE e.instrument WHEN 'nircam' THEN 'JWST' WHEN 'miri' THEN 'JWST' WHEN 'acswfc' THEN 'HST' WHEN 'wfc3ir' THEN 'HST' END"
+    },
+    {
+     "name": "field",
+     "type": "string",
+     "unit": null,
+     "description": "Field the exposure was reduced for (fields.field).",
+     "kind": "direct",
+     "sql": "e.field",
+     "references": {
+      "table": "fields",
+      "column": "field"
+     }
+    },
+    {
+     "name": "filter",
+     "type": "string",
+     "unit": null,
+     "description": "Filter of the exposure.",
+     "kind": "direct",
+     "sql": "e.filter"
+    },
+    {
+     "name": "exposure",
+     "type": "string",
+     "unit": null,
+     "description": "File name of the calibrated exposure (mosaic_inputs.exposure).",
+     "kind": "computed",
+     "sql": "e.filename || '.fits'"
+    },
+    {
+     "name": "path",
+     "type": "string",
+     "unit": null,
+     "description": "Path of the file.",
+     "kind": "computed",
+     "sql": "regexp_replace(so.storage_key, '^data/products/', '')"
+    },
+    {
+     "name": "size_bytes",
+     "type": "int64",
+     "unit": "byte",
+     "description": "Size of the file.",
+     "kind": "join",
+     "sql": "so.size_bytes"
+    },
+    {
+     "name": "detector",
+     "type": "string",
+     "unit": null,
+     "description": "Detector of the exposure.",
+     "kind": "direct",
+     "sql": "e.detector"
+    },
+    {
+     "name": "visit",
+     "type": "string",
+     "unit": null,
+     "description": "Visit of the exposure.",
+     "kind": "direct",
+     "sql": "e.visit"
+    },
+    {
+     "name": "date_obs",
+     "type": "string",
+     "unit": null,
+     "description": "Date of the exposure (UTC), from its header.",
+     "kind": "computed",
+     "sql": "to_char(e.date_obs, 'YYYY-MM-DD')"
+    },
+    {
+     "name": "exposure_time",
+     "type": "float64",
+     "unit": "s",
+     "description": "Exposure time, from the header.",
+     "kind": "direct",
+     "sql": "e.exposure_time"
+    },
+    {
+     "name": "excluded",
+     "type": "bool",
+     "unit": null,
+     "description": "Whether the exposure is left out of the mosaics.",
+     "kind": "computed",
+     "sql": "e.review_status = 'excluded'"
+    },
+    {
+     "name": "mask_regions",
+     "type": "string",
+     "unit": null,
+     "description": "Regions masked by hand or found by the pipeline, as JSON: polygons in pixels of the image, counted from 1. The file carries the same mask (CFMASK).",
+     "kind": "computed",
+     "sql": "e.mask_regions::text"
+    },
+    {
+     "name": "naxis1",
+     "type": "int64",
+     "unit": "pix",
+     "description": "Width of the image.",
+     "kind": "join",
+     "sql": "w.naxis1"
+    },
+    {
+     "name": "naxis2",
+     "type": "int64",
+     "unit": "pix",
+     "description": "Height of the image.",
+     "kind": "join",
+     "sql": "w.naxis2"
+    },
+    {
+     "name": "ctype1",
+     "type": "string",
+     "unit": null,
+     "description": "Projection of the first axis.",
+     "kind": "join",
+     "sql": "w.ctype1"
+    },
+    {
+     "name": "ctype2",
+     "type": "string",
+     "unit": null,
+     "description": "Projection of the second axis.",
+     "kind": "join",
+     "sql": "w.ctype2"
+    },
+    {
+     "name": "crpix1",
+     "type": "float64",
+     "unit": "pix",
+     "description": "Reference pixel along the first axis, counted from 1.",
+     "kind": "join",
+     "sql": "w.crpix1"
+    },
+    {
+     "name": "crpix2",
+     "type": "float64",
+     "unit": "pix",
+     "description": "Reference pixel along the second axis, counted from 1.",
+     "kind": "join",
+     "sql": "w.crpix2"
+    },
+    {
+     "name": "crval1",
+     "type": "float64",
+     "unit": "deg",
+     "description": "Right ascension of the reference pixel (ICRS).",
+     "kind": "join",
+     "sql": "w.crval1"
+    },
+    {
+     "name": "crval2",
+     "type": "float64",
+     "unit": "deg",
+     "description": "Declination of the reference pixel (ICRS).",
+     "kind": "join",
+     "sql": "w.crval2"
+    },
+    {
+     "name": "cd1_1",
+     "type": "float64",
+     "unit": "deg/pix",
+     "description": "Element 1,1 of the linear transformation.",
+     "kind": "join",
+     "sql": "w.cd1_1"
+    },
+    {
+     "name": "cd1_2",
+     "type": "float64",
+     "unit": "deg/pix",
+     "description": "Element 1,2 of the linear transformation.",
+     "kind": "join",
+     "sql": "w.cd1_2"
+    },
+    {
+     "name": "cd2_1",
+     "type": "float64",
+     "unit": "deg/pix",
+     "description": "Element 2,1 of the linear transformation.",
+     "kind": "join",
+     "sql": "w.cd2_1"
+    },
+    {
+     "name": "cd2_2",
+     "type": "float64",
+     "unit": "deg/pix",
+     "description": "Element 2,2 of the linear transformation.",
+     "kind": "join",
+     "sql": "w.cd2_2"
+    },
+    {
+     "name": "a_order",
+     "type": "int64",
+     "unit": null,
+     "description": "Order of the SIP distortion along the first axis. Empty without one.",
+     "kind": "join",
+     "sql": "w.a_order"
+    },
+    {
+     "name": "b_order",
+     "type": "int64",
+     "unit": null,
+     "description": "Order of the SIP distortion along the second axis. Empty without one.",
+     "kind": "join",
+     "sql": "w.b_order"
+    },
+    {
+     "name": "sip_a",
+     "type": "list<float64>",
+     "unit": null,
+     "description": "SIP coefficients of the first axis: A_p_q is element p * (a_order + 1) + q, counted from 0.",
+     "kind": "join",
+     "sql": "w.sip_a"
+    },
+    {
+     "name": "sip_b",
+     "type": "list<float64>",
+     "unit": null,
+     "description": "SIP coefficients of the second axis: B_p_q is element p * (b_order + 1) + q, counted from 0.",
+     "kind": "join",
+     "sql": "w.sip_b"
+    },
+    {
+     "name": "cpdis_tables",
+     "type": "list",
+     "unit": null,
+     "description": "Lookup tables of the distortion the polynomial leaves, one per axis (HST ACS only; wcs_lookup_tables.table_id).",
+     "kind": "join",
+     "sql": "w.cpdis_tables",
+     "references": {
+      "table": "wcs_lookup_tables",
+      "column": "table_id"
+     }
+    },
+    {
+     "name": "d2im_tables",
+     "type": "list",
+     "unit": null,
+     "description": "Lookup tables of the detector-to-image correction, one per axis (HST ACS only; wcs_lookup_tables.table_id).",
+     "kind": "join",
+     "sql": "w.d2im_tables",
+     "references": {
+      "table": "wcs_lookup_tables",
+      "column": "table_id"
+     }
+    },
+    {
+     "name": "footprint",
+     "type": "list<float64>",
+     "unit": "deg",
+     "description": "Outline of the image on the sky: the right ascension and declination of its four corners, in order around it. footprint_distance(footprint, ra, dec) is the distance in degrees from a position to it, 0 inside.",
+     "kind": "join",
+     "sql": "w.footprint"
+    }
+   ]
+  },
+  "wcs_lookup_tables": {
+   "description": "Distortion lookup tables that the WCS of some exposures names (HST ACS). Joins to exposures on cpdis_tables and d2im_tables.",
+   "key": [
+    "table_id"
+   ],
+   "models": [],
+   "surfaces": [
+    "catalog"
+   ],
+   "catalog": {
+    "from": [
+     "public.wcs_lookup_tables lt"
+    ],
+    "where": "(SELECT public.sql_reader_programs()) IS NOT NULL"
+   },
+   "columns": [
+    {
+     "name": "table_id",
+     "type": "string",
+     "unit": null,
+     "description": "Identifier of the table: the digest of its content.",
+     "kind": "direct",
+     "sql": "lt.table_id"
+    },
+    {
+     "name": "naxis1",
+     "type": "int64",
+     "unit": null,
+     "description": "Width of the table.",
+     "kind": "direct",
+     "sql": "lt.naxis1"
+    },
+    {
+     "name": "naxis2",
+     "type": "int64",
+     "unit": null,
+     "description": "Height of the table.",
+     "kind": "direct",
+     "sql": "lt.naxis2"
+    },
+    {
+     "name": "crpix1",
+     "type": "float64",
+     "unit": null,
+     "description": "Reference element along the first axis, counted from 1.",
+     "kind": "direct",
+     "sql": "lt.crpix1"
+    },
+    {
+     "name": "crpix2",
+     "type": "float64",
+     "unit": null,
+     "description": "Reference element along the second axis, counted from 1.",
+     "kind": "direct",
+     "sql": "lt.crpix2"
+    },
+    {
+     "name": "crval1",
+     "type": "float64",
+     "unit": "pix",
+     "description": "Image pixel at the reference element, first axis.",
+     "kind": "direct",
+     "sql": "lt.crval1"
+    },
+    {
+     "name": "crval2",
+     "type": "float64",
+     "unit": "pix",
+     "description": "Image pixel at the reference element, second axis.",
+     "kind": "direct",
+     "sql": "lt.crval2"
+    },
+    {
+     "name": "cdelt1",
+     "type": "float64",
+     "unit": "pix",
+     "description": "Image pixels per element along the first axis.",
+     "kind": "direct",
+     "sql": "lt.cdelt1"
+    },
+    {
+     "name": "cdelt2",
+     "type": "float64",
+     "unit": "pix",
+     "description": "Image pixels per element along the second axis.",
+     "kind": "direct",
+     "sql": "lt.cdelt2"
+    },
+    {
+     "name": "table_values",
+     "type": "list<float64>",
+     "unit": "pix",
+     "description": "The corrections, row by row.",
+     "kind": "direct",
+     "sql": "lt.table_values"
     }
    ]
   }

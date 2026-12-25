@@ -308,6 +308,28 @@ t = cf.sql("""
 
 `t.meta['truncated']` is true when more than 50,000 rows matched.
 
+<!-- live -->
+
+### `query_exposures()`
+
+The calibrated imaging exposures that cover a position, with their WCS. `radius` (arcseconds) also returns those that come that close to it. Without a position, all of a field, filter or instrument is returned.
+
+```python
+t = cf.query_exposures(34.5, -5.2, filters='f444w')
+t = cf.query_exposures(34.5, -5.2, radius=2, fields='uds', instruments=['nircam', 'miri'])
+```
+
+`exposure_wcs()` makes an `astropy.wcs.WCS` of a row, distortion included, without downloading the file:
+
+```python
+wcs = cf.exposure_wcs(t[0])
+x, y = wcs.all_world2pix(34.5, -5.2, 0)
+```
+
+Exposures left out of the mosaics are returned with `include_excluded=True`. The columns are those of the SQL table `exposures`.
+
+<!-- /live -->
+
 ### `iter_objects()` and `iter_spectra()`
 
 Return every matching row, one at a time. They take the filters of `query_objects` and `query_spectra`.

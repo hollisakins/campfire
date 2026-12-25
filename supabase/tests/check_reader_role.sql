@@ -60,9 +60,10 @@ DECLARE
   -- public: the registry rows of releases (public.releases is the registry
   -- view, check_dr_index.sql), under the reader_select_dr_* policies
   allow text[] := ARRAY['dr_releases','dr_mosaics','dr_fields','dr_manifest','dr_docs','dr_errata','releases'];
-  -- the functions the catalog views call: pure SQL over their arguments, and
-  -- the programs of the connection
-  allow_fn text[] := ARRAY['line_fit_stale_spectrum', 'redshift_source_rule', 'sql_reader_programs'];
+  -- the functions the catalog views call (and footprint_distance, for a
+  -- caller's own SQL): pure SQL over their arguments, and the programs of the
+  -- connection
+  allow_fn text[] := ARRAY['footprint_distance', 'line_fit_stale_spectrum', 'redshift_source_rule', 'sql_reader_programs'];
   got text[]; want text[]; n int; bad text;
 BEGIN
   -- public: exactly the allowlist, and no column of any other relation
@@ -219,6 +220,15 @@ FROM targets t WHERE t.target_name IN ('zzz-rr-t-pub', 'zzz-rr-t-priv', 'zzz-rr-
 INSERT INTO mosaics (field, tile, filter, pixel_scale, extension, epoch, file_path, deploy_status) VALUES
   ('zzz_rr_field', 'a', 'f444w', 0.03, 'sci', 'e1', '/tmp/zzz_rr_pub.fits', 'published'),
   ('zzz_rr_field', 'a', 'f200w', 0.03, 'sci', 'e1', '/tmp/zzz_rr_draft.fits', 'draft');
+INSERT INTO deployments (id, field, instrument, status) VALUES
+  (990011, 'zzz_rr_field', 'nircam', 'published'), (990012, 'zzz_rr_field', 'nircam', 'draft');
+INSERT INTO exposures (field, filter, detector, filename) VALUES
+  ('zzz_rr_field', 'f444w', 'nrcalong', 'zzz_rr_exp'), ('zzz_rr_field', 'f444w', 'nrcalong', 'zzz_rr_exp_draft');
+INSERT INTO storage_objects (backend, bucket, storage_key, content_hash, size_bytes, content_type, product_type, instrument, field, filter, deployment_id) VALUES
+  ('osn', 'data', 'data/products/nircam/zzz_rr_field/f444w/zzz_rr_exp.fits', 'sha256:rr1', 1, 'application/fits', 'nircam_exposure', 'nircam', 'zzz_rr_field', 'f444w', 990011),
+  ('osn', 'data', 'data/products/nircam/zzz_rr_field/f444w/zzz_rr_exp_draft.fits', 'sha256:rr2', 1, 'application/fits', 'nircam_exposure', 'nircam', 'zzz_rr_field', 'f444w', 990012);
+INSERT INTO wcs_lookup_tables (table_id, naxis1, naxis2, crpix1, crpix2, crval1, crval2, cdelt1, cdelt2, table_values)
+VALUES ('sha256:rr', 1, 1, 0, 0, 0, 0, 1, 1, '{0}');
 
 DO $$
 BEGIN
@@ -276,6 +286,8 @@ DECLARE
     ['fields',          $q$SELECT count(*) FROM fields WHERE field = 'zzz_rr_field'$q$,                           '1'],
     ['mosaics',         $q$SELECT count(*) FROM mosaics WHERE field = 'zzz_rr_field'$q$,                          '1'],
     ['mosaics:draft',   $q$SELECT count(*) FROM mosaics WHERE field = 'zzz_rr_field' AND filter = 'f200w'$q$,     '0'],
+    ['exposures',       $q$SELECT count(*) FROM exposures WHERE field = 'zzz_rr_field'$q$,                        '1'],
+    ['exposures:draft', $q$SELECT count(*) FROM exposures WHERE exposure = 'zzz_rr_exp_draft.fits'$q$,            '0'],
     ['objects',         $q$SELECT count(*) FROM objects WHERE object_name LIKE 'ZZZ-RR-%'$q$,                     '3'],
     ['objects:which',   $q$SELECT count(*) FROM objects WHERE object_name IN ('ZZZ-RR-PUB', 'ZZZ-RR-MIXED', 'ZZZ-RR-MIXED-ALLPUB')$q$, '3'],
     ['spectra',         $q$SELECT count(*) FROM spectra WHERE target_name LIKE 'zzz-rr-%'$q$,                     '4'],
@@ -356,6 +368,10 @@ DECLARE
      $q$SELECT sh.shutter_id FROM public.shutters sh JOIN public.targets t ON t.target_name = sh.target_name WHERE t.is_public AND t.has_published_spectrum$q$],
     ['mosaics', '(instrument, field, tile, filter, pixel_scale, epoch)',
      $q$SELECT DISTINCT (ms.instrument, ms.field, ms.tile, ms.filter, ms.pixel_scale, NULLIF(ms.epoch, '')) FROM public.mosaics ms WHERE ms.deploy_status = 'published'$q$],
+    ['exposures', '(instrument, field, filter, exposure)',
+     $q$SELECT (e.instrument, e.field, e.filter, e.filename || '.fits') FROM public.exposures e JOIN public.storage_objects so ON so.storage_key = concat_ws('/', 'data/products', e.instrument, e.field, e.filter, e.filename || '.fits') JOIN public.deployments d ON d.id = so.deployment_id WHERE so.status = 'active' AND d.status = 'published' AND d.field IS NOT NULL$q$],
+    ['wcs_lookup_tables', 'table_id',
+     $q$SELECT lt.table_id FROM public.wcs_lookup_tables lt$q$],
     ['fields', 'field',
      $q$SELECT f.field FROM public.fields f WHERE EXISTS (SELECT 1 FROM public.mosaics ms WHERE ms.field = f.field AND ms.deploy_status = 'published')$q$]
   ];

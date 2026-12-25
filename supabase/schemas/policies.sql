@@ -1050,6 +1050,36 @@ CREATE POLICY "admin_update_exposures"
 
 
 -- =============================================================================
+-- exposure_wcs, wcs_lookup_tables (admin-only; readers use the catalog views).
+-- Rows are written once: no update or delete policy.
+-- =============================================================================
+
+ALTER TABLE exposure_wcs ENABLE ROW LEVEL SECURITY;
+
+DROP POLICY IF EXISTS "admin_select_exposure_wcs" ON exposure_wcs;
+CREATE POLICY "admin_select_exposure_wcs"
+  ON exposure_wcs FOR SELECT TO authenticated
+  USING ((SELECT public.is_admin()));
+
+DROP POLICY IF EXISTS "admin_insert_exposure_wcs" ON exposure_wcs;
+CREATE POLICY "admin_insert_exposure_wcs"
+  ON exposure_wcs FOR INSERT TO authenticated
+  WITH CHECK ((SELECT public.is_admin()));
+
+ALTER TABLE wcs_lookup_tables ENABLE ROW LEVEL SECURITY;
+
+DROP POLICY IF EXISTS "admin_select_wcs_lookup_tables" ON wcs_lookup_tables;
+CREATE POLICY "admin_select_wcs_lookup_tables"
+  ON wcs_lookup_tables FOR SELECT TO authenticated
+  USING ((SELECT public.is_admin()));
+
+DROP POLICY IF EXISTS "admin_insert_wcs_lookup_tables" ON wcs_lookup_tables;
+CREATE POLICY "admin_insert_wcs_lookup_tables"
+  ON wcs_lookup_tables FOR INSERT TO authenticated
+  WITH CHECK ((SELECT public.is_admin()));
+
+
+-- =============================================================================
 -- nirspec_rate_exposures (admin-only — NIRSpec rate-mask triage, design §3.2)
 -- =============================================================================
 

@@ -14770,6 +14770,37 @@ REVOKE ALL ON FUNCTION public.dr_public_programs(text) FROM PUBLIC, anon, authen
 GRANT EXECUTE ON FUNCTION public.dr_public_programs(text) TO service_role;
 
 
+-- Distance on the sky, in degrees, from a position to a footprint (ra, dec of
+-- its corners, in order around it): 0 inside it. The corners are projected onto
+-- the plane tangent at the position, where a great circle is a straight line and
+-- the distance from the origin is the tangent of the angle, so neither RA 0 nor
+-- a pole is special. A footprint with a corner more than 5 degrees away is not
+-- projected: its distance is that to its nearest corner. The plane is in units of
+-- 1e-6, because Postgres's geometric types take 1e-6 for zero, areas included: in
+-- plain tangents a position 10 arcsec off a detector counts as on it. For any query over
+-- catalog.exposures (and a release's tables): plain IMMUTABLE SQL, no table read.
+CREATE OR REPLACE FUNCTION public.footprint_distance(
+  footprint double precision[], ra double precision, "dec" double precision
+) RETURNS double precision
+LANGUAGE sql IMMUTABLE STRICT PARALLEL SAFE
+AS $$
+  SELECT CASE
+    WHEN count(*) < 3 THEN NULL
+    WHEN min(c) < cosd(5) THEN acosd(least(max(c), 1))
+    ELSE atand((point(0, 0) <-> ('(' || string_agg(format('(%s,%s)', 1e6 * x / nullif(c, 0), 1e6 * y / nullif(c, 0)), ',' ORDER BY i) || ')')::polygon) / 1e6)
+  END
+  FROM (
+    SELECT i, cosd(d) * sind(a - ra) AS x,
+           cosd("dec") * sind(d) - sind("dec") * cosd(d) * cosd(a - ra) AS y,
+           sind("dec") * sind(d) + cosd("dec") * cosd(d) * cosd(a - ra) AS c
+    FROM (SELECT i, footprint[2 * i - 1] AS a, footprint[2 * i] AS d
+          FROM generate_series(1, cardinality(footprint) / 2) i) corner
+  ) projected
+$$;
+COMMENT ON FUNCTION public.footprint_distance(double precision[], double precision, double precision) IS 'Distance on the sky (degrees) from a position to a footprint (ra, dec of its corners): 0 inside it.';
+REVOKE ALL ON FUNCTION public.footprint_distance(double precision[], double precision, double precision) FROM PUBLIC, anon;
+GRANT EXECUTE ON FUNCTION public.footprint_distance(double precision[], double precision, double precision) TO authenticated, service_role, campfire_reader;
+
 -- -----------------------------------------------------------------------------
 -- Where an object's redshift comes from, as a reader of some of its spectra
 -- can trace it. The redshift and grade are the collaboration's, whichever

@@ -174,6 +174,13 @@ published to PyPI when that PR merges.
   detectors aligned where 624 were. On the dense catalog itself no solution
   moves by more than 0.1 mas.
 
+- **Align rejects a solution that the FITS header cannot hold, and the WCS hash
+  covers ACS lookup tables.** When the SIP fit of a new solution failed, align
+  wrote the solution and left the header with the WCS before it, so the file
+  said two things. It now leaves the WCS as it was and stamps the exposure
+  NOT_ALIGNED. The WCS hash of an ACS exposure now includes its `WCSDVARR` and
+  `D2IMARR` tables: ACS mosaics are rebuilt and ACS exposures sent again once.
+  Hashes of other instruments are unchanged (#309).
 - **Align rejects a fit that stretches the field, and one exposure no longer
   stops a run.** A visit's fit (`visit_fitgeom = "general"`) whose matches do
   not constrain scale and skew, such as the same two stars in every dither,
