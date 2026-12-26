@@ -26,7 +26,7 @@ export const CoordinateDisplay: React.FC<CoordinateDisplayProps> = ({ ra, dec })
   };
 
   return (
-    <div className="flex items-center gap-2 text-sm">
+    <div className="flex flex-wrap items-center gap-x-2 text-sm">
       <span className="text-text-secondary">Coordinates:</span>
 
       {/* Decimal Degrees */}
@@ -35,7 +35,7 @@ export const CoordinateDisplay: React.FC<CoordinateDisplayProps> = ({ ra, dec })
         className="inline-flex items-center gap-1 hover:bg-card-hover px-2 py-1 rounded transition-colors group"
         title="Click to copy decimal coordinates"
       >
-        <span className="font-mono text-text-primary">
+        <span className="font-mono whitespace-nowrap text-text-primary">
           {coords.decimal.combined}
         </span>
         {copiedDecimal ? (
@@ -51,7 +51,7 @@ export const CoordinateDisplay: React.FC<CoordinateDisplayProps> = ({ ra, dec })
         className="inline-flex items-center gap-1 hover:bg-card-hover px-2 py-1 rounded transition-colors group"
         title="Click to copy sexagesimal coordinates"
       >
-        <span className="font-mono text-text-primary">
+        <span className="font-mono whitespace-nowrap text-text-primary">
           {coords.sexagesimal.combined}
         </span>
         {copiedSexagesimal ? (

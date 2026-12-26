@@ -1,7 +1,7 @@
 'use client';
 
 import React, { Suspense, use, useState, useMemo, useCallback, useRef, useEffect } from 'react';
-import { useSearchParams } from 'next/navigation';
+import { useRouter, useSearchParams } from 'next/navigation';
 import type { ObjectHeader, ObjectMemberTarget, ObjectPhotometry, Spectrum } from '@/lib/types';
 import { MEMBER_COLORS, GRATINGS, disperserLabel } from '@/lib/types';
 import { useInspectionState, type InspectionInitialData } from '@/lib/hooks/useInspectionState';
@@ -229,6 +229,13 @@ export const UnifiedObjectPage: React.FC<UnifiedObjectPageProps> = ({ object, ph
 
   const inspection = useInspectionState(object.object_id, initialInspection);
 
+  // A saved inspection changes values all over the page: ask the server for them again.
+  const router = useRouter();
+  const { saveSuccess } = inspection;
+  useEffect(() => {
+    if (saveSuccess) router.refresh();
+  }, [saveSuccess, router]);
+
   // Reset inspection + expansion when navigating between objects.
   const prevObjectIdRef = useRef(object.object_id);
   useEffect(() => {
@@ -265,7 +272,7 @@ export const UnifiedObjectPage: React.FC<UnifiedObjectPageProps> = ({ object, ph
   return (
     <ReleaseFilesProvider value={releaseFiles}>
     <div>
-      <div className="flex flex-col lg:flex-row gap-6 pb-24">
+      <div className="flex flex-col lg:flex-row gap-6 pb-56 md:pb-24">
         {/* Cutout (+ members control panel on desktop). ONE mount: the cutout
             used to be rendered twice — a `hidden lg:block` desktop copy and a
             `lg:hidden` mobile copy — and React runs both trees' effects, so
@@ -334,7 +341,7 @@ export const UnifiedObjectPage: React.FC<UnifiedObjectPageProps> = ({ object, ph
                 {object.n_targets === 1 ? '1 observation' : `${object.n_targets} observations`}
               </span>
             </div>
-            <div className="flex items-center gap-4 mb-3">
+            <div className="flex flex-wrap items-center gap-x-4 gap-y-2 mb-3">
               <CoordinateDisplay ra={object.ra} dec={object.dec} />
               <ShowOnMapLink ra={object.ra} dec={object.dec} field={object.field} objectId={object.object_name} />
             </div>
@@ -345,7 +352,7 @@ export const UnifiedObjectPage: React.FC<UnifiedObjectPageProps> = ({ object, ph
                 redshiftQuality={object.redshift_quality}
                 numGratings={object.gratings.length}
               />
-              <div className="flex gap-4">
+              <div className="flex flex-wrap gap-4">
                 {downloadableSpectra.length > 0 && <DownloadButtons spectra={downloadableSpectra} targetId={object.object_name} />}
                 <CopyLinkButton
                   targetId={object.object_name}

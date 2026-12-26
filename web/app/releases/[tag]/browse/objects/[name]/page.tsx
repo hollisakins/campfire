@@ -1,6 +1,12 @@
+import type { Metadata } from 'next';
 import { SourceObjectPage } from '@/components/sources/SourceObjectPage';
 
 export const dynamic = 'force-dynamic';
+
+export async function generateMetadata({ params }: { params: Promise<{ tag: string; name: string }> }): Promise<Metadata> {
+  const { tag, name } = await params;
+  return { title: `${decodeURIComponent(name)} - ${decodeURIComponent(tag)} - CAMPFIRE` };
+}
 
 export default async function ReleaseObjectPage({
   params, searchParams,

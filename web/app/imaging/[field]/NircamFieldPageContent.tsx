@@ -683,7 +683,7 @@ export function NircamFieldPageContent({ field, release, onMap = false }: Nircam
             // versioned names; only files the release holds archived.
             scriptRelease && (
               <div className="mb-4">
-                <CurlScriptGenerator selectedImages={releaseSelection} release={scriptRelease} publicUrls={release?.downloads} />
+                <CurlScriptGenerator selectedImages={releaseSelection} release={scriptRelease} />
               </div>
             )
           )}

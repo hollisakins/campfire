@@ -11,13 +11,19 @@ import {
   Check,
   ToggleLeft,
   ToggleRight,
-  Trash2,
   RefreshCw,
 } from 'lucide-react';
 import type { AccessCode, Program } from '@/lib/types';
 
 interface CodeWithRedemptions extends AccessCode {
   code_redemptions?: { id: string; user_id: string; redeemed_at: string }[];
+}
+
+function codeStatus(code: AccessCode): string {
+  if (!code.is_active) return 'Disabled';
+  if (code.expires_at && new Date(code.expires_at) < new Date()) return 'Expired';
+  if (code.max_uses !== null && code.use_count >= code.max_uses) return 'Used up';
+  return 'Active';
 }
 
 export default function AdminCodesPage() {
@@ -181,27 +187,6 @@ export default function AdminCodesPage() {
       fetchCodes();
     } catch (err) {
       alert(err instanceof Error ? err.message : 'Failed to update code');
-    }
-  };
-
-  const deleteCode = async (code: CodeWithRedemptions) => {
-    if (!confirm(`Delete code "${code.code}"? This cannot be undone.`)) {
-      return;
-    }
-
-    try {
-      const response = await fetch(`/api/codes/${code.id}`, {
-        method: 'DELETE',
-      });
-
-      if (!response.ok) {
-        const data = await response.json();
-        throw new Error(data.error || 'Failed to delete code');
-      }
-
-      fetchCodes();
-    } catch (err) {
-      alert(err instanceof Error ? err.message : 'Failed to delete code');
     }
   };
 
@@ -432,7 +417,7 @@ export default function AdminCodesPage() {
                     {code.description || '—'}
                   </td>
                   <td className="px-6 py-4 text-sm text-text-primary">
-                    {code.grants_all_programs ? 'All proprietary programs' : 'Specific'}
+                    {code.grants_all_programs ? 'All proprietary programs' : (code.program_slugs ?? []).join(', ') || '—'}
                   </td>
                   <td className="px-6 py-4 text-sm text-text-primary">
                     {code.use_count}
@@ -444,12 +429,12 @@ export default function AdminCodesPage() {
                   <td className="px-6 py-4">
                     <span
                       className={`inline-flex px-2 py-1 text-xs font-medium rounded-full ${
-                        code.is_active
+                        codeStatus(code) === 'Active'
                           ? 'bg-green-100 dark:bg-green-900 text-green-800 dark:text-green-300'
                           : 'bg-surface-2 text-text-primary dark:text-text-secondary'
                       }`}
                     >
-                      {code.is_active ? 'Active' : 'Disabled'}
+                      {codeStatus(code)}
                     </span>
                   </td>
                   <td className="px-6 py-4 text-right">
@@ -464,13 +449,6 @@ export default function AdminCodesPage() {
                         ) : (
                           <ToggleLeft className="w-5 h-5" />
                         )}
-                      </button>
-                      <button
-                        onClick={() => deleteCode(code)}
-                        className="text-text-secondary hover:text-red-600 dark:hover:text-red-400 transition-colors"
-                        title="Delete"
-                      >
-                        <Trash2 className="w-5 h-5" />
                       </button>
                     </div>
                   </td>

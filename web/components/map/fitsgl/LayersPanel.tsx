@@ -67,7 +67,7 @@ export function LayersPanel({
       <h4 className={PANEL_CAP}>Layers</h4>
       {overlays && <ToggleRow label={`NIRSpec objects (${markerCount})`} on={showMarkers} onToggle={onToggleMarkers} />}
       {overlays && <ToggleRow
-        label={`MSA shutters (${shutterCount})`}
+        label={showShutters ? `MSA shutters (${shutterCount})` : 'MSA shutters'}
         on={shuttersAvailable ? showShutters : false}
         onToggle={onToggleShutters ?? (() => {})}
         disabled={!shuttersAvailable}

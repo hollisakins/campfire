@@ -34,6 +34,7 @@ import {
   pointingsToDs9,
   downloadBlob,
 } from '@/lib/pointings';
+import { mixedAccess } from '@/components/metadata/mixed-access';
 import type { ProgramOverview, ObservationOverview } from '@/lib/server/programs';
 
 function applyProgramFilters(
@@ -169,10 +170,16 @@ function MetadataPageContent() {
   const setTab = (tab: MetadataTab) => setFilters((prev) => ({ ...prev, tab }));
 
   // Recency is relative to now, a live notion; on a release or snapshot it
-  // is not offered and a value carried in the URL is ignored.
+  // is not offered and a value carried in the URL is ignored; so is public or
+  // restricted where every program is the same.
+  const showAccess = useMemo(() => mixedAccess(programs), [programs]);
   const effectiveFilters = useMemo(
-    () => (readOnly && debouncedFilters.recency_days !== null ? { ...debouncedFilters, recency_days: null } : debouncedFilters),
-    [debouncedFilters, readOnly]
+    () => ({
+      ...debouncedFilters,
+      recency_days: readOnly ? null : debouncedFilters.recency_days,
+      is_public: showAccess ? debouncedFilters.is_public : null,
+    }),
+    [debouncedFilters, readOnly, showAccess]
   );
 
   const filteredPrograms = useMemo(
@@ -293,7 +300,7 @@ function MetadataPageContent() {
           {loading ? (
             <LoadingState label="Loading programs..." />
           ) : (
-            <ProgramsList programs={filteredPrograms} />
+            <ProgramsList programs={filteredPrograms} showAccess={showAccess} />
           )}
         </TabsContent>
 

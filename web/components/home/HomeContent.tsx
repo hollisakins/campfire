@@ -124,7 +124,7 @@ export function HomeContent() {
                     </h3>
                   </div>
                   <p className="text-text-secondary text-sm mb-4">
-                    Learn about the data products, inspection workflow, and how to use the archive.
+                    Learn about the data products and how to use the archive.
                   </p>
                   <Link href="/docs">
                     <Button variant="ghost" size="sm">

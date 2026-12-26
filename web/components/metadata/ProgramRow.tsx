@@ -45,9 +45,10 @@ function formatGratings(gratings: string[]): string {
 
 interface ProgramRowProps {
   program: ProgramOverview;
+  showAccess: boolean;
 }
 
-export const ProgramRow: React.FC<ProgramRowProps> = ({ program }) => {
+export const ProgramRow: React.FC<ProgramRowProps> = ({ program, showAccess }) => {
   const router = useRouter();
   const links = useCatalogLinks();
   const stsciHref = program.jwst_pids?.[0]
@@ -56,7 +57,7 @@ export const ProgramRow: React.FC<ProgramRowProps> = ({ program }) => {
 
   return (
     <div
-      className="group grid grid-cols-[auto,1fr,auto,auto] gap-4 px-4 py-3 border-b border-border hover:bg-card-hover dark:hover:bg-card-hover/40 cursor-pointer transition-colors"
+      className="group grid grid-cols-[1fr,auto] md:grid-cols-[auto,1fr,auto,auto] gap-x-4 gap-y-2 md:gap-4 px-4 py-3 border-b border-border hover:bg-card-hover dark:hover:bg-card-hover/40 cursor-pointer transition-colors"
       onClick={() => router.push(links.program(program.program_slug))}
     >
       {/* Identity column */}
@@ -80,8 +81,8 @@ export const ProgramRow: React.FC<ProgramRowProps> = ({ program }) => {
         </div>
       </div>
 
-      {/* Stats column */}
-      <div className="flex flex-col justify-center min-w-0">
+      {/* Stats column (on a phone, under the name) */}
+      <div className="order-1 md:order-none flex flex-col justify-center min-w-0">
         <div className="flex flex-wrap items-center gap-x-4 gap-y-1 text-xs text-text-secondary">
           <span className="inline-flex items-center gap-1">
             <Hash className="w-3 h-3" />
@@ -116,7 +117,7 @@ export const ProgramRow: React.FC<ProgramRowProps> = ({ program }) => {
               Cycle {program.cycle}
             </span>
           )}
-          {program.is_public ? (
+          {showAccess && (program.is_public ? (
             <span className="inline-flex items-center gap-1 text-emerald-700 dark:text-emerald-400" title="Public">
               <Globe className="w-3 h-3" />
               public
@@ -126,15 +127,17 @@ export const ProgramRow: React.FC<ProgramRowProps> = ({ program }) => {
               <Lock className="w-3 h-3" />
               restricted
             </span>
-          )}
+          ))}
         </div>
-        <div className="text-text-secondary mt-0.5">
-          reduced {formatRelative(program.last_reduced_at)}
-        </div>
+        {program.last_reduced_at && (
+          <div className="text-text-secondary mt-0.5">
+            reduced {formatRelative(program.last_reduced_at)}
+          </div>
+        )}
       </div>
 
       {/* Action column */}
-      <div className="flex items-center gap-2 self-center">
+      <div className="order-2 md:order-none justify-self-end flex items-center gap-2 self-center">
         {stsciHref && (
           <a
             href={stsciHref}

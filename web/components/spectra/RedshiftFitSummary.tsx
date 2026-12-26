@@ -126,9 +126,10 @@ export const RedshiftFitSummary: React.FC<RedshiftFitSummaryProps> = ({
 
   return (
     <Card className="p-6">
-      <div className="flex items-center gap-2 mb-4">
+      <div className="relative flex items-center gap-2 mb-4">
         <h3 className="text-lg font-semibold text-text-primary">Redshift Fit Summary</h3>
-        <div className="group relative">
+        {/* on a phone the box starts at the row's edge, not the icon's, to fit */}
+        <div className="group sm:relative">
           <Info className="w-4 h-4 text-text-secondary cursor-help" />
           <div className="absolute left-0 top-6 w-64 p-2 bg-card border border-border text-text-primary text-xs rounded shadow-lg opacity-0 group-hover:opacity-100 pointer-events-none transition-opacity z-10">
             If multiple gratings are available, the automatic redshift is determined from a decision tree, generally preferring PRISM redshifts but using grating redshifts if they agree.

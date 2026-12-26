@@ -278,7 +278,7 @@ const TONE_CLS: Record<Tone, string> = {
 function StatCard({ k, v, s, tone = 'plain' }: { k: React.ReactNode; v: React.ReactNode; s: React.ReactNode; tone?: Tone }) {
   return (
     <div className="bg-card p-3 min-w-0">
-      <div className="text-[10px] font-mono uppercase tracking-wider text-text-tertiary">{k}</div>
+      <div className="text-[11px] font-mono text-text-tertiary">{k}</div>
       <div className={`text-2xl font-bold leading-tight tabular-nums my-0.5 break-words ${TONE_CLS[tone]}`}>{v}</div>
       <div className="text-xs text-text-secondary">{s}</div>
     </div>

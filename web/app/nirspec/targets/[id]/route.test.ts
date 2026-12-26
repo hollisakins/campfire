@@ -55,9 +55,9 @@ describe('GET /nirspec/targets/[id]', () => {
   it('signed in, reads as the viewer', async () => {
     mine = ['open'];
     expect((await get('open_1'))[1]).toBe('/nirspec/objects/J1');
-    const hidden = await get('closed_1');
-    expect(hidden[0]).toBe(404);
-    expect(hidden).toEqual(await get('nothing'));
+    // hidden or wrong, the address of an object that is not there: the site's own 404
+    expect((await get('closed_1')).slice(0, 2)).toEqual([307, '/nirspec/objects/closed_1']);
+    expect((await get('nothing')).slice(0, 2)).toEqual([307, '/nirspec/objects/nothing']);
     mine = ['open', 'closed'];
     expect((await get('closed_1'))[1]).toBe('/nirspec/objects/J2');
   });
@@ -66,6 +66,6 @@ describe('GET /nirspec/targets/[id]', () => {
     mine = [];
     live = false;
     expect((await get('open_1', '?sort=z'))[1]).toBe('/releases/nirspec-v1/browse/objects/J9?sort=z');
-    expect((await get('closed_1'))[0]).toBe(404);
+    expect((await get('closed_1'))[1]).toBe('/nirspec/objects/closed_1');
   });
 });

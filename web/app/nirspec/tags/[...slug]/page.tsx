@@ -51,6 +51,15 @@ export default function ListDetailPage() {
   const isOwner = !!user && !!list && list.created_by === user.id;
   const canManage = isOwner && !list?.is_system;
 
+  /** The tag is gone for this viewer: no list still offers it. */
+  const forgetTag = () => {
+    queryClient.removeQueries({ queryKey: ['listDetail', slug] });
+    for (const key of ['listsOverview', 'myLists', 'listsMembership', 'availableLists']) {
+      queryClient.invalidateQueries({ queryKey: [key] });
+    }
+    router.push('/nirspec/tags');
+  };
+
   const handleDelete = async () => {
     if (!list || !confirm(`Delete "${list.name}"? This will remove all memberships. This cannot be undone.`)) {
       return;
@@ -61,7 +70,7 @@ export default function ListDetailPage() {
       alert(result.error);
       setDeleting(false);
     } else {
-      router.push('/nirspec/tags');
+      forgetTag();
     }
   };
 
@@ -75,7 +84,7 @@ export default function ListDetailPage() {
       alert(result.error);
       setLeaving(false);
     } else {
-      router.push('/nirspec/tags');
+      forgetTag();
     }
   };
 

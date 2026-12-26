@@ -452,7 +452,7 @@ export const InspectionModeOverlay: React.FC<InspectionModeOverlayProps> = ({
       {/* Non-inspectors can browse but not submit; without this banner the
           disabled controls read as broken rather than restricted. */}
       {!canEdit && queueReady && !queue.isEmpty && (
-        <div className="absolute top-14 left-1/2 -translate-x-1/2 px-4 py-2 bg-amber-100 dark:bg-amber-900 text-amber-800 dark:text-amber-200 text-sm rounded-lg shadow-lg z-10">
+        <div className="flex-shrink-0 px-4 py-1.5 text-center bg-amber-100 dark:bg-amber-900 text-amber-800 dark:text-amber-200 text-sm">
           Read-only: your account doesn&apos;t have inspection access, so ratings and
           marks are disabled. Request access from your{' '}
           <a href="/profile" className="underline hover:no-underline">profile page</a>.

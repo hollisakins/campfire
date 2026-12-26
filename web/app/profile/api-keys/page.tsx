@@ -249,7 +249,7 @@ export default function ApiKeysPage() {
           <Card className="p-6 border-2 border-green-500">
             <div className="flex items-start gap-3 mb-4">
               <Shield className="w-6 h-6 text-green-600 flex-shrink-0 mt-1" />
-              <div className="flex-1">
+              <div className="min-w-0 flex-1">
                 <h3 className="text-lg font-semibold text-text-primary mb-2">
                   Save Your API Key
                 </h3>
@@ -257,8 +257,8 @@ export default function ApiKeysPage() {
                   This is the only time you&apos;ll see this key. Make sure to copy it now and store it somewhere safe.
                 </p>
 
-                <div className="flex items-center gap-2">
-                  <div className="flex-1 relative">
+                <div className="flex flex-wrap items-center gap-2">
+                  <div className="relative min-w-0 flex-1 basis-full sm:basis-0">
                     <input
                       type={showKey ? 'text' : 'password'}
                       value={newlyCreatedKey}

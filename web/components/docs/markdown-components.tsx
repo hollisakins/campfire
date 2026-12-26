@@ -57,11 +57,11 @@ export const markdownComponents: Components = {
   h4: anchoredHeading('h4', 'text-lg font-semibold text-text-primary mt-4 mb-2'),
 
   // Paragraphs
-  p: ({ children }) => (
-    <p className="text-text-primary leading-7 mb-4">
-      {children}
-    </p>
-  ),
+  p: ({ node, children }) => {
+    // An image is a figure, which HTML does not allow inside a paragraph.
+    const Tag = node?.children.some((c) => c.type === 'element' && c.tagName === 'img') ? 'div' : 'p';
+    return <Tag className="text-text-primary leading-7 mb-4">{children}</Tag>;
+  },
 
   // Lists
   ul: ({ children }) => (

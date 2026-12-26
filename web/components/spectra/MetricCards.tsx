@@ -18,7 +18,7 @@ export const MetricCards: React.FC<MetricCardsProps> = ({
   const qualityLabel = QUALITY_LABELS.find(q => q.value === redshiftQuality);
 
   return (
-    <div className="flex gap-3">
+    <div className="flex flex-wrap gap-3">
       <Badge
         value={maxSnr ? maxSnr.toFixed(1) : 'N/A'}
         label="MAX S/N"

@@ -94,7 +94,7 @@ export const SignupForm: React.FC = () => {
         Create your CAMPFIRE account
       </h2>
       <p className="text-text-secondary text-center mb-6">
-        Anyone can sign up to browse public programs, comment, and tag objects.
+        Anyone can sign up to browse and download the data.
       </p>
 
       {error && (

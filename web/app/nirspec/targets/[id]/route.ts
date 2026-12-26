@@ -44,7 +44,9 @@ export async function GET(
   }
   if (!objectId) {
     // Signed out, every other name leads to the sign-in page, whether or not it exists.
-    return user ? notFoundResponse() : redirectTo(`/login?redirect=${encodeURIComponent(request.nextUrl.pathname + request.nextUrl.search)}`);
+    // Signed in, the page of an object that is not there: the 404 inside the site.
+    if (user) return redirectTo(objectHref(LIVE_SOURCE, targetId));
+    return redirectTo(`/login?redirect=${encodeURIComponent(request.nextUrl.pathname + request.nextUrl.search)}`);
   }
 
   // Object detail page has no tabs or per-grating sub-tabs; drop those params
@@ -83,16 +85,4 @@ function redirectTo(location: string): Response {
   // Relative Location is valid (RFC 9110 §10.2.2) and sidesteps the
   // proxy-rewritten origin a Vercel function sees on request.url.
   return new Response(null, { status: 307, headers: { Location: location, 'Cache-Control': 'private, no-store' } });
-}
-
-function notFoundResponse(): Response {
-  const html = `<!doctype html>
-<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
-<meta name="robots" content="noindex, nofollow"><title>404 - CAMPFIRE</title>
-<style>body{font-family:system-ui,sans-serif;margin:0;min-height:100vh;display:flex;align-items:center;justify-content:center;text-align:center;background:#0f1115;color:#e6e6e6}main{padding:2rem}h1{font-size:1.5rem;margin:0}</style>
-</head><body><main><h1>404</h1><p>This page could not be found.</p></main></body></html>`;
-  return new Response(html, {
-    status: 404,
-    headers: { 'Content-Type': 'text/html; charset=utf-8', 'Cache-Control': 'private, no-store' },
-  });
 }

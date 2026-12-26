@@ -3,6 +3,7 @@
 import React, { useMemo } from 'react';
 import { FilterChip, type FilterOption } from '@/components/ui/FilterChip';
 import { useReadOnly } from '@/lib/sources/client';
+import { mixedAccess } from './mixed-access';
 import type {
   MetadataFilters,
   MetadataTab,
@@ -125,7 +126,7 @@ export const MetadataFilterBar: React.FC<MetadataFilterBarProps> = ({
             onChange={(s) => update({ pi: s.map(String) })}
             searchable
           />
-          <FilterChip
+          {mixedAccess(programs) && <FilterChip
             label="Public"
             options={[
               { value: 'true', label: 'Public only' },
@@ -138,7 +139,7 @@ export const MetadataFilterBar: React.FC<MetadataFilterBarProps> = ({
               })
             }
             multiSelect={false}
-          />
+          />}
         </>
       )}
 

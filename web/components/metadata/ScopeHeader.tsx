@@ -65,9 +65,9 @@ export const ScopeHeader: React.FC<ScopeHeaderProps> = ({ overview, loading }) =
     );
   }
 
-  const lastReductionLabel = overview.latest_cfpipe_version
-    ? `${overview.latest_cfpipe_version} · ${formatRelative(overview.latest_deployed_at)}`
-    : formatRelative(overview.latest_deployed_at);
+  // A release records the pipeline version and no deploy date.
+  const lastReductionLabel = [overview.latest_cfpipe_version, overview.latest_deployed_at && formatRelative(overview.latest_deployed_at)]
+    .filter(Boolean).join(' · ') || '—';
 
   return (
     <div className="bg-card border border-border rounded-lg px-2 py-1 mb-6 flex flex-wrap items-center divide-x divide-border">
@@ -77,7 +77,7 @@ export const ScopeHeader: React.FC<ScopeHeaderProps> = ({ overview, loading }) =
       <Stat icon={Hash} value={formatNumber(overview.n_targets)} label="targets" />
       <Stat icon={Layers} value={formatNumber(overview.n_spectra)} label="spectra" />
       <Stat icon={HardDrive} value={formatBytes(overview.total_size_bytes)} label="size" />
-      <Stat icon={Clock} value={lastReductionLabel} label="last reduction" />
+      <Stat icon={Clock} value={lastReductionLabel} label={overview.latest_deployed_at ? 'last reduction' : 'pipeline version'} />
     </div>
   );
 };
