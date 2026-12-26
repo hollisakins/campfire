@@ -8,13 +8,14 @@ const OPEN = ['/nirspec/etc'];
 const under = (path: string, roots: string[]) => roots.some((r) => path === r || path.startsWith(`${r}/`));
 
 /** The live pages do not exist for a signed-in account without live access: the
- *  plain 404, and nothing about why. The database and the API refuse the data
+ *  plain 404, and nothing about why, nor the page itself before that is known. The database and the API refuse the data
  *  on their own; this keeps an empty page from saying it. */
 export function LiveGate({ children }: { children: React.ReactNode }) {
   const pathname = usePathname();
   const { user, userProfile, liveAccess } = useAuth();
-  if (!user || !userProfile || liveAccess || !under(pathname, LIVE) || under(pathname, OPEN)) return children;
-  return <PlainNotFound />;
+  const live = under(pathname, LIVE) && !under(pathname, OPEN);
+  if (live && user && userProfile && !liveAccess) return <PlainNotFound />;
+  return <div className="contents" data-live={live || undefined}>{children}</div>;
 }
 
 export function PlainNotFound() {

@@ -40,7 +40,7 @@ curl -H "Authorization: Bearer sk_your_api_key" -H "Content-Type: application/js
 
 - One `SELECT` (or `WITH ... SELECT`) per request, read-only.
 - 30 s per query.
-- 50,000 rows and 32 MB per answer. `truncated` is true when more rows matched; see [Paging](#paging-through-a-large-result).
+- 50,000 rows and 16 MB per answer. `truncated` is true when more rows matched; see [Paging](#paging-through-a-large-result).
 - 2 queries at a time per account.
 
 The language is that of Postgres 17. A mistake in a query is answered with Postgres's message.

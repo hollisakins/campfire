@@ -2,6 +2,8 @@ import { NextRequest, NextResponse } from 'next/server';
 import { getRequestIdentity } from '@/lib/auth/identity';
 import { USERNAME_REGEX } from '@/lib/utils/username';
 
+const USERNAME_TAKEN = 'That username is already taken. Please choose a different one.';
+
 /**
  * GET /api/profile
  *
@@ -184,10 +186,7 @@ export async function PATCH(request: NextRequest) {
         .neq('user_id', user.id)
         .maybeSingle();
       if (existing) {
-        return NextResponse.json(
-          { error: 'That username is already taken. Please choose a different one.' },
-          { status: 409 }
-        );
+        return NextResponse.json({ error: USERNAME_TAKEN }, { status: 409 });
       }
       updates.username = username;
     }
@@ -225,6 +224,10 @@ export async function PATCH(request: NextRequest) {
       .single();
 
     if (error) {
+      // The check above does not see the name of a profile this account cannot read.
+      if (error.code === '23505') {
+        return NextResponse.json({ error: USERNAME_TAKEN }, { status: 409 });
+      }
       console.error('Error updating profile:', error);
       return NextResponse.json({ error: 'Failed to update profile' }, { status: 500 });
     }

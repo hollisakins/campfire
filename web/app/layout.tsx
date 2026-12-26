@@ -20,7 +20,7 @@ const jetbrainsMono = JetBrains_Mono({
   display: 'swap',
 });
 
-// Inline script to prevent flash of wrong theme
+// Inline script to prevent flash of wrong theme, and of parts that are hidden until it is known who reads
 const themeScript = `
   (function() {
     try {
@@ -29,6 +29,8 @@ const themeScript = `
       if (theme === 'dark' || (theme === 'system' && prefersDark) || (!theme && prefersDark)) {
         document.documentElement.classList.add('dark');
       }
+      // The last answer (AuthContext.tsx): a reader of the live catalog does not wait for this page's.
+      if (localStorage.getItem('campfire-live') === '1') document.documentElement.dataset.liveKnown = '';
     } catch (e) {}
   })();
 `;

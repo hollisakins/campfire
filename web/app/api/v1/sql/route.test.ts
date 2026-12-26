@@ -3,6 +3,7 @@
 // mistake in it is answered as one. What the role can reach is
 // supabase/tests/check_reader_role.sql.
 import { beforeEach, describe, expect, it, vi } from 'vitest';
+import type { Socket } from 'node:net';
 import { NextRequest } from 'next/server';
 
 vi.mock('server-only', () => ({}));
@@ -29,6 +30,7 @@ let connect: () => Promise<void>;
 vi.mock('pg', async (original) => {
   const real = await original<typeof import('pg')>();
   class Client {
+    constructor(private config: { stream: () => Socket }) {}
     on() {}
     async connect() { log.push('connect'); await connect(); }
     async end() { log.push('end'); }
@@ -39,7 +41,10 @@ vi.mock('pg', async (original) => {
       if (text.includes('pg_backend_pid')) return { rows: [{ pid: 42 }] };
       if (text.includes('public.releases')) return { rows: [{ name: 'nirspec-1', schema: 'rel_nirspec_1' }] };
       if (text.startsWith('DECLARE')) return declare();
-      if (text.startsWith('FETCH')) return fetchRows();
+      if (text.startsWith('FETCH')) {
+        // as the driver: a closed connection rejects the query that was running
+        return Promise.race([fetchRows(), new Promise((_, reject) => this.config.stream().once('close', () => reject(new Error('Connection terminated'))))]);
+      }
       if (text.includes('format_type')) return { rows: [{ oid: '20', name: 'bigint' }] };
       return { rows: [] };
     }
@@ -50,8 +55,8 @@ vi.mock('pg', async (original) => {
 import { DatabaseError } from 'pg';
 import { POST } from './route';
 
-const run = (body: unknown, token = 'sk_test') => POST(new NextRequest('http://localhost/api/v1/sql', {
-  method: 'POST', headers: { authorization: `Bearer ${token}` }, body: JSON.stringify(body),
+const run = (body: unknown, token = 'sk_test', signal?: AbortSignal) => POST(new NextRequest('http://localhost/api/v1/sql', {
+  method: 'POST', headers: { authorization: `Bearer ${token}` }, body: JSON.stringify(body), signal,
 }));
 const dbError = (code: string, message = 'no', extra = {}) => Object.assign(new DatabaseError(message, 0, 'error'), { code, ...extra });
 const count = async (): Promise<Answer> => ({ rows: [[7]], fields: [{ name: 'count', dataTypeID: 20 }] });
@@ -140,6 +145,19 @@ describe('POST /api/v1/sql', () => {
     expect([third.status, third.headers.get('retry-after')]).toEqual([429, '5']);
     finish();
     expect((await Promise.all(both)).map((r) => r.status)).toEqual([200, 200]);
+    expect((await run({ sql: 'SELECT 1' })).status).toBe(200);
+  });
+
+  it('stops a query whose caller has gone, and frees its place', async () => {
+    fetchRows = () => new Promise(() => {});
+    const gone = [new AbortController(), new AbortController()];
+    const both = gone.map((c) => run({ sql: 'SELECT 1' }, 'sk_test', c.signal));
+    await vi.waitFor(() => expect(log.filter((l) => l.startsWith('FETCH'))).toHaveLength(2));
+    gone.forEach((c) => c.abort());
+    await Promise.all(both);
+    expect(log.filter((l) => l === 'rpc sql_session_close')).toHaveLength(2);
+    expect(log.some((l) => l.includes("client_connection_check_interval = '1s'"))).toBe(true);
+    fetchRows = count;
     expect((await run({ sql: 'SELECT 1' })).status).toBe(200);
   });
 

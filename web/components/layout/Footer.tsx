@@ -7,7 +7,7 @@ import { drPagesInNav, drPagesMode } from '@/lib/dr-pages';
 const GITHUB_REPO = 'https://github.com/hollisakins/campfire';
 const STATUS_PAGE = 'https://stats.uptimerobot.com/ajNDnzKMeM';
 
-type FooterLink = { href: string; label: string; external?: boolean };
+type FooterLink = { href: string; label: string; external?: boolean; live?: boolean };
 
 /**
  * The site map. The header carries only the primary destinations (the two
@@ -28,9 +28,9 @@ export function Footer() {
       title: 'Data',
       links: [
         ...(liveAccess ? [
-          { href: '/imaging', label: 'Imaging fields' },
-          { href: '/nirspec', label: 'NIRSpec catalog' },
-          { href: '/nirspec/metadata', label: 'NIRSpec metadata' },
+          { href: '/imaging', label: 'Imaging fields', live: true },
+          { href: '/nirspec', label: 'NIRSpec catalog', live: true },
+          { href: '/nirspec/metadata', label: 'NIRSpec metadata', live: true },
         ] : []),
         { href: '/map', label: 'Map' },
       ],
@@ -73,7 +73,7 @@ export function Footer() {
               <h2 className="mb-2 text-xs font-semibold uppercase tracking-wide text-text-tertiary">{g.title}</h2>
               <ul className="space-y-1.5">
                 {g.links.map((l) => (
-                  <li key={l.href}>
+                  <li key={l.href} data-live={l.live}>
                     {l.external ? (
                       <a href={l.href} target="_blank" rel="noopener noreferrer" className={linkClass}>{l.label}</a>
                     ) : (

@@ -159,7 +159,7 @@ export default function AdminUsersPage() {
           is_admin: inviteIsAdmin,
           can_comment: inviteCanComment,
           can_inspect: inviteCanInspect,
-          is_internal: inviteIsInternal,
+          is_internal: inviteIsInternal || inviteProgramSlugs.length > 0,
         }),
       });
 

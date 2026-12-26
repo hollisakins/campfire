@@ -10,7 +10,7 @@ import { useAuth } from '@/lib/contexts/AuthContext';
 import { useTheme } from '@/lib/contexts/ThemeContext';
 import { drPagesInNav, drPagesMode } from '@/lib/dr-pages';
 
-type NavLink = { href: string; label: string; children?: { href: string; label: string }[] };
+type NavLink = { href: string; label: string; live?: boolean; children?: { href: string; label: string }[] };
 
 function NavDropdown({ link, isActive }: { link: NavLink; isActive: boolean }) {
   const [open, setOpen] = useState(false);
@@ -27,7 +27,7 @@ function NavDropdown({ link, isActive }: { link: NavLink; isActive: boolean }) {
   return (
     // The chevron sits in the gap to the next item (negative margin), so the
     // labels of all items, with a menu or without, are evenly spaced.
-    <div ref={ref} className="relative -mr-4">
+    <div ref={ref} data-live={link.live} className="relative -mr-4">
       <button
         onClick={() => setOpen(!open)}
         className={`
@@ -173,14 +173,14 @@ export const Navigation: React.FC = () => {
   ] : [
     releases
       ? {
-          href: '/imaging', label: 'Imaging', children: [
+          href: '/imaging', label: 'Imaging', live: true, children: [
             { href: '/imaging', label: 'Fields' },
             { href: '/releases?scope=imaging', label: 'Releases' },
           ],
         }
-      : { href: '/imaging', label: 'Imaging' },
+      : { href: '/imaging', label: 'Imaging', live: true },
     {
-      href: '/nirspec', label: 'Spectroscopy', children: [
+      href: '/nirspec', label: 'Spectroscopy', live: true, children: [
         { href: '/nirspec', label: 'Catalog' },
         { href: '/nirspec/tags', label: 'Tags' },
         { href: '/nirspec/metadata', label: 'Metadata' },
@@ -242,6 +242,7 @@ export const Navigation: React.FC = () => {
                 <Link
                   key={link.href}
                   href={link.href}
+                  data-live={link.live}
                   className={`
                     text-sm font-medium transition-colors pb-1 border-b-2
                     ${isActive(link.href)
@@ -327,7 +328,7 @@ export const Navigation: React.FC = () => {
           <div className="md:hidden mt-4 pt-4 border-t border-header-border space-y-1">
             {navLinks.map((link) =>
               link.children ? (
-                <div key={link.label}>
+                <div key={link.label} data-live={link.live}>
                   {link.children.map((child, i) => (
                     <Link
                       key={child.href}
@@ -339,7 +340,7 @@ export const Navigation: React.FC = () => {
                   ))}
                 </div>
               ) : (
-                <Link key={link.href} href={link.href} className={mobileLinkClass(isActive(link.href))}>
+                <Link key={link.href} href={link.href} data-live={link.live} className={mobileLinkClass(isActive(link.href))}>
                   {link.label}
                 </Link>
               )

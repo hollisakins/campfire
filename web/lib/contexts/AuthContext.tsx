@@ -4,6 +4,7 @@ import React, { createContext, useContext, useEffect, useLayoutEffect, useRef, u
 import { User, Session } from '@supabase/supabase-js';
 import { useQueryClient } from '@tanstack/react-query';
 import { createClient } from '@/lib/supabase/client';
+import { readLiveAccess } from '@/lib/auth/live-access';
 import { createOncePerUser, type OncePerUser } from '@/lib/auth/once-per-user';
 import { installAuthChannelBfcacheGuard } from '@/lib/supabase/bfcache-auth-channel';
 import { UserProfile } from '@/lib/types';
@@ -44,7 +45,8 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
   const [needsProfileSetup, setNeedsProfileSetup] = useState(false);
   const [liveAccess, setLiveAccess] = useState(true);
   // `liveAccess` is an answer once loading ends; until then what is marked
-  // `data-live` keeps its place and is not seen (globals.css).
+  // `data-live` keeps its place and is not seen (globals.css), unless this
+  // browser's last answer was yes (app/layout.tsx).
   useLayoutEffect(() => {
     if (!loading) document.documentElement.dataset.liveKnown = '';
   }, [loading]);
@@ -52,6 +54,16 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
   // Module singleton (lib/supabase/client.ts) — stable across renders.
   const supabase = createClient();
   const queryClient = useQueryClient();
+
+  // `again`: this viewer has an answer already, which a failed read leaves.
+  const updateLiveAccess = async (again = false) => {
+    const viewer = userIdRef.current;
+    const live = await readLiveAccess(supabase);
+    if (viewer !== userIdRef.current || (live === null && again)) return;
+    setLiveAccess(live ?? true);
+    if (live === null) return;
+    try { localStorage.setItem('campfire-live', live ? '1' : '0'); } catch { /* storage is off */ }
+  };
 
   // The TanStack cache outlives a sign-out / sign-in on the same tab, and the
   // read queries are keyed on what they fetch, never on the viewer (#506) —
@@ -91,7 +103,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
       if (session?.user) {
         void profileGate().run(session.user.id);
       } else {
-        void readLiveAccess().then(setLiveAccess).finally(() => setLoading(false));
+        void updateLiveAccess().finally(() => setLoading(false));
       }
     });
 
@@ -107,10 +119,12 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
         // USER_UPDATED re-reads even for the same user; anything else for the
         // user already loaded (SIGNED_IN at boot, TOKEN_REFRESHED) is a no-op.
         void profileGate().run(session.user.id, { force: event === 'USER_UPDATED' });
+        // Hourly in a tab left open: the account, or the switch, may have changed.
+        if (event === 'TOKEN_REFRESHED') void updateLiveAccess(true);
       } else {
         profileGate().reset();
         setUserProfile(null);
-        void readLiveAccess().then(setLiveAccess).finally(() => setLoading(false));
+        void updateLiveAccess().finally(() => setLoading(false));
       }
     });
 
@@ -148,19 +162,13 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     };
   }, []);
 
-  const readLiveAccess = async (): Promise<boolean> => {
-    const { data } = await supabase.rpc('can_read_live');
-    return data !== false;
-  };
-
   // Only ever called through `profileGate()`.
   const loadUserProfile = async (userId: string) => {
     try {
-      const [{ data, error }, live] = await Promise.all([
+      const [{ data, error }] = await Promise.all([
         supabase.from('user_profiles').select('*').eq('user_id', userId).single(),
-        readLiveAccess(),
+        updateLiveAccess(),
       ]);
-      setLiveAccess(live);
 
       if (error && error.code === 'PGRST116') {
         // Profile doesn't exist - user needs to complete setup via /welcome.
