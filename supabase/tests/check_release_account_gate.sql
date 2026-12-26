@@ -14,7 +14,7 @@
 --      closes them;
 --   3. the switch is read by every path: the three release functions find
 --      their schema through release_data_schema only, every anon policy on
---      the three tables reads release_data_signed_out(), and the SQL login's
+--      the three tables reads release_data_signed_out(), and the SQL endpoint's
 --      policies (campfire_reader) do not (it reads as before).
 -- Run: psql "$DB_URL" -v ON_ERROR_STOP=1 -f supabase/tests/check_release_account_gate.sql
 \set ON_ERROR_STOP on
@@ -177,9 +177,9 @@ BEGIN
   END IF;
   IF EXISTS (SELECT 1 FROM pg_policies WHERE schemaname = 'public' AND tablename LIKE 'dr\_%'
              AND 'campfire_reader' = ANY (roles) AND qual LIKE '%release_data_signed_out%') THEN
-    RAISE EXCEPTION 'a policy of the SQL login reads the switch (campfire_reader reads as before)';
+    RAISE EXCEPTION 'a policy of the SQL endpoint reads the switch (campfire_reader reads as before)';
   END IF;
-  RAISE NOTICE 'OK 3: the release functions and the anon policies read the switch; the SQL login''s policies do not';
+  RAISE NOTICE 'OK 3: the release functions and the anon policies read the switch; the SQL endpoint''s policies do not';
 END $$;
 
 ROLLBACK;

@@ -21,6 +21,9 @@
 -- Run: psql "$DB_URL" -v ON_ERROR_STOP=1 -f supabase/tests/check_catalog_contract.sql
 BEGIN;
 
+-- the views show the programs their connection was opened for: every one here
+SELECT public.sql_session_open(pg_backend_pid(), gen_random_uuid(), (SELECT array_agg(program_slug) FROM public.programs)) \g /dev/null
+
 DO $$
 DECLARE
   -- model type -> SQL types a catalog view may give it (model.json "types".live_sql)

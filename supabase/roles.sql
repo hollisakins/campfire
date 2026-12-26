@@ -6,13 +6,11 @@
 -- 20261202190000_release_owner_role.sql (campfire_release_owner), and the grants and policies that name
 -- it are declarative in supabase/schemas/ as usual. Keep the two in step.
 --
--- campfire_reader (Catalog Read Model phase 4, supabase/reader-role.md): a
--- read-only Postgres login for public data. SELECT on the views of schema
--- catalog (supabase/schemas/catalog.sql) and the published data releases,
--- nothing else: no table of the live catalog, no sequences, no function
--- beyond the two the catalog views call. No password here: the operator
--- sets one on the VM (ops/scripts/reader-setup.sh); locally the role has no
--- password and is reached with SET ROLE.
+-- campfire_reader: the role POST /api/v1/sql runs a caller's SQL as. SELECT on
+-- the views of schema catalog (supabase/schemas/catalog.sql) and the published
+-- data releases, nothing else: no table of the live catalog, no sequences, no
+-- function beyond those the catalog views call. No password here: the web
+-- server has the database set one (sql_reader_password).
 DO $$
 BEGIN
   IF NOT EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'campfire_reader') THEN

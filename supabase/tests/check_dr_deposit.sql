@@ -4,7 +4,7 @@
 -- dr_publish), on DR-seed.
 -- =============================================================================
 --   1. the publish record and its series are admin-only: no grant to anon or
---      the public SQL login, nothing read by a non-admin, and no RPC of the
+--      the SQL endpoint's role, nothing read by a non-admin, and no RPC of the
 --      sequence runs for a non-admin;
 --   2. the record is started for a frozen, unpublished release; an identity
 --      (the draft, the DOI) is written once and another value is refused; a

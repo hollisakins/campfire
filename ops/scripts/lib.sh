@@ -154,7 +154,8 @@ check_dev_env() {
 #   - campfire_reader must exist first: each table's ACL restores as one
 #     statement, so a grant naming a missing role drops the whole ACL entry
 #     (authenticated's grants included) on the 20 tables it reads, and the
-#     policies naming it fail too;
+#     policies naming it fail too. postgres holds ADMIN on it, as the role's
+#     creator in production: sql_reader_password() sets its password;
 #   - the image's default privileges for BOTH supabase_admin and postgres in
 #     public grant everything to anon/authenticated/service_role; restored as
 #     supabase_admin, every table created would pick those up (497 anon grants
@@ -166,7 +167,8 @@ check_dev_env() {
 dev_restore() {
   local c="$1" dump="$2"
   docker exec -i "$c" psql -v ON_ERROR_STOP=1 -U supabase_admin -d postgres -q <<'SQL'
-CREATE ROLE campfire_reader NOLOGIN;
+CREATE ROLE campfire_reader NOLOGIN CONNECTION LIMIT 20;
+GRANT campfire_reader TO postgres WITH ADMIN OPTION;
 ALTER DEFAULT PRIVILEGES FOR ROLE supabase_admin IN SCHEMA public REVOKE ALL ON TABLES    FROM postgres, anon, authenticated, service_role;
 ALTER DEFAULT PRIVILEGES FOR ROLE supabase_admin IN SCHEMA public REVOKE ALL ON SEQUENCES FROM postgres, anon, authenticated, service_role;
 ALTER DEFAULT PRIVILEGES FOR ROLE supabase_admin IN SCHEMA public REVOKE ALL ON FUNCTIONS FROM postgres, anon, authenticated, service_role;

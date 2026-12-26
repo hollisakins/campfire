@@ -1,80 +1,66 @@
 # SQL Access
 
-The public CAMPFIRE catalog can be queried directly in SQL with a read-only Postgres login. It reads the same tables as the portal, as they are seen without an account: the public programs, and the tables of each NIRSpec data release. No account and no password are needed.
+The CAMPFIRE catalog can be queried in SQL with the credentials of your account, from the command line, from Python or over HTTP. A query reads what your account can read: the public programs, the proprietary programs you have access to, and the tables of each NIRSpec data release.
 
-## Connecting
+## Running a query
 
-| | |
-|---|---|
-| Host | `db.campfire-jwst.org` |
-| Port | 5432 |
-| Database | `postgres` |
-| User | `campfire_reader` |
-| Password | none (a client that requires one takes an empty password) |
+From the command line, after `campfire login`:
 
 ```bash
-psql -h db.campfire-jwst.org -U campfire_reader postgres
-psql postgresql://campfire_reader@db.campfire-jwst.org/postgres
+campfire sql "SELECT object_name, redshift FROM objects WHERE redshift > 9 ORDER BY redshift DESC"
+campfire sql --csv "SELECT * FROM objects WHERE field = 'uds'" > uds.csv
+campfire sql --json - < query.sql
 ```
 
-The connection is encrypted with TLS, which libpq negotiates by default (`sslmode=prefer`); plaintext connections are refused. The server presents a self-signed certificate, so `sslmode=verify-full` fails.
-
-An entry in `~/.pg_service.conf` shortens this to `psql service=campfire`, and other libpq clients read the same file:
-
-```ini
-[campfire]
-host=db.campfire-jwst.org
-dbname=postgres
-user=campfire_reader
-```
-
-From Python, with pandas:
+From Python, as an astropy table:
 
 ```python
-import pandas as pd
-import sqlalchemy as sa
+from campfire import Campfire
 
-eng = sa.create_engine("postgresql://campfire_reader@db.campfire-jwst.org/postgres")
-df = pd.read_sql("SELECT object_id, ra, dec, redshift, redshift_quality FROM objects WHERE redshift > 6", eng)
+cf = Campfire()
+t = cf.sql("SELECT object_id, ra, dec, redshift, redshift_quality FROM objects WHERE redshift > 6")
+df = t.to_pandas()
 ```
 
-With DuckDB:
+Over HTTP, with an [API key](/profile/api-keys) and any client:
 
-```python
-import duckdb
-
-con = duckdb.connect()
-con.sql("INSTALL postgres; LOAD postgres;")
-con.sql("ATTACH 'dbname=postgres user=campfire_reader host=db.campfire-jwst.org' AS cf (TYPE postgres, READ_ONLY)")
-con.sql("SELECT count(*) FROM cf.catalog.spectra").show()
+```bash
+curl -H "Authorization: Bearer sk_your_api_key" -H "Content-Type: application/json" \
+  -d '{"sql": "SELECT count(*) FROM spectra"}' \
+  https://campfire-jwst.org/api/v1/sql
 ```
 
-TOPCAT, DBeaver and similar tools take the values of the table above.
+```json
+{"catalog": "live", "columns": [{"name": "count", "type": "bigint"}], "rows": [[76891]], "truncated": false}
+```
+
+An AI agent can use any of the three: give it this page and an API key, or a machine where `campfire login` was run.
 
 ## Limits
 
-- 30 s per statement, and 60 s idle within a transaction.
-- Transactions are read-only.
-- 20 connections in all, shared by every reader, through a transaction-mode connection pooler (PgBouncer).
+- One `SELECT` (or `WITH ... SELECT`) per request, read-only.
+- 30 s per query.
+- 50,000 rows and 32 MB per answer. `truncated` is true when more rows matched; see [Paging](#paging-through-a-large-result).
+- 2 queries at a time per account.
 
-There is no limit on the number of rows a query returns; the statement timeout bounds a query instead. Because the pooler resets the connection after every transaction, nothing set in a session outlives its transaction: no `SET` across transactions, no temporary tables, no prepared statements across statements, no `LISTEN`.
+The language is that of Postgres 17. A mistake in a query is answered with Postgres's message.
 
 ## What can be read
 
 ### The live catalog
 
-These tables hold the public programs, as a signed-out visitor of the portal sees them:
+These tables hold every program your account can read:
 
 | Table | One row per |
 |---|---|
-| `programs` | Public program |
-| `observations` | Observation of a public program |
-| `objects` | Object (an astrophysical source) with a published spectrum. `programs`, `observations` and `gratings` are arrays, and `n_spectra`, `max_snr` and the other aggregates count the public published spectra only |
-| `pointings` | NIRSpec MSA pointing of an observation of a public program |
+| `programs` | Program |
+| `observations` | Observation |
+| `objects` | Object (an astrophysical source) with a published spectrum. `programs`, `observations` and `gratings` are arrays, and `n_spectra`, `max_snr` and the other aggregates count the published spectra you can read |
+| `pointings` | NIRSpec MSA pointing of an observation |
 | `spectra` | Published spectrum |
-| `line_fits` | Emission-line fit of a visible spectrum, with `z_used`, `stale_redshift` and the versions |
+| `line_fits` | Emission-line fit of a spectrum, with `z_used`, `stale_redshift` and the versions |
 | `lines` | Emission line of a fit (`line`, `component`, `flux`, `snr`, `ew_rest`, kinematics); `object_id` is the owning object's `objects.object_id` |
-| `shutters` | MSA shutter placed on a target of a visible spectrum |
+| `shutters` | MSA shutter placed on a target |
 | `catalog_matches` | Photometric catalog match of an object |
 | `photometry` | Band of a match (`band`, `flux` and `flux_err` in µJy, `mag`, `snr`); `object_id` is the owning object's `objects.object_id` |
 | `photometry_bands` | Band of a photometric catalog, with its wavelengths in µm |
@@ -87,7 +73,7 @@ Columns worth knowing:
 - Array columns are tested with `ANY` or `&&`: `'PRISM' = ANY(gratings)`, `programs && ARRAY['capers']`.
 - `lines.line` follows the pipeline's line list (`Halpha`, `OIII5007`, and doublet totals such as `OII3727` and `CIII1908`); `component` is `narrow`, `broad` or `doublet`. A fit is `line_fits.stale_redshift` when the object's redshift has changed since the fit.
 - `photometry.mag` is the AB magnitude, 23.9 − 2.5 log10(flux / µJy), and is empty for a flux that is not positive.
-- `SELECT * FROM objects` works, but `SELECT * FROM public.objects` is refused: `objects` resolves to a view that recomputes the aggregates over the public spectra.
+- `SELECT table_name, column_name, unit, description FROM catalog.model_columns WHERE 'catalog' = ANY(surfaces)` lists every column with its description and unit.
 
 ### Data releases
 
@@ -99,7 +85,7 @@ FROM releases
 ORDER BY published_at DESC;
 ```
 
-Each NIRSpec release has a schema of its own, named in `schema_name`: `rel_nirspec_26_12` for CAMPFIRE NIRSpec release 26.12 (tag `nirspec-26.12`). It holds the release's tables exactly as in its archive (`objects`, `spectra`, `line_fits`, `lines`, `programs`, `observations`, `files` and the others described under [Data Releases](/docs/releases#the-tables)), with the columns, units and descriptions of the release's data model; `\d+ rel_nirspec_26_12.objects` shows them. In these tables `object_id` and `spectrum_id` are numbers, and `object_name` and `spectrum_name` are names. The tables never change: a query against a release returns the same rows for as long as the release exists. The schema can be read while the release is published or retired; a withdrawn release has none.
+Each NIRSpec release has a schema of its own, named in `schema_name`: `rel_nirspec_26_12` for CAMPFIRE NIRSpec release 26.12 (tag `nirspec-26.12`). It holds the release's tables exactly as in its archive (`objects`, `spectra`, `line_fits`, `lines`, `programs`, `observations`, `files` and the others described under [Data Releases](/docs/releases#the-tables)), with the columns, units and descriptions of the release's data model. In these tables `object_id` and `spectrum_id` are numbers, and `object_name` and `spectrum_name` are names. The tables never change: a query against a release returns the same rows for as long as the release exists. The schema can be read while the release is published or retired; a withdrawn release has none.
 
 An imaging release has no schema of its own: its mosaics are in `dr_mosaics`, its field in `dr_fields` and its files in `dr_manifest`, each with a `tag` column. `dr_releases` and `dr_docs` hold the releases' page text and documentation, and `dr_errata` their dated errata.
 
@@ -158,14 +144,6 @@ ORDER BY o.redshift;
 
 Line fluxes are in erg s⁻¹ cm⁻² in both the live tables and the releases.
 
-## What it does not offer
+## Reproducible results
 
-- No proprietary data. Proprietary programs are read through the CLI, the Python client or the REST API with an account that has access to them.
-- No writes.
-- No data files. The files are downloaded with the CLI or the REST API.
-
-## Known limitations
-
-- The login is shared by every reader, with 20 connections in all; a long query holds one of them for up to 30 s.
-- The certificate is self-signed, so a client cannot verify the server's identity.
-- The live tables change as the archive is updated. For results that must be reproducible, query a release's schema.
+The live tables change as the archive is updated. For results that must be reproducible, query a release's schema.

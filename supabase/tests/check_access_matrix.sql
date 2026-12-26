@@ -17,7 +17,7 @@
 --   (Share-link accounts are covered by check_share_link_scoping.sql.)
 --
 -- Part C, schema catalog: its data views are permission denied to every
--- principal above (they are the public SQL login's), its model views readable.
+-- principal above (they are the SQL endpoint's), its model views readable.
 --
 -- Run: psql "$DB_URL" -v ON_ERROR_STOP=1 -f supabase/tests/check_access_matrix.sql
 -- Everything is inside one rolled-back transaction.
@@ -254,7 +254,7 @@ BEGIN
       got := pg_temp.zzz_am_count(CASE WHEN who[i][1] = 'anon' THEN 'anon' ELSE 'authenticated' END, who[i][2]::uuid,
                                   format('SELECT count(*) FROM catalog.%I', v.table_name));
       IF v.is_data AND got <> -1 THEN
-        RAISE EXCEPTION 'MATRIX catalog.%: % read % row(s); the data views are the SQL login''s only', v.table_name, who[i][1], got;
+        RAISE EXCEPTION 'MATRIX catalog.%: % read % row(s); the data views are the SQL endpoint''s only', v.table_name, who[i][1], got;
       END IF;
       IF NOT v.is_data AND got <= 0 THEN
         RAISE EXCEPTION 'MATRIX catalog.%: % got % (expected the model''s rows)', v.table_name, who[i][1], got;

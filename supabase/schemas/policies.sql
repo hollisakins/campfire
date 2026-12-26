@@ -2027,9 +2027,9 @@ CREATE POLICY "admin_select_dr_index_schemas"
   USING ((SELECT public.is_admin()));
 
 -- ============================================================================
--- campfire_reader (supabase/reader-role.md)
+-- campfire_reader
 -- ============================================================================
--- A read-only Postgres login for public data. It reads the live catalog
+-- The role POST /api/v1/sql runs a caller's SQL as. It reads the live catalog
 -- through the views of schema catalog (catalog.sql, generated from
 -- model/model.json), which state their row predicates themselves, and holds
 -- no grant or policy on the live catalog tables. check_reader_role.sql is the

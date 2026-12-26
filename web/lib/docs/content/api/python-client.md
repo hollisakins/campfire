@@ -286,6 +286,20 @@ The emission-line catalog: one row per fitted spectrum, measured at the object's
 
 Fluxes are in erg s⁻¹ cm⁻², equivalent widths in rest-frame Å. The line flags are described by `campfire.flags.LineFlags`.
 
+### `sql()`
+
+Runs one `SELECT` on the server's catalog and returns the rows as a table, with NULL masked. The tables and limits are under [SQL Access](/docs/api/sql).
+
+```python
+t = cf.sql("""
+    SELECT o.object_name, o.redshift, l.flux, l.snr
+    FROM objects o JOIN lines l ON l.object_id = o.object_id
+    WHERE l.line = 'Halpha' AND l.snr > 50
+""")
+```
+
+`t.meta['truncated']` is true when more than 50,000 rows matched.
+
 ### `iter_objects()` and `iter_spectra()`
 
 Return every matching row, one at a time. They take the filters of `query_objects` and `query_spectra`. See [recipe 4](/docs/api/recipes#4-iterate-over-a-large-sample).

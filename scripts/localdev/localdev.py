@@ -40,6 +40,7 @@ import sys
 import time
 import urllib.request
 from pathlib import Path
+from urllib.parse import urlsplit
 
 HERE = Path(__file__).resolve().parent
 REPO = HERE.parents[1]
@@ -151,12 +152,14 @@ def start_proxy(stack, port: int) -> str:
 # -- env files ----------------------------------------------------------------
 
 def web_values(stack, store: str) -> dict[str, str]:
+    db = urlsplit(stack.db_url)
     values = {
         'NEXT_PUBLIC_SUPABASE_URL': stack.api_url, 'SUPABASE_URL': stack.api_url,
         'NEXT_PUBLIC_SUPABASE_ANON_KEY': stack.anon_key, 'SUPABASE_SERVICE_ROLE_KEY': stack.service_role_key,
         'SUPABASE_JWT_SECRET': LOCAL_JWT_SECRET, 'JWT_SECRET': secrets.token_hex(24),
         'WORKER_JWT_SECRET': secrets.token_hex(18), 'CRON_SECRET': secrets.token_hex(18),
         'NEXT_PUBLIC_APP_URL': 'http://localhost:3000',
+        'SQL_DATABASE_URL': f'postgresql://campfire_reader@{db.hostname}:{db.port}{db.path}',
         # off locally: the delivery Worker, app email, host aliases
         'CDN_FRONT_URL': '', 'RESEND_API_KEY': '', 'ADMIN_NOTIFICATION_EMAIL': '', 'NEXT_PUBLIC_HOST_ALIASES': '',
         'S3_OSN_RW_ACCESS_KEY_ID': stack.s3_key_id, 'S3_OSN_RW_SECRET_ACCESS_KEY': stack.s3_secret,

@@ -385,7 +385,7 @@ BEGIN
   -- the program roster is not stored on the row; dr_program_roster answers
   -- with the programs public at the freeze, the same for every caller
   IF r.counts ? 'programs' THEN RAISE EXCEPTION 'the program roster must not be stored on dr_releases'; END IF;
-  -- The row is read whole by every account, the public SQL login and
+  -- The row is read whole by every account, the SQL endpoint and
   -- signed-out visitors once the release is published: its counts are those
   -- of the programs public at the freeze, never a number that covers a
   -- proprietary one (the totals are in dr_release_totals, for admins).

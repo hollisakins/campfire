@@ -257,6 +257,8 @@ services:
     env_file:
       # Allow-listed by check_dev_env: no write keys, no Resend, own secrets.
       - ${DEV_ROOT:-/srv/campfire/dev}/web-dev.env
+    environment:
+      SQL_DATABASE_URL: postgresql://campfire_reader@db:5432/postgres
 
 networks:
   default: {}

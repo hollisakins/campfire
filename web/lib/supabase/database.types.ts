@@ -1112,6 +1112,20 @@ isOneToOne: false
                   Relationships: [
                     
                   ]
+                },"sql_sessions": {
+                  Row: {
+                    "backend_pid": number,"opened_at": string,"program_slugs": (string)[] | null,"user_id": string
+                  }
+                  ComputedFields: never
+                  Insert: {
+                    "backend_pid": number,"opened_at"?: string,"program_slugs"?: (string)[] | null,"user_id": string
+                  }
+                  Update: {
+                    "backend_pid"?: number,"opened_at"?: string,"program_slugs"?: (string)[] | null,"user_id"?: string
+                  }
+                  Relationships: [
+                    
+                  ]
                 },"storage_objects": {
                   Row: {
                     "archived_at": string | null,"archived_by_deployment": number | null,"archived_from_key": string | null,"backend": string,"bucket": string,"cfpipe_version": string | null,"collect_claim": string | null,"collected_at": string | null,"content_hash": string,"content_type": string,"created_at": string,"deployment_id": number | null,"err_hash": string | null,"exposure_ref": string | null,"field": string | null,"filter": string | null,"id": number,"instrument": string | null,"observation": string | null,"product_type": string,"program_slug": string | null,"root": string,"sci_dq_hash": string | null,"science_hash": string | null,"size_bytes": number,"spectrum_name": string | null,"status": string,"storage_key": string,"stored_size_bytes": number | null,"updated_at": string,"uploaded_by": string | null,"wcs_hash": string | null
@@ -2229,6 +2243,18 @@ isOneToOne: false
                            },
 "spectrum_filter_from_path":
 { Args: { "p_fits_path": string }; Returns: string
+                           },
+"sql_reader_password":
+{ Args: Record<PropertyKey, never>; Returns: string
+                           },
+"sql_reader_programs":
+{ Args: Record<PropertyKey, never>; Returns: (string)[]
+                           },
+"sql_session_close":
+{ Args: { "p_backend_pid": number }; Returns: undefined
+                           },
+"sql_session_open":
+{ Args: { "p_backend_pid": number,"p_program_slugs": (string)[],"p_user_id": string }; Returns: undefined
                            },
 "sync_photometry_to_objects":
 { Args: { "p_field": string }; Returns: number
