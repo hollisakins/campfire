@@ -283,7 +283,7 @@ export const UnifiedObjectPage: React.FC<UnifiedObjectPageProps> = ({ object, ph
               ra={object.ra}
               dec={object.dec}
               field={object.field}
-              linkToMap={source.capabilities.edit ? { field: object.field, ra: object.ra, dec: object.dec } : undefined}
+              linkToMap={{ field: object.field, ra: object.ra, dec: object.dec }}
               memberColors={cutoutMemberColors}
             />
           </div>
@@ -336,7 +336,7 @@ export const UnifiedObjectPage: React.FC<UnifiedObjectPageProps> = ({ object, ph
             </div>
             <div className="flex items-center gap-4 mb-3">
               <CoordinateDisplay ra={object.ra} dec={object.dec} />
-              {source.capabilities.edit && <ShowOnMapLink ra={object.ra} dec={object.dec} field={object.field} objectId={object.object_name} />}
+              <ShowOnMapLink ra={object.ra} dec={object.dec} field={object.field} objectId={object.object_name} />
             </div>
             <div className="flex items-end justify-between gap-4 flex-wrap">
               <MetricCards

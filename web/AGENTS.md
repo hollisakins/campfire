@@ -146,6 +146,12 @@ programs they may read).
   new adapter. Nothing reachable from there may read a live catalog table:
   `isolation.test.ts` walks the imports, and `lib/hooks/source-reads.test.tsx`
   holds the hooks to the source's routes.
+- **The map is one page for everyone** (`/map`, signed out too). Its imagery
+  is public; what it draws over it is the viewer's catalog, chosen by
+  `mapSource()` (`lib/server/map-source.ts`) and pinned with
+  `CatalogSourceProvider`: the live catalog, the newest NIRSpec release, or
+  nothing (`overlays` is then false). Its reads are `/api/map/*` and the
+  release's `map/*`.
 - **Parity.** A release or snapshot page offers every read feature its live
   page has (cutouts, slit overlays, previous / next, measurement columns,
   downloads, exports): leave out only what writes, and photometry (a release

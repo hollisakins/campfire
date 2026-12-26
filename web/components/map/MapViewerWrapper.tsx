@@ -32,6 +32,7 @@ const MapViewer = dynamic(
 );
 
 interface MapViewerWrapperProps {
+  overlays: boolean;
   fitsglDatasets: FitsglDataset[];
   initialField?: string;
   initialFilter?: string;

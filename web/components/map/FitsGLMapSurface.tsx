@@ -52,6 +52,8 @@ import {
   type ViewerFrameInfo,
 } from '@fitsgl/core';
 import type { FitsglDataset, MapObjectMarker, Shutter, SkyBbox } from '@/lib/actions/map';
+import { useCatalogSource } from '@/lib/sources/client';
+import { objectHref } from '@/lib/sources/source';
 import { WHOLE_FIELD_BBOX } from '@/lib/hooks/useFieldSlits';
 import { MARKER_QUALITY_COLORS, QUALITY_LABELS } from '@/lib/types';
 import { makeFitsglWorker } from '@/lib/fits/fitsglWorker';
@@ -82,6 +84,8 @@ const SHUTTER_STUCK_COLOR = '#ef4444';
 
 interface FitsGLMapSurfaceProps {
   dataset: FitsglDataset;
+  /** False: imagery only, no object or shutter layers. */
+  overlays: boolean;
   markers: MapObjectMarker[];
   showMarkers: boolean;
   highlightObjectId?: string;
@@ -187,6 +191,7 @@ function shuttersToRegions(
 
 export function FitsGLMapSurface({
   dataset,
+  overlays,
   markers,
   showMarkers,
   highlightObjectId,
@@ -254,6 +259,7 @@ export function FitsGLMapSurface({
   const [targetInside, setTargetInside] = useState<boolean | null>(null);
   const [gotoOpen, setGotoOpen] = useState(false);
 
+  const source = useCatalogSource();
   const handleRef = useRef<FitsViewerHandle | null>(null);
   const overlaysRef = useRef<FitsglOverlaysHandle | null>(null);
   const rootRef = useRef<HTMLDivElement | null>(null);
@@ -837,6 +843,7 @@ export function FitsGLMapSurface({
           />
           <div className="mt-3 border-t border-border pt-3">
             <LayersPanel
+              overlays={overlays}
               showMarkers={showMarkers}
               onToggleMarkers={onToggleMarkers}
               markerCount={markerCount}
@@ -902,7 +909,7 @@ export function FitsGLMapSurface({
             </button>
             <div className="mb-1 font-mono font-bold">
               <Link
-                href={`/nirspec/objects/${encodeURIComponent(popup.marker.object_name)}`}
+                href={objectHref(source, popup.marker.object_name)}
                 className="text-primary-text underline hover:text-primary"
                 onClick={() => sessionStorage.setItem('campfire-map-return-url', window.location.href)}
               >

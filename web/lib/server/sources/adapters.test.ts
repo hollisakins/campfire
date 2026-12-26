@@ -345,6 +345,55 @@ describe('the slit overlay of a release', () => {
   });
 });
 
+describe('the map overlays of a release', () => {
+  const tables = goldenTables(GOLDEN);
+  const field = String(tables.objects[0].field);
+  const inField = (t: string) => tables[t].filter((r) => r.field === field);
+
+  it('are the objects of the field, each with the targets of its spectra', async () => {
+    const markers = await spectroscopy1(fakeReader('release', tables)).map!.markers(field);
+    expect(markers.map((m) => m.object_name).sort()).toEqual(inField('objects').map((o) => o.object_name).sort());
+    const o = inField('objects')[0];
+    const targets = new Set(tables.spectra.filter((s) => s.object_id === o.object_id).map((s) => s.target_name));
+    const marker = markers.find((m) => m.object_name === o.object_name)!;
+    expect(marker).toMatchObject({ field, ra: Number(o.ra), dec: Number(o.dec), n_spectra: Number(o.n_spectra) });
+    expect(new Set(marker.member_target_names)).toEqual(targets);
+  });
+
+  it('read every page of a large field', async () => {
+    const many = Array.from({ length: 2300 }, (_, i) => ({ ...inField('objects')[0], object_id: i + 1, object_name: `J${i}` }));
+    const markers = await spectroscopy1(fakeReader('release', { ...tables, objects: many, spectra: [] })).map!.markers(field);
+    expect(new Set(markers.map((m) => m.object_name)).size).toBe(2300);
+  });
+
+  it('are the shutters in a box, or of the whole field', async () => {
+    const map = spectroscopy1(fakeReader('release', tables)).map!;
+    const all = inField('shutters');
+    expect(await map.shutters(field, null)).toHaveLength(all.length);
+    const [ra, dec] = [Number(all[0].ra), Number(all[0].dec)];
+    const near = await map.shutters(field, { raMin: ra - 1e-6, raMax: ra + 1e-6, decMin: dec - 1e-6, decMax: dec + 1e-6 });
+    expect(near.map((s) => s.shutter_id)).toContain(Number(all[0].shutter_id));
+    expect(near.length).toBeLessThan(all.length);
+  });
+
+  it('name the objects a filter selects, and say why one is refused', async () => {
+    const map = spectroscopy1(fakeReader('release', tables)).map!;
+    const { objectIds } = await map.names({ ...DEFAULT_FILTERS, fields: [field] });
+    expect(objectIds.sort()).toEqual(inField('objects').map((o) => o.object_name).sort());
+    expect(await map.names({ ...DEFAULT_FILTERS, list_ids: [1] })).toEqual({ objectIds: [], error: expect.stringMatching(/lists/) });
+  });
+
+  it('have no shutters for a release from before that table', async () => {
+    const reader = fakeReader('release', tables);
+    reader.query = async () => { throw new QueryRejection('no table shutters'); };
+    expect(await spectroscopy1(reader).map!.shutters(field, null)).toEqual([]);
+  });
+
+  it('are not drawn from a snapshot', () => {
+    expect(workspace1(fakeReader('snapshot', {})).map).toBeUndefined();
+  });
+});
+
 describe('the slit overlay of a snapshot', () => {
   // the snapshot's own table keeps the live column names (ra / dec)
   const shutter = (id: number, ra: number, dec: number, field = 'a2744') => ({

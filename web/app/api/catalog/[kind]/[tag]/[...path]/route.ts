@@ -1,5 +1,6 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { localizeUrl } from '@/lib/host-aliases';
+import { BAD_BOX, parseBox } from '@/lib/map-reads';
 import { generateDownloadUrl } from '@/lib/r2';
 import { openCatalog, type OpenCatalog } from '@/lib/server/sources';
 import {
@@ -35,6 +36,7 @@ export const runtime = 'nodejs';
  *   objects/adjacent?object_name= the previous and next object in the filtered, sorted list
  *   catalog-query/count           how many rows a filter state selects
  *   shutters?ra&dec&field&fov     the slit overlay of a cutout (a release's own shutters)
+ *   map/markers?field=  map/shutters?field=[&box=]  map/names?<filters>  what the map draws (a release only)
  *   spectrum/sidecars?path=       where a spectrum's JSON files are served from
  *   spectrum?path=[&include=1d]   the spectrum JSON itself (when the file host cannot be read directly)
  *   redshift-fit?path=  line-fit?path=
@@ -136,6 +138,24 @@ async function respond(catalog: OpenCatalog, path: string[], request: NextReques
       const field = q.get('field');
       if (!field || ![ra, dec, fov].every(Number.isFinite) || fov <= 0 || fov > 60) return fail(400, 'ra, dec, field and fov (arcsec, at most 60) are required');
       return json({ shutters: await adapter.shutters(field, ra, dec, fov) }, LONG);
+    }
+    case 'map/markers': {
+      const field = q.get('field');
+      if (!adapter.map) return fail(404, 'Not found');
+      if (!field) return fail(400, 'field is required');
+      return json({ markers: await adapter.map.markers(field) }, LONG);
+    }
+    case 'map/names': {
+      if (!adapter.map) return fail(404, 'Not found');
+      return json(await adapter.map.names(parseFiltersFromURL(q, 'objects')));
+    }
+    case 'map/shutters': {
+      const field = q.get('field');
+      if (!adapter.map) return fail(404, 'Not found');
+      if (!field) return fail(400, 'field is required');
+      const box = parseBox(q.get('box'));
+      if (box === undefined) return fail(400, BAD_BOX);
+      return json({ shutters: await adapter.map.shutters(field, box) }, LONG);
     }
     case 'spectrum/sidecars': {
       const p = q.get('path');

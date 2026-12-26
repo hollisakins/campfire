@@ -1,7 +1,7 @@
-import { SignInLink } from '@/components/auth/SignInLink';
-import { LogIn } from 'lucide-react';
 import { getFitsglDatasets } from '@/lib/actions/map';
-import { getRequestIdentity } from '@/lib/auth/identity';
+import { mapSource } from '@/lib/server/map-source';
+import { CatalogSourceProvider } from '@/lib/sources/client';
+import { LIVE_SOURCE } from '@/lib/sources/source';
 import { MapPageContent } from './MapPageContent';
 import { parseTargetParam } from '@/lib/utils/map-target';
 
@@ -30,44 +30,22 @@ export default async function MapPage({ searchParams }: MapPageProps) {
 
   const initialCenter = ra !== undefined && dec !== undefined ? { ra, dec } : undefined;
 
-  const { user } = await getRequestIdentity();
-
-  if (!user) {
-    return (
-      <div className="container mx-auto px-4 py-8">
-        <div className="flex flex-col items-center justify-center py-16 text-center">
-          <div className="w-16 h-16 bg-card rounded-full flex items-center justify-center mb-6">
-            <LogIn className="w-8 h-8 text-text-secondary" />
-          </div>
-          <h2 className="text-2xl font-semibold text-text-primary mb-2">
-            Sign in to view the map
-          </h2>
-          <p className="text-text-secondary mb-6 max-w-md">
-            Access to the image map viewer requires authentication.
-          </p>
-          <SignInLink
-            className="inline-flex items-center gap-2 px-6 py-3 bg-primary text-on-primary rounded-lg hover:bg-primary-hover transition-colors"
-          >
-            <LogIn className="w-5 h-5" />
-            Sign In
-          </SignInLink>
-        </div>
-      </div>
-    );
-  }
-
-  // RLS keeps draft-backed datasets admin-only.
-  const fitsglDatasets = await getFitsglDatasets();
+  // the catalog drawn over the imagery (null: imagery only), and the datasets
+  // the viewer may see (RLS keeps draft-backed ones admin-only)
+  const [source, fitsglDatasets] = await Promise.all([mapSource(), getFitsglDatasets()]);
 
   return (
-    <MapPageContent
-      fitsglDatasets={fitsglDatasets}
-      initialField={field}
-      initialFilter={filter}
-      initialCenter={initialCenter}
-      initialZoom={zoom}
-      initialTarget={target}
-      highlightObjectId={highlight}
-    />
+    <CatalogSourceProvider source={source ?? LIVE_SOURCE}>
+      <MapPageContent
+        overlays={source !== null}
+        fitsglDatasets={fitsglDatasets}
+        initialField={field}
+        initialFilter={filter}
+        initialCenter={initialCenter}
+        initialZoom={zoom}
+        initialTarget={target}
+        highlightObjectId={highlight}
+      />
+    </CatalogSourceProvider>
   );
 }

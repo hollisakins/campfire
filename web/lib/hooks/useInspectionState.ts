@@ -3,6 +3,8 @@
 import { useState, useCallback, useRef, useMemo } from 'react';
 import { useQueryClient } from '@tanstack/react-query';
 import type { MapObjectMarker } from '@/lib/actions/map';
+import { fieldMarkersKey } from '@/lib/hooks/useFieldObjectMarkers';
+import { LIVE_SOURCE } from '@/lib/sources/source';
 
 /**
  * Object-level inspection state.
@@ -217,7 +219,7 @@ export function useInspectionState(
           ? (data.object.redshift === null ? null : Number(data.object.redshift))
           : null;
         queryClient.setQueryData<MapObjectMarker[]>(
-          ['fieldObjectMarkers', fieldToPatch],
+          fieldMarkersKey(LIVE_SOURCE.key, fieldToPatch),
           (old) => old?.map(m =>
             m.object_name === objectNameToPatch
               ? { ...m, redshift_quality: newQuality, redshift: newRedshift }

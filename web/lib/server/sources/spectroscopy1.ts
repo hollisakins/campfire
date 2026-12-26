@@ -3,6 +3,7 @@ import 'server-only';
 import { distanceReferenceOf, normalizeFilters, selectionNodes } from '@/lib/catalog-query/legacy';
 import { treeOf, type TreeNode } from '@/lib/catalog-query/tree';
 import type { PaginatedSpectraResult } from '@/lib/actions/spectra';
+import type { Shutter } from '@/lib/actions/map';
 import type { ObjectLineFit, ObjectLineRecord } from '@/app/api/objects/lines/route';
 import type { NearbyObject } from '@/app/api/objects/near/route';
 import type { SpectrumSidecarUrls } from '@/lib/spectrum-sidecars';
@@ -125,12 +126,45 @@ function spectrumOf(s: Row, files: SpectrumFiles | undefined): Spectrum {
   };
 }
 
+function shutterOf(s: Row): Shutter {
+  return {
+    shutter_id: Number(s.shutter_id),
+    target_name: str(s.target_name) ?? '',
+    source_id: Number(s.source_id),
+    ra: Number(s.ra),
+    dec: Number(s.dec),
+    position_angle: Number(s.position_angle),
+    shutter_idx: Number(s.shutter_idx),
+    dither_id: Number(s.dither_id),
+    shutter_state: shutterState(s.shutter_state),
+    observation: str(s.observation) ?? '',
+    aperture_name: str(s.aperture_name) ?? undefined,
+    aperture_width_arcsec: num(s.aperture_width_arcsec) ?? undefined,
+    aperture_height_arcsec: num(s.aperture_height_arcsec) ?? undefined,
+    shape: apertureShape(s.shape),
+  };
+}
+
 function and(...nodes: (TreeNode | null)[]): TreeNode | null {
   const kept = nodes.filter((n): n is TreeNode => n !== null);
   return kept.length === 0 ? null : kept.length === 1 ? kept[0] : { and: kept };
 }
 
 export function spectroscopy1(reader: SchemaReader): CatalogAdapter {
+  /** Every row a tree selects: the first page counts them, the rest are read a few at a time. */
+  async function every(table: string, tree: TreeNode | null): Promise<Row[]> {
+    const PAGE = 1000;
+    const first = await reader.query(table, { tree, limit: PAGE, count: true });
+    const offsets: number[] = [];
+    for (let o = PAGE; o < (first.total ?? 0); o += PAGE) offsets.push(o);
+    const pages: Row[][] = [first.rows];
+    for (let i = 0; i < offsets.length; i += 6) {
+      const got = await Promise.all(offsets.slice(i, i + 6).map((offset) => reader.query(table, { tree, limit: PAGE, offset })));
+      pages.push(...got.map((r) => r.rows));
+    }
+    return pages.flat();
+  }
+
   /** The table, tree and sort a list request reads, or the sentence that refuses it. */
   function plan(args: Pick<ListArgs, 'filters' | 'viewMode' | 'sortColumn'>):
     { table: 'objects' | 'spectra'; tree: TreeNode | null; sort: string; filters: ReturnType<typeof normalizeFilters>; root: 'objects' | 'spectra' } | { error: string } {
@@ -458,22 +492,7 @@ export function spectroscopy1(reader: SchemaReader): CatalogAdapter {
         if (err instanceof QueryRejection) return [];
         throw err;
       }
-      return rows.map((s) => ({
-        shutter_id: Number(s.shutter_id),
-        target_name: str(s.target_name) ?? '',
-        source_id: Number(s.source_id),
-        ra: Number(s.ra),
-        dec: Number(s.dec),
-        position_angle: Number(s.position_angle),
-        shutter_idx: Number(s.shutter_idx),
-        dither_id: Number(s.dither_id),
-        shutter_state: shutterState(s.shutter_state),
-        observation: str(s.observation) ?? '',
-        aperture_name: str(s.aperture_name) ?? undefined,
-        aperture_width_arcsec: num(s.aperture_width_arcsec) ?? undefined,
-        aperture_height_arcsec: num(s.aperture_height_arcsec) ?? undefined,
-        shape: apertureShape(s.shape),
-      }));
+      return rows.map(shutterOf);
     },
     async near(ra, dec, radiusArcsec, limit, exclude) {
       const rows = await reader.all('objects', { cone: { ra, dec, radius: radiusArcsec / 3600 } }, 2000);
@@ -482,6 +501,47 @@ export function spectroscopy1(reader: SchemaReader): CatalogAdapter {
         ra: Number(o.ra), dec: Number(o.dec), redshift: num(o.redshift), redshift_quality: Number(o.redshift_quality ?? 0),
         gratings: strings(o.gratings), n_spectra: Number(o.n_spectra ?? 0), distance: 0,
       })), ra, dec, limit, exclude);
+    },
+    map: {
+      async markers(field) {
+        const inField: TreeNode = { col: 'field', op: 'eq', v: field };
+        const [objects, spectra] = await Promise.all([every('objects', inField), every('spectra', inField)]);
+        const targets = new Map<number, Set<string>>();
+        for (const s of spectra) {
+          const id = Number(s.object_id);
+          (targets.get(id) ?? targets.set(id, new Set()).get(id)!).add(str(s.target_name) ?? '');
+        }
+        return objects.map((o) => ({
+          object_name: str(o.object_name) ?? '', field, ra: Number(o.ra), dec: Number(o.dec),
+          redshift: num(o.redshift), redshift_quality: Number(o.redshift_quality ?? 0),
+          n_targets: Number(o.n_targets ?? 0), n_spectra: Number(o.n_spectra ?? 0), programs: strings(o.programs),
+          member_target_names: [...(targets.get(Number(o.object_id)) ?? [])],
+        }));
+      },
+      async names(filters) {
+        const planned = plan({ filters, viewMode: 'objects', sortColumn: 'object_name' });
+        if ('error' in planned) return { objectIds: [], error: planned.error };
+        try {
+          return { objectIds: (await every('objects', planned.tree)).map((o) => str(o.object_name) ?? '') };
+        } catch (err) {
+          if (err instanceof QueryRejection) return { objectIds: [], error: err.message };
+          throw err;
+        }
+      },
+      async shutters(field, box) {
+        const tree: TreeNode[] = [{ col: 'field', op: 'eq', v: field }];
+        if (box) {
+          tree.push({ col: 'ra', op: 'gte', v: box.raMin }, { col: 'ra', op: 'lte', v: box.raMax },
+            { col: 'dec', op: 'gte', v: box.decMin }, { col: 'dec', op: 'lte', v: box.decMax });
+        }
+        try {
+          return (await every('shutters', { and: tree })).map(shutterOf);
+        } catch (err) {
+          // a release from before the shutters table has no overlay
+          if (err instanceof QueryRejection) return [];
+          throw err;
+        }
+      },
     },
   };
 }

@@ -1,13 +1,7 @@
 'use server';
 
-import { createClient } from '@/lib/supabase/server';
-import { getAccessContext } from '@/lib/auth/access-context';
 import { getRequestIdentity } from '@/lib/auth/identity';
-import { paginateRpc, paginateRpcKeyset } from '@/lib/supabase/paginate';
 import type { ApertureShape, ShutterState } from '@/lib/utils/shutter-overlay';
-import type { FilterOptions } from './filter-params';
-import { normalizeFilters } from '@/lib/catalog-query/legacy';
-import { resolveSelection } from '@/lib/server/catalog-query';
 
 // ============================================
 // Types
@@ -38,11 +32,6 @@ export interface FitsglDataset {
   fitsgl_json_url: string;
   bands: string[];
   is_default: boolean;
-}
-
-export interface MapObjectMarkersResult {
-  markers: MapObjectMarker[];
-  error?: string;
 }
 
 /** An RA/Dec box in degrees (no wrap handling — CAMPFIRE fields sit well
@@ -77,11 +66,6 @@ export interface Shutter {
   aperture_height_arcsec?: number;
 }
 
-export interface ShuttersResult {
-  shutters: Shutter[];
-  error?: string;
-}
-
 // ============================================
 // Server Actions
 // ============================================
@@ -93,8 +77,8 @@ export interface ShuttersResult {
  * admins). A field has a map when it has a `kind='field'` dataset.
  */
 export async function getFitsglDatasets(field?: string): Promise<FitsglDataset[]> {
-  const { user, supabase } = await getRequestIdentity();
-  if (!user) return [];
+  // no sign-in: the imagery is public, and the policies show anon the published datasets
+  const { supabase } = await getRequestIdentity();
 
   let query = supabase
     .from('fitsgl_datasets')
@@ -105,107 +89,4 @@ export async function getFitsglDatasets(field?: string): Promise<FitsglDataset[]
   const { data, error } = await query;
   if (error) return [];
   return (data as FitsglDataset[]) || [];
-}
-
-/**
- * Fetch all objects for a field with member target names (for slit filter bridge).
- *
- * Uses get_field_object_markers RPC, paged at 5000 rows (PostgREST's
- * configured max_rows cap — see supabase/config.toml). Replaces the old
- * paginated PostgREST select that fired N×1000-row pages and embedded
- * targets(target_id), which made COSMOS take ~2-3 minutes. The RPC
- * aggregates member_target_names server-side and returns inspection-driven
- * `redshift` / `redshift_quality` (not the legacy deploy-time `best_*`
- * columns, which never reflected user inspections).
- */
-export async function getFieldObjectMarkers(
-  field: string
-): Promise<MapObjectMarkersResult> {
-  const supabase = await createClient();
-
-  // Keyset (perf T1-6 / #502): the RPC pages inside the query on object_name,
-  // so each page is one bounded scan instead of a re-run of the whole field.
-  const { data, error } = await paginateRpcKeyset<MapObjectMarker>(
-    supabase, 'get_field_object_markers', { p_field: field },
-    { cursorParam: 'p_cursor', getCursor: (row) => row.object_name },
-  );
-
-  if (error) {
-    return { markers: [], error: error.message };
-  }
-
-  return { markers: data };
-}
-
-/**
- * Fetch the names of the objects matching the given filters (for map marker filtering).
- * Object-level counterpart of getFilteredTargetIds.
- */
-export async function getFilteredObjectIds(
-  filters: FilterOptions
-): Promise<{ objectIds: string[]; error?: string }> {
-  const { user, supabase } = await getRequestIdentity();
-
-  if (!user) {
-    return { objectIds: [], error: 'Not authenticated' };
-  }
-
-  try {
-    // Which programs can this user access? One RPC to the SQL authority
-    // (accessible_program_slugs) rather than a hand-rolled grants + public
-    // union: the union is wrong for link accounts (scoped program only, no
-    // is_public) and admins (every program). See web/lib/auth/access-context.ts.
-    const accessibleProgramSlugs = (await getAccessContext(user.id)).accessibleSlugs;
-
-    if (accessibleProgramSlugs.length === 0) {
-      return { objectIds: [] };
-    }
-
-    filters = normalizeFilters(filters, 'objects');
-    const selection = await resolveSelection(supabase, 'objects', filters, accessibleProgramSlugs, user.id);
-    if (selection.error) return { objectIds: [], error: selection.error };
-
-    const { data: allRows, error: rpcError } = await paginateRpc<{ object_name: string }>(
-      supabase, 'get_filtered_object_ids', { ...selection.params, p_object_ids: selection.ids },
-    );
-
-    if (rpcError) {
-      console.error('Error fetching filtered object IDs:', rpcError);
-      return { objectIds: [], error: rpcError.message };
-    }
-
-    return { objectIds: allRows.map(row => row.object_name) };
-  } catch (err) {
-    console.error('Unexpected error fetching filtered object IDs:', err);
-    return { objectIds: [], error: 'An unexpected error occurred' };
-  }
-}
-
-/**
- * Fetch a field's shutters via RPC — keyset-paged inside the query on the
- * shutter id (perf T1-6 / #502), optionally restricted to an RA/Dec box so
- * the map only pulls what its viewport shows. Used by the full map viewer.
- */
-export async function getFieldShutters(
-  field: string,
-  bbox?: SkyBbox | null,
-): Promise<ShuttersResult> {
-  const supabase = await createClient();
-
-  const { data, error } = await paginateRpcKeyset<Shutter>(
-    supabase, 'get_field_shutters', {
-      p_field: field,
-      p_ra_min: bbox?.raMin ?? null,
-      p_ra_max: bbox?.raMax ?? null,
-      p_dec_min: bbox?.decMin ?? null,
-      p_dec_max: bbox?.decMax ?? null,
-    },
-    { cursorParam: 'p_cursor', getCursor: (row) => row.shutter_id },
-  );
-
-  if (error) {
-    return { shutters: [], error: error.message };
-  }
-
-  return { shutters: data };
 }
