@@ -60,13 +60,13 @@ export default function WelcomePage() {
       if (!response.ok) {
         if (response.status === 401) {
           // Not authenticated - redirect to login
-          router.push('/login');
+          window.location.replace('/login');
           return;
         }
 
         if (response.status === 404) {
           // No pending invite - might already have profile, send to the home page
-          router.push('/');
+          window.location.replace('/');
           return;
         }
 
@@ -142,8 +142,9 @@ export default function WelcomePage() {
         throw new Error(data.error || 'Failed to complete setup');
       }
 
-      // Success - redirect to the home page
-      router.push('/');
+      // The account has its profile and programs now: a full load, like every
+      // change of account (AuthContext).
+      window.location.replace('/');
     } catch (err) {
       console.error('Error completing setup:', err);
       setError(err instanceof Error ? err.message : 'Failed to complete setup');

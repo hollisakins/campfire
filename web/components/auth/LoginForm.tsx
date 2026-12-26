@@ -2,46 +2,15 @@
 
 import React, { useState, useEffect } from 'react';
 import Link from 'next/link';
-import { useRouter, useSearchParams } from 'next/navigation';
+import { useSearchParams } from 'next/navigation';
 import { Button } from '@/components/ui/Button';
 import { Card } from '@/components/ui/Card';
 import { useAuth } from '@/lib/contexts/AuthContext';
+import { safeReturnTo, withReturnTo } from '@/lib/auth/return-to';
 import { createClient } from '@/lib/supabase/client';
 import { AlertCircle, Loader2 } from 'lucide-react';
 
-/**
- * Resolve the post-login destination from the `redirect` query param. Only
- * same-origin targets are allowed (guards against open redirects), and the
- * auth pages themselves are rejected so we never bounce in a loop. Anything
- * missing or unsafe falls back to the home page.
- */
-function safeRedirectPath(param: string | null): string {
-  if (!param) return '/';
-  try {
-    const url = new URL(param, window.location.origin);
-    if (url.origin !== window.location.origin) return '/';
-    const path = `${url.pathname}${url.search}${url.hash}`;
-    // A reconstructed path starting with "//" is protocol-relative (e.g. from
-    // redirect=https://<same-host>//evil.com, whose pathname is "//evil.com");
-    // navigating to it escapes the origin, so reject anything not a clean
-    // single-slash absolute path.
-    if (!path.startsWith('/') || path.startsWith('//')) return '/';
-    if (
-      path === '/login' ||
-      path.startsWith('/login?') ||
-      path === '/signup' ||
-      path.startsWith('/signup?')
-    ) {
-      return '/';
-    }
-    return path || '/';
-  } catch {
-    return '/';
-  }
-}
-
 export const LoginForm: React.FC = () => {
-  const router = useRouter();
   const searchParams = useSearchParams();
   const redirectParam = searchParams.get('redirect');
   const { signIn, needsProfileSetup, user, loading: authLoading } = useAuth();
@@ -107,13 +76,13 @@ export const LoginForm: React.FC = () => {
             // Redirect to welcome if no profile found or any error occurred
             // This is defensive - better to show welcome page than block access
             if (!profileData || profileError) {
-              router.push('/welcome');
+              window.location.replace('/welcome');
               return;
             }
 
             // Profile exists - return the user to where they were headed
             // (or the home page by default).
-            router.push(safeRedirectPath(redirectParam));
+            window.location.replace(safeReturnTo(redirectParam, window.location.origin));
             return;
           }
 
@@ -128,7 +97,7 @@ export const LoginForm: React.FC = () => {
     };
 
     processHashTokens();
-  }, [router, redirectParam]);
+  }, [redirectParam]);
 
   // Check for error messages in URL query params
   useEffect(() => {
@@ -138,19 +107,14 @@ export const LoginForm: React.FC = () => {
     }
   }, [searchParams]);
 
-  // Redirect authenticated users
+  // Signed in: on to where they were headed, or to finish the setup. A full
+  // load, like every change of account (AuthContext); and in place of this
+  // page, so Back does not come here only to be sent forward again.
   useEffect(() => {
     if (!authLoading && !processingCallback && user) {
-      if (needsProfileSetup) {
-        // User is authenticated but needs to complete profile setup
-        router.push('/welcome');
-      } else {
-        // User is fully set up — return them to where they were headed
-        // (falls back to the home page).
-        router.push(safeRedirectPath(redirectParam));
-      }
+      window.location.replace(needsProfileSetup ? '/welcome' : safeReturnTo(redirectParam, window.location.origin));
     }
-  }, [authLoading, processingCallback, user, needsProfileSetup, router, redirectParam]);
+  }, [authLoading, processingCallback, user, needsProfileSetup, redirectParam]);
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -159,15 +123,13 @@ export const LoginForm: React.FC = () => {
 
     try {
       const { error } = await signIn(email, password);
-      if (error) {
-        setError(error.message);
-      }
-      // Don't redirect here - let the useEffect handle it based on profile status
+      // Signed in: the effect above leaves once the profile is read.
+      if (!error) return;
+      setError(error.message);
     } catch {
       setError('An unexpected error occurred');
-    } finally {
-      setLoading(false);
     }
+    setLoading(false);
   };
 
   // Show loading state while processing auth callback
@@ -246,7 +208,7 @@ export const LoginForm: React.FC = () => {
         <p className="text-sm text-text-secondary">
           Don&apos;t have an account?{' '}
           <Link
-            href="/signup"
+            href={withReturnTo('/signup', redirectParam)}
             className="text-primary hover:underline font-medium"
           >
             Sign up

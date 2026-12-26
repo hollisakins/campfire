@@ -4,7 +4,7 @@ import React, { createContext, useContext, useEffect, useLayoutEffect, useRef, u
 import { User, Session } from '@supabase/supabase-js';
 import { useQueryClient } from '@tanstack/react-query';
 import { createClient } from '@/lib/supabase/client';
-import { readLiveAccess } from '@/lib/auth/live-access';
+import { lastLiveAccess, readLiveAccess, rememberLiveAccess } from '@/lib/auth/live-access';
 import { createOncePerUser, type OncePerUser } from '@/lib/auth/once-per-user';
 import { installAuthChannelBfcacheGuard } from '@/lib/supabase/bfcache-auth-channel';
 import { UserProfile } from '@/lib/types';
@@ -22,18 +22,35 @@ interface AuthContextType {
   // Whether this session may read the live catalog, by the database's own
   // answer (can_read_live()); signed out, whether an account would. What the
   // menus and the home page offer follows it, and nothing says so when it is
-  // false. True until answered, and if it cannot be: the database and the API
-  // refuse on their own.
+  // false. True until answered; if the answer is late, this browser's last one
+  // meanwhile. The database and the API refuse on their own.
   liveAccess: boolean;
   signIn: (email: string, password: string) => Promise<{ error: Error | null }>;
   signUp: (
     email: string,
     password: string,
-    fullName: string
+    fullName: string,
+    returnPath: string // where the confirmation email's link lands
   ) => Promise<{ error: Error | null; existingAccount?: boolean }>;
-  signOut: () => Promise<void>;
+  signOut: (to?: string) => Promise<void>; // and opens `to`, by default /login
   refreshProfile: () => Promise<void>; // Manually refresh profile after setup
 }
+
+/**
+ * A page belongs to the account it was loaded for. What the server rendered
+ * (kept by Next's router), the cached reads and this context all follow the
+ * viewer, and only a full load renews the three together. So every change of
+ * account ends in one: signing in and out leave with `window.location`, never
+ * the router, and a page that sees the account change under it, from another
+ * tab or in the back/forward cache, reloads.
+ *
+ * These pages change the account themselves and stay up, or leave on their
+ * own, when it does.
+ */
+const CHANGES_ACCOUNT = ['/login', '/signup', '/reset-password', '/profile/email-changed'];
+
+/** How often, at most, a page left open asks again whether it may read live. */
+const RECHECK_MS = 5 * 60_000;
 
 const AuthContext = createContext<AuthContextType | undefined>(undefined);
 
@@ -56,33 +73,28 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
   const queryClient = useQueryClient();
 
   // `again`: this viewer has an answer already, which a failed read leaves.
+  const liveReadAt = useRef(0);
   const updateLiveAccess = async (again = false) => {
     const viewer = userIdRef.current;
+    liveReadAt.current = Date.now();
+    const answer = (live: boolean | null) => {
+      if (viewer !== userIdRef.current || live === null) return;
+      setLiveAccess(live);
+      rememberLiveAccess(live);
+    };
     const live = await readLiveAccess(supabase);
-    if (viewer !== userIdRef.current || (live === null && again)) return;
-    setLiveAccess(live ?? true);
-    if (live === null) return;
-    try { localStorage.setItem('campfire-live', live ? '1' : '0'); } catch { /* storage is off */ }
+    answer(live);
+    if (live !== null || again || viewer !== userIdRef.current) return;
+    setLiveAccess(lastLiveAccess());
+    void readLiveAccess(supabase, 30_000).then(answer); // the page goes on without it
   };
 
-  // The TanStack cache outlives a sign-out / sign-in on the same tab, and the
-  // read queries are keyed on what they fetch, never on the viewer (#506) —
-  // so the cache is cleared whenever the signed-in user changes, including to
-  // nobody. Not on the initial null → user transition at boot: nothing
-  // viewer-specific has been fetched yet, and clearing would cancel the
-  // queries the page just started.
-  const cacheUserIdRef = useRef<string | null>(null);
-  // Synchronous mirror of the user id for the bfcache guard (#540), written
-  // before the React state update lands: `undefined` until the initial
-  // session load completes, then the id or `null` for signed out.
+  // The account this page was loaded for, and the one the auth client holds
+  // now (moved before the React state is). A user id, `null` for signed out,
+  // `undefined` until the initial session load completes.
+  const pageUserIdRef = useRef<string | null | undefined>(undefined);
   const userIdRef = useRef<string | null | undefined>(undefined);
-  useEffect(() => {
-    const id = user?.id ?? null;
-    if (cacheUserIdRef.current !== null && cacheUserIdRef.current !== id) {
-      queryClient.clear();
-    }
-    cacheUserIdRef.current = id;
-  }, [user?.id, queryClient]);
+  const signingOutRef = useRef(false);
   // The profile load (user_profiles) has two triggers at boot:
   // `getSession().then`, and the `SIGNED_IN` event auth-js emits from its
   // session-recovery step *before* `getSession()` resolves (`INITIAL_SESSION`
@@ -97,7 +109,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
   useEffect(() => {
     // Get initial session
     supabase.auth.getSession().then(({ data: { session } }) => {
-      userIdRef.current = session?.user?.id ?? null;
+      pageUserIdRef.current = userIdRef.current = session?.user?.id ?? null;
       setSession(session);
       setUser(session?.user ?? null);
       if (session?.user) {
@@ -112,18 +124,35 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
       data: { subscription },
     } = supabase.auth.onAuthStateChange((event, session) => {
       if (event === 'INITIAL_SESSION') return; // handled by getSession() above
-      userIdRef.current = session?.user?.id ?? null;
+      const before = userIdRef.current;
+      const now = session?.user?.id ?? null;
+      const changed = before !== undefined && before !== now;
+      if (changed) {
+        // The state below is moved too, so that the tab claims nothing it no
+        // longer has if the load is refused (a dirty editor's `beforeunload`)
+        // or, on a page that stays, does not happen.
+        queryClient.clear();
+        rememberLiveAccess(null);
+        if (CHANGES_ACCOUNT.includes(window.location.pathname)) {
+          if (now) setLoading(true); // until the profile is read
+        } else if (!signingOutRef.current) {
+          window.location.reload();
+        }
+      }
+      userIdRef.current = now;
       setSession(session);
       setUser(session?.user ?? null);
       if (session?.user) {
         // USER_UPDATED re-reads even for the same user; anything else for the
         // user already loaded (SIGNED_IN at boot, TOKEN_REFRESHED) is a no-op.
         void profileGate().run(session.user.id, { force: event === 'USER_UPDATED' });
-        // Hourly in a tab left open: the account, or the switch, may have changed.
-        if (event === 'TOKEN_REFRESHED') void updateLiveAccess(true);
+        // SIGNED_IN comes each time a tab is returned to: the account, or the
+        // switch, may have changed in one left open.
+        if (before === now && Date.now() - liveReadAt.current > RECHECK_MS) void updateLiveAccess(true);
       } else {
         profileGate().reset();
         setUserProfile(null);
+        setNeedsProfileSetup(false);
         void updateLiveAccess().finally(() => setLoading(false));
       }
     });
@@ -131,16 +160,14 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     // Keep this page restorable from bfcache (#540): the auth client's
     // cross-tab channel is closed while the page is parked and reopened on
     // return, and the stored session is re-checked against the user this
-    // page was showing when it parked. `undefined` before the boot above has
-    // settled tells the guard to leave that pending load to finish instead.
+    // page was loaded for (it may have parked signed out: signOut() leaves
+    // it so). `undefined` before the boot above has settled tells the guard
+    // to leave that pending load to finish instead.
     const uninstallBfcacheGuard = installAuthChannelBfcacheGuard(supabase, {
-      getUserId: () => userIdRef.current,
+      getUserId: () => pageUserIdRef.current,
       onIdentityChanged: (current) => {
-        // The server-rendered, access-scoped content on screen belongs to the
-        // user this page parked with, so the page reloads. Cached reads and
-        // the profile gate are dropped first, and a sign-out clears the auth
-        // state too, so the tab is not left claiming a session it no longer
-        // has if the reload is refused (a dirty-editor `beforeunload` prompt).
+        // Cached reads and the profile gate are dropped first, and a sign-out
+        // clears the auth state too, for the case that the reload is refused.
         // A switch to another user leaves the state auth-js already moved.
         queryClient.clear();
         profileGate().reset();
@@ -215,7 +242,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     }
   };
 
-  const signUp = async (email: string, password: string, fullName: string) => {
+  const signUp = async (email: string, password: string, fullName: string, returnPath: string) => {
     try {
       // Suggest a username from the email; the handle_new_user DB trigger uses
       // this (de-duplicating if needed) when it provisions the profile. Email
@@ -244,7 +271,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
           },
           emailRedirectTo:
             typeof window !== 'undefined'
-              ? `${window.location.origin}/login`
+              ? `${window.location.origin}${returnPath}`
               : undefined,
         },
       });
@@ -263,13 +290,14 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     }
   };
 
-  const signOut = async () => {
-    await supabase.auth.signOut();
-    // Drop every cached read now, before the SIGNED_OUT event lands (the
-    // effect above also fires on the user change, harmlessly twice).
-    queryClient.clear();
-    profileGate().reset();
-    setNeedsProfileSetup(false);
+  const signOut = async (to = '/login') => {
+    signingOutRef.current = true;
+    try {
+      await supabase.auth.signOut();
+    } finally {
+      signingOutRef.current = false;
+    }
+    window.location.assign(to);
   };
 
   const value = {

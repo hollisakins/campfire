@@ -3,7 +3,7 @@
 import React, { useState, useRef, useEffect } from 'react';
 import Link from 'next/link';
 import { SignInLink } from '@/components/auth/SignInLink';
-import { usePathname, useRouter } from 'next/navigation';
+import { usePathname } from 'next/navigation';
 import { LogOut, User, Shield, Sun, Moon, Monitor, ChevronDown, Menu, X } from 'lucide-react';
 import { Logo } from '@/components/brand/Logo';
 import { useAuth } from '@/lib/contexts/AuthContext';
@@ -127,7 +127,6 @@ const SharedViewNav: React.FC<{
 
 export const Navigation: React.FC = () => {
   const pathname = usePathname();
-  const router = useRouter();
   const { user, userProfile, signOut, isLinkAccount, liveAccess } = useAuth();
   const { theme, setTheme } = useTheme();
   const [mobileOpen, setMobileOpen] = useState(false);
@@ -190,11 +189,6 @@ export const Navigation: React.FC = () => {
     { href: '/map', label: 'Map' },
     { href: '/docs', label: 'Docs' },
   ];
-
-  const handleSignOut = async () => {
-    await signOut();
-    router.push('/login');
-  };
 
   // The dead-link page (/s/inactive) stands alone. By the time someone lands
   // there they have no access to anything, so a full nav would offer a menu of
@@ -286,7 +280,7 @@ export const Navigation: React.FC = () => {
                   <span>{userProfile?.full_name || user.email}</span>
                 </Link>
                 <button
-                  onClick={handleSignOut}
+                  onClick={() => signOut()}
                   className="flex items-center space-x-1 text-sm text-header-muted hover:text-header-foreground transition-colors"
                   aria-label="Sign out"
                 >
@@ -359,7 +353,7 @@ export const Navigation: React.FC = () => {
                       <User className="w-4 h-4" /> {userProfile?.full_name || user.email}
                     </span>
                   </Link>
-                  <button onClick={handleSignOut} className={`w-full text-left ${mobileLinkClass(false)}`}>
+                  <button onClick={() => signOut()} className={`w-full text-left ${mobileLinkClass(false)}`}>
                     <span className="flex items-center gap-2"><LogOut className="w-4 h-4" /> Sign out</span>
                   </button>
                 </>

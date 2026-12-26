@@ -35,7 +35,7 @@ function CliAuthContent() {
     if (!authLoading && !user) {
       // Save the current URL to redirect back after login
       const returnUrl = window.location.href;
-      router.push(`/login?redirect=${encodeURIComponent(returnUrl)}`);
+      router.replace(`/login?redirect=${encodeURIComponent(returnUrl)}`);
     }
   }, [authLoading, user, router]);
 

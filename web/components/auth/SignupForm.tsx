@@ -2,14 +2,16 @@
 
 import React, { useState, useEffect } from 'react';
 import Link from 'next/link';
-import { useRouter } from 'next/navigation';
+import { useSearchParams } from 'next/navigation';
 import { Button } from '@/components/ui/Button';
 import { Card } from '@/components/ui/Card';
 import { useAuth } from '@/lib/contexts/AuthContext';
+import { safeReturnTo, withReturnTo } from '@/lib/auth/return-to';
 import { AlertCircle, CheckCircle, Mail } from 'lucide-react';
 
 export const SignupForm: React.FC = () => {
-  const router = useRouter();
+  const redirectParam = useSearchParams().get('redirect');
+  const signInHref = withReturnTo('/login', redirectParam);
   const { signUp, user, loading: authLoading, needsProfileSetup } = useAuth();
   const [fullName, setFullName] = useState('');
   const [email, setEmail] = useState('');
@@ -21,9 +23,9 @@ export const SignupForm: React.FC = () => {
   // If an already-authenticated user lands here, send them onward.
   useEffect(() => {
     if (!authLoading && user) {
-      router.push(needsProfileSetup ? '/welcome' : '/');
+      window.location.replace(needsProfileSetup ? '/welcome' : safeReturnTo(redirectParam, window.location.origin));
     }
-  }, [authLoading, user, needsProfileSetup, router]);
+  }, [authLoading, user, needsProfileSetup, redirectParam]);
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -31,7 +33,7 @@ export const SignupForm: React.FC = () => {
     setLoading(true);
 
     try {
-      const { error, existingAccount } = await signUp(email.trim(), password, fullName.trim());
+      const { error, existingAccount } = await signUp(email.trim(), password, fullName.trim(), signInHref);
       if (error) {
         setError(error.message);
       } else if (existingAccount) {
@@ -71,7 +73,7 @@ export const SignupForm: React.FC = () => {
             minute or two to arrive.
           </p>
         </div>
-        <Link href="/login">
+        <Link href={signInHref}>
           <Button variant="primary" className="w-full">
             Go to Sign In
           </Button>
@@ -167,7 +169,7 @@ export const SignupForm: React.FC = () => {
       <div className="mt-6 text-center">
         <p className="text-sm text-text-secondary">
           Already have an account?{' '}
-          <Link href="/login" className="text-primary hover:underline font-medium">
+          <Link href={signInHref} className="text-primary hover:underline font-medium">
             Sign in
           </Link>
         </p>
