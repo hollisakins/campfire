@@ -254,3 +254,13 @@ def test_the_tables_are_the_frozen_records_and_a_release_without_them_is_refused
     for build in (dr_draft.program_tables, dr_draft.public_programs):
         with pytest.raises(dr_draft.RecordsNotFrozen, match='re-freeze'):
             build(client, 'nirspec-v1.0')
+
+
+def test_a_copied_page_leaves_out_its_live_parts(tmp_path):
+    site, words = tmp_path / 'site', 'word ' * 200 + 'end.'
+    (site / 'inspection').mkdir(parents=True)
+    (site / 'inspection/flags.md').write_text(
+        f'# Do Not Use\n\n{words}\n\n<!-- live -->\n\nIn the portal.\n\n<!-- /live -->\n\n## After\n\nText.\n'
+        '\n<!-- live -->\n\n## Tags\n\n<!-- /live -->\n')
+    dr_draft.copy_site_docs('nirspec', tmp_path / 'draft', source=site)
+    assert (tmp_path / 'draft/docs/04-flags.md').read_text() == f'# Do Not Use\n\n{words}\n\n## After\n\nText.\n'

@@ -32,4 +32,6 @@ export interface UpdateEntry {
   /** Program slugs this update is restricted to. Empty = public (everyone).
    *  Non-empty = visible only to viewers who can access ≥1 of these programs. */
   programs: string[];
+  /** About the live catalog: shown only to a reader who may read it. */
+  live: boolean;
 }

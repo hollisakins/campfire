@@ -14,6 +14,10 @@ export function LiveGate({ children }: { children: React.ReactNode }) {
   const pathname = usePathname();
   const { user, userProfile, liveAccess } = useAuth();
   if (!user || !userProfile || liveAccess || !under(pathname, LIVE) || under(pathname, OPEN)) return children;
+  return <PlainNotFound />;
+}
+
+export function PlainNotFound() {
   return (
     <div className="flex min-h-[60vh] items-center justify-center text-text-primary">
       <h1 className="mr-5 border-r border-border-strong pr-5 text-2xl font-medium">404</h1>

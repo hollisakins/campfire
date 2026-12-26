@@ -26,6 +26,8 @@ pip install campfire-jwst==X.Y.Z
   keeps the live catalog to internal accounts, `campfire sync` and
   `campfire pull` stop with the server's message, and the client raises
   `ReleasesOnly` (an `AuthenticationError`). Releases read as before.
+- **A release's copy of the docs leaves out what is about the live catalog**
+  (`campfire dr release`).
 - **The data-quality flags are replaced by one mark, `do_not_use`.** An
   inspector sets it on a spectrum that should not be used for measurements,
   whatever its redshift quality. `query_spectra(do_not_use=False)` leaves the

@@ -52,7 +52,15 @@ The spectroscopic catalog is a set of tables:
 
 The imaging tables are `mosaics` (one row per filter of one instrument on one tile at one pixel scale and epoch, with the path of each of its images) and `fields` (one row per field: its center, filters, tiles, epochs, JWST programs and covered area).
 
-`campfire sync` copies the catalog to your machine. A [data release](/docs/releases) holds the same tables as they were on the date it was frozen, without the photometry, and adds a `files` table listing every data file with its checksum.
+<!-- live -->
+
+`campfire sync` copies the catalog to your machine.
+
+<!-- /live -->
+
+A [data release](/docs/releases) holds these tables as they were on the date it was frozen, without the photometry, and adds a `files` table listing every data file with its checksum.
+
+<!-- live -->
 
 ### Tables exported from the portal
 
@@ -65,6 +73,8 @@ The catalog page exports a filtered selection as a CSV file, with one row per ob
 | `f_<band>`, `e_<band>` (flux density and its uncertainty) | µJy |
 | `mag_<band>` | AB magnitude |
 | `flux_<line>` | erg s⁻¹ cm⁻² |
+
+<!-- /live -->
 
 ## Versions
 

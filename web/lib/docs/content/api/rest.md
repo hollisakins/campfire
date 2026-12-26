@@ -2,8 +2,6 @@
 
 HTTP access without the Python client. The endpoints are under `https://campfire-jwst.org/api/v1/`; the same service also answers at `https://campfire.hollisakins.com/api/v1/` for networks that block the primary domain.
 
-The REST API serves the live catalog. A data release is read from its own files: see [Data releases](#data-releases).
-
 ## Client versions
 
 The API refuses requests from Python clients older than the enforced minimum with status 426. `GET /api/v1/version` needs no authentication and reports the latest and minimum client versions (`latest`, `minimum`, `enforced_minimum`) and the version of the catalog model the database serves (`catalog_model`).
@@ -14,10 +12,10 @@ Requests carry an API key, or an access token from the login flow, as a bearer t
 
 ```bash
 curl -H "Authorization: Bearer sk_your_api_key" \
-  https://campfire-jwst.org/api/v1/objects
+  https://campfire-jwst.org/api/v1/dr
 ```
 
-API keys are generated at [/profile/api-keys](/profile/api-keys). Every account reads the public programs; proprietary programs need an account with access to them. A group account cannot use the API.
+API keys are generated at [/profile/api-keys](/profile/api-keys). A group account cannot use the API.
 
 These answer without a key:
 
@@ -27,6 +25,8 @@ These answer without a key:
 A request that sends a key must send a valid one: an invalid key is refused with `401`, never treated as anonymous.
 
 ---
+
+<!-- live -->
 
 ## Catalog
 
@@ -145,17 +145,23 @@ Every page costs the same, however deep into the result it is. A cursor belongs 
 
 `offset=` is deprecated: it is answered with a `Deprecation` header, costs more the deeper it goes, and cannot be combined with `cursor`.
 
+<!-- /live -->
+
+## SQL
+
 ### POST /sql
 
 Runs one `SELECT` on the catalog. The tables and limits are under [SQL Access](/docs/api/sql).
 
 **Body:** `{"sql": "SELECT object_name, redshift FROM objects WHERE redshift > 9"}`
 
-**Response:** `{"catalog": "live", "columns": [{"name": "object_name", "type": "text"}, {"name": "redshift", "type": "double precision"}], "rows": [["J100027.97+021149.6", 9.81]], "truncated": false}`
+**Response:** `{"columns": [{"name": "object_name", "type": "text"}, {"name": "redshift", "type": "double precision"}], "rows": [["J100027.97+021149.6", 9.81]], "truncated": false}`
 
 An error carries `error` and, for a mistake in the query, Postgres's `code`, `hint` and `position` (the character of the query it points at). `408`: the query took longer than 30 s. `413`: the answer is too large. `429`: too many queries at once; try again after the one that is running.
 
 ---
+
+<!-- live -->
 
 ## Spectra
 
@@ -222,6 +228,8 @@ A signed address for a spectrum's FITS file.
 
 ---
 
+<!-- /live -->
+
 ## Files
 
 ### GET /storage/download
@@ -231,7 +239,7 @@ Downloads any data file by its storage key: it checks that you may read the file
 | Parameter | Type | Description |
 |---|---|---|
 | `key` | string | Storage key, e.g. `data/products/nircam/cosmos/f444w/mosaic_..._sci.fits.gz` (required) |
-| `dr` | string | A release's tag: the file as held by that release instead of the live one |
+| `dr` | string | A release's tag: the file as held by that release |
 | `redirect` | string | `false` for `{"url": "https://...", "expires_in": 21600}` instead of the redirect |
 
 ```bash
@@ -251,6 +259,8 @@ Signed addresses for several files at once.
 **Response:** `{"urls": {"<key>": "https://...", ...}}`. Keys you may not read, or that do not exist, are left out.
 
 ---
+
+<!-- live -->
 
 ## Imaging
 
@@ -343,9 +353,15 @@ The observations you can read, with their numbers of targets and spectra.
 
 ---
 
+<!-- /live -->
+
 ## Data releases
 
+<!-- live -->
+
 The catalog and metadata endpoints above serve the live catalog only. They refuse a `dr` parameter with a `400`, so a live answer is never taken for a release's. Only `/storage/download` and `/storage/presign` take `dr=<tag>`, to serve a release's files. A release's catalog is read from its own files.
+
+<!-- /live -->
 
 ### GET /dr
 
@@ -384,6 +400,8 @@ https://campfire-jwst.org/api/dr/table?tag=nirspec-26.12&stream=objects
 ```
 
 Redirects to one table of the release as a gzipped ECSV file. `stream` is the table's name (`objects`, `spectra`, `line_fits`, `lines`, `programs`, `observations`, `pointings`, `shutters`, `files`; for an imaging release `mosaics`, `mosaic_inputs`, `fields`, `files`). It needs an account, as the archive does.
+
+<!-- live -->
 
 ### POST /identify
 
@@ -494,6 +512,8 @@ Errors carry a `code`: `not_owner` (403, the tag is not yours), `cannot_comment`
 
 ---
 
+<!-- /live -->
+
 ## Version
 
 ### GET /version
@@ -553,7 +573,7 @@ Refreshes an access token.
 |---|---|
 | 200 | Success |
 | 302 | Redirect to a file |
-| 400 | Invalid parameters, or a `dr` parameter on a live-only endpoint |
+| 400 | Invalid parameters, or a `dr` parameter on an endpoint that does not take one |
 | 401 | Missing or invalid credentials |
 | 403 | No access to the resource |
 | 404 | Not found, or not readable by you |

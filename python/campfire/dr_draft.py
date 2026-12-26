@@ -20,13 +20,17 @@ A draft directory holds::
 The docs are copies of the site's own pages (``web/lib/docs/content``) as they
 stand when the release is cut. They are found in the repository checkout this
 package is installed from (releases are cut from one); without a checkout the
-draft has no ``docs/`` and says so.
+draft has no ``docs/`` and says so. The parts of a page about the live catalog
+(``web/lib/docs/live.ts``) are left out of the copy.
 """
 from __future__ import annotations
 
+import re
 from pathlib import Path
 
 from .dr import IMAGING_INSTRUMENTS, instrument_label, release_label
+
+_LIVE_PART = re.compile(r'^<!-- live -->$.*?^<!-- /live -->$\n*', re.MULTILINE | re.DOTALL)
 
 #: The site docs a release copies, per scope: (path under the docs content
 #: directory, file name in the draft's docs/). The numeric prefix orders them.
@@ -392,6 +396,11 @@ _UNWRITTEN = ('coming soon', 'work in progress', 'lorem ipsum')
 _MIN_WORDS = 60
 
 
+def _page_text(src: Path) -> str:
+    """A site docs page as a release keeps it: without its live parts."""
+    return _LIVE_PART.sub('', src.read_text(encoding='utf-8')).rstrip() + '\n'
+
+
 def unwritten_reason(text: str) -> str | None:
     """Why a docs page is not fit to freeze with a release, or None: it is
     empty, a stub of a few lines, or still carries a placeholder."""
@@ -421,7 +430,7 @@ def missing_site_docs(scope: str, *, source: Path | None = None, instruments: li
         if not src.is_file():
             out.append((rel, 'no such page'))
             continue
-        reason = unwritten_reason(src.read_text(encoding='utf-8'))
+        reason = unwritten_reason(_page_text(src))
         if reason:
             out.append((rel, reason))
     return out
@@ -444,7 +453,7 @@ def copy_site_docs(scope: str, directory: Path, *, source: Path | None = None,
         src = source / rel
         if not src.is_file():
             continue
-        text = src.read_text(encoding='utf-8')
+        text = _page_text(src)
         if unwritten_reason(text):
             continue
         out = directory / DOCS_DIR

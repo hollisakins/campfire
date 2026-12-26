@@ -79,6 +79,7 @@ export function getAllUpdates(): UpdateEntry[] {
       body,
       pinned: Boolean(data.pinned),
       programs: normalizePrograms(data.programs, data.program),
+      live: Boolean(data.live),
     };
   });
 

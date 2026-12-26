@@ -20,6 +20,8 @@ The catalog gives three redshift columns. `redshift_auto` is the automated fit. 
 
 For most purposes, use `redshift` together with `redshift_quality`, and select on the quality appropriate to the analysis. "Secure" and "Probable" redshifts are suitable for most work. "Tentative" redshifts rest on limited evidence, often a single emission line. An uninspected redshift has not been checked by anyone.
 
+<!-- live -->
+
 ## For inspectors
 
 Inspection requires an account with inspection access, which can be requested from the Profile page. The rest of this page describes the inspection workflow.
@@ -88,3 +90,5 @@ An IFU spectrum's plot has its cube beside the 2D panel: the white-light image, 
 - Three toolbar tools work on the image: **Spaxel** pins up to five spaxels' spectra, **Aperture** sums a drawn circle into a spectrum (downloadable as CSV with its DS9 region; the target button applies the point-source aperture correction, for a radius of 0.10″ to 0.50″), and **Slit** lays a pseudo-slit at any angle, shown in the 2D panel in place of the published one; **Esc** returns to Zoom
 
 Spectra summed in the viewer are for display: the published spectrum is the extraction.
+
+<!-- /live -->

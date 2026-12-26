@@ -4,7 +4,8 @@ import { getVisibleUpdates } from '@/lib/updates/visibility';
 import { STATUS_BADGES, DATA_RELEASE, GITHUB_REPO_URL } from '@/lib/updates/versions';
 import { formatUpdateDate } from '@/lib/updates/format';
 import { CategoryChip } from '@/components/updates/CategoryChip';
-import { MarkdownRenderer } from '@/components/docs';
+import MarkdownServer from '@/components/docs/MarkdownServer';
+import { LiveOnly } from '@/components/auth/LiveOnly';
 
 // Rendering mode is decided by getVisibleUpdates: static when no updates are
 // program-gated, dynamic (per-viewer) once a gated update is published.
@@ -77,7 +78,8 @@ export default async function UpdatesPage() {
           <p className="text-text-secondary">No updates yet.</p>
         ) : (
           <div className="space-y-12">
-            {updates.map((entry) => (
+            {updates.map((entry) => {
+              const article = (
               <article key={entry.slug} id={entry.slug} className="scroll-mt-24">
                 <div className="flex items-center gap-3 mb-2">
                   <time
@@ -110,10 +112,12 @@ export default async function UpdatesPage() {
                 </h2>
 
                 <div className="[&_p]:leading-6 [&_li]:leading-6">
-                  <MarkdownRenderer content={entry.body} />
+                  <MarkdownServer content={entry.body} />
                 </div>
               </article>
-            ))}
+              );
+              return entry.live ? <LiveOnly key={entry.slug}>{article}</LiveOnly> : article;
+            })}
           </div>
         )}
       </div>

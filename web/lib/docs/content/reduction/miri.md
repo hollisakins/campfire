@@ -77,7 +77,7 @@ This is experimental. Exposures of a blank field with large dithers helped sligh
 
 ### Configuration
 
-Process settings live in `config.toml` under `[miri.*]`, and can be overridden per field in `fields.toml`. The ones most often changed:
+Process settings are in `config.toml` under `[miri.*]`, and can be overridden per field in `fields.toml`. The ones most often changed:
 
 | Setting | Default | Meaning |
 |---------|---------|---------|

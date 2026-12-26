@@ -38,6 +38,8 @@ pinned: false
 # (everyone) update. When set, the update is only shown to viewers who can
 # access at least one listed program — same rule as the data itself.
 programs: ["ember", "zenith"]
+# Optional: about the live catalog (see below). Omit for a data release.
+live: true
 ---
 
 The full update body in markdown. The first paragraph should stand alone as
@@ -66,6 +68,12 @@ rendered in full on /updates; the landing feed shows the `summary` instead.
   shown only to viewers who can access at least one listed program (signed-in
   users via their grants, anonymous visitors only if a program is public).
   Use this for announcements about proprietary programs.
+
+- **live** — `true` when the update is about the live catalog: new data in it, a
+  portal page, an API endpoint or a client command that reads it. It is then shown
+  only to accounts that may read the live catalog. Leave it out for what everyone
+  can use (a data release, a change to the site); such an entry must not mention
+  or link to the live catalog (`web/lib/docs/content.test.ts` checks this).
 
 ## Steps
 

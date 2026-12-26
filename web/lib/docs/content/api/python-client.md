@@ -1,8 +1,14 @@
 # Python Client
 
-Reference for the `Campfire` class and its data classes. [Getting Started](/docs/api/getting-started) goes through a first session step by step, and [Recipes](/docs/api/recipes) has complete examples.
+Reference for the `Campfire` class and its data classes.
 
-The client needs a free account (`campfire login`, or an API key), except to read a data release already downloaded with `campfire pull ... --dr` (see [Reading a data release](#reading-a-data-release)). It reads the public programs, and the proprietary programs your account has access to.
+<!-- live -->
+
+[Getting Started](/docs/api/getting-started) goes through a first session step by step, and [Recipes](/docs/api/recipes) has complete examples.
+
+<!-- /live -->
+
+The client needs a free account (`campfire login`, or an API key), except to read a data release already downloaded with `campfire pull ... --dr` (see [Reading a data release](#reading-a-data-release)).
 
 The two main queries:
 
@@ -10,20 +16,6 @@ The two main queries:
 - **`query_spectra`**: one row per spectrum, with `spectrum_name`, `grating`, `fits_path`, `do_not_use` and the pipeline versions. Use it to reach individual files.
 
 `cf.get_object(object_name)` returns one object with its spectra and photometry attached, as an [`Object`](#object).
-
-This page is organized by topic:
-
-1. [Initialization](#initialization)
-2. [Reading a data release](#reading-a-data-release)
-3. [Sync and download](#sync-and-download)
-4. [Querying](#querying)
-5. [Working with an Object](#working-with-an-object)
-6. [Opening spectra](#opening-spectra)
-7. [Imaging: cutouts and shutters](#imaging-cutouts-and-shutters)
-8. [Calibration and stacking](#calibration-and-stacking)
-9. [Plotting helpers](#plotting-helpers)
-10. [Metadata and tags](#metadata-and-tags)
-11. [Error handling](#error-handling)
 
 ---
 
@@ -41,6 +33,8 @@ Campfire(base_url=None, data_dir=None, auto_refresh=True, dr=None, public_only=F
 | `dr` | str | None | A data release's tag. The client then reads that release from `<data_dir>/dr/<tag>/` and nothing else; see [Reading a data release](#reading-a-data-release). |
 | `public_only` | bool | False | With `dr`: read the public release only, without the proprietary data pulled beside it. |
 
+<!-- live -->
+
 When `<data_dir>/meta/campfire.db` exists (written by `campfire sync` or `cf.sync()`), queries are answered from that local catalog. Otherwise they go to the API, with a warning. The client reads and writes spectra under `<data_dir>/products/`, the directory the CAMPFIRE pipeline also writes to, so spectra reduced or downloaded there are not downloaded again.
 
 ```python
@@ -49,14 +43,20 @@ print(cf.is_local)       # True when the local catalog is used
 print(cf.last_synced)    # time of the last sync (ISO 8601), or None
 ```
 
+<!-- /live -->
+
 | Attribute | Description |
 |---|---|
 | `is_local` | `True` when a local catalog is open |
 | `last_synced` | Time of the last sync, or `None` |
-| `dr` | The release's tag, or `None` on the live catalog |
-| `release` | The release's record (tag, state, DOI, counts, dates), or `None` on the live catalog |
+| `dr` | The release's tag, or `None` without one |
+| `release` | The release's record (tag, state, DOI, counts, dates), or `None` without one |
+
+<!-- live -->
 
 Pass `remote=True` to a query to send it to the API even when a local catalog is open, for example to check that the local copy is current.
+
+<!-- /live -->
 
 ---
 
@@ -83,7 +83,7 @@ spec = cf.open_spectrum(prism[0]['spectrum_name'])  # from the release's own fil
 print(cf.cite())
 ```
 
-The release is read from `<data_dir>/dr/<tag>/` only; the client never falls back to the live archive. Tables it returns carry `meta['channel'] == 'dr'` and `meta['release'] == tag` (on the live catalog, `meta['channel'] == 'live'`).
+The release is read from `<data_dir>/dr/<tag>/` only. Tables it returns carry `meta['channel'] == 'dr'` and `meta['release'] == tag`.
 
 If the release was pulled signed in, with access to programs that were proprietary when it was frozen, that proprietary data is kept beside the release and read with it. Every row then has a `release_part` column, `public` or `proprietary`. `Campfire(dr=tag, public_only=True)` reads the public release alone.
 
@@ -93,7 +93,9 @@ If the release was pulled signed in, with access to programs that were proprieta
 cf.cite(programs=None)
 ```
 
-Returns the release's citation: its authors, the month and year it was published, its name and its DOI, as given on the release's page and in its `CITATION.txt`. Proprietary data read with the release is named on a separate line, by its programs and the pipeline versions they were reduced with. On the live catalog there is no citation, and `cite()` says to write a provenance file (`campfire provenance`) instead. See [Citing a release](/docs/releases#citing-a-release).
+Returns the release's citation: its authors, the month and year it was published, its name and its DOI, as given on the release's page and in its `CITATION.txt`. Proprietary data read with the release is named on a separate line, by its programs and the pipeline versions they were reduced with. See [Citing a release](/docs/releases#citing-a-release).
+
+<!-- live -->
 
 ### What a release refuses
 
@@ -161,6 +163,8 @@ if result['stale_count'] > 0:
 
 ---
 
+<!-- /live -->
+
 ## Querying
 
 `query_objects` and `query_spectra` take the same filters and differ in what one row is. `iter_objects` and `iter_spectra` return every matching row without paging by hand.
@@ -213,6 +217,8 @@ lrds = cf.query_objects(tags=['lrd', 'blagn'])
 results = cf.query_objects(cone_search=(150.0832, 2.3511, 30.0))
 ```
 
+<!-- live -->
+
 Through the API, a query returns one page of at most `limit` rows. The table's `meta['pagination']` holds `total` (on the first page) and `next_cursor` (`None` on the last page). Pass `cursor=` with the same filters and sort for the next page, or use `iter_objects()`:
 
 ```python
@@ -237,6 +243,8 @@ cf.query_objects(q={"and": [
 ```
 
 See [Predicate trees](/docs/api/rest#predicate-trees-q) for the node types and operators.
+
+<!-- /live -->
 
 ### `query_spectra()`
 
@@ -275,13 +283,13 @@ cf.query_lines(observations=None, gratings=None, programs=None, target_names=Non
                object_names=None, min_quality=None, exclude_stale=None, wide=True)
 ```
 
-The emission-line catalog: one row per fitted spectrum, measured at the object's inspected redshift by the pipeline's line fitter. Read from the local catalog only (`sync()` first, or a release).
+The emission-line catalog: one row per fitted spectrum, measured at the object's inspected redshift by the pipeline's line fitter. Read from the catalog on your machine only.
 
 | Parameter | Description |
 |---|---|
 | `observations`, `gratings`, `programs`, `target_names`, `object_names` | Filters |
 | `min_quality` | Keep fits whose inspected redshift quality is at least this (2 tentative, 3 probable, 4 secure). The pipeline fits objects of quality 3 and 4 by default. |
-| `exclude_stale` | Leave out fits made before the object's redshift or the spectrum changed. Default `False` on the live catalog, `True` on a release. |
+| `exclude_stale` | Leave out fits made before the object's redshift or the spectrum changed. Default `True` on a release, `False` otherwise. |
 | `wide` | `True` (default): one column per line and quantity (`f_Halpha`, `e_Halpha`, `ew_Halpha`, `ewe_Halpha`, `flag_Halpha`, ...), as in `meta/lines.csv`. `False`: the lines of each fit in a `lines` column of dicts. |
 
 Fluxes are in erg s⁻¹ cm⁻², equivalent widths in rest-frame Å. The line flags are described by `campfire.flags.LineFlags`.
@@ -302,7 +310,7 @@ t = cf.sql("""
 
 ### `iter_objects()` and `iter_spectra()`
 
-Return every matching row, one at a time. They take the filters of `query_objects` and `query_spectra`. See [recipe 4](/docs/api/recipes#4-iterate-over-a-large-sample).
+Return every matching row, one at a time. They take the filters of `query_objects` and `query_spectra`.
 
 ```python
 for row in cf.iter_objects(redshift_range=(2.0, 4.0)):
@@ -452,6 +460,8 @@ spec = SpectrumData.from_fits('ceers1_prism_clear_1027_spec.fits')
 
 ---
 
+<!-- live -->
+
 ## Imaging: cutouts and shutters
 
 Cutouts are rendered by the server from the live mosaics and kept in `<data_dir>/cutouts/` after the first request.
@@ -546,6 +556,8 @@ A PNG with one labeled panel per band, rendered as on the map, and returns its p
 
 ---
 
+<!-- /live -->
+
 ## Calibration and stacking
 
 `campfire.calibration` scales spectra to broadband photometry and combines spectra on a common wavelength grid.
@@ -591,7 +603,7 @@ stacked.plot()
 
 ### `calibrate_and_stack()`
 
-Calibrates each spectrum, resamples and stacks, in one call. Takes a `SpectrumCollection`, a list of `Spectrum` or a list of `SpectrumData`. See [recipe 3](/docs/api/recipes#3-calibrate-and-stack-a-sample).
+Calibrates each spectrum, resamples and stacks, in one call. Takes a `SpectrumCollection`, a list of `Spectrum` or a list of `SpectrumData`.
 
 ```python
 from campfire import calibrate_and_stack
@@ -621,6 +633,8 @@ flux, err = synthetic_photometry(spec.wavelength, spec.fnu, spec.fnu_err, 'f444w
 ```
 
 ---
+
+<!-- live -->
 
 ## Plotting helpers
 
@@ -655,6 +669,8 @@ lines = get_emission_lines(redshift=6.69, wave_min=1.0, wave_max=5.0)
 
 ---
 
+<!-- /live -->
+
 ## Metadata and tags
 
 ```python
@@ -665,6 +681,8 @@ cf.get_gratings()      # ['PRISM', 'G395M', ...]
 cf.get_observations()  # ['ceers1', ...]
 cf.get_tags()          # Table: slug, name, member_count
 ```
+
+<!-- live -->
 
 Tags are labels on objects, named by a slug. Community tags (for example `lrd`, `blagn`, `lae`, `hae`, `qg`) are visible to everyone; other tags are private or shared by the account that created them in the [portal](/nirspec/tags). Tags also appear as `Object.tags`.
 
@@ -695,6 +713,8 @@ A new tag is `private`. With `visibility='public_read'` everyone sees it, and wi
 
 Only tags you created can be changed from Python; shared and community tags are edited in the portal. Creating a tag and changing the objects on it need an account that may comment; a group account cannot create tags.
 
+<!-- /live -->
+
 ---
 
 ## Error handling
@@ -707,7 +727,7 @@ from campfire import (
     DownloadError,       # a download failed
     ValidationError,     # invalid arguments
     APIError,            # unexpected answer from the API
-    DRModeError,         # a release client was asked for something only the live archive has
+    DRModeError,         # asked for something the data release does not hold
     DRLoadError,         # a release could not be loaded
 )
 

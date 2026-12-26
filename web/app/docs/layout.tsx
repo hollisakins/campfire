@@ -4,7 +4,8 @@ import React, { useState } from 'react';
 import Link from 'next/link';
 import { usePathname } from 'next/navigation';
 import { BookOpen, ChevronDown, ChevronRight, Menu, X } from 'lucide-react';
-import { docsNav, isDynamicSlug, type DocPage } from '@/lib/docs/config';
+import { useAuth } from '@/lib/contexts/AuthContext';
+import { docsNavFor, isDynamicSlug, type DocPage } from '@/lib/docs/config';
 
 function NavItem({ item, level = 0 }: { item: DocPage; level?: number }) {
   const pathname = usePathname();
@@ -55,6 +56,7 @@ function NavItem({ item, level = 0 }: { item: DocPage; level?: number }) {
   return (
     <Link
       href={`/docs/${item.slug}`}
+      data-live={item.live}
       className={`
         flex items-center gap-2 px-3 py-2 rounded-lg transition-colors
         ${isActive
@@ -75,6 +77,7 @@ export default function DocsLayout({
   children: React.ReactNode;
 }) {
   const [sidebarOpen, setSidebarOpen] = useState(false);
+  const { liveAccess } = useAuth();
 
   return (
     <div className="max-w-[1400px] mx-auto px-4 py-8">
@@ -120,7 +123,7 @@ export default function DocsLayout({
           </div>
 
           <nav className="space-y-1">
-            {docsNav.map((item) => (
+            {docsNavFor(liveAccess).map((item) => (
               <NavItem key={item.slug} item={item} />
             ))}
           </nav>

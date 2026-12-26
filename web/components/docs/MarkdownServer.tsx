@@ -6,18 +6,26 @@
 import ReactMarkdown from 'react-markdown';
 import remarkGfm from 'remark-gfm';
 import rehypeHighlight from 'rehype-highlight';
+import { LiveOnly } from '@/components/auth/LiveOnly';
+import { docParts } from '@/lib/docs/live';
 import { markdownComponents } from './markdown-components';
 
 export default function MarkdownServer({ content }: { content: string }) {
   return (
     <div className="prose-campfire">
-      <ReactMarkdown
-        remarkPlugins={[remarkGfm]}
-        rehypePlugins={[rehypeHighlight]}
-        components={markdownComponents}
-      >
-        {content}
-      </ReactMarkdown>
+      {docParts(content).map((part, i) => {
+        const html = (
+          <ReactMarkdown
+            key={i}
+            remarkPlugins={[remarkGfm]}
+            rehypePlugins={[rehypeHighlight]}
+            components={markdownComponents}
+          >
+            {part.text}
+          </ReactMarkdown>
+        );
+        return part.live ? <LiveOnly key={i}>{html}</LiveOnly> : html;
+      })}
     </div>
   );
 }

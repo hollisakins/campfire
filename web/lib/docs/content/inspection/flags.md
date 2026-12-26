@@ -1,4 +1,4 @@
-# Do Not Use and Classifications
+# Do Not Use
 
 ## The "do not use" mark
 
@@ -6,7 +6,11 @@ An inspector marks a spectrum **do not use** when it should not be used for meas
 
 The mark belongs to one spectrum, not to the object, and it is separate from the [redshift quality](/docs/inspection/redshift-quality): an object can have a secure redshift while the fluxes of one of its spectra cannot be trusted. It carries an optional note, the name of the inspector and the date.
 
-In the catalog it is the column `do_not_use`. To leave marked spectra out of a sample, filter on **Do not use: no** in the portal, or use `do_not_use=False` in the [Python client](/docs/api/python-client#query_spectra) and `do_not_use=false` in the [REST API](/docs/api/rest#get-spectralist).
+In the catalog it is the column `do_not_use`. To leave marked spectra out of a sample, use `do_not_use=False` in the [Python client](/docs/api/python-client#queryspectra).
+
+<!-- live -->
+
+In the portal, filter on **Do not use: no**; in the [REST API](/docs/api/rest#get-spectralist), use `do_not_use=false`.
 
 ### For inspectors
 
@@ -14,9 +18,17 @@ Click the ⊘ button in a spectrum's header, or in the list of spectra in inspec
 
 When a marked spectrum is reprocessed and its data change, its object is marked as needing review, whatever its redshift quality. Look at the new spectrum, then remove the mark or keep it. To go through all such objects, filter on **Needs review** and start inspection mode.
 
+<!-- /live -->
+
 ## What the reduction records
 
-These come from the reduction, not from an inspector. They are under the ⓘ button in a spectrum's header, and the portal can filter on them.
+These come from the reduction, not from an inspector.
+
+<!-- live -->
+
+They are under the ⓘ button in a spectrum's header, and the portal can filter on them.
+
+<!-- /live -->
 
 | Quantity | Meaning |
 |---|---|
@@ -27,6 +39,8 @@ These come from the reduction, not from an inspector. They are under the ⓘ but
 | **Stuck shutters** | For each exposure, the shutters of the slitlet that were [stuck closed](/docs/reduction/nirspec#stuck-closed-shutters), numbered from 1 |
 
 Stuck-closed shutters are also drawn on the map and the image cutouts, as dashed red outlines.
+
+<!-- live -->
 
 ## Object classifications
 
@@ -112,3 +126,5 @@ Stellar contaminants in the sample:
 - Stellar absorption features
 - No redshift (z = 0)
 - Mark as "Impossible" for redshift quality
+
+<!-- /live -->

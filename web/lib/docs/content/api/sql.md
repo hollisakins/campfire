@@ -1,6 +1,6 @@
 # SQL Access
 
-The CAMPFIRE catalog can be queried in SQL with the credentials of your account, from the command line, from Python or over HTTP. A query reads what your account can read: the public programs, the proprietary programs you have access to, and the tables of each NIRSpec data release.
+The CAMPFIRE catalog can be queried in SQL with the credentials of your account, from the command line, from Python or over HTTP. A query reads what your account can read, including the tables of each NIRSpec [data release](/docs/releases).
 
 ## Running a query
 
@@ -31,10 +31,10 @@ curl -H "Authorization: Bearer sk_your_api_key" -H "Content-Type: application/js
 ```
 
 ```json
-{"catalog": "live", "columns": [{"name": "count", "type": "bigint"}], "rows": [[76891]], "truncated": false}
+{"catalog": "nirspec-26.12", "columns": [{"name": "count", "type": "bigint"}], "rows": [[76891]], "truncated": false}
 ```
 
-An AI agent can use any of the three: give it this page and an API key, or a machine where `campfire login` was run.
+`catalog` names what a table without a schema was read from. An AI agent can use any of the three: give it this page and an API key, or a machine where `campfire login` was run.
 
 ## Limits
 
@@ -47,9 +47,11 @@ The language is that of Postgres 17. A mistake in a query is answered with Postg
 
 ## What can be read
 
+<!-- live -->
+
 ### The live catalog
 
-These tables hold every program your account can read:
+These tables hold every program your account can read. A table named without a schema is one of them, and the answer's `catalog` is `live`.
 
 | Table | One row per |
 |---|---|
@@ -67,13 +69,7 @@ These tables hold every program your account can read:
 | `mosaics` | Published mosaic of any imaging instrument (one row per instrument, field, tile, filter, pixel scale and epoch; `sci_path`, `err_path`, `wht_path` and `srcmask_path` are the paths of its images) |
 | `fields` | Field with a published mosaic |
 
-Columns worth knowing:
-
-- `objects.redshift` is the adopted redshift: the inspected one when there is one, else the automatic one. `redshift_inspected` and `redshift_auto` are the two sources, and `redshift_quality` is 0 (not inspected) to 4 (secure), as described under [Visual Inspection](/docs/inspection).
-- Array columns are tested with `ANY` or `&&`: `'PRISM' = ANY(gratings)`, `programs && ARRAY['capers']`.
-- `lines.line` follows the pipeline's line list (`Halpha`, `OIII5007`, and doublet totals such as `OII3727` and `CIII1908`); `component` is `narrow`, `broad` or `doublet`. A fit is `line_fits.stale_redshift` when the object's redshift has changed since the fit.
-- `photometry.mag` is the AB magnitude, 23.9 − 2.5 log10(flux / µJy), and is empty for a flux that is not positive.
-- `SELECT table_name, column_name, unit, description FROM catalog.model_columns WHERE 'catalog' = ANY(surfaces)` lists every column with its description and unit.
+<!-- /live -->
 
 ### Data releases
 
@@ -88,6 +84,19 @@ ORDER BY published_at DESC;
 Each NIRSpec release has a schema of its own, named in `schema_name`: `rel_nirspec_26_12` for CAMPFIRE NIRSpec release 26.12 (tag `nirspec-26.12`). It holds the release's tables exactly as in its archive (`objects`, `spectra`, `line_fits`, `lines`, `programs`, `observations`, `files` and the others described under [Data Releases](/docs/releases#the-tables)), with the columns, units and descriptions of the release's data model. In these tables `object_id` and `spectrum_id` are numbers, and `object_name` and `spectrum_name` are names. The tables never change: a query against a release returns the same rows for as long as the release exists. The schema can be read while the release is published or retired; a withdrawn release has none.
 
 An imaging release has no schema of its own: its mosaics are in `dr_mosaics`, its field in `dr_fields` and its files in `dr_manifest`, each with a `tag` column. `dr_releases` and `dr_docs` hold the releases' page text and documentation, and `dr_errata` their dated errata.
+
+Columns worth knowing:
+
+- `objects.redshift` is the adopted redshift: the inspected one when there is one, else the automatic one. `redshift_inspected` and `redshift_auto` are the two sources, and `redshift_quality` is 0 (not inspected) to 4 (secure), as described under [Visual Inspection](/docs/inspection).
+- Array columns are tested with `ANY` or `&&`: `'PRISM' = ANY(gratings)`, `programs && ARRAY['capers']`.
+- `lines.line` follows the pipeline's line list (`Halpha`, `OIII5007`, and doublet totals such as `OII3727` and `CIII1908`); `component` is `narrow`, `broad` or `doublet`. A fit is `line_fits.stale_redshift` when the object's redshift has changed since the fit.
+
+<!-- live -->
+
+- `photometry.mag` is the AB magnitude, 23.9 − 2.5 log10(flux / µJy), and is empty for a flux that is not positive.
+- `SELECT table_name, column_name, unit, description FROM catalog.model_columns WHERE 'catalog' = ANY(surfaces)` lists every column with its description and unit.
+
+<!-- /live -->
 
 ## Paging through a large result
 
@@ -142,8 +151,12 @@ WHERE l.line = 'Halpha'
 ORDER BY o.redshift;
 ```
 
-Line fluxes are in erg s⁻¹ cm⁻² in both the live tables and the releases.
+Line fluxes are in erg s⁻¹ cm⁻².
+
+<!-- live -->
 
 ## Reproducible results
 
 The live tables change as the archive is updated. For results that must be reproducible, query a release's schema.
+
+<!-- /live -->

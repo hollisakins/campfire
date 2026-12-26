@@ -3,6 +3,7 @@ title: "Extended-wavelength NIRSpec reductions for G140M/G235M"
 date: 2026-06-10
 category: pipeline
 summary: "Added functionality to extend G140M/F100LP and G235M/F170LP coverage redward of the nominal grating cutoffs using SPURS as calibration."
+live: true
 ---
 
 The F100LP and F170LP long-pass filters pass light well redward of the nominal

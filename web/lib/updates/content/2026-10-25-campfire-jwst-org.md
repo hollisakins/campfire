@@ -10,4 +10,4 @@ Old campfire.hollisakins.com links will redirect to the new domain, so
 bookmarks still work.
 
 You will need to sign in again. If you use the Python client/CLI, you will
-need to [reinstall](/docs/api/getting-started) and log in via OAuth again.
+need to [reinstall](/docs/api#install) and log in via OAuth again.

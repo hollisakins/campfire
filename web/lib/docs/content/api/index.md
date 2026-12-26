@@ -6,7 +6,7 @@ CAMPFIRE data can be read in five ways besides the portal: the `campfire` comman
 
 | Access | Needs |
 |---|---|
-| The [CLI](/docs/api/cli), the [Python client](/docs/api/python-client), [SQL](/docs/api/sql) and the [REST API](/docs/api/rest) | A free account, with `campfire login` or an API key. Every account reads the public programs. |
+| The [CLI](/docs/api/cli), the [Python client](/docs/api/python-client), [SQL](/docs/api/sql) and the [REST API](/docs/api/rest) | A free account, with `campfire login` or an API key. |
 | Data of a proprietary program | An account with access to that program, usually given by an access code. See [Getting Started](/docs/getting-started). |
 | A data release: its page under [Releases](/releases) | Nothing. No account. |
 | A data release's archive (tables, documentation and citation) and its data files | A free account, with `campfire login` or an API key. |
@@ -19,13 +19,13 @@ If you make use of proprietary data in CAMPFIRE, consult the PIs of the program.
 
 | | What it gives you | Use it to |
 |---|---|---|
-| **[CLI](/docs/api/cli)** (`campfire`) | A local copy of the catalog, bulk downloads of spectra and mosaics, releases with `--dr`, citations and provenance | Download data once, then work with your own scripts |
+| **[CLI](/docs/api/cli)** (`campfire`) | Bulk downloads of spectra and mosaics, releases with `--dr`, citations | Download data once, then work with your own scripts |
 | **[Python client](/docs/api/python-client)** (`Campfire`) | Queries, spectra as arrays, cutouts, calibration and stacking, plotting; a release with `Campfire(dr=tag)` | Analysis in a notebook or a script |
 | **[SQL](/docs/api/sql)** | One `SELECT` on the catalog, with `campfire sql`, `cf.sql()` or HTTP | Questions the filters do not cover, and AI agents |
 | **[REST API](/docs/api/rest)** | HTTP endpoints for queries, spectra, cutouts and file downloads | Clients in other languages, small integrations |
 | **[Data releases](/docs/releases)** | A frozen, citable version of the catalog or of a field's mosaics, with a DOI. Tables in ECSV and FITS, and every data file with its checksum | Get and cite data for a paper |
 
-The CLI and the Python client are one package with the same credentials and the same local data directory: what `campfire sync` and `campfire pull` write is read by `Campfire()`.
+The CLI and the Python client are one package with the same credentials and the same local data directory: what `campfire pull` writes is read by `Campfire()`.
 
 ## Install
 
@@ -43,9 +43,9 @@ This installs the `campfire` command and the `campfire` Python package, with spe
 pip install "campfire-jwst[all]"
 ```
 
-## First steps
+<!-- live -->
 
-With an account:
+## First steps
 
 ```bash
 campfire login                        # opens the browser; or: campfire login --api-key
@@ -70,6 +70,8 @@ cf.plot_cutout(obj.object_name)    # NIRCam color cutout with the MSA shutters
 
 [Getting Started](/docs/api/getting-started) goes through these steps with figures, and [Recipes](/docs/api/recipes) has complete examples.
 
+<!-- /live -->
+
 ## The local data directory
 
 The CLI and the Python client keep their data under `$CAMPFIRE_ROOT`, or `~/campfire` when it is not set:
@@ -78,7 +80,7 @@ The CLI and the Python client keep their data under `$CAMPFIRE_ROOT`, or `~/camp
 $CAMPFIRE_ROOT/
 ├── meta/
 │   ├── campfire.db          # the local catalog, read by Campfire()
-│   ├── objects.csv          # written on every sync
+│   ├── objects.csv          # its tables as CSV
 │   ├── spectra.csv
 │   ├── photometry.csv
 │   └── lines.csv
@@ -101,12 +103,17 @@ export CAMPFIRE_API_URL=https://campfire.hollisakins.com/api/v1
 
 ## Reference
 
-- [Getting Started](/docs/api/getting-started): install, first query, first plot
-- [Recipes](/docs/api/recipes): complete examples
 - [Data Releases](/docs/releases): getting and citing a release
 - [CLI Reference](/docs/api/cli): the `campfire` command
 - [Python Client](/docs/api/python-client): the `Campfire` class
 - [SQL](/docs/api/sql): the tables and the limits
 - [REST API](/docs/api/rest): the HTTP endpoints
+
+<!-- live -->
+
+- [Getting Started](/docs/api/getting-started): install, first query, first plot
+- [Recipes](/docs/api/recipes): complete examples
+
+<!-- /live -->
 
 Questions and problems: [GitHub issues](https://github.com/hollisakins/campfire/issues), or the CAMPFIRE Slack.
