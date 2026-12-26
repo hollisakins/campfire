@@ -17,6 +17,7 @@
 
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import Link from 'next/link';
+import { rememberMapView } from './ReturnToMapButton';
 import {
   FitsViewer,
   TileLoadingBar,
@@ -421,6 +422,9 @@ export function FitsGLMapSurface({
     setTargetInside(target ? h.getTarget()?.insideImage ?? null : null);
     updateMapUrl({ target: target ? formatTargetParam(target) : undefined });
   }, [target, readyTick]);
+
+  // A view still waiting to be written belongs to this map, not to the page opened next.
+  useEffect(() => () => { if (urlDebounce.current) clearTimeout(urlDebounce.current); }, []);
 
   const markerById = useMemo(() => {
     const map = new Map<string, MapObjectMarker>();
@@ -911,7 +915,7 @@ export function FitsGLMapSurface({
               <Link
                 href={objectHref(source, popup.marker.object_name)}
                 className="text-primary-text underline hover:text-primary"
-                onClick={() => sessionStorage.setItem('campfire-map-return-url', window.location.href)}
+                onClick={() => rememberMapView(source)}
               >
                 {popup.marker.object_name}
               </Link>

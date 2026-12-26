@@ -28,6 +28,12 @@ vi.mock('@/lib/auth/identity', () => ({ getRequestIdentity: async () => ({ user:
 vi.mock('@/lib/supabase/service', () => ({ createServiceClient: () => client(() => ['open', 'closed']) }));
 vi.mock('@/lib/server/public-programs', () => ({ previewProgramSlugs: async () => preview }));
 
+let live: boolean;
+vi.mock('@/lib/auth/access-context', () => ({ getAccessContext: async () => ({ canReadLive: live }) }));
+vi.mock('@/lib/server/newest-release', () => ({ newestRelease: async () => releaseSource('nirspec-v1') }));
+vi.mock('@/lib/server/page-in', () => ({ objectOfTarget: async (_: unknown, name: string) => (name === 'open_1' ? 'J9' : null) }));
+
+import { releaseSource } from '@/lib/sources/source';
 import { GET } from './route';
 
 const get = async (name: string, query = '') => {
@@ -35,7 +41,7 @@ const get = async (name: string, query = '') => {
   return [res.status, res.headers.get('location'), await res.text()] as const;
 };
 
-beforeEach(() => { mine = null; preview = ['open']; });
+beforeEach(() => { mine = null; preview = ['open']; live = true; });
 
 describe('GET /nirspec/targets/[id]', () => {
   it('signed out, leads to an object only for what a preview may show, and to the sign-in page for any other name', async () => {
@@ -54,5 +60,12 @@ describe('GET /nirspec/targets/[id]', () => {
     expect(hidden).toEqual(await get('nothing'));
     mine = ['open', 'closed'];
     expect((await get('closed_1'))[1]).toBe('/nirspec/objects/J2');
+  });
+
+  it('leads an account that does not read live to the object in the newest release', async () => {
+    mine = [];
+    live = false;
+    expect((await get('open_1', '?sort=z'))[1]).toBe('/releases/nirspec-v1/browse/objects/J9?sort=z');
+    expect((await get('closed_1'))[0]).toBe(404);
   });
 });

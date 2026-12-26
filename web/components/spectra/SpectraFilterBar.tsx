@@ -15,6 +15,7 @@ import type { FilterOption } from '@/components/ui/FilterChip';
 import { useAvailableListsQuery } from '@/lib/hooks/useAvailableListsQuery';
 import { useAuth } from '@/lib/contexts/AuthContext';
 import { useCatalogSource } from '@/lib/sources/client';
+import { hiddenFilterKeys } from '@/lib/sources/source';
 import { FiltersModal } from '@/components/filters/FiltersModal';
 import { ItemChip, PropertyChip, type CardsContext, type Level } from '@/components/filters/FilterCards';
 import { buildChoices, valueLabelFor } from '@/components/filters/filter-choices';
@@ -122,8 +123,10 @@ export const SpectraFilterBar: React.FC<SpectraFilterBarProps> = ({
     return () => document.removeEventListener('mousedown', handleClickOutside);
   }, []);
 
-  // comments, lists and the map are the live catalog's
-  const liveFilters = useCatalogSource().capabilities.liveFilters;
+  // comments, tags, review state and photometry are the live catalog's
+  const source = useCatalogSource();
+  const { liveFilters } = source.capabilities;
+  const hideKeys = [...hiddenFilterKeys(source.capabilities), ...(lists.length === 0 ? ['tag'] : [])];
   const searchScopeOptions = getSearchScopeOptions(viewMode).filter((o) => liveFilters || o.value === 'target_name');
   const currentScope = searchScopeOptions.find(s => s.value === filters.search_scope) || searchScopeOptions[0];
   const handleScopeChange = (scope: SearchScope) => {
@@ -146,13 +149,13 @@ export const SpectraFilterBar: React.FC<SpectraFilterBarProps> = ({
     onChange: (next) => onFiltersChange(applyConditions(filters, next, root)),
     choices,
     label,
-    hideKeys: lists.length === 0 ? ['tag'] : [],
+    hideKeys,
   };
 
   // the bar's own chips: at the spectra root Program and Observation are the
   // spectrum's, the rest its object's
   const objectLevel: Level = isSpectra ? { table: 'spectra', path: [], itsObject: true } : { table: 'objects', path: [] };
-  const barChips = BAR_KEYS.filter((key) => key !== 'tag' || lists.length > 0).map((key) => {
+  const barChips = BAR_KEYS.filter((key) => !hideKeys.includes(key)).map((key) => {
     // at the spectra root Program and Grating are the spectrum's own
     const scope = isSpectra && (key === 'program' || key === 'grating') ? 'spectrum' : 'object';
     const def = propertyDef(scope, key)!;
@@ -232,7 +235,7 @@ export const SpectraFilterBar: React.FC<SpectraFilterBarProps> = ({
       </div>
         <span className="flex-1" />
         {/* View on map: a link out, not a filter */}
-        {liveFilters && <button
+        {source.capabilities.map && <button
           onClick={() => {
             // the map queries objects: conditions written against spectra move over
             const mapFilters = isSpectra
@@ -245,7 +248,7 @@ export const SpectraFilterBar: React.FC<SpectraFilterBarProps> = ({
               filterParams.set('field', String(field.value.values[0]));
             }
             const qs = filterParams.toString();
-            router.push(`/map${qs ? `?${qs}` : ''}`);
+            router.push(`${source.map}${qs ? `?${qs}` : ''}`);
           }}
           className="inline-flex items-center gap-1.5 px-2.5 py-2 rounded-lg text-sm text-text-secondary hover:text-text-primary hover:bg-card-hover transition-colors"
           title="View these objects on the map"
@@ -262,7 +265,7 @@ export const SpectraFilterBar: React.FC<SpectraFilterBarProps> = ({
           <React.Fragment key={`${def.scope}.${def.key}`}>
             {DIVIDER_BEFORE.has(def.key) && <div className="h-6 w-px bg-border mx-1" />}
             <PropertyChip def={def} items={items} level={level} ctx={ctx}
-              extraCheckbox={def.key === 'quality' ? {
+              extraCheckbox={def.key === 'quality' && !hideKeys.includes('needs_review') ? {
                 label: 'Needs review only',
                 checked: needsReview?.value.kind === 'bool' && needsReview.value.value,
                 onChange: setNeedsReview,

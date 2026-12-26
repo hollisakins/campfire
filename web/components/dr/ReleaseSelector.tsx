@@ -2,7 +2,6 @@
 
 import React, { useEffect, useRef, useState } from 'react';
 import Link from 'next/link';
-import { useRouter } from 'next/navigation';
 import { Check, ChevronDown, Info } from 'lucide-react';
 import { useAuth } from '@/lib/contexts/AuthContext';
 import { formatUpdateDate } from '@/lib/updates/format';
@@ -26,7 +25,7 @@ export interface VersionOption {
 export function ReleaseSelector({
   options,
   current,
-  hrefFor,
+  onChoose,
   align = 'left',
   className = '',
 }: {
@@ -34,13 +33,12 @@ export function ReleaseSelector({
   options: VersionOption[];
   /** The release being browsed, or null on live. */
   current: string | null;
-  /** Where a choice goes (null = live). */
-  hrefFor: (tag: string | null) => string;
+  /** Another version was chosen (null = live). */
+  onChoose: (tag: string | null) => void;
   /** The edge of the button the menu hangs from. */
   align?: 'left' | 'right';
   className?: string;
 }) {
-  const router = useRouter();
   const { liveAccess } = useAuth();
   const [open, setOpen] = useState(false);
   const rootRef = useRef<HTMLDivElement>(null);
@@ -66,7 +64,7 @@ export function ReleaseSelector({
 
   const choose = (tag: string | null) => {
     setOpen(false);
-    if (tag !== current) router.push(hrefFor(tag), { scroll: false });
+    if (tag !== current) onChoose(tag);
   };
 
   const row = (active: boolean) =>

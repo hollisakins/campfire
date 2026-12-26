@@ -19,6 +19,7 @@ const ENTRIES = [
   'app/releases/[tag]/browse/layout.tsx',
   'app/releases/[tag]/browse/page.tsx',
   'app/releases/[tag]/browse/mosaics/page.tsx',
+  'app/releases/[tag]/browse/map/page.tsx',
   'app/snapshots/[tag]/layout.tsx',
   'lib/server/sources/index.ts',
 ];

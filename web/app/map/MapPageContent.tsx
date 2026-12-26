@@ -1,15 +1,18 @@
 'use client';
 
 import React, { useState, useMemo, useCallback, useEffect } from 'react';
+import Link from 'next/link';
 import { useSearchParams, usePathname } from 'next/navigation';
 import type { MapObjectMarker, FitsglDataset } from '@/lib/actions/map';
+import { GLASS_PILL } from '@/components/map/fitsgl/glass';
 import { MapViewerWrapper } from '@/components/map/MapViewerWrapper';
 import { FiltersModal } from '@/components/filters/FiltersModal';
 import { isDefaultFilters, type FilterOptions } from '@/lib/actions/filter-params';
 import { parseFiltersFromURL, filtersToURLParams } from '@/lib/utils/url-params';
 import { useDebouncedValue } from '@/lib/hooks/useDebouncedValue';
 import { useFilterOptionsQuery } from '@/lib/hooks/useFilterOptionsQuery';
-import { useSourceAccess } from '@/lib/sources/client';
+import { filtersFor } from '@/lib/catalog-query/release-columns';
+import { useCatalogSource, useSourceAccess } from '@/lib/sources/client';
 import { useFilteredObjectIds } from '@/lib/hooks/useFilteredObjectIds';
 import { useFieldObjectMarkers } from '@/lib/hooks/useFieldObjectMarkers';
 import { mapFields } from '@/lib/utils/map-fields';
@@ -25,6 +28,7 @@ interface MapPageContentProps {
   initialZoom?: number;
   initialTarget?: MapTarget | null;
   highlightObjectId?: string;
+  back?: { href: string; label: string };
 }
 
 export function MapPageContent({
@@ -36,12 +40,17 @@ export function MapPageContent({
   initialZoom,
   initialTarget,
   highlightObjectId,
+  back,
 }: MapPageContentProps) {
   const pathname = usePathname();
   const searchParams = useSearchParams();
 
   // Parse filter state from URL
-  const initialFilters = useMemo(() => parseFiltersFromURL(searchParams), [searchParams]);
+  const source = useCatalogSource();
+  const initialFilters = useMemo(
+    () => filtersFor(source.capabilities, parseFiltersFromURL(searchParams, 'objects'), 'objects'),
+    [searchParams, source],
+  );
 
   // Filter state
   const [filters, setFilters] = useState<FilterOptions>(initialFilters);
@@ -167,6 +176,15 @@ export function MapPageContent({
         availableBands={filterOptionsResult?.photometry_bands ?? []}
         hidePosition
       />
+      {back && (
+        <Link
+          href={back.href}
+          aria-label={`Back to ${back.label}`}
+          className={`fitsgl-chrome absolute left-3 top-3 z-[500] ${GLASS_PILL} px-3 py-2 font-mono text-xs text-text-primary hover:text-primary`}
+        >
+          &larr;<span className="hidden sm:inline"> {back.label}</span>
+        </Link>
+      )}
     </div>
   );
 }

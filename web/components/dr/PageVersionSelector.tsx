@@ -2,14 +2,14 @@
 
 import React, { Suspense, useMemo } from 'react';
 import Link from 'next/link';
-import { usePathname, useSearchParams } from 'next/navigation';
-import { useQuery } from '@tanstack/react-query';
+import { usePathname, useRouter, useSearchParams } from 'next/navigation';
 import { useAuth } from '@/lib/contexts/AuthContext';
 import { fetchJson } from '@/lib/fetch-json';
-import type { ProgramsOverviewResponse } from '@/app/api/metadata/programs/route';
+import type { CatalogPageResponse } from '@/app/api/catalog/page/route';
 import { useReleases } from '@/lib/hooks/useReleases';
 import { releaseReadable } from '@/lib/dr-releases';
 import { useCatalogSource } from '@/lib/sources/client';
+import { catalogPage, listHref, pageHref, pageRequest } from '@/lib/sources/same-page';
 import { LIVE_SOURCE, releaseSource, snapshotSource, type CatalogSource } from '@/lib/sources/source';
 import { ReleaseSelector, type VersionOption } from './ReleaseSelector';
 
@@ -30,43 +30,11 @@ export function hasVersions(pathname: string): boolean {
   return /^\/imaging\/[^/]+(\/|$)/.test(path) && !/^\/imaging\/[^/]+\/cutouts(\/|$)/.test(path);
 }
 
-/** The pages every catalog source has, as the part of the path after its base. */
-const SHARED_PAGES = [/^\/objects\/[^/]+$/, /^\/metadata$/, /^\/metadata\/programs\/[^/]+$/];
-const PROGRAM_PAGE = /^\/metadata\/programs\/([^/]+)$/;
-
-/** The program a page under `source` is about, or null. */
-function programOf(pathname: string, source: CatalogSource): string | null {
-  const rest = pathname.startsWith(source.base) ? pathname.slice(source.base.length).replace(/\/+$/, '') : '';
-  const m = PROGRAM_PAGE.exec(rest);
-  return m ? decodeURIComponent(m[1]) : null;
-}
-
-/**
- * The same page in another source: the part of the path below the source's
- * base, when the other source has that page, else its list page. The query
- * (filters, sort) travels; a `dr` parameter left on an old link does not. A
- * program page
- * goes to the other source's program list when `programs` (the other
- * source's, when known) lacks it: a program frozen under one name may be
- * live under another.
- */
-export function samePageIn(
-  pathname: string, query: string, from: CatalogSource, to: CatalogSource, programs?: ReadonlySet<string> | null,
-): string {
-  const rest = pathname.startsWith(from.base) ? pathname.slice(from.base.length).replace(/\/+$/, '') : '';
-  const program = PROGRAM_PAGE.exec(rest);
-  const missing = !!program && !!programs && !programs.has(decodeURIComponent(program[1]));
-  const page = missing ? '/metadata' : SHARED_PAGES.some((re) => re.test(rest)) ? rest : '';
-  const params = new URLSearchParams(query);
-  params.delete('dr');      // left on an old link; it means nothing now
-  const qs = params.toString();
-  return `${to.base}${page}${qs ? `?${qs}` : ''}`;
-}
-
 function Selector() {
   const pathname = usePathname() ?? '';
   const searchParams = useSearchParams();
   const query = searchParams?.toString() ?? '';
+  const router = useRouter();
   const { user } = useAuth();
   const source = useCatalogSource();
   const { data } = useReleases(!!user);
@@ -81,19 +49,6 @@ function Selector() {
     : pathname.startsWith('/nirspec') ? 'nirspec' : pathname.startsWith('/imaging') ? 'imaging' : null;
   const field = scope === 'imaging' ? here?.field ?? fieldOf(pathname) : null;
 
-  // The live program list, asked for only on a release or snapshot program
-  // page: the link back to live needs to know the program is still there.
-  const program = source.kind !== 'live' ? programOf(pathname, source) : null;
-  const { data: livePrograms } = useQuery<ProgramsOverviewResponse>({
-    queryKey: ['programsOverview', null],
-    queryFn: ({ signal }) => fetchJson<ProgramsOverviewResponse>('/api/metadata/programs', { signal }),
-    staleTime: 10 * 60 * 1000,
-    enabled: !!user && !!program,
-  });
-  const liveSlugs = useMemo(
-    () => (livePrograms && !livePrograms.error ? new Set(livePrograms.programs.map((p) => p.program_slug)) : null),
-    [livePrograms],
-  );
   const current = source.tag;
 
   const options = useMemo<VersionOption[]>(
@@ -107,14 +62,25 @@ function Selector() {
 
   if (!scope || (source.kind === 'live' && !hasVersions(pathname))) return null;
 
-  // The same page on the version chosen: a release has its own address.
-  const hrefFor = (next: string | null) => {
-    if (scope === 'imaging') {
-      return next ? releaseSource(next).base : field ? `/imaging/${encodeURIComponent(field)}` : '/imaging';
+  // The same page on the version chosen: a release has its own address. An
+  // object or program goes to the other catalog's list when it is not in it.
+  const page = catalogPage(pathname);
+  const sameIn = (to: CatalogSource) => (page ? pageHref(to, page, query) : listHref(to, page, query));
+  const open = async (to: CatalogSource) => {
+    let href = sameIn(to);
+    if (page?.page === 'object' || page?.page === 'program') {
+      href = await fetchJson<CatalogPageResponse>(pageRequest(to, pathname, query))
+        .then((found) => found.href ?? listHref(to, page, query))
+        .catch(() => href);
     }
-    return next
-      ? samePageIn(pathname, query, source, releaseSource(next))
-      : samePageIn(pathname, query, source, LIVE_SOURCE, liveSlugs);
+    router.push(href, { scroll: false });
+  };
+  const choose = (next: string | null) => {
+    if (scope === 'imaging') {
+      router.push(next ? releaseSource(next).base : field ? `/imaging/${encodeURIComponent(field)}` : '/imaging', { scroll: false });
+    } else {
+      void open(next ? releaseSource(next) : LIVE_SOURCE);
+    }
   };
 
   // A member can switch a release to its snapshot: the frozen catalog of
@@ -122,15 +88,20 @@ function Selector() {
   const tag = source.tag;
   const on = source.kind === 'snapshot';
   const toggle = tag && scope === 'nirspec' && here?.has_snapshot
-    ? samePageIn(pathname, query, source, on ? releaseSource(tag) : snapshotSource(tag))
+    ? (on ? releaseSource(tag) : snapshotSource(tag))
     : null;
 
   return (
     <div className="flex items-center gap-3">
       {toggle && (
         <Link
-          href={toggle}
+          href={sameIn(toggle)}
           scroll={false}
+          onClick={(e) => {
+            if (e.metaKey || e.ctrlKey || e.shiftKey || e.altKey) return; // a new tab is the link's
+            e.preventDefault();
+            void open(toggle);
+          }}
           role="switch"
           aria-checked={on}
           className="inline-flex items-center gap-2 text-xs text-text-secondary hover:text-text-primary transition-colors"
@@ -141,7 +112,7 @@ function Selector() {
           </span>
         </Link>
       )}
-      <ReleaseSelector options={options} current={current} hrefFor={hrefFor} align="right" />
+      <ReleaseSelector options={options} current={current} onChoose={choose} align="right" />
     </div>
   );
 }

@@ -323,20 +323,18 @@ export const SpectraTable: React.FC<SpectraTableProps> = ({
   const canInspect = !!(user && userProfile?.can_inspect) && !readOnly;
   const isSpectraMode = viewMode === 'spectra';
   const isObjectsMode = viewMode === 'objects';
-  // a source without photometry shows no band or Photo-z column
+  // a source without photometry shows no band column
   const photometry = source.capabilities.photometry;
   const activeBands = photometry ? shownBands : EMPTY_KEYS;
 
   // Column config and server-name mapping depend on view mode (Objects | Spectra).
+  const hiddenColumns = useMemo(() => hiddenListColumns(source.capabilities), [source.capabilities]);
   const columnConfig = useMemo(
-    () => {
-      const hidden = hiddenListColumns(source.capabilities);
-      return [
-        ...(isObjectsMode ? OBJECTS_COLUMNS : SPECTRA_MODE_COLUMNS).filter((c) => !hidden.includes(c.id)),
-        ...measurementColumnDefs(activeLines, activeBands),
-      ];
-    },
-    [isObjectsMode, activeLines, activeBands, source.capabilities],
+    () => [
+      ...(isObjectsMode ? OBJECTS_COLUMNS : SPECTRA_MODE_COLUMNS).filter((c) => !hiddenColumns.includes(c.id)),
+      ...measurementColumnDefs(activeLines, activeBands),
+    ],
+    [isObjectsMode, activeLines, activeBands, hiddenColumns],
   );
   const COLUMN_TO_SERVER_NAME = isObjectsMode ? OBJECTS_COLUMN_TO_SERVER : SPECTRA_COLUMN_TO_SERVER;
 
@@ -729,7 +727,7 @@ export const SpectraTable: React.FC<SpectraTableProps> = ({
         sortingFn: 'basic' as const,
       } satisfies ColumnDef<SpectrumTarget>] : []),
       // Objects mode: photo_z column
-      ...(isObjectsMode && photometry ? [{
+      ...(isObjectsMode && !hiddenColumns.includes('photo_z') ? [{
         id: 'photo_z',
         minSize: 100,
         accessorFn: (row: SpectrumTarget) => row.photo_z ?? null,
@@ -782,7 +780,7 @@ export const SpectraTable: React.FC<SpectraTableProps> = ({
         enableSorting: false,
       } satisfies ColumnDef<SpectrumTarget>] : []),
       // Objects mode: lists column
-      ...(isObjectsMode ? [{
+      ...(isObjectsMode && !hiddenColumns.includes('obj_lists') ? [{
         id: 'obj_lists',
         minSize: 160,
         header: () => <span className="normal-case">Tags</span>,
@@ -993,7 +991,7 @@ export const SpectraTable: React.FC<SpectraTableProps> = ({
       } satisfies ColumnDef<SpectrumTarget>] : []),
       // Status column (objects mode only). Hidden by default; auto-revealed
       // when the "Needs review only" filter is on.
-      ...(isObjectsMode ? [{
+      ...(isObjectsMode && !hiddenColumns.includes('staleness') ? [{
         id: 'staleness',
         minSize: 110,
         header: () => <>Status</>,
@@ -1005,7 +1003,7 @@ export const SpectraTable: React.FC<SpectraTableProps> = ({
     ],
     // readOnly (P6c-1) toggles the pin column; the rest were already omitted upstream
     // eslint-disable-next-line react-hooks/exhaustive-deps
-    [hasCoordinateSearch, currentFilterParams, isSpectraMode, isObjectsMode, activeLines, activeBands, readOnly, links, photometry]
+    [hasCoordinateSearch, currentFilterParams, isSpectraMode, isObjectsMode, activeLines, activeBands, readOnly, links, hiddenColumns]
   );
 
   // Convert column visibility state to TanStack Table format.
