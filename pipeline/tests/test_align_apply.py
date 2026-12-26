@@ -220,6 +220,28 @@ def test_declined_gross_shift_is_recorded_on_the_rejected_header(tmp_path,
 
 # --- idempotency / overwrite ------------------------------------------------
 
+def test_a_solution_without_a_fits_wcs_is_not_written(tmp_path, monkeypatch):
+    """The header WCS is the one the archive records: it is never left behind."""
+    from campfire_pipeline.imaging.align import apply
+    from campfire_pipeline.imaging.manifest import compute_wcs_hash
+    members, refcat, _ = _make_exposure(tmp_path)
+    before = [compute_wcs_hash(m.path) for m in members]
+    real = apply.model_io
+
+    def failing(path):
+        Model, _ = real(path)
+
+        def update(model):
+            raise ValueError('no fit')
+        return Model, update
+    monkeypatch.setattr(apply, 'model_io', failing)
+    align_exposure_group(members, refcat, key='exp', config={})
+    for m, wcs in zip(members, before):
+        assert _cfp_algn(m.path) == 'NOT_ALIGNED'
+        assert compute_wcs_hash(m.path) == wcs
+        assert 'ALGN_BAK' not in [h.name for h in fits.open(m.path)]
+
+
 def test_idempotent_skip(tmp_path):
     members, refcat, _ = _make_exposure(tmp_path, n_det=2)
     align_exposure_group(members, refcat, config={})

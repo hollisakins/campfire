@@ -125,6 +125,20 @@ def test_plan_lists_every_product_including_mosaics(fake_field):
     assert plan.cfpipe_version == '1.0.0'
 
 
+def test_the_wcs_of_every_exposure_is_planned_and_a_missing_one_is_said(fake_field):
+    from campfire.exposure_wcs import ExposureWCS
+    infos = list(fake_field.exposures.values())
+    for info in infos[1:]:
+        info['wcs'] = ('sha256:ab', ExposureWCS({'crval1': 1.0}, {}))
+    infos[0]['wcs_error'] = 'ValueError: unsupported projection'
+    plan = nc._build_nircam_plan(fake_field.field, None, draft=False)
+    assert [r['filename'] for r, _ in plan.wcs_records] == [b for _, b in sorted(fake_field.exposures)][1:]
+    assert plan.wcs_records[0][0] == {'instrument': 'nircam', 'field': 'demo', 'filter': 'f115w',
+                                      'filename': 'jw01_1_nrca1_f115w', 'wcs_hash': 'sha256:ab', 'crval1': 1.0}
+    [warning] = [w for w in plan.warnings if 'without a WCS' in w]
+    assert warning.startswith('1 exposure(s)') and 'unsupported projection' in warning
+
+
 def test_no_mosaics_drops_the_mosaic_groups_and_says_so(fake_field):
     plan = nc._build_nircam_plan(fake_field.field, None, draft=False,
                                  products=['exposures', 'expmaps'])

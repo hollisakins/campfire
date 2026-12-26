@@ -485,6 +485,12 @@ def _load_detector(path, detector, detect_cfg, ImageModel):
                          catalog=cat)
 
 
+class StaleFitsWCSError(RuntimeError):
+    """The solution has no FITS (SIP) WCS, so the header would keep the one
+    before it. The header WCS is what the file's identity (``wcs_hash``) digests
+    and what the archive records, so such a solution is not written."""
+
+
 def _write_solution(path, corrected_wcs, cfp_value, ImageModel,
                     update_fits_wcsinfo, *, algncat=None, diag_updates=None):
     """Write *corrected_wcs* back onto the canonical + stamp CFP_ALGN, stashing
@@ -495,7 +501,8 @@ def _write_solution(path, corrected_wcs, cfp_value, ImageModel,
     this detector. The table rides the same ``extra_hdus`` replace-or-append path
     as the backup extensions, so a re-solve overwrites it in place rather than
     accumulating copies; the keywords ride ``header_updates`` alongside CFP_ALGN,
-    in the one atomic write."""
+    in the one atomic write. Raises :class:`StaleFitsWCSError`, the file
+    untouched, when the header's FITS WCS cannot follow the solution."""
     existing_algn_bak = None
     wcs_shift_bak = None
     srcmask_hdu = None
@@ -526,8 +533,9 @@ def _write_solution(path, corrected_wcs, cfp_value, ImageModel,
         try:
             update_fits_wcsinfo(model)
         except (ValueError, RuntimeError) as e:
-            log(f"align: update_fits_wcsinfo failed on {os.path.basename(path)} "
-                f"({type(e).__name__}); FITS SIP keywords not refreshed.")
+            raise StaleFitsWCSError(
+                f"no FITS WCS for the solution of {os.path.basename(path)} "
+                f"({type(e).__name__}: {e})") from e
 
         extra_hdus = [algn_bak]
         if wcs_shift_bak is not None:
@@ -745,12 +753,17 @@ def _write_pool(members, solution, detectors, refcat_hash, version=None):
             det_in = by_input.get(m.detector)
             algncat = (_algncat_hdu(det_in.catalog, det_sol)
                        if det_in is not None else None)
-            _write_solution(m.path, det_sol.wcs,
-                            _format_algn_value(det_sol, refcat_hash),
-                            ImageModel, update_fits_wcsinfo,
-                            algncat=algncat,
-                            diag_updates=_diag_header_updates(solution, det_sol,
-                                                              version=version))
+            try:
+                _write_solution(m.path, det_sol.wcs,
+                                _format_algn_value(det_sol, refcat_hash),
+                                ImageModel, update_fits_wcsinfo,
+                                algncat=algncat,
+                                diag_updates=_diag_header_updates(
+                                    solution, det_sol, version=version))
+            except StaleFitsWCSError as e:
+                log(f"align: {e}; stamping NOT_ALIGNED (WCS preserved, "
+                    f"excluded from combine).")
+                _stamp_algn(m.path, NOT_ALIGNED_SENTINEL, version=version)
         else:
             # The rejected attempt's own numbers (the gross guard's tight-pair
             # counts above all) are what explain a rejection, so they are

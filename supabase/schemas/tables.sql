@@ -1211,6 +1211,7 @@ CREATE TABLE IF NOT EXISTS "public"."exposures" (
     -- (reshaped it, or deleted it: a null `mask_regions` beside a non-null
     -- seed hash means "reviewed, no mask", which a pull writes back to disk).
     "mask_seed_hash" "text",
+    "exposure_time" double precision,
     CONSTRAINT "exposures_instrument_check" CHECK (("instrument" = ANY (ARRAY[
         'nircam'::"text", 'miri'::"text", 'acswfc'::"text", 'wfc3ir'::"text"
     ])))
@@ -1218,6 +1219,77 @@ CREATE TABLE IF NOT EXISTS "public"."exposures" (
 
 
 ALTER TABLE "public"."exposures" OWNER TO "postgres";
+
+
+-- The WCS an imaging exposure has had, one row per solution, written once by the
+-- deploy and never changed (a re-aligned exposure gets a new row). `wcs_hash` is
+-- the digest its storage_objects row and the mosaic manifests record
+-- (campfire.storage.hashing.wcs_hash), so catalog.exposures joins the WCS of the
+-- file the cloud holds, and there is no "current" pointer that could disagree
+-- with it. Written and read back by campfire.exposure_wcs. Admin-only (RLS):
+-- readers go through the catalog views.
+CREATE TABLE IF NOT EXISTS "public"."exposure_wcs" (
+    "instrument" "text" NOT NULL,
+    "field" "text" NOT NULL,
+    "filter" "text" NOT NULL,
+    "filename" "text" NOT NULL,
+    "wcs_hash" "text" NOT NULL,
+    "naxis1" integer NOT NULL,
+    "naxis2" integer NOT NULL,
+    "ctype1" "text" NOT NULL,
+    "ctype2" "text" NOT NULL,
+    "crpix1" double precision NOT NULL,
+    "crpix2" double precision NOT NULL,
+    "crval1" double precision NOT NULL,
+    "crval2" double precision NOT NULL,
+    "cd1_1" double precision NOT NULL,
+    "cd1_2" double precision NOT NULL,
+    "cd2_1" double precision NOT NULL,
+    "cd2_2" double precision NOT NULL,
+    -- SIP: the coefficient of u^p v^q is element p * (order + 1) + q, from 0.
+    "a_order" smallint,
+    "b_order" smallint,
+    "sip_a" double precision[],
+    "sip_b" double precision[],
+    -- wcs_lookup_tables.table_id of each axis (HST ACS), a NULL element for an
+    -- axis without one; NULL without any.
+    "cpdis_tables" "text"[],
+    "d2im_tables" "text"[],
+    -- ra, dec of points in order around the image's edge (exposure_wcs.py).
+    "footprint" double precision[] NOT NULL,
+    "created_at" timestamp with time zone NOT NULL DEFAULT "now"(),
+    CONSTRAINT "exposure_wcs_pkey" PRIMARY KEY ("instrument", "field", "filter", "filename", "wcs_hash"),
+    CONSTRAINT "exposure_wcs_hash_check" CHECK (("wcs_hash" ~ '^sha256:'::"text")),
+    CONSTRAINT "exposure_wcs_sip_check" CHECK (
+        ("cardinality"("sip_a") = ("a_order" + 1) * ("a_order" + 1)) IS NOT FALSE
+        AND ("cardinality"("sip_b") = ("b_order" + 1) * ("b_order" + 1)) IS NOT FALSE),
+    CONSTRAINT "exposure_wcs_footprint_check" CHECK (("cardinality"("footprint") >= 8 AND "cardinality"("footprint") % 2 = 0))
+);
+
+ALTER TABLE "public"."exposure_wcs" OWNER TO "postgres";
+
+
+-- The distortion lookup tables an exposure's WCS can name (ACS: the WCSDVARR
+-- and D2IMARR extensions), each distinct table once, under the digest of its
+-- content. The same tables serve every exposure of a chip and filter.
+CREATE TABLE IF NOT EXISTS "public"."wcs_lookup_tables" (
+    "table_id" "text" NOT NULL,
+    "naxis1" integer NOT NULL,
+    "naxis2" integer NOT NULL,
+    "crpix1" double precision NOT NULL,
+    "crpix2" double precision NOT NULL,
+    "crval1" double precision NOT NULL,
+    "crval2" double precision NOT NULL,
+    "cdelt1" double precision NOT NULL,
+    "cdelt2" double precision NOT NULL,
+    -- row by row, as numpy's ravel() gives them
+    "table_values" real[] NOT NULL,
+    "created_at" timestamp with time zone NOT NULL DEFAULT "now"(),
+    CONSTRAINT "wcs_lookup_tables_pkey" PRIMARY KEY ("table_id"),
+    CONSTRAINT "wcs_lookup_tables_size_check" CHECK (("cardinality"("table_values") = "naxis1" * "naxis2"))
+);
+
+ALTER TABLE "public"."wcs_lookup_tables" OWNER TO "postgres";
 
 
 CREATE SEQUENCE IF NOT EXISTS "public"."exposures_id_seq"
@@ -3858,6 +3930,16 @@ GRANT ALL ON TABLE "public"."mosaics" TO "service_role";
 REVOKE ALL ON TABLE "public"."exposures" FROM "anon";
 GRANT ALL ON TABLE "public"."exposures" TO "authenticated";
 GRANT ALL ON TABLE "public"."exposures" TO "service_role";
+
+
+REVOKE ALL ON TABLE "public"."exposure_wcs" FROM "anon", "authenticated";
+GRANT SELECT, INSERT ON TABLE "public"."exposure_wcs" TO "authenticated";
+GRANT ALL ON TABLE "public"."exposure_wcs" TO "service_role";
+
+
+REVOKE ALL ON TABLE "public"."wcs_lookup_tables" FROM "anon", "authenticated";
+GRANT SELECT, INSERT ON TABLE "public"."wcs_lookup_tables" TO "authenticated";
+GRANT ALL ON TABLE "public"."wcs_lookup_tables" TO "service_role";
 
 
 -- nirspec_rate_exposures is admin-only (RLS); not granted to anon. Mirrors exposures.

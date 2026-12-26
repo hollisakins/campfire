@@ -24,7 +24,8 @@ Semantics
 * **Writes are applied** (``apply_writes=True``): ``insert`` appends copies
   (assigning an auto-increment integer key from ``next_id`` when the row has
   none), ``upsert`` merges on the ``on_conflict`` columns (falling back to
-  the table's key, ``key_column``, else append), ``update`` patches the
+  the table's key, ``key_column``, else append; ``ignore_duplicates`` leaves
+  a row that is there as it is), ``update`` patches the
   matching rows in place, and
   ``delete`` removes them. Each returns the affected rows as PostgREST's
   ``return=representation`` would. Writes are also **recorded** exactly as
@@ -223,8 +224,9 @@ class FakeQuery:
         self._op, self._payload = "insert", data
         return self
 
-    def upsert(self, data, on_conflict: Optional[str] = None, **_kw):
+    def upsert(self, data, on_conflict: Optional[str] = None, ignore_duplicates: bool = False, **_kw):
         self._op, self._payload, self._on_conflict = "upsert", data, on_conflict
+        self._ignore_duplicates = ignore_duplicates
         return self
 
     def update(self, patch: dict, **_kw):
@@ -393,7 +395,7 @@ class FakeQuery:
 
         if self._op == "upsert":
             c.upserts.append(UpsertRecord(self._table, self._on_conflict, self._payload))
-            rows = c._apply_upsert(self._table, table, self._payload, self._on_conflict)
+            rows = c._apply_upsert(self._table, table, self._payload, self._on_conflict, self._ignore_duplicates)
             return FakeResponse(rows)
 
         if self._op == "update":
@@ -585,7 +587,8 @@ class FakePostgrest:
         value, self.next_id = self.next_id, self.next_id + 1
         return value
 
-    def _apply_upsert(self, name: str, table: list[dict], payload, on_conflict) -> list[dict]:
+    def _apply_upsert(self, name: str, table: list[dict], payload, on_conflict,
+                      ignore_duplicates: bool = False) -> list[dict]:
         keys = [k.strip() for k in on_conflict.split(",")] if on_conflict else None
         pk = key_column(name)
         out = []
@@ -604,6 +607,8 @@ class FakePostgrest:
                     if r.get(pk) == row[pk]:
                         match = r
                         break
+            if match is not None and ignore_duplicates:
+                continue
             if match is not None:
                 match.update(copy.copy(row))
                 out.append(match)

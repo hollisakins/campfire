@@ -536,16 +536,30 @@ isOneToOne: false
                   Relationships: [
                     
                   ]
-                },"exposures": {
+                },"exposure_wcs": {
                   Row: {
-                    "correction": string,"created_at": string | null,"date_obs": string | null,"dec_center": number | null,"detector": string,"field": string,"filename": string,"filter": string,"full_png_path": string | null,"id": number,"image_height": number | null,"image_width": number | null,"instrument": string,"mask_regions": Json | null,"mask_seed_hash": string | null,"notes": string | null,"png_path": string | null,"ra_center": number | null,"review_decided_at": string | null,"review_status": string,"stage": string,"updated_at": string | null,"visit": string | null
+                    "a_order": number | null,"b_order": number | null,"cd1_1": number,"cd1_2": number,"cd2_1": number,"cd2_2": number,"cpdis_tables": (string)[] | null,"created_at": string,"crpix1": number,"crpix2": number,"crval1": number,"crval2": number,"ctype1": string,"ctype2": string,"d2im_tables": (string)[] | null,"field": string,"filename": string,"filter": string,"footprint": (number)[],"instrument": string,"naxis1": number,"naxis2": number,"sip_a": (number)[] | null,"sip_b": (number)[] | null,"wcs_hash": string
                   }
                   ComputedFields: never
                   Insert: {
-                    "correction"?: string,"created_at"?: string | null,"date_obs"?: string | null,"dec_center"?: number | null,"detector": string,"field": string,"filename": string,"filter": string,"full_png_path"?: string | null,"id"?: number,"image_height"?: number | null,"image_width"?: number | null,"instrument"?: string,"mask_regions"?: Json | null,"mask_seed_hash"?: string | null,"notes"?: string | null,"png_path"?: string | null,"ra_center"?: number | null,"review_decided_at"?: string | null,"review_status"?: string,"stage"?: string,"updated_at"?: string | null,"visit"?: string | null
+                    "a_order"?: number | null,"b_order"?: number | null,"cd1_1": number,"cd1_2": number,"cd2_1": number,"cd2_2": number,"cpdis_tables"?: (string)[] | null,"created_at"?: string,"crpix1": number,"crpix2": number,"crval1": number,"crval2": number,"ctype1": string,"ctype2": string,"d2im_tables"?: (string)[] | null,"field": string,"filename": string,"filter": string,"footprint": (number)[],"instrument": string,"naxis1": number,"naxis2": number,"sip_a"?: (number)[] | null,"sip_b"?: (number)[] | null,"wcs_hash": string
                   }
                   Update: {
-                    "correction"?: string,"created_at"?: string | null,"date_obs"?: string | null,"dec_center"?: number | null,"detector"?: string,"field"?: string,"filename"?: string,"filter"?: string,"full_png_path"?: string | null,"id"?: number,"image_height"?: number | null,"image_width"?: number | null,"instrument"?: string,"mask_regions"?: Json | null,"mask_seed_hash"?: string | null,"notes"?: string | null,"png_path"?: string | null,"ra_center"?: number | null,"review_decided_at"?: string | null,"review_status"?: string,"stage"?: string,"updated_at"?: string | null,"visit"?: string | null
+                    "a_order"?: number | null,"b_order"?: number | null,"cd1_1"?: number,"cd1_2"?: number,"cd2_1"?: number,"cd2_2"?: number,"cpdis_tables"?: (string)[] | null,"created_at"?: string,"crpix1"?: number,"crpix2"?: number,"crval1"?: number,"crval2"?: number,"ctype1"?: string,"ctype2"?: string,"d2im_tables"?: (string)[] | null,"field"?: string,"filename"?: string,"filter"?: string,"footprint"?: (number)[],"instrument"?: string,"naxis1"?: number,"naxis2"?: number,"sip_a"?: (number)[] | null,"sip_b"?: (number)[] | null,"wcs_hash"?: string
+                  }
+                  Relationships: [
+                    
+                  ]
+                },"exposures": {
+                  Row: {
+                    "correction": string,"created_at": string | null,"date_obs": string | null,"dec_center": number | null,"detector": string,"exposure_time": number | null,"field": string,"filename": string,"filter": string,"full_png_path": string | null,"id": number,"image_height": number | null,"image_width": number | null,"instrument": string,"mask_regions": Json | null,"mask_seed_hash": string | null,"notes": string | null,"png_path": string | null,"ra_center": number | null,"review_decided_at": string | null,"review_status": string,"stage": string,"updated_at": string | null,"visit": string | null
+                  }
+                  ComputedFields: never
+                  Insert: {
+                    "correction"?: string,"created_at"?: string | null,"date_obs"?: string | null,"dec_center"?: number | null,"detector": string,"exposure_time"?: number | null,"field": string,"filename": string,"filter": string,"full_png_path"?: string | null,"id"?: number,"image_height"?: number | null,"image_width"?: number | null,"instrument"?: string,"mask_regions"?: Json | null,"mask_seed_hash"?: string | null,"notes"?: string | null,"png_path"?: string | null,"ra_center"?: number | null,"review_decided_at"?: string | null,"review_status"?: string,"stage"?: string,"updated_at"?: string | null,"visit"?: string | null
+                  }
+                  Update: {
+                    "correction"?: string,"created_at"?: string | null,"date_obs"?: string | null,"dec_center"?: number | null,"detector"?: string,"exposure_time"?: number | null,"field"?: string,"filename"?: string,"filter"?: string,"full_png_path"?: string | null,"id"?: number,"image_height"?: number | null,"image_width"?: number | null,"instrument"?: string,"mask_regions"?: Json | null,"mask_seed_hash"?: string | null,"notes"?: string | null,"png_path"?: string | null,"ra_center"?: number | null,"review_decided_at"?: string | null,"review_status"?: string,"stage"?: string,"updated_at"?: string | null,"visit"?: string | null
                   }
                   Relationships: [
                     
@@ -1270,6 +1284,20 @@ isOneToOne: false
       referencedColumns: ["program_slug"]
     }
                   ]
+                },"wcs_lookup_tables": {
+                  Row: {
+                    "cdelt1": number,"cdelt2": number,"created_at": string,"crpix1": number,"crpix2": number,"crval1": number,"crval2": number,"naxis1": number,"naxis2": number,"table_id": string,"table_values": (number)[]
+                  }
+                  ComputedFields: never
+                  Insert: {
+                    "cdelt1": number,"cdelt2": number,"created_at"?: string,"crpix1": number,"crpix2": number,"crval1": number,"crval2": number,"naxis1": number,"naxis2": number,"table_id": string,"table_values": (number)[]
+                  }
+                  Update: {
+                    "cdelt1"?: number,"cdelt2"?: number,"created_at"?: string,"crpix1"?: number,"crpix2"?: number,"crval1"?: number,"crval2"?: number,"naxis1"?: number,"naxis2"?: number,"table_id"?: string,"table_values"?: (number)[]
+                  }
+                  Relationships: [
+                    
+                  ]
                 }
           }
           Views: {
@@ -1743,6 +1771,9 @@ isOneToOne: false
                            },
 "fitsgl_dataset_is_public":
 { Args: { "p_band_scales"?: Json,"p_bands": (string)[],"p_field": string,"p_pixel_scale": string,"p_tiles": (string)[] }; Returns: boolean
+                           },
+"footprint_distance":
+{ Args: { "dec": number,"footprint": (number)[],"ra": number }; Returns: number
                            },
 "frozen_cal_version_column":
 { Args: { "p_schema": string }; Returns: string
