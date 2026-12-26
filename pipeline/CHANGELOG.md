@@ -193,6 +193,15 @@ published to PyPI when that PR merges.
   offset of the frames as calibrated, so re-running gives the same
   correction, and a mask made with another correction is rebuilt.
 
+- **MIRI `superbg` can match its templates to the ramp length.** With
+  `length_match` (pixels, off unless set), a template made from a pool of
+  mixed ramp lengths gets the smoothed difference between the donors of the
+  exposure's own length and the whole pool (`superbg.length_term`). On CEERS
+  F2100W (program 1345, ramps of 20 and 36 groups) this removes the
+  concentric arcs and the step in the Lyot field that was masked as a source
+  in every 36-group exposure; leftover pattern in detector-frame stacks falls
+  by about 40%, and the recovered flux of injected sources is unchanged or
+  higher.
 - **MIRI `superbg` rebuilds only the visits whose pools changed.** `bkg` now
   keeps what it subtracted (`BKGCORR`), the pixels it flagged (`BKGDQ`) and
   its variance factor (`BKGVARF`), so `superbg` reads every exposure back to
