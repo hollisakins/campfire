@@ -7,3 +7,16 @@ export async function readLiveAccess(db: SupabaseClient<Database>, timeoutMs = 4
   const { data } = await db.rpc('can_read_live').abortSignal(AbortSignal.timeout(timeoutMs));
   return typeof data === 'boolean' ? data : null;
 }
+
+/** This browser's last answer, which app/layout.tsx reads too. No answer is a
+ *  no: a page then offers what everybody has. */
+const LAST = 'campfire-live';
+export const lastLiveAccess = (): boolean => {
+  try { return localStorage.getItem(LAST) === '1'; } catch { return false; /* storage is off */ }
+};
+export const rememberLiveAccess = (live: boolean | null) => {
+  try {
+    if (live === null) localStorage.removeItem(LAST);
+    else localStorage.setItem(LAST, live ? '1' : '0');
+  } catch { /* storage is off */ }
+};

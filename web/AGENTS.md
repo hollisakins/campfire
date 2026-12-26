@@ -78,6 +78,9 @@ sessions hold the JWT secret as a setting, which any SQL can read.
   directly; ESLint rejects both. Use `createServiceClient()` from
   `lib/supabase/service.ts`, and only where the code scopes rows itself.
 - Client: `useAuth()`.
+- A page belongs to the account it was loaded for (`AuthContext`). What changes
+  the account leaves with `window.location`, never the router, or the next page
+  shows what the server rendered for the previous one.
 
 **Two hostnames, one portal.** `campfire.hollisakins.com` serves the same
 container as `campfire-jwst.org`, because some networks block one domain or the

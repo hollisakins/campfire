@@ -12,9 +12,9 @@ const under = (path: string, roots: string[]) => roots.some((r) => path === r ||
  *  on their own; this keeps an empty page from saying it. */
 export function LiveGate({ children }: { children: React.ReactNode }) {
   const pathname = usePathname();
-  const { user, userProfile, liveAccess } = useAuth();
+  const { user, liveAccess } = useAuth();
   const live = under(pathname, LIVE) && !under(pathname, OPEN);
-  if (live && user && userProfile && !liveAccess) return <PlainNotFound />;
+  if (live && user && !liveAccess) return <PlainNotFound />;
   return <div className="contents" data-live={live || undefined}>{children}</div>;
 }
 

@@ -3,7 +3,6 @@
 import React, { useState, useEffect, useCallback } from 'react';
 import Link from 'next/link';
 import { SignInLink } from '@/components/auth/SignInLink';
-import { useRouter } from 'next/navigation';
 import { Breadcrumbs } from '@/components/ui/Breadcrumbs';
 import { Card } from '@/components/ui/Card';
 import { Button } from '@/components/ui/Button';
@@ -54,7 +53,6 @@ interface ProfileData {
 }
 
 export default function ProfilePage() {
-  const router = useRouter();
   const { user, loading: authLoading, signOut, refreshProfile, liveAccess } = useAuth();
 
   const [profileData, setProfileData] = useState<ProfileData | null>(null);
@@ -158,10 +156,7 @@ export default function ProfilePage() {
     }
   };
 
-  const handleSignOut = async () => {
-    await signOut();
-    router.push('/');
-  };
+  const handleSignOut = () => signOut('/');
 
   // Show login prompt if not authenticated
   if (!authLoading && !user) {
