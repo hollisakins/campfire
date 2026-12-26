@@ -25,7 +25,7 @@
 --   4. RLS matrix over every dr_* table: anon denied; while the tag is frozen
 --      only admins see rows; once published a user without grants sees the
 --      rows the LIVE policies would show them (objects by program overlap),
---      a grantee both, a link account nothing; dr_exports stays admin-only.
+--      a grantee both, a link account what anon does; dr_exports stays admin-only.
 --   5. purge: refused for a published tag, allowed before, deletes everything.
 -- Run: psql "$DB_URL" -v ON_ERROR_STOP=1 -f supabase/tests/check_dr_freeze.sql
 -- Everything inside one rolled-back transaction.
@@ -923,19 +923,19 @@ DECLARE
   ];
   -- published: the release row, the file list, an imaging field's mosaics and
   -- field record follow the live rules (public-program rows for nogrant, both
-  -- for grantee, link nothing, admin everything). The frozen spectroscopy
+  -- for grantee, admin everything; a share link reads as signed out). The frozen spectroscopy
   -- rows are staging for the index schema and the snapshot: admins only.
   -- Signed out (anon), the data of a release needs an account
   -- (release_data_signed_out() is false): of the file list only the field's
   -- layout figure, for the release pages; no mosaic or field row
   -- (check_release_account_gate.sql reads them with the switch open)
   pub_expected text[][] := ARRAY[
-    ['2', '2', '2', '0', '2'],
+    ['2', '2', '2', '2', '2'],
     ['ERR', '0', '0', '0', '6'],     -- spectra
     ['ERR', '0', '0', '0', '5'],     -- targets
     ['ERR', '0', '0', '0', '3'],     -- objects
     -- members: 3 public spectra x 5 = 15 + 2 mosaics + 6 field products = 23 ; grantee all 38
-    ['1', '23', '38', '0', '38'],
+    ['1', '23', '38', '1', '38'],
     ['ERR', '0', '0', '0', '2'],     -- line fits
     ['0', '2', '2', '0', '2'],     -- published mosaics: every non-link account
     -- the field with a visible mosaic, in the release that holds the mosaic;
@@ -984,7 +984,7 @@ BEGIN
   IF got NOT LIKE 'ERR:%' THEN RAISE EXCEPTION 'anon could call dr_enqueue_freeze'; END IF;
   got := pg_temp.zzz_dr_as('authenticated', nogrant, $q$SELECT public.dr_freeze_job('DR-zzz')::text$q$);
   IF got NOT LIKE 'ERR:%' THEN RAISE EXCEPTION 'authenticated could call dr_freeze_job'; END IF;
-  RAISE NOTICE 'OK 4: RLS matrix (frozen: admin only; published: the release row, file list, mosaics and fields by the live rules, link excluded; the frozen spectroscopy rows and exports admin-only; no direct writes)';
+  RAISE NOTICE 'OK 4: RLS matrix (frozen: admin only; published: the release row, file list, mosaics and fields by the live rules, a link as signed out; the frozen spectroscopy rows and exports admin-only; no direct writes)';
 END $$;
 
 -- ---------------------------------------------------------------------------

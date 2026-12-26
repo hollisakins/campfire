@@ -149,16 +149,17 @@ export async function PATCH(request: NextRequest) {
     return NextResponse.json({ error: 'Authentication required' }, { status: 401 });
   }
 
-  // Check if user is a group account
+  // A shared login's profile is not one person's to edit (for a share link the
+  // database refuses it too: self_update_profile).
   const { data: profile } = await supabase
     .from('user_profiles')
-    .select('is_group_account')
+    .select('is_group_account, is_link_account')
     .eq('user_id', user.id)
     .single();
 
-  if (profile?.is_group_account) {
+  if (profile?.is_group_account || profile?.is_link_account) {
     return NextResponse.json(
-      { error: 'Group accounts cannot edit their profile' },
+      { error: 'Shared accounts cannot edit their profile' },
       { status: 403 }
     );
   }

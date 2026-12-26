@@ -170,14 +170,12 @@ BEGIN
     RAISE EXCEPTION 'ERRATA: added %', e;
   END IF;
   eid := (e->>'id')::bigint;
-  -- read like the docs: anon, the reader and a signed-in reader see a published release's
+  -- read like the docs: anon, the reader, a share link and a signed-in reader see a published release's
   IF pg_temp.zzz_as('anon', NULL, $q$SELECT count(*)::text FROM dr_errata WHERE tag = 'a2744-v0.3'$q$) <> '1'
      OR pg_temp.zzz_as('campfire_reader', NULL, $q$SELECT count(*)::text FROM dr_errata WHERE tag = 'a2744-v0.3'$q$) <> '1'
+     OR pg_temp.zzz_as('authenticated', link, $q$SELECT count(*)::text FROM dr_errata WHERE tag = 'a2744-v0.3'$q$) <> '1'
      OR pg_temp.zzz_as('authenticated', usr, $q$SELECT count(*)::text FROM dr_errata WHERE tag = 'a2744-v0.3'$q$) <> '1' THEN
     RAISE EXCEPTION 'ERRATA: a published release''s errata are not read like its docs';
-  END IF;
-  IF pg_temp.zzz_as('authenticated', link, $q$SELECT count(*)::text FROM dr_errata WHERE tag = 'a2744-v0.3'$q$) <> '0' THEN
-    RAISE EXCEPTION 'ERRATA: a link account reads them';
   END IF;
   -- a withdrawn release's: admins only (its notice carries them)
   IF pg_temp.zzz_as('anon', NULL, $q$SELECT count(*)::text FROM dr_errata WHERE tag = 'a2744-v0.2'$q$) <> '0'

@@ -18,7 +18,9 @@ const under = (path: string, roots: string[]) => roots.some((r) => path === r ||
  *  on their own; this keeps an empty page from saying it. */
 export function LiveGate({ children }: { children: React.ReactNode }) {
   const pathname = usePathname();
-  const { user, liveAccess } = useAuth();
+  const { user, liveAccess, isLinkAccount } = useAuth();
+  // a share link's account belongs to nobody: it has no profile to show or edit
+  if (isLinkAccount && under(pathname, ['/profile'])) return <PlainNotFound />;
   const live = under(pathname, LIVE) && !under(pathname, OPEN);
   if (live && user && !liveAccess) return <InNewestRelease key={pathname} pathname={pathname} />;
   return <div className="contents" data-live={live || undefined}>{children}</div>;

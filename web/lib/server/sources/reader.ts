@@ -3,7 +3,7 @@ import 'server-only';
 import type { SupabaseClient } from '@supabase/supabase-js';
 import type { Database, Json } from "@/lib/supabase/database.types";
 import { getRequestPrincipal } from '@/lib/auth/identity';
-import { drPagesAccess, drPagesMode } from '@/lib/dr-pages';
+import { drPagesAccess, drPagesMode, drPagesViewer } from '@/lib/dr-pages';
 import { createClient } from '@/lib/supabase/server';
 import { releaseDataReadable } from '@/lib/server/release-data';
 import type { TreeNode } from '@/lib/catalog-query/tree';
@@ -152,24 +152,22 @@ export type OpenResult =
  *     where the release pages are public (`NEXT_PUBLIC_DR_PAGES`) and the
  *     database serves it signed out (`releaseDataReadable`, the switch
  *     `release_query` reads for anon too);
- *   - a snapshot needs an account, and never a share-link one.
+ *   - a snapshot needs an account;
+ *   - a share link reads both as signed out.
  * Whether the tag is a release with a schema is the database's answer to the
  * first query (`SourceNotFound`).
  */
 export async function openReader(kind: string, tag: string): Promise<OpenResult> {
   if (kind !== 'release' && kind !== 'snapshot') return { ok: false, status: 404 };
   const principal = await getRequestPrincipal();
-  const access = drPagesAccess(drPagesMode(), {
-    signedIn: principal !== null,
-    isAdmin: principal?.access.isAdmin ?? false,
-    isLinkAccount: principal?.access.isLinkAccount ?? false,
-  });
+  const viewer = drPagesViewer(principal?.access);
+  const access = drPagesAccess(drPagesMode(), viewer);
   if (access === 'not-found') return { ok: false, status: 404 };
   if (kind === 'snapshot') {
-    if (!principal) return { ok: false, status: 401 };
+    if (!principal || !viewer.signedIn) return { ok: false, status: 401 };
     return { ok: true, reader: reader(principal.supabase, 'snapshot', tag), supabase: principal.supabase };
   }
-  if (access === 'sign-in' || !(await releaseDataReadable(principal !== null))) return { ok: false, status: 401 };
+  if (access === 'sign-in' || !(await releaseDataReadable(viewer.signedIn))) return { ok: false, status: 401 };
   const supabase = principal?.supabase ?? (await createClient());
   return { ok: true, reader: reader(supabase, 'release', tag), supabase };
 }

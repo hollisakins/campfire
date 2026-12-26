@@ -74,9 +74,9 @@ describe('GET /api/dr/file', () => {
     res = await call(key);
     expect(res.status).toBe(302);
     expect(res.headers.get('cache-control')).toBe('private, no-store');
-    // a link account is no account here
+    // a share link reads as signed out
     principal = { access: { isAdmin: false, isLinkAccount: true } };
-    expect((await call(key)).status).toBe(404);
+    expect((await call(key)).status).toBe(401);
     // a bearer credential (a script, the publish checks): valid, or a 401
     principal = null;
     bearer = { access: { isAdmin: false, isLinkAccount: false } };

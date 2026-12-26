@@ -4,7 +4,8 @@ import { NextRequest } from 'next/server';
 
 vi.mock('server-only', () => ({}));
 let mode = 'all';
-vi.mock('@/lib/dr-pages', () => ({
+vi.mock('@/lib/dr-pages', async (original) => ({
+  ...(await original<typeof import('@/lib/dr-pages')>()),
   drPagesMode: () => mode,
   drPagesAccess: (m: string, v: { signedIn: boolean }) => (m === 'public' || v.signedIn ? 'show' : 'not-found'),
 }));

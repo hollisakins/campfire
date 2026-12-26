@@ -152,9 +152,8 @@ export const Navigation: React.FC = () => {
 
   // Data releases (P6): behind NEXT_PUBLIC_DR_PAGES until the first real DR
   const releases = drPagesInNav(drPagesMode(), {
-    signedIn: !!user,
+    signedIn: !!user && !isLinkAccount,
     isAdmin: !!userProfile?.is_admin,
-    isLinkAccount,
   });
 
   // Imaging, spectroscopy, the map, the docs. A release has one scope, so each

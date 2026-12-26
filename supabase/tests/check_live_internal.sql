@@ -12,7 +12,12 @@
 --   3. a grant on a public program is never stored, by insert, access code or
 --      the program becoming public; a grant on a proprietary one makes the
 --      account internal, which outlives the grant; an account cannot make
---      itself internal; being internal opens no proprietary program.
+--      itself internal; being internal opens no proprietary program;
+--   4. inspection rights make the account internal too, however they are set,
+--      and it stays internal without them;
+--   5. a tag is shared only with an account that can open it: not one that
+--      reads no live data, nor a share link; whether another account is
+--      internal is not for an account to ask.
 -- Run: psql "$DB_URL" -v ON_ERROR_STOP=1 -f supabase/tests/check_live_internal.sql
 \set ON_ERROR_STOP on
 BEGIN;
@@ -53,6 +58,7 @@ DECLARE
   u_viewer uuid := '33333333-3333-3333-3333-333333333333';
   u_link uuid := '44444444-4444-4444-4444-444444444444';
   u_out uuid := '77777777-7777-4777-8777-777777777777';
+  u_new uuid := '88888888-8888-4888-8888-888888888888'; list_id integer;
   got text; want text; bad text; u uuid; before jsonb := '{}'; release_before text; pub text; prop text;
   q_release text := $q$SELECT (SELECT count(*) FROM public.dr_manifest WHERE program_slug IS NOT NULL) || ' program files, ' || (SELECT count(*) FROM public.dr_mosaics) || ' mosaics'$q$;
 BEGIN
@@ -172,6 +178,35 @@ BEGIN
   DELETE FROM user_program_access WHERE user_id = u_out;
   IF NOT (SELECT is_internal FROM user_profiles WHERE user_id = u_out) THEN RAISE EXCEPTION 'removing the grant took the flag back'; END IF;
   RAISE NOTICE 'OK 3: grants are for proprietary programs, make an account internal for good, and nobody promotes themselves';
+
+  -- 4. inspection rights
+  UPDATE user_profiles SET is_internal = false WHERE user_id = u_out;
+  UPDATE user_profiles SET can_inspect = true WHERE user_id = u_out;
+  IF NOT (SELECT is_internal FROM user_profiles WHERE user_id = u_out) THEN RAISE EXCEPTION 'inspection rights should make the account internal'; END IF;
+  UPDATE user_profiles SET is_internal = false WHERE user_id = u_out;
+  IF NOT (SELECT is_internal FROM user_profiles WHERE user_id = u_out) THEN RAISE EXCEPTION 'an account that may inspect should stay internal'; END IF;
+  UPDATE user_profiles SET can_inspect = false WHERE user_id = u_out;
+  IF NOT (SELECT is_internal FROM user_profiles WHERE user_id = u_out) THEN RAISE EXCEPTION 'losing inspection rights took the flag back'; END IF;
+  INSERT INTO auth.users (id, email) VALUES (u_new, 'zzz-inspector@campfire.dev');
+  DELETE FROM user_profiles WHERE user_id = u_new;
+  INSERT INTO user_profiles (user_id, username, full_name, can_inspect) VALUES (u_new, 'zzz-inspector', 'zzz', true);
+  IF NOT (SELECT is_internal FROM user_profiles WHERE user_id = u_new) THEN RAISE EXCEPTION 'an account created with inspection rights should be internal'; END IF;
+  RAISE NOTICE 'OK 4: inspection rights make an account internal for good';
+
+  -- 5. sharing a tag (the switch on)
+  UPDATE user_profiles SET is_internal = false WHERE user_id = u_out;
+  INSERT INTO object_lists (name, slug, created_by, visibility) VALUES ('zzz', 'zzz-live-share', u_member, 'private') RETURNING id INTO list_id;
+  want := format($q$WITH s AS (INSERT INTO public.object_list_shares (list_id, user_id, role, granted_by) VALUES (%s, %%L, 'viewer', %L) RETURNING 1) SELECT count(*)::text FROM s$q$, list_id, u_member);
+  FOREACH u IN ARRAY ARRAY[u_out, u_link] LOOP
+    IF pg_temp.zzz_live_as(u_member, format(want, u)) <> 'ERR 42501' THEN RAISE EXCEPTION 'a tag was shared with %, which cannot open it', u; END IF;
+  END LOOP;
+  IF pg_temp.zzz_live_as(u_member, format(want, u_viewer)) <> '1' THEN RAISE EXCEPTION 'a tag should be shared with an internal account'; END IF;
+  IF pg_temp.zzz_live_as(u_member, format('SELECT public.account_reads_live(%L)::text', u_out)) <> 'ERR 42501' THEN
+    RAISE EXCEPTION 'an account asked whether another one is internal';
+  END IF;
+  PERFORM pg_temp.zzz_live_switch(false);
+  IF pg_temp.zzz_live_as(u_member, format(want, u_out)) <> '1' THEN RAISE EXCEPTION 'with the switch off, a tag is shared with any account'; END IF;
+  RAISE NOTICE 'OK 5: a tag is shared only with an account that can open it';
 END $$;
 
 ROLLBACK;

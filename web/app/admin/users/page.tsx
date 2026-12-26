@@ -79,6 +79,7 @@ export default function AdminUsersPage() {
   const [groupProgramSlugs, setGroupProgramSlugs] = useState<string[]>([]);
   const [groupCanComment, setGroupCanComment] = useState(true);
   const [groupCanInspect, setGroupCanInspect] = useState(false);
+  const [groupIsInternal, setGroupIsInternal] = useState(true);
   const [creatingGroup, setCreatingGroup] = useState(false);
   const [groupError, setGroupError] = useState<string | null>(null);
   // Captured at creation time so the credentials survive the form reset — the
@@ -90,6 +91,11 @@ export default function AdminUsersPage() {
     password: string;
   } | null>(null);
   const [credsCopied, setCredsCopied] = useState(false);
+
+  // Program access and inspection rights each make an account internal (the
+  // database's rule), so the box follows them.
+  const inviteMustBeInternal = inviteProgramSlugs.length > 0 || inviteCanInspect;
+  const groupMustBeInternal = groupProgramSlugs.length > 0 || groupCanInspect;
 
   const fetchInvites = useCallback(async () => {
     try {
@@ -159,7 +165,7 @@ export default function AdminUsersPage() {
           is_admin: inviteIsAdmin,
           can_comment: inviteCanComment,
           can_inspect: inviteCanInspect,
-          is_internal: inviteIsInternal || inviteProgramSlugs.length > 0,
+          is_internal: inviteIsInternal || inviteMustBeInternal,
         }),
       });
 
@@ -266,6 +272,7 @@ export default function AdminUsersPage() {
     setGroupProgramSlugs([]);
     setGroupCanComment(true);
     setGroupCanInspect(false);
+    setGroupIsInternal(true);
     setGroupError(null);
   };
 
@@ -290,6 +297,7 @@ export default function AdminUsersPage() {
           password: groupPassword,
           can_comment: groupCanComment,
           can_inspect: groupCanInspect,
+          is_internal: groupIsInternal || groupMustBeInternal,
           program_slugs: groupProgramSlugs,
         }),
       });
@@ -620,8 +628,8 @@ export default function AdminUsersPage() {
               <label className="flex items-center gap-2 cursor-pointer">
                 <input
                   type="checkbox"
-                  checked={inviteIsInternal || inviteProgramSlugs.length > 0}
-                  disabled={inviteProgramSlugs.length > 0}
+                  checked={inviteIsInternal || inviteMustBeInternal}
+                  disabled={inviteMustBeInternal}
                   onChange={(e) => setInviteIsInternal(e.target.checked)}
                   className="w-4 h-4 rounded border-border text-primary focus:ring-primary"
                 />
@@ -875,6 +883,16 @@ export default function AdminUsersPage() {
                 />
                 <span className="text-sm text-text-primary">Can submit inspections</span>
               </label>
+              <label className="flex items-center gap-2 cursor-pointer">
+                <input
+                  type="checkbox"
+                  checked={groupIsInternal || groupMustBeInternal}
+                  disabled={groupMustBeInternal}
+                  onChange={(e) => setGroupIsInternal(e.target.checked)}
+                  className="w-4 h-4 rounded border-border text-primary focus:ring-primary"
+                />
+                <span className="text-sm text-text-primary">Internal</span>
+              </label>
             </div>
 
             {/* Submit */}
@@ -936,6 +954,7 @@ export default function AdminUsersPage() {
                       {invite.email}
                     </span>
                     <div className="text-xs text-text-secondary">
+                      {invite.is_admin ? 'Admin · ' : invite.is_internal ? 'Internal · ' : ''}
                       {invite.program_slugs.length} programs ·
                       Invited {formatDate(invite.created_at)}
                       {invite.invited_by_name && ` by ${invite.invited_by_name}`}
@@ -1100,10 +1119,12 @@ export default function AdminUsersPage() {
                         className={`inline-flex px-2 py-1 text-xs font-medium rounded-full ${
                           user.is_admin
                             ? 'bg-purple-100 dark:bg-purple-900 text-purple-800 dark:text-purple-300'
-                            : 'bg-surface-2 text-text-primary dark:text-text-secondary'
+                            : user.is_internal
+                              ? 'bg-blue-100 dark:bg-blue-900 text-blue-800 dark:text-blue-300'
+                              : 'bg-surface-2 text-text-primary dark:text-text-secondary'
                         }`}
                       >
-                        {user.is_admin ? 'Admin' : 'User'}
+                        {user.is_admin ? 'Admin' : user.is_internal ? 'Internal' : 'User'}
                       </span>
                     </td>
                     <td className="px-6 py-4 text-right">
@@ -1165,12 +1186,12 @@ export default function AdminUsersPage() {
                                 />
                                 <span className="text-sm text-text-primary">Can submit inspections</span>
                               </label>
-                              {/* An admin and a member of a proprietary program are internal by definition. */}
+                              {/* An admin, an inspector and a member of a proprietary program are internal by definition. */}
                               <label className="flex items-center gap-2 cursor-pointer">
                                 <input
                                   type="checkbox"
                                   checked={user.is_internal || !!user.is_admin}
-                                  disabled={savingUser === user.user_id || (user.is_internal && user.program_access.length > 0) || !!user.is_admin}
+                                  disabled={savingUser === user.user_id || (user.is_internal && (user.program_access.length > 0 || !!user.can_inspect)) || !!user.is_admin}
                                   onChange={(e) => togglePermission(user, 'is_internal', e.target.checked)}
                                   className="w-4 h-4 rounded border-border text-primary focus:ring-primary"
                                 />

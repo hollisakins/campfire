@@ -35,12 +35,13 @@ CREATE POLICY "authenticated_select_profiles"
     OR user_id = (SELECT auth.uid())
   );
 
--- Users can update their own profile (name, preferences).
+-- Users can update their own profile (name, preferences). Not a share-link
+-- account: its row is the link's, the same for everyone who opens it.
 DROP POLICY IF EXISTS "self_update_profile" ON user_profiles;
 CREATE POLICY "self_update_profile"
   ON user_profiles FOR UPDATE TO authenticated
-  USING (user_id = (SELECT auth.uid()))
-  WITH CHECK (user_id = (SELECT auth.uid()));
+  USING (user_id = (SELECT auth.uid()) AND (SELECT NOT public.is_link_account()))
+  WITH CHECK (user_id = (SELECT auth.uid()) AND (SELECT NOT public.is_link_account()));
 
 -- Admins can update any profile (is_admin, can_comment toggles).
 DROP POLICY IF EXISTS "admin_update_profile" ON user_profiles;
@@ -1490,10 +1491,8 @@ ALTER TABLE fitsgl_datasets ENABLE ROW LEVEL SECURITY;
 -- SECURITY DEFINER fitsgl_dataset_is_public() so it can see the draft rows a
 -- non-admin's own RLS would hide (mirrors how the PNG map only shows deliberately-
 -- published tiles). Admins see every dataset.
--- Link accounts see only their own field's
--- datasets. The is_public derivation still applies on top: a link account is not
--- an admin, so a composite mixing published and draft mosaics stays hidden the
--- same way it does for everyone else. Deliberately NOT relaxed for
+-- Everyone else reads the same rows, signed out and share links included.
+-- Deliberately NOT relaxed for
 -- include_drafts links -- fitsgl_dataset_is_public() guards a pyramid built from
 -- ALL the dataset's backing mosaics, and there is no per-link way to serve a
 -- partially-draft pyramid without leaking the draft imagery wholesale.
@@ -1501,14 +1500,8 @@ DROP POLICY IF EXISTS "authenticated_select_fitsgl_datasets" ON fitsgl_datasets;
 CREATE POLICY "authenticated_select_fitsgl_datasets"
   ON fitsgl_datasets FOR SELECT TO authenticated
   USING (
-    (
-      (SELECT NOT public.is_link_account())
-      OR field = (SELECT public.link_field())
-    )
-    AND (
-      (SELECT public.is_admin())
-      OR public.fitsgl_dataset_is_public(field, tiles, bands, pixel_scale, band_scales)
-    )
+    (SELECT public.is_admin())
+    OR public.fitsgl_dataset_is_public(field, tiles, bands, pixel_scale, band_scales)
   );
 
 -- Signed out: the published datasets, for the map. The tiles they point to are public.
@@ -1901,8 +1894,8 @@ CREATE POLICY "admin_manage_share_links"
 -- accessible_program_slugs() path as live. Rows are visible only under a tag
 -- the caller may read (dr_visible_tags(): published, or every state for
 -- admins -- so the first production freeze is a shadow run nobody else sees).
--- Share-link accounts get live scope only: every policy carries
--- NOT is_link_account(). Writes go through the SECURITY DEFINER dr_* RPCs;
+-- A share-link account reads what a signed-out visitor does (the anon policies
+-- below): a release's page, not its data. Writes go through the SECURITY DEFINER dr_* RPCs;
 -- there are no write policies and authenticated holds SELECT alone.
 
 ALTER TABLE dr_releases ENABLE ROW LEVEL SECURITY;
@@ -1929,10 +1922,7 @@ ALTER TABLE dr_index_schemas ENABLE ROW LEVEL SECURITY;
 DROP POLICY IF EXISTS "select_dr_releases" ON dr_releases;
 CREATE POLICY "select_dr_releases"
   ON dr_releases FOR SELECT TO authenticated
-  USING (
-    (SELECT NOT public.is_link_account())
-    AND tag = ANY((SELECT public.dr_visible_tags())::text[])
-  );
+  USING (tag = ANY((SELECT public.dr_visible_tags())::text[]));
 
 -- Frozen spectroscopy tables: staging for a release's exports, its index
 -- schema (rel_<tag>) and its snapshot (snap_<tag>), which are what readers
@@ -1984,32 +1974,35 @@ CREATE POLICY "select_dr_filter_options"
 
 -- The frozen rows a release page reads directly: its file list, an imaging
 -- field's mosaics and fields, and its docs. Each is the live table's SELECT
--- predicate plus "no link accounts" and "the tag is visible" (published to
+-- predicate plus "the tag is visible" (published to
 -- everyone, every state to admins; dr_visible_tags).
 
 -- Program-scoped rows (NIRSpec finals and sidecars) by program_slug, with the
 -- programs public at the release's freeze (dr_readable_release_programs: a
 -- program proprietary then stays its members' under that tag);
 -- field-level rows (mosaics; program_slug IS NULL) are visible to every
--- authenticated account, as published field deployments are live.
+-- authenticated account, as published field deployments are live. A share
+-- link reads the ones anon_select_dr_manifest shows.
 DROP POLICY IF EXISTS "select_dr_manifest" ON dr_manifest;
 CREATE POLICY "select_dr_manifest"
   ON dr_manifest FOR SELECT TO authenticated
   USING (
-    (SELECT NOT public.is_link_account())
+    ((SELECT NOT public.is_link_account())
+     OR (spectrum_name IS NULL AND program_slug IS NULL
+         AND (component = 'page' OR product_type LIKE '%\_layout' OR (SELECT public.release_data_signed_out()))))
     AND tag = ANY((SELECT public.dr_visible_tags())::text[])
     -- a program row by the visibility of the release's freeze, membership today
     AND (program_slug IS NULL
          OR (tag, program_slug) IN (SELECT r.tag, r.program_slug FROM public.dr_readable_release_programs() r))
   );
 
--- mosaics: authenticated_select_mosaics (no link accounts here, so the
--- non-link branch alone)
+-- mosaics: authenticated_select_mosaics, the non-link branch alone (a share
+-- link reads these as signed out)
 DROP POLICY IF EXISTS "select_dr_mosaics" ON dr_mosaics;
 CREATE POLICY "select_dr_mosaics"
   ON dr_mosaics FOR SELECT TO authenticated
   USING (
-    (SELECT NOT public.is_link_account())
+    ((SELECT NOT public.is_link_account()) OR (SELECT public.release_data_signed_out()))
     AND tag = ANY((SELECT public.dr_visible_tags())::text[])
     AND (deploy_status = 'published' OR (SELECT public.is_admin()))
   );
@@ -2021,7 +2014,7 @@ DROP POLICY IF EXISTS "select_dr_fields" ON dr_fields;
 CREATE POLICY "select_dr_fields"
   ON dr_fields FOR SELECT TO authenticated
   USING (
-    (SELECT NOT public.is_link_account())
+    ((SELECT NOT public.is_link_account()) OR (SELECT public.release_data_signed_out()))
     AND tag = ANY((SELECT public.dr_visible_tags())::text[])
     AND (EXISTS (
            SELECT 1 FROM public.dr_mosaics ni
@@ -2034,20 +2027,14 @@ CREATE POLICY "select_dr_fields"
 DROP POLICY IF EXISTS "select_dr_docs" ON dr_docs;
 CREATE POLICY "select_dr_docs"
   ON dr_docs FOR SELECT TO authenticated
-  USING (
-    (SELECT NOT public.is_link_account())
-    AND tag = ANY((SELECT public.dr_visible_tags())::text[])
-  );
+  USING (tag = ANY((SELECT public.dr_visible_tags())::text[]));
 
 -- A release's errata read wherever its docs do (a withdrawn release's are
 -- read by admins only: its page does not show them).
 DROP POLICY IF EXISTS "select_dr_errata" ON dr_errata;
 CREATE POLICY "select_dr_errata"
   ON dr_errata FOR SELECT TO authenticated
-  USING (
-    (SELECT NOT public.is_link_account())
-    AND tag = ANY((SELECT public.dr_visible_tags())::text[])
-  );
+  USING (tag = ANY((SELECT public.dr_visible_tags())::text[]));
 
 -- The export ledger is operational state; readers never see storage keys
 -- (P4b hands out presigned partitions through its own route).

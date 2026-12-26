@@ -1968,8 +1968,8 @@ ALTER TABLE "public"."archive_collections" OWNER TO "postgres";
 -- rebuilds hard-delete objects, and line fits cascade) and denormalize
 -- program_slug / programs / field for row-local RLS. Written by dr_freeze_job
 -- in one statement (one snapshot), read under the policies in policies.sql:
--- a published DR is visible to every authenticated non-link account within
--- the programs they hold; admins see every state.
+-- a published DR is visible to every account within the programs they hold (a
+-- share link reads it as signed out); admins see every state.
 
 -- dr_releases: one row per tag; the state machine the CLI drives.
 --   draft → freezing → frozen|failed → (exporting → exported → copying →
@@ -3009,8 +3009,9 @@ CREATE TABLE IF NOT EXISTS "public"."user_profiles" (
     -- Never set on a human account.
     "is_link_account" boolean NOT NULL DEFAULT false,
     -- May read the live catalog while live_needs_internal(). Set by an admin,
-    -- or by being granted a proprietary program (grant_makes_internal); it is
-    -- not itself a grant on any proprietary program.
+    -- or by being granted a proprietary program (grant_makes_internal) or
+    -- inspection rights (inspector_is_internal); it is not itself a grant on
+    -- any proprietary program.
     "is_internal" boolean NOT NULL DEFAULT false,
     CONSTRAINT "user_profiles_username_check" CHECK (("username" ~ '^[a-z0-9][a-z0-9._-]{0,38}[a-z0-9]$'::"text")),
     -- A link account is read-only, structurally. Every write policy already

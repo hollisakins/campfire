@@ -18,16 +18,16 @@ type FooterLink = { href: string; label: string; external?: boolean; live?: bool
 export function Footer() {
   const { user, userProfile, isLinkAccount, liveAccess } = useAuth();
   const releases = drPagesInNav(drPagesMode(), {
-    signedIn: !!user,
+    signedIn: !!user && !isLinkAccount,
     isAdmin: !!userProfile?.is_admin,
-    isLinkAccount,
   });
 
   const groups: { title: string; links: FooterLink[] }[] = [
     {
       title: 'Data',
       links: [
-        ...(liveAccess ? [
+        // A share link's catalog is the one view it was given, as in the header.
+        ...(liveAccess && !isLinkAccount ? [
           { href: '/imaging', label: 'Imaging fields', live: true },
           { href: '/nirspec', label: 'NIRSpec catalog', live: true },
           { href: '/nirspec/metadata', label: 'NIRSpec metadata', live: true },

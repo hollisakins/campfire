@@ -47,7 +47,8 @@ describe('the signed-out read', () => {
   it('a visitor with no account reads through the anonymous client, never the service one', async () => {
     expect(await releaseViewer(null)).toEqual({ supabase: anonClient, signedIn: false });
     const supabase = {} as never;
-    expect(await releaseViewer({ supabase } as never)).toEqual({ supabase, signedIn: true });
+    expect(await releaseViewer({ supabase, access: { isLinkAccount: false } } as never)).toEqual({ supabase, signedIn: true });
+    expect(await releaseViewer({ supabase, access: { isLinkAccount: true } } as never)).toEqual({ supabase, signedIn: false });
   });
 
   it('leaves what a viewer reads to the policies: whatever their client returns', async () => {

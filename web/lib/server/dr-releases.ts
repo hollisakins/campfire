@@ -9,6 +9,7 @@ import {
   READABLE_RELEASE_STATES, parseReleaseNotice, releaseErrata, releaseReadable, releaseScope, releaseSuccessor,
   type ReleaseErratum, type ReleaseNotice,
 } from '@/lib/dr-releases';
+import { drPagesViewer } from '@/lib/dr-pages';
 import { sortImagingInstruments } from '@/lib/imaging-instruments';
 import { listReleaseMembers } from '@/lib/server/dr-files';
 import {
@@ -44,10 +45,10 @@ export interface ReleaseViewer {
   signedIn: boolean;
 }
 
-/** The viewer for a principal the pages flag admits (see `drPagesAccess`). */
+/** The viewer for a principal the pages flag admits (see `drPagesAccess`, `drPagesViewer`). */
 export async function releaseViewer(principal: RequestPrincipal | null): Promise<ReleaseViewer> {
   return principal
-    ? { supabase: principal.supabase, signedIn: true }
+    ? { supabase: principal.supabase, signedIn: drPagesViewer(principal.access).signedIn }
     : { supabase: await createClient(), signedIn: false };
 }
 

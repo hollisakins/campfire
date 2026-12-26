@@ -49,8 +49,9 @@ describe('openReader', () => {
     expect(await openReader('snapshot', 'nirspec-v1.0')).toEqual({ ok: false, status: 401 });
   });
 
-  it('a link account never reads one', async () => {
+  it('a share link reads as signed out: neither a release\'s data nor a snapshot', async () => {
     principal = { supabase: { marker: 'link' }, access: { isAdmin: false, isLinkAccount: true } };
-    expect(await openReader('release', 'nirspec-v1.0')).toEqual({ ok: false, status: 404 });
+    expect(await openReader('release', 'nirspec-v1.0')).toEqual({ ok: false, status: 401 });
+    expect(await openReader('snapshot', 'nirspec-v1.0')).toEqual({ ok: false, status: 401 });
   });
 });

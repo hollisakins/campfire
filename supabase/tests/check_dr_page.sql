@@ -13,7 +13,7 @@
 --   4. once published the page, the docs and the authors stay editable by an
 --      admin (an edit is dated); a withdrawn release's are not (also after a
 --      withdraw); a reader sees the page rows through RLS, a link account
---      does not.
+--      and a signed-out visitor too.
 -- Run: psql "$DB_URL" -v ON_ERROR_STOP=1 -f supabase/tests/check_dr_page.sql
 \set ON_ERROR_STOP on
 BEGIN;
@@ -264,7 +264,7 @@ BEGIN
   got := pg_temp.zzz_as('authenticated', usr, $q$SELECT page_md FROM dr_releases WHERE tag = 'DR-seed'$q$);
   IF got NOT LIKE '# DR-seed%' THEN RAISE EXCEPTION 'reader should read page_md, got %', got; END IF;
   got := pg_temp.zzz_as('authenticated', link, $q$SELECT count(*)::text FROM dr_manifest WHERE tag = 'DR-seed' AND component = 'page'$q$);
-  IF got <> '0' THEN RAISE EXCEPTION 'link account must not see page rows, got %', got; END IF;
+  IF got <> '2' THEN RAISE EXCEPTION 'a link account should see the 2 page rows a signed-out visitor sees, got %', got; END IF;
   got := pg_temp.zzz_as('anon', NULL, $q$SELECT count(*)::text FROM dr_manifest WHERE tag = 'DR-seed' AND component = 'page'$q$);
   IF got <> '2' THEN RAISE EXCEPTION 'a signed-out visitor should see the 2 page rows of a published tag, got %', got; END IF;
 
@@ -284,7 +284,7 @@ BEGIN
   got := pg_temp.zzz_as('authenticated', usr, $q$SELECT string_agg(slug, ',' ORDER BY position) FROM dr_docs WHERE tag = 'DR-seed'$q$);
   IF got <> 'reduction,files' THEN RAISE EXCEPTION 'a reader should read the release docs in order, got %', got; END IF;
   got := pg_temp.zzz_as('authenticated', link, $q$SELECT count(*)::text FROM dr_docs WHERE tag = 'DR-seed'$q$);
-  IF got <> '0' THEN RAISE EXCEPTION 'link account must not see release docs, got %', got; END IF;
+  IF got <> '2' THEN RAISE EXCEPTION 'a link account should read the release docs, got %', got; END IF;
   got := pg_temp.zzz_as('authenticated', usr, $q$SELECT dr_docs_set('DR-seed', '[]'::jsonb)$q$);
   IF got NOT LIKE 'ERR:%Admin%' THEN RAISE EXCEPTION 'a reader edited the docs: %', got; END IF;
   got := pg_temp.zzz_as('authenticated', adm, $q$SELECT dr_docs_set('DR-seed', '[{"slug":"Bad Slug","title":"x","markdown":"y"}]'::jsonb)$q$);
@@ -334,7 +334,7 @@ BEGIN
   IF got NOT LIKE 'ERR:%withdrawn%' THEN RAISE EXCEPTION 'withdrawn docs should not be edited, got %', got; END IF;
   got := pg_temp.zzz_try($q$SELECT dr_page_set('DR-seed', '# late', '[]'::jsonb)$q$);
   IF got NOT LIKE 'ERR:%withdrawn%' THEN RAISE EXCEPTION 'withdrawn page should stay frozen, got %', got; END IF;
-  RAISE NOTICE 'OK 4: page, docs and authors editable after publication (admin only, dated), not once withdrawn; reader RLS; anon reads a published page; link denied';
+  RAISE NOTICE 'OK 4: page, docs and authors editable after publication (admin only, dated), not once withdrawn; reader RLS; anon and a link read a published page';
 END $$;
 
 ROLLBACK;
