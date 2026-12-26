@@ -16,7 +16,7 @@ const TABLE_NAME: Record<string, string> = {
   objects: 'objects', spectra: 'spectra', line_fits: 'line_fits', lines: 'lines',
   programs: 'programs', observations: 'observations', pointings: 'pointings', shutters: 'shutters',
   // an imaging field release
-  mosaics: 'mosaics', mosaic_inputs: 'mosaic_inputs', fields: 'fields',
+  mosaics: 'mosaics', mosaic_inputs: 'mosaic_inputs', wcs_lookup_tables: 'wcs_lookup_tables', fields: 'fields',
   files: 'files', manifest: 'files',
 };
 

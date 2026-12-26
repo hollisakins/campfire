@@ -444,6 +444,9 @@ def test_manifests_follow_their_mosaics(fake_field, monkeypatch, capsys, fails):
     monkeypatch.setattr(nc, '_upsert_exposures', lambda *a, **k: 0)
     monkeypatch.setattr(nc, '_upsert_mosaics', lambda client, rows: len(rows))
     monkeypatch.setattr(reg, 'set_active_deployment', lambda client, keys, dep: repointed.extend(keys))
+    recorded = []
+    monkeypatch.setattr(nc.mosaic_inputs, 'record_deployed', lambda client, tasks: (
+        recorded.append((len(passes), sorted(t.r2_key for t in tasks))), [])[-1])
     kept_catalogs, catalog_types = [], []
     monkeypatch.setattr(reg, 'cloud_mosaic_keys',
                         lambda client, field, instrument: {m['storage_key'] for m in fake_field.mosaics} | cloud_only)
@@ -462,6 +465,9 @@ def test_manifests_follow_their_mosaics(fake_field, monkeypatch, capsys, fails):
     manifest = lambda filt: next(  # noqa: E731
         k for k in (t.r2_key for t, _ in nc.discover_mosaic_manifest_tasks(fake_field.mosaics, 'demo'))
         if filt in k)
+    # what the mosaics were built from is recorded once the manifests are up (every one is offered:
+    # record_deployed keeps those the cloud holds)
+    assert recorded == [(len(passes), [manifest('f115w'), manifest('f444w')])]
     # the main pass never carries a manifest
     assert not any(k.endswith('_manifest.json') for k in passes[0])
     if mosaic_fails:

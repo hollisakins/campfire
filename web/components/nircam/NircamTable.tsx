@@ -20,7 +20,7 @@ import type { NircamFilterOptions } from './NircamFilterBar';
 import { Card } from '@/components/ui/Card';
 import { TablePagination } from '@/components/ui/TablePagination';
 import { ThumbnailPopup } from './ThumbnailPopup';
-import { mosaicBase } from '@/lib/nircam-product-keys';
+import { mosaicBase, mosaicInputsHref } from '@/lib/nircam-product-keys';
 import {
   generateNircamMosaicDownloadUrls,
   generateNircamExpmapDownloadUrls,
@@ -443,6 +443,16 @@ export const NircamTable: React.FC<NircamTableProps> = ({
                 >
                   <span className="font-mono text-text-tertiary group-hover/act:text-primary">{'{}'}</span>
                   <span>Manifest</span>
+                </a>
+              )}
+              {manifestUrl && !downloadable && !downloads && (
+                <a
+                  href={mosaicInputsHref(p)}
+                  title="The exposures in this mosaic, with their WCS (ECSV)"
+                  className="group/act inline-flex items-center gap-1 px-2 py-1 rounded-md text-xs font-medium text-text-secondary hover:text-text-primary hover:bg-surface-2 transition-colors"
+                >
+                  <span className="font-mono text-text-tertiary group-hover/act:text-primary">↓</span>
+                  <span>Exposures</span>
                 </a>
               )}
               {canView && (

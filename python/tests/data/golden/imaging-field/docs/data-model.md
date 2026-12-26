@@ -47,7 +47,7 @@ Key: `instrument`, `field`, `tile`, `filter`, `pixel_scale`, `epoch`.
 
 ## mosaic_inputs
 
-One row per exposure that went into a mosaic, from the mosaic's manifest file. The exposures are not files of the release; their names are the pipeline's, which start with the archive's exposure name.
+One row per exposure that went into a mosaic, from the mosaic's manifest file, with the WCS the exposure was drizzled with. The WCS columns are the FITS keywords of the same names; they are empty where that WCS was not recorded. The exposures are not files of a release; their names are the pipeline's, which start with the archive's exposure name.
 
 Key: `instrument`, `field`, `tile`, `filter`, `pixel_scale`, `epoch`, `exposure`.
 
@@ -68,6 +68,44 @@ Key: `instrument`, `field`, `tile`, `filter`, `pixel_scale`, `epoch`, `exposure`
 | `calibration_context` | string |  | Reference-file context the exposure was calibrated with (for JWST, the CRDS context). Empty when the calibration records none. |
 | `mosaic_pipeline_version` | string |  | CAMPFIRE pipeline version that built the mosaic. |
 | `manifest_path` | string |  | Path of the mosaic's manifest file, which holds the full record (files.path). |
+| `naxis1` | int64 | pix | Width of the image. |
+| `naxis2` | int64 | pix | Height of the image. |
+| `ctype1` | string |  | Projection of the first axis. |
+| `ctype2` | string |  | Projection of the second axis. |
+| `crpix1` | float64 | pix | Reference pixel along the first axis, counted from 1. |
+| `crpix2` | float64 | pix | Reference pixel along the second axis, counted from 1. |
+| `crval1` | float64 | deg | Right ascension of the reference pixel (ICRS). |
+| `crval2` | float64 | deg | Declination of the reference pixel (ICRS). |
+| `cd1_1` | float64 | deg/pix | Element 1,1 of the linear transformation. |
+| `cd1_2` | float64 | deg/pix | Element 1,2 of the linear transformation. |
+| `cd2_1` | float64 | deg/pix | Element 2,1 of the linear transformation. |
+| `cd2_2` | float64 | deg/pix | Element 2,2 of the linear transformation. |
+| `a_order` | int64 |  | Order of the SIP distortion along the first axis. Empty without one. |
+| `b_order` | int64 |  | Order of the SIP distortion along the second axis. Empty without one. |
+| `sip_a` | list of float64 |  | SIP coefficients of the first axis: A_p_q is element p * (a_order + 1) + q, counted from 0. |
+| `sip_b` | list of float64 |  | SIP coefficients of the second axis: B_p_q is element p * (b_order + 1) + q, counted from 0. |
+| `cpdis_tables` | list of string |  | Lookup tables of the distortion the polynomial leaves, one per axis, NULL for an axis without one (HST ACS only; wcs_lookup_tables.table_id). |
+| `d2im_tables` | list of string |  | Lookup tables of the detector-to-image correction, one per axis, NULL for an axis without one (HST ACS only; wcs_lookup_tables.table_id). |
+| `footprint` | list of float64 | deg | Outline of the image on the sky: the right ascension and declination of 32 points around its edge (8 a side, which follow the distortion). footprint_distance(footprint, ra, dec) is the distance in degrees from a position to it, 0 inside. |
+
+## wcs_lookup_tables
+
+Distortion lookup tables that the WCS of some exposures names (HST ACS). Joins to exposures and mosaic_inputs on cpdis_tables and d2im_tables. A release without such exposures has no such table.
+
+Key: `table_id`.
+
+| Column | Type | Unit | Description |
+|---|---|---|---|
+| `table_id` | string |  | Identifier of the table: the digest of its content. |
+| `naxis1` | int64 |  | Width of the table. |
+| `naxis2` | int64 |  | Height of the table. |
+| `crpix1` | float64 |  | Reference element along the first axis, counted from 1. |
+| `crpix2` | float64 |  | Reference element along the second axis, counted from 1. |
+| `crval1` | float64 | pix | Image pixel at the reference element, first axis. |
+| `crval2` | float64 | pix | Image pixel at the reference element, second axis. |
+| `cdelt1` | float64 | pix | Image pixels per element along the first axis. |
+| `cdelt2` | float64 | pix | Image pixels per element along the second axis. |
+| `table_values` | list of float64 | pix | The corrections, row by row. |
 
 ## fields
 

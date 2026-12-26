@@ -1056,8 +1056,9 @@ class Campfire:
         return table
 
     def exposure_wcs(self, row):
-        """The ``astropy.wcs.WCS`` of a row of :meth:`query_exposures`, with
-        its distortion. Pixels count from 0 when asked for with origin 0, as
+        """The ``astropy.wcs.WCS`` of a row of :meth:`query_exposures`, or of
+        a ``mosaic_inputs`` table (SQL, or a release's), with its distortion.
+        Pixels count from 0 when asked for with origin 0, as
         for any astropy WCS."""
         from .exposure_wcs import table_ids, to_wcs
 

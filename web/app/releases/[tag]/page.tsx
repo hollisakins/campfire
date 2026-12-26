@@ -160,7 +160,8 @@ function SummaryStrip({ stats }: { stats: { value: string; label: string }[] }) 
 const TABLES: [string, string][] = [
   ['objects', 'Objects'], ['spectra', 'Spectra'], ['line_fits', 'Line fits'], ['lines', 'Emission lines'],
   ['programs', 'Programs'], ['observations', 'Observations'], ['pointings', 'Pointings'], ['shutters', 'Shutters'],
-  ['mosaics', 'Mosaics'], ['mosaic_inputs', 'Mosaic inputs'], ['fields', 'Field'], ['files', 'File list'],
+  ['mosaics', 'Mosaics'], ['mosaic_inputs', 'Mosaic inputs'], ['wcs_lookup_tables', 'WCS lookup tables'],
+  ['fields', 'Field'], ['files', 'File list'],
 ];
 
 /** The release's tables, one line each, downloaded as ECSV (/api/dr/table). */

@@ -69,6 +69,7 @@ These tables hold every program your account can read. A table named without a s
 | `mosaics` | Published mosaic of any imaging instrument (one row per instrument, field, tile, filter, pixel scale and epoch; `sci_path`, `err_path`, `wht_path` and `srcmask_path` are the paths of its images) |
 | `fields` | Field with a published mosaic |
 | `exposures` | Calibrated imaging exposure (one detector) that can be downloaded, with its WCS: the FITS keywords (`crpix1`, `cd1_1`, ...), the SIP coefficients as arrays (`sip_a`, `sip_b`) and `footprint`, its outline on the sky |
+| `mosaic_inputs` | Exposure that went into a mosaic (one row per mosaic and exposure), with the WCS it was drizzled with, in the same columns as `exposures`. They are empty where that WCS was not recorded |
 | `wcs_lookup_tables` | Distortion lookup table named by the WCS of an HST ACS exposure |
 
 <!-- /live -->

@@ -73,7 +73,7 @@ BEGIN
       'inspection_access_requests', 'password_reset_log', 'pending_invites',
       'refresh_tokens', 'share_links', 'user_program_access',
       'deploy_events', 'deploy_scope_state', 'exposures', 'exposure_wcs',      -- admin only
-      'wcs_lookup_tables',
+      'wcs_lookup_tables', 'mosaic_manifests', 'mosaic_inputs',
       'nirspec_rate_exposures', 'nirspec_source_review', 'spectrum_exposures');
   IF bad IS NOT NULL THEN
     RAISE EXCEPTION 'tables any account may read, with neither a live_is_internal policy nor a place in this list: %', bad;

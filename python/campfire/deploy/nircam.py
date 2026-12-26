@@ -48,6 +48,7 @@ from campfire_layout import KeyScheme, Scope, is_compressed_key, storage_key
 from campfire.deploy.deploy_plan import (
     FileGroup, NircamDeployPlan, format_bytes, path_size, render_nircam_plan,
 )
+from campfire.deploy import mosaic_inputs
 from campfire.deploy.r2 import UploadTask, upload_files_parallel
 from campfire.exposure_wcs import read_wcs
 from campfire.modality import IMAGING
@@ -1253,6 +1254,14 @@ def _execute_nircam_plan(plan, client, store, config, *, steal_lease=False, chan
     insert_exposure_wcs(client, plan.wcs_records)
     n_new = _upsert_exposures(client, plan.records, instrument=instrument)
     print(f"  {len(plan.records):,} exposures ({n_new:,} new)")
+
+    if plan.manifest_pairs:
+        manifests = mosaic_inputs.record_deployed(client, [t for t, _ in plan.manifest_pairs])
+        print(f"  {sum(len(inputs) for _, inputs in manifests):,} inputs of {len(manifests):,} mosaics")
+        lost = mosaic_inputs.without_wcs(client, manifests)
+        if lost:
+            print(f"  Warning: {len(lost):,} exposure(s) changed after their mosaic was built, so the WCS they were "
+                  f"drizzled with is not recorded (e.g. {lost[0]})")
 
     # The masks and triage status this reduction used go to the cloud with the
     # deploy, under the config plane's three-way rule (nircam_review): additions

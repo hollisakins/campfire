@@ -52,6 +52,7 @@ from datetime import datetime, timezone
 from campfire_layout import LayoutError, is_compressed_key, parse_key
 
 from .cite import SITE_URL, release_citation
+from .deploy.mosaic_inputs import input_wcs, manifest_rows, wcs_key
 from .dr import IMAGING_INSTRUMENTS, is_mosaic_manifest, release_label
 from .dr_draft import RecordsNotFrozen, program_tables, public_programs, shutter_rows
 from . import model as M
@@ -59,6 +60,7 @@ from .dr_ecsv import (UnknownKeys, data_model_json, data_model_markdown, data_mo
                       table_values, undocumented)
 from .dr_fits import fits_bytes
 from .dr_page import asset_name, page_prefix
+from .exposure_wcs import WCS_COLUMNS, table_ids
 
 PUBLIC_SCOPE = 'public'
 LICENSE_ID = 'CC-BY-4.0'
@@ -256,12 +258,16 @@ def file_rows(rows: list[dict], base: str | None = None) -> list[dict]:
     return sorted(out, key=lambda r: r['path'])
 
 
-def mosaic_input_rows(s3, bucket: str, file_list: list[dict]) -> list[dict]:
+def mosaic_input_rows(client, s3, bucket: str, file_list: list[dict]) -> list[dict]:
     """The rows of ``mosaic_inputs``: one per exposure of each mosaic, read
     from the release's copy of every mosaic manifest in *file_list* (the rows
     of :func:`file_rows`). Each manifest is checked against its sha256 first.
-    A manifest whose copy is not made is an error: the table would be short."""
-    out = []
+    A manifest whose copy is not made is an error: the table would be short.
+
+    The WCS each exposure was drizzled with comes from ``exposure_wcs``, by the
+    hash the manifest records. That table is live, but a row of it never
+    changes, so the release's bytes do not depend on when it is read."""
+    records, paths = [], []
     for f in file_list:
         if not is_mosaic_manifest(f.get('product_type')):      # every instrument's: <instrument>_mosaic_manifest
             continue
@@ -270,16 +276,37 @@ def mosaic_input_rows(s3, bucket: str, file_list: list[dict]) -> list[dict]:
         data = s3.get_object(Bucket=bucket, Key=f['archive_key'])['Body'].read()
         if hashlib.sha256(data).hexdigest() != f['sha256']:
             raise BundleError(f"{f['archive_key']} does not match the hash the manifest records")
-        m = json.loads(data)
-        for e in m.get('inputs') or []:
-            # the declared facts of an input only: a manifest also keeps the pipeline's own bookkeeping
-            e = {k: e.get(k) for k in ('filename', 'visit', 'detector', 'date_obs', 'program', 'cal_ver', 'crds_ctx')}
-            out.append({**e, 'instrument': m.get('instrument') or f.get('instrument'),
-                        'field': m.get('field') or f.get('field'), 'tile': m.get('tile'), 'filter': m.get('filter'),
-                        'pixel_scale': m.get('pixel_scale'), 'epoch': m.get('epoch') or None,
-                        'mosaic_pipeline_version': m.get('pipeline_version'), 'manifest_path': f['path']})
+        try:
+            records.append(manifest_rows(f['storage_key'], data))
+        except ValueError as e:
+            raise BundleError(str(e)) from None
+        paths.append(f['path'])
+    wcs = input_wcs(client, records, columns='*')
+    out = []
+    for path, (head, inputs) in zip(paths, records):
+        for e in inputs:
+            solution = wcs.get(wcs_key(head, e)) or {}
+            out.append({**{k: v for k, v in e.items() if k not in ('manifest_hash', 'wcs_hash')},
+                        **{k: head[k] for k in ('instrument', 'field', 'tile', 'filter', 'pixel_scale')},
+                        'epoch': head['epoch'] or None, 'mosaic_pipeline_version': head['pipeline_version'],
+                        'manifest_path': path, **{k: solution.get(k) for k in WCS_COLUMNS}})
     return sorted(out, key=lambda r: tuple(str(r.get(k) or '') for k in
                                            ('instrument', 'field', 'tile', 'filter', 'pixel_scale', 'epoch', 'filename')))
+
+
+def wcs_lookup_rows(client, inputs: list[dict]) -> list[dict] | None:
+    """The rows of ``wcs_lookup_tables`` that the WCS of *inputs* (the rows of
+    :func:`mosaic_input_rows`) names, or None when none does (JWST)."""
+    ids = sorted({t for r in inputs for t in table_ids(r)})
+    if not ids:
+        return None
+    rows = []
+    for i in range(0, len(ids), 20):
+        rows += (client.table('wcs_lookup_tables').select('*').in_('table_id', ids[i:i + 20]).execute().data) or []
+    lacking = set(ids) - {r['table_id'] for r in rows}
+    if lacking:
+        raise BundleError(f'the lookup table {min(lacking)} of an exposure is not recorded')
+    return sorted(({k: v for k, v in r.items() if k != 'created_at'} for r in rows), key=lambda r: r['table_id'])
 
 
 def mosaic_program_ids(ecsv: bytes) -> list[str]:
@@ -400,7 +427,8 @@ def field_rows(client, tag: str, field: str) -> list[dict]:
 BUILDERS = {
     'dr_draft.program_tables': lambda ctx, name: ctx.program_tables()[name],
     'dr_draft.shutter_rows': lambda ctx, name: shutter_rows(ctx.client, ctx.tag),
-    'dr_bundle.mosaic_input_rows': lambda ctx, name: mosaic_input_rows(ctx.s3, ctx.bucket, ctx.streams.get('manifest') or []),
+    'dr_bundle.mosaic_input_rows': lambda ctx, name: ctx.mosaic_inputs(),
+    'dr_bundle.wcs_lookup_rows': lambda ctx, name: wcs_lookup_rows(ctx.client, ctx.mosaic_inputs()),
     'dr_bundle.field_rows': lambda ctx, name: field_rows(ctx.client, ctx.tag, ctx.release['field']),
 }
 
@@ -412,6 +440,12 @@ class _Context:
         self.client, self.s3, self.bucket, self.release, self.streams = client, s3, bucket, release, streams
         self.tag = release['tag']
         self._programs = None
+        self._mosaic_inputs = None
+
+    def mosaic_inputs(self) -> list[dict]:
+        if self._mosaic_inputs is None:      # two tables are made from it
+            self._mosaic_inputs = mosaic_input_rows(self.client, self.s3, self.bucket, self.streams.get('manifest') or [])
+        return self._mosaic_inputs
 
     def program_tables(self) -> dict[str, list[dict]]:
         if self._programs is None:      # programs, observations and pointings come from one read
