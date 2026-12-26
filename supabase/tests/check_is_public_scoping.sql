@@ -39,7 +39,7 @@ BEGIN
     ('00000000-0000-0000-0000-0000000000d1', 'zzz-ip-admin@test.invalid'),
     ('00000000-0000-0000-0000-0000000000d2', 'zzz-ip-viewer@test.invalid'),
     ('00000000-0000-0000-0000-0000000000d3', 'zzz-ip-grantee@test.invalid');
-  INSERT INTO user_profiles (user_id, username, full_name, is_admin, can_comment, can_inspect) VALUES
+  INSERT INTO user_profiles (user_id, username, full_name, is_admin, is_internal, can_inspect) VALUES
     ('00000000-0000-0000-0000-0000000000d1', 'zzz-ip-admin',   'ZZZ IP Admin',   true,  true, true),
     ('00000000-0000-0000-0000-0000000000d2', 'zzz-ip-viewer',  'ZZZ IP Viewer',  false, true, true),
     ('00000000-0000-0000-0000-0000000000d3', 'zzz-ip-grantee', 'ZZZ IP Grantee', false, true, true);

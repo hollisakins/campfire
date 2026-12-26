@@ -37,7 +37,7 @@ INSERT INTO auth.users (id, email) VALUES
 
 -- The ordinary user can comment and inspect but has NO grant on the private
 -- program: the only thing separating them from the admin is program access.
-INSERT INTO user_profiles (user_id, username, full_name, is_admin, can_comment, can_inspect) VALUES
+INSERT INTO user_profiles (user_id, username, full_name, is_admin, is_internal, can_inspect) VALUES
   ('00000000-0000-0000-0000-0000000000c1', 'zzz-rl-admin', 'ZZZ RL Admin', true,  true, true),
   ('00000000-0000-0000-0000-0000000000c2', 'zzz-rl-user',  'ZZZ RL User',  false, true, true);
 

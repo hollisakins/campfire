@@ -216,7 +216,7 @@ TEST_USERS = [
         'username': 'admin',
         'full_name': 'Admin User',
         'is_admin': True,
-        'can_comment': True,
+        'is_internal': True,
         'can_inspect': True,
     },
     {
@@ -225,7 +225,7 @@ TEST_USERS = [
         'username': 'user',
         'full_name': 'Regular User',
         'is_admin': False,
-        'can_comment': True,
+        'is_internal': True,
         'can_inspect': True,
     },
     {
@@ -234,7 +234,7 @@ TEST_USERS = [
         'username': 'viewer',
         'full_name': 'Viewer User',
         'is_admin': False,
-        'can_comment': False,
+        'is_internal': False,
         'can_inspect': False,
     },
 ]
@@ -801,14 +801,14 @@ def generate_user_profiles_sql() -> str:
     lines.append('')
 
     for user in TEST_USERS:
-        lines.append(f"""INSERT INTO public.user_profiles (user_id, username, full_name, is_admin, can_comment, can_inspect, is_internal)
-VALUES ({sql_escape(user['id'])}, {sql_escape(user['username'])}, {sql_escape(user['full_name'])}, {sql_escape(user['is_admin'])}, {sql_escape(user['can_comment'])}, {sql_escape(user['can_inspect'])}, TRUE);""")
+        lines.append(f"""INSERT INTO public.user_profiles (user_id, username, full_name, is_admin, can_inspect, is_internal)
+VALUES ({sql_escape(user['id'])}, {sql_escape(user['username'])}, {sql_escape(user['full_name'])}, {sql_escape(user['is_admin'])}, {sql_escape(user['can_inspect'])}, {sql_escape(user['is_internal'])});""")
 
     lines.append('')
     lines.append('-- Share-link accounts: read-only by construction (user_profiles_link_account_readonly).')
     for sl in SHARE_LINKS:
-        lines.append(f"""INSERT INTO public.user_profiles (user_id, username, full_name, is_admin, can_comment, can_inspect, is_group_account, is_link_account)
-VALUES ({sql_escape(sl['user_id'])}, {sql_escape(sl['username'])}, {sql_escape(sl['label'])}, FALSE, FALSE, FALSE, FALSE, TRUE);""")
+        lines.append(f"""INSERT INTO public.user_profiles (user_id, username, full_name, is_admin, can_inspect, is_group_account, is_link_account)
+VALUES ({sql_escape(sl['user_id'])}, {sql_escape(sl['username'])}, {sql_escape(sl['label'])}, FALSE, FALSE, FALSE, TRUE);""")
 
     lines.append('')
     return '\n'.join(lines)

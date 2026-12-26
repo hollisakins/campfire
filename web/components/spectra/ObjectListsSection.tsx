@@ -73,8 +73,7 @@ interface ObjectListsSectionProps {
 }
 
 export function ObjectListsSection({ objectId, ra, dec, dropdownPlacement = 'bottom', ref }: ObjectListsSectionProps) {
-  const { user, userProfile } = useAuth();
-  const canEdit = !!userProfile?.can_comment;
+  const { user, canComment: canEdit } = useAuth();
 
   /** Check if the current user can edit a specific list (owner, public_edit, or editor share). */
   const canEditList = useCallback((list: ObjectListWithMembership) => {

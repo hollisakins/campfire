@@ -31,7 +31,7 @@ INSERT INTO fields (field) VALUES ('zzz_fr'), ('zzz_fm');
 
 INSERT INTO auth.users (id, email) VALUES
   ('00000000-0000-0000-0000-0000000000a1', 'zzz-fr-admin@test.invalid');
-INSERT INTO user_profiles (user_id, username, full_name, is_admin, is_link_account, can_comment, can_inspect) VALUES
+INSERT INTO user_profiles (user_id, username, full_name, is_admin, is_link_account, is_internal, can_inspect) VALUES
   ('00000000-0000-0000-0000-0000000000a1', 'zzz-fr-admin', 'ZZZ FR Admin', true, false, true, true);
 
 INSERT INTO deployments (id, field, status, published_at, instrument) VALUES

@@ -33,7 +33,7 @@ export default function ListDetailPage() {
   const params = useParams();
   const router = useRouter();
   const slug = Array.isArray(params.slug) ? params.slug.join('/') : (params.slug as string);
-  const { user, userProfile, loading: authLoading } = useAuth();
+  const { user, canComment, loading: authLoading } = useAuth();
   const queryClient = useQueryClient();
 
   const [page, setPage] = useState(1);
@@ -275,7 +275,7 @@ export default function ListDetailPage() {
               <Tag className="w-5 h-5 text-primary" />
               Members
             </h2>
-            {canManage && userProfile?.can_comment && (
+            {canManage && canComment && (
               <button
                 type="button"
                 onClick={() => setAddingFromCatalog(true)}

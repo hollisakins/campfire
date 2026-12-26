@@ -25,16 +25,28 @@ $$;
 
 GRANT EXECUTE ON FUNCTION public.is_admin() TO authenticated;
 
+-- Whether an account may comment and tag: every internal account, except a
+-- group login, whose comments nobody could be asked about, and a share link's.
+-- Mirrored by mayComment() (web/lib/auth/may-comment.ts).
+CREATE OR REPLACE FUNCTION public.account_may_comment(p_user_id uuid)
+RETURNS boolean
+LANGUAGE sql STABLE SECURITY DEFINER
+SET search_path = public, pg_temp
+AS $$
+  SELECT COALESCE(
+    (SELECT (is_internal OR COALESCE(is_admin, false)) AND NOT COALESCE(is_group_account, false) AND NOT is_link_account
+     FROM user_profiles WHERE user_id = p_user_id),
+    false);
+$$;
+
+REVOKE ALL ON FUNCTION public.account_may_comment(uuid) FROM PUBLIC, anon, authenticated;
+GRANT EXECUTE ON FUNCTION public.account_may_comment(uuid) TO service_role;
+
 CREATE OR REPLACE FUNCTION public.can_comment()
 RETURNS boolean
 LANGUAGE sql STABLE SECURITY DEFINER
 SET search_path = public
-AS $$
-  SELECT COALESCE(
-    (SELECT can_comment FROM user_profiles WHERE user_id = auth.uid()),
-    false
-  );
-$$;
+AS $$ SELECT public.account_may_comment(auth.uid()) $$;
 
 GRANT EXECUTE ON FUNCTION public.can_comment() TO authenticated;
 
@@ -73,9 +85,9 @@ REVOKE ALL ON FUNCTION public.set_comment_deleted(integer, boolean) FROM PUBLIC,
 GRANT EXECUTE ON FUNCTION public.set_comment_deleted(integer, boolean) TO authenticated;
 
 -- Gates write access to inspection state (object redshift/quality,
--- per-spectrum DQ flags). Distinct from can_comment, which
--- gates comments and tag/list editing. Self-registered users default to
--- can_inspect = false and request the privilege from an admin.
+-- per-spectrum DQ flags). Distinct from can_comment(), which
+-- gates comments and tag/list editing and comes with being internal: this one
+-- is granted by an admin, on request, and never to a group login.
 CREATE OR REPLACE FUNCTION public.can_inspect()
 RETURNS boolean
 LANGUAGE sql STABLE SECURITY DEFINER
@@ -3763,8 +3775,8 @@ GRANT EXECUTE ON FUNCTION public.get_lists_for_sync(UUID, BOOLEAN) TO service_ro
 --
 -- The bearer route runs as the service role (RLS bypassed, no auth.uid()), so
 -- every check is made here, on the explicit user:
---   * the user may comment (user_profiles.can_comment, what can_comment()
---     reads for a session);
+--   * the user may comment (account_may_comment, what can_comment() asks for
+--     a session);
 --   * the list is the user's own: created_by, and not a system list. This is
 --     deliberately narrower than the portal, where public_edit lists and
 --     editor shares are member-editable too (member_editable_list_ids()). A
@@ -3826,7 +3838,7 @@ BEGIN
     RETURN jsonb_build_object('error', 'bad_action');
   END IF;
 
-  IF NOT COALESCE((SELECT can_comment FROM user_profiles WHERE user_id = p_user_id), false) THEN
+  IF NOT public.account_may_comment(p_user_id) THEN
     RETURN jsonb_build_object('error', 'cannot_comment');
   END IF;
 
@@ -3933,7 +3945,7 @@ BEGIN
 END;
 $$;
 
-COMMENT ON FUNCTION public.list_members_edit(UUID, TEXT, TEXT, TEXT[], TEXT[], BOOLEAN) IS 'Add or remove objects (by objects.object_name) on one of the user''s own lists, for POST /api/v1/lists/members. Service role only: checks can_comment, ownership and the caller''s program scope on the explicit user, and names that user to the audit trigger. Returns {error} or {list, action, changed, unchanged, conflict, not_found}.';
+COMMENT ON FUNCTION public.list_members_edit(UUID, TEXT, TEXT, TEXT[], TEXT[], BOOLEAN) IS 'Add or remove objects (by objects.object_name) on one of the user''s own lists, for POST /api/v1/lists/members. Service role only: checks account_may_comment, ownership and the caller''s program scope on the explicit user, and names that user to the audit trigger. Returns {error} or {list, action, changed, unchanged, conflict, not_found}.';
 
 REVOKE ALL ON FUNCTION public.list_members_edit(UUID, TEXT, TEXT, TEXT[], TEXT[], BOOLEAN) FROM PUBLIC, anon, authenticated;
 GRANT EXECUTE ON FUNCTION public.list_members_edit(UUID, TEXT, TEXT, TEXT[], TEXT[], BOOLEAN) TO service_role;

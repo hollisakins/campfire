@@ -22,12 +22,12 @@ export const FloatingInspectionPanel: React.FC<FloatingInspectionPanelProps> = (
   dec,
   inspection,
 }) => {
-  const { user, userProfile, isLinkAccount } = useAuth();
+  const { user, userProfile, canComment, isLinkAccount } = useAuth();
   // Every signed-in CAMPFIRE account sees the panel for the object's tags
-  // (read-only without can_comment); the redshift controls are inspectors'.
+  // (read-only for one that may not comment); the redshift controls are inspectors'.
   // Link accounts see no lists at all (select_lists), so nothing to show.
   const visible = !!user && !isLinkAccount;
-  const canTag = visible && !!userProfile?.can_comment;
+  const canTag = visible && canComment;
   const canEdit = visible && !!userProfile?.can_inspect;
 
   const setRedshiftQuality = inspection.setRedshiftQuality;

@@ -408,11 +408,11 @@ INSERT INTO auth.identities (id, user_id, identity_data, provider, provider_id, 
 VALUES (gen_random_uuid(), '66666666-6666-6666-6666-666666666666',
         jsonb_build_object('sub', '66666666-6666-6666-6666-666666666666', 'email', 'invitee@campfire.dev'),
         'email', '66666666-6666-6666-6666-666666666666', now(), now(), now());
-INSERT INTO public.pending_invites (email, full_name, program_slugs, can_comment, can_inspect, invited_by, created_at)
+INSERT INTO public.pending_invites (email, full_name, program_slugs, can_inspect, invited_by, created_at)
 SELECT 'invitee@campfire.dev', 'Invited User',
        ARRAY[(SELECT program_slug FROM public.programs WHERE NOT is_public ORDER BY program_slug LIMIT 1),
              (SELECT program_slug FROM public.programs WHERE is_public ORDER BY program_slug LIMIT 1)],
-       true, false, '11111111-1111-1111-1111-111111111111', now() - interval '1 day';
+       false, '11111111-1111-1111-1111-111111111111', now() - interval '1 day';
 
 -- --- The NIRSpec release's snapshot (snap_<tag>), built by the real dr_snapshot_build ---
 DO $$

@@ -14,14 +14,14 @@ export interface UserProfile {
   full_name: string;
   created_at: string;
   is_group_account: boolean;
-  can_comment: boolean;
   can_inspect: boolean;
   is_admin?: boolean;
   // Share links: a synthetic principal backing
   // one share_links row. Read-only by CHECK constraint, scoped to one field or
   // observation by RLS, and shown a stripped nav.
   is_link_account?: boolean;
-  // Reads the live catalog once live_needs_internal() is on (admin-set, or by a proprietary grant).
+  // Reads the live catalog once live_needs_internal() is on, comments and tags
+  // (admin-set, or by a proprietary grant).
   is_internal: boolean;
   preferences?: UserPreferences;
 }
@@ -178,7 +178,6 @@ export interface AccountRequest {
   full_name: string;
   status: AccountRequestStatus;
   is_admin: boolean;
-  can_comment: boolean;
   program_slugs: string[];
   created_at: string;
   reviewed_at: string | null;

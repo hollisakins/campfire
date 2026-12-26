@@ -48,7 +48,7 @@ BEGIN
   INSERT INTO auth.users (id, email) VALUES
     (c_user,  'zzz-rl-user@test.invalid'),
     (c_admin, 'zzz-rl-admin@test.invalid');
-  INSERT INTO user_profiles (user_id, username, full_name, is_admin, can_comment, can_inspect) VALUES
+  INSERT INTO user_profiles (user_id, username, full_name, is_admin, is_internal, can_inspect) VALUES
     (c_user,  'zzz-rl-user',  'ZZZ RL User',  false, true, true),
     (c_admin, 'zzz-rl-admin', 'ZZZ RL Admin', true,  true, true);
 

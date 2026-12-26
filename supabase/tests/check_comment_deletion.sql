@@ -19,7 +19,7 @@ INSERT INTO auth.users (id, email) VALUES
   ('00000000-0000-0000-0000-0000000000d1', 'zzz-cd-admin@test.invalid'),
   ('00000000-0000-0000-0000-0000000000d2', 'zzz-cd-author@test.invalid'),
   ('00000000-0000-0000-0000-0000000000d3', 'zzz-cd-other@test.invalid');
-INSERT INTO user_profiles (user_id, username, full_name, is_admin, can_comment) VALUES
+INSERT INTO user_profiles (user_id, username, full_name, is_admin, is_internal) VALUES
   ('00000000-0000-0000-0000-0000000000d1', 'zzz-cd-admin',  'ZZZ CD Admin',  true,  true),
   ('00000000-0000-0000-0000-0000000000d2', 'zzz-cd-author', 'ZZZ CD Author', false, true),
   ('00000000-0000-0000-0000-0000000000d3', 'zzz-cd-other',  'ZZZ CD Other',  false, true);

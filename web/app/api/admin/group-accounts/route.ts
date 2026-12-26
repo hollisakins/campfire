@@ -21,14 +21,13 @@ import { findAuthUserByEmail } from '@/lib/supabase/paginate';
  *   password: string,
  *   full_name: string,
  *   username?: string,        // derived from full_name/email if omitted
- *   can_comment?: boolean,    // default true
- *   can_inspect?: boolean,    // default false
  *   is_internal?: boolean,    // default true
  *   program_slugs?: string[],
  * }
  *
- * Group accounts are never admins — a shared admin credential is
- * unattributable, so is_admin is not accepted here.
+ * Group accounts are read-only: nothing done with a shared login has an
+ * author, so neither inspection rights nor is_admin is accepted here
+ * (user_profiles_group_account_readonly).
  */
 
 // Mirrors user_profiles_username_check in supabase/schemas/tables.sql.
@@ -67,8 +66,6 @@ export async function POST(request: NextRequest) {
       password,
       full_name,
       username,
-      can_comment = true,
-      can_inspect = false,
       is_internal = true,
       program_slugs = [],
     } = body;
@@ -256,8 +253,7 @@ export async function POST(request: NextRequest) {
       username: resolvedUsername,
       full_name: full_name.trim(),
       is_group_account: true,
-      can_comment: !!can_comment,
-      can_inspect: !!can_inspect,
+      can_inspect: false,
       is_internal: !!is_internal,
       is_admin: false,
       is_link_account: false,

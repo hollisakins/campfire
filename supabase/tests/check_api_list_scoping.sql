@@ -40,7 +40,7 @@ BEGIN
     (c_none,  'zzz-ls-none@test.invalid'),
     (c_grant, 'zzz-ls-grantee@test.invalid'),
     (c_admin, 'zzz-ls-admin@test.invalid');
-  INSERT INTO user_profiles (user_id, username, full_name, is_admin, can_comment, can_inspect) VALUES
+  INSERT INTO user_profiles (user_id, username, full_name, is_admin, is_internal, can_inspect) VALUES
     (c_owner, 'zzz-ls-owner',   'ZZZ LS Owner',   false, true, true),
     (c_none,  'zzz-ls-none',    'ZZZ LS None',    false, true, true),
     (c_grant, 'zzz-ls-grantee', 'ZZZ LS Grantee', false, true, true),

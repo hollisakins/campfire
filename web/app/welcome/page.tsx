@@ -21,7 +21,6 @@ interface PendingInvite {
   full_name: string | null;
   program_slugs: string[];
   is_admin: boolean;
-  can_comment: boolean;
   invited_by: string;
 }
 

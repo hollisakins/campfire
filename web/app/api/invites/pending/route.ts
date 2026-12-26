@@ -56,7 +56,6 @@ export async function GET() {
         full_name: invite.full_name,
         program_slugs: invite.program_slugs,
         is_admin: invite.is_admin,
-        can_comment: invite.can_comment,
         invited_by: invite.invited_by,
       },
       programs,

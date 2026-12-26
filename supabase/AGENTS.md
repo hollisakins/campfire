@@ -229,6 +229,10 @@ program is public or the viewer holds access to it. When adding or changing tabl
   internal for good. Triggers keep `user_program_access` free of public
   programs, so read access as granted *or* public, and in a test grant again
   after flipping a program public and back.
+- **An internal account may comment and tag** (`account_may_comment()`, mirrored
+  by `mayComment()` in `web/lib/auth/may-comment.ts`); inspecting is a separate
+  right. A group login or a share link is read-only: what a shared login writes
+  has no author.
 - **Trigger-maintained columns are never written by hand**: the `is_public`
   copies on `objects` / `targets` / `spectra`, `lines.object_id`,
   `photometry.object_id`, `line_fits.stale_redshift`. A client-supplied value is

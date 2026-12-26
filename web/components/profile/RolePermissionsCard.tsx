@@ -7,7 +7,6 @@ import { useAuth } from '@/lib/contexts/AuthContext';
 import {
   ShieldCheck,
   MessageSquare,
-  Tag,
   Telescope,
   Check,
   Loader2,
@@ -30,13 +29,12 @@ interface InspectionRequest {
  * capabilities rather than highlighting what's missing.
  */
 export const RolePermissionsCard: React.FC = () => {
-  const { userProfile } = useAuth();
+  const { userProfile, canComment } = useAuth();
   const [request, setRequest] = useState<InspectionRequest | null>(null);
   const [loaded, setLoaded] = useState(false);
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
-  const canComment = !!userProfile?.can_comment;
   const canInspect = !!userProfile?.can_inspect;
   const isGroup = !!userProfile?.is_group_account;
 
@@ -80,19 +78,10 @@ export const RolePermissionsCard: React.FC = () => {
     }
   };
 
-  if (!userProfile) return null;
+  if (!userProfile || isGroup) return null; // a shared login is read-only
 
   const permissions = [
-    {
-      icon: MessageSquare,
-      label: 'Comment on objects and targets',
-      granted: canComment,
-    },
-    {
-      icon: Tag,
-      label: 'Create and edit tags',
-      granted: canComment && !isGroup,
-    },
+    ...(canComment ? [{ icon: MessageSquare, label: 'Comment and tag', granted: true }] : []),
     {
       icon: Telescope,
       label: 'Submit redshift inspections and mark spectra as do not use',
@@ -138,7 +127,7 @@ export const RolePermissionsCard: React.FC = () => {
       </ul>
 
       {/* Inspection-access invitation — only for non-inspectors, kept low-key. */}
-      {!canInspect && !isGroup && loaded && (
+      {!canInspect && loaded && (
         <div className="mt-5 pt-5 border-t border-border">
           {pending ? (
             <div className="flex items-start gap-2 text-sm text-text-secondary">

@@ -28,11 +28,11 @@ interface ObjectCommentsProps {
 }
 
 export const ObjectComments: React.FC<ObjectCommentsProps> = ({ objectDbId, memberTargets }) => {
-  const { user, userProfile, loading: authLoading } = useAuth();
+  const { user, canComment, loading: authLoading } = useAuth();
   const supabase = createClient();
   const queryClient = useQueryClient();
   const readOnly = useReadOnly();
-  const canEdit = user && userProfile?.can_comment && !readOnly;
+  const canEdit = user && canComment && !readOnly;
 
   const [newComment, setNewComment] = useState('');
   const [selectedTargetId, setSelectedTargetId] = useState<string>(

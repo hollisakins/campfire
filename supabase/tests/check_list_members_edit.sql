@@ -4,7 +4,7 @@
 --
 -- The route calls it through the service-role client, which bypasses RLS and
 -- has no auth.uid(), so the function is the whole gate:
---   * can_comment on the explicit user;
+--   * account_may_comment on the explicit user;
 --   * ownership (created_by, not a system list). The API is narrower than the
 --     portal on purpose: a public_edit list or an editor share is NOT editable
 --     here;
@@ -49,7 +49,7 @@ BEGIN
     (c_other,  'zzz-lm-other@test.invalid'),
     (c_editor, 'zzz-lm-editor@test.invalid'),
     (c_mute,   'zzz-lm-mute@test.invalid');
-  INSERT INTO user_profiles (user_id, username, full_name, is_admin, can_comment, can_inspect) VALUES
+  INSERT INTO user_profiles (user_id, username, full_name, is_admin, is_internal, can_inspect) VALUES
     (c_owner,  'zzz-lm-owner',  'ZZZ LM Owner',  false, true,  true),
     (c_other,  'zzz-lm-other',  'ZZZ LM Other',  false, true,  true),
     (c_editor, 'zzz-lm-editor', 'ZZZ LM Editor', false, true,  true),

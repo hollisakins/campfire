@@ -58,7 +58,7 @@ BEGIN
   INSERT INTO auth.users (id, email) VALUES
     ('00000000-0000-0000-0000-0000000000c1', 'zzz-lf-admin@test.invalid'),
     ('00000000-0000-0000-0000-0000000000c2', 'zzz-lf-user@test.invalid');
-  INSERT INTO user_profiles (user_id, username, full_name, is_admin, can_comment, can_inspect) VALUES
+  INSERT INTO user_profiles (user_id, username, full_name, is_admin, is_internal, can_inspect) VALUES
     ('00000000-0000-0000-0000-0000000000c1', 'zzz-lf-admin', 'ZZZ LF Admin', true,  true, true),
     ('00000000-0000-0000-0000-0000000000c2', 'zzz-lf-user',  'ZZZ LF User',  false, true, true);
   -- The ordinary user holds a grant on the private program (and is not admin).

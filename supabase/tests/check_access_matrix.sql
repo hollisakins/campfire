@@ -109,7 +109,7 @@ INSERT INTO auth.users (id, email) VALUES
   ('00000000-0000-0000-0000-0000000000c2', 'zzz-am-grantee@test.invalid'),
   ('00000000-0000-0000-0000-0000000000c3', 'zzz-am-nogrant@test.invalid');
 
-INSERT INTO user_profiles (user_id, username, full_name, is_admin, can_comment, can_inspect) VALUES
+INSERT INTO user_profiles (user_id, username, full_name, is_admin, is_internal, can_inspect) VALUES
   ('00000000-0000-0000-0000-0000000000c1', 'zzz-am-admin',   'ZZZ AM Admin',   true,  true, true),
   ('00000000-0000-0000-0000-0000000000c2', 'zzz-am-grantee', 'ZZZ AM Grantee', false, true, false),
   ('00000000-0000-0000-0000-0000000000c3', 'zzz-am-nogrant', 'ZZZ AM NoGrant', false, true, false);

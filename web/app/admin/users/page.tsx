@@ -34,7 +34,6 @@ interface PendingInvite {
   email: string;
   program_slugs: string[];
   is_admin: boolean;
-  can_comment: boolean;
   can_inspect: boolean;
   is_internal: boolean;
   invited_by: string;
@@ -62,7 +61,6 @@ export default function AdminUsersPage() {
   const [inviteEmail, setInviteEmail] = useState('');
   const [inviteProgramSlugs, setInviteProgramSlugs] = useState<string[]>([]);
   const [inviteIsAdmin, setInviteIsAdmin] = useState(false);
-  const [inviteCanComment, setInviteCanComment] = useState(true);
   const [inviteCanInspect, setInviteCanInspect] = useState(false);
   const [inviteIsInternal, setInviteIsInternal] = useState(true);
   const [sendingInvite, setSendingInvite] = useState(false);
@@ -77,8 +75,6 @@ export default function AdminUsersPage() {
   const [groupPassword, setGroupPassword] = useState('');
   const [showGroupPassword, setShowGroupPassword] = useState(false);
   const [groupProgramSlugs, setGroupProgramSlugs] = useState<string[]>([]);
-  const [groupCanComment, setGroupCanComment] = useState(true);
-  const [groupCanInspect, setGroupCanInspect] = useState(false);
   const [groupIsInternal, setGroupIsInternal] = useState(true);
   const [creatingGroup, setCreatingGroup] = useState(false);
   const [groupError, setGroupError] = useState<string | null>(null);
@@ -95,7 +91,7 @@ export default function AdminUsersPage() {
   // Program access and inspection rights each make an account internal (the
   // database's rule), so the box follows them.
   const inviteMustBeInternal = inviteProgramSlugs.length > 0 || inviteCanInspect;
-  const groupMustBeInternal = groupProgramSlugs.length > 0 || groupCanInspect;
+  const groupMustBeInternal = groupProgramSlugs.length > 0;
 
   const fetchInvites = useCallback(async () => {
     try {
@@ -163,7 +159,6 @@ export default function AdminUsersPage() {
           email: inviteEmail.trim(),
           program_slugs: inviteProgramSlugs,
           is_admin: inviteIsAdmin,
-          can_comment: inviteCanComment,
           can_inspect: inviteCanInspect,
           is_internal: inviteIsInternal || inviteMustBeInternal,
         }),
@@ -179,7 +174,6 @@ export default function AdminUsersPage() {
       setInviteEmail('');
       setInviteProgramSlugs([]);
       setInviteIsAdmin(false);
-      setInviteCanComment(true);
       setInviteCanInspect(false);
       setInviteIsInternal(true);
       setShowInviteForm(false);
@@ -270,8 +264,6 @@ export default function AdminUsersPage() {
     setGroupPassword('');
     setShowGroupPassword(false);
     setGroupProgramSlugs([]);
-    setGroupCanComment(true);
-    setGroupCanInspect(false);
     setGroupIsInternal(true);
     setGroupError(null);
   };
@@ -295,8 +287,6 @@ export default function AdminUsersPage() {
           email: groupEmail.trim(),
           username: groupUsername.trim() || undefined,
           password: groupPassword,
-          can_comment: groupCanComment,
-          can_inspect: groupCanInspect,
           is_internal: groupIsInternal || groupMustBeInternal,
           program_slugs: groupProgramSlugs,
         }),
@@ -349,7 +339,7 @@ export default function AdminUsersPage() {
 
   const togglePermission = async (
     user: UserWithAccess,
-    field: 'can_comment' | 'can_inspect' | 'is_internal',
+    field: 'can_inspect' | 'is_internal',
     value: boolean,
   ) => {
     setSavingUser(user.user_id);
@@ -610,15 +600,6 @@ export default function AdminUsersPage() {
               <label className="flex items-center gap-2 cursor-pointer">
                 <input
                   type="checkbox"
-                  checked={inviteCanComment}
-                  onChange={(e) => setInviteCanComment(e.target.checked)}
-                  className="w-4 h-4 rounded border-border text-primary focus:ring-primary"
-                />
-                <span className="text-sm text-text-primary">Can comment &amp; tag</span>
-              </label>
-              <label className="flex items-center gap-2 cursor-pointer">
-                <input
-                  type="checkbox"
                   checked={inviteCanInspect}
                   onChange={(e) => setInviteCanInspect(e.target.checked)}
                   className="w-4 h-4 rounded border-border text-primary focus:ring-primary"
@@ -736,8 +717,8 @@ export default function AdminUsersPage() {
           </div>
           <p className="text-sm text-text-secondary mb-4">
             A shared login for a whole team. The account is created immediately with the
-            password you set here — no invite email is sent. Group accounts cannot be
-            admins, pin objects, create lists, or redeem access codes.
+            password you set here — no invite email is sent. Group accounts are
+            read-only.
           </p>
 
           {groupError && (
@@ -865,24 +846,6 @@ export default function AdminUsersPage() {
 
             {/* Permissions */}
             <div className="flex flex-wrap gap-6">
-              <label className="flex items-center gap-2 cursor-pointer">
-                <input
-                  type="checkbox"
-                  checked={groupCanComment}
-                  onChange={(e) => setGroupCanComment(e.target.checked)}
-                  className="w-4 h-4 rounded border-border text-primary focus:ring-primary"
-                />
-                <span className="text-sm text-text-primary">Can comment &amp; tag</span>
-              </label>
-              <label className="flex items-center gap-2 cursor-pointer">
-                <input
-                  type="checkbox"
-                  checked={groupCanInspect}
-                  onChange={(e) => setGroupCanInspect(e.target.checked)}
-                  className="w-4 h-4 rounded border-border text-primary focus:ring-primary"
-                />
-                <span className="text-sm text-text-primary">Can submit inspections</span>
-              </label>
               <label className="flex items-center gap-2 cursor-pointer">
                 <input
                   type="checkbox"
@@ -1166,26 +1129,18 @@ export default function AdminUsersPage() {
                               Permissions
                             </span>
                             <div className="flex flex-wrap gap-4 mt-2">
-                              <label className="flex items-center gap-2 cursor-pointer">
-                                <input
-                                  type="checkbox"
-                                  checked={!!user.can_comment}
-                                  disabled={savingUser === user.user_id}
-                                  onChange={(e) => togglePermission(user, 'can_comment', e.target.checked)}
-                                  className="w-4 h-4 rounded border-border text-primary focus:ring-primary"
-                                />
-                                <span className="text-sm text-text-primary">Can comment &amp; tag</span>
-                              </label>
-                              <label className="flex items-center gap-2 cursor-pointer">
-                                <input
-                                  type="checkbox"
-                                  checked={!!user.can_inspect}
-                                  disabled={savingUser === user.user_id}
-                                  onChange={(e) => togglePermission(user, 'can_inspect', e.target.checked)}
-                                  className="w-4 h-4 rounded border-border text-primary focus:ring-primary"
-                                />
-                                <span className="text-sm text-text-primary">Can submit inspections</span>
-                              </label>
+                              {!user.is_group_account && (
+                                <label className="flex items-center gap-2 cursor-pointer">
+                                  <input
+                                    type="checkbox"
+                                    checked={!!user.can_inspect}
+                                    disabled={savingUser === user.user_id}
+                                    onChange={(e) => togglePermission(user, 'can_inspect', e.target.checked)}
+                                    className="w-4 h-4 rounded border-border text-primary focus:ring-primary"
+                                  />
+                                  <span className="text-sm text-text-primary">Can submit inspections</span>
+                                </label>
+                              )}
                               {/* An admin, an inspector and a member of a proprietary program are internal by definition. */}
                               <label className="flex items-center gap-2 cursor-pointer">
                                 <input

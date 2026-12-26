@@ -8,7 +8,7 @@ import { createServiceClient } from '@/lib/supabase/service';
  *
  * Add objects to, or remove them from, one of the caller's own tags. The
  * route runs as the service role, so `list_members_edit` is the gate: it
- * checks can_comment, ownership and the caller's program scope on the
+ * checks that they may comment, ownership and the caller's program scope on the
  * explicit user (the API is narrower than the portal on purpose: a
  * public_edit tag or an editor share is not editable here). The slug travels
  * in the body because a slug may hold a slash (`username/name`). Live-only:

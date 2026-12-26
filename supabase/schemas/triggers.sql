@@ -561,8 +561,8 @@ $$;
 --     trigger never clobbers them or interferes with the invite /welcome
 --     routing (which keys off profile absence).
 --
---     New self-signups get the default role: can_comment = true (may comment
---     and tag), can_inspect = false (must request inspection rights). A unique
+--     New self-signups get the default role, no flag set: they read, and an admin
+--     makes them internal or grants inspection rights. A unique
 --     username is derived from metadata/email and de-duplicated with a numeric
 --     suffix. SECURITY DEFINER so it can write user_profiles regardless of the
 --     (as yet unconfirmed) caller.
@@ -610,11 +610,11 @@ BEGIN
 
     INSERT INTO public.user_profiles (
         user_id, username, full_name,
-        is_group_account, can_comment, can_inspect, is_admin
+        is_group_account, can_inspect, is_admin
     )
     VALUES (
         NEW.id, v_username, v_full_name,
-        false, true, false, false
+        false, false, false
     )
     ON CONFLICT (user_id) DO NOTHING;
 
@@ -1449,7 +1449,6 @@ BEGIN
     END IF;
 
     IF OLD.is_admin IS DISTINCT FROM NEW.is_admin
-       OR OLD.can_comment IS DISTINCT FROM NEW.can_comment
        OR OLD.can_inspect IS DISTINCT FROM NEW.can_inspect
        OR OLD.is_group_account IS DISTINCT FROM NEW.is_group_account
        OR OLD.is_link_account IS DISTINCT FROM NEW.is_link_account

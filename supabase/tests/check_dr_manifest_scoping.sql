@@ -37,7 +37,7 @@ INSERT INTO auth.users (id, email) VALUES
   ('00000000-0000-0000-0000-0000000000e2', 'zzz-ms-grantee@test.invalid'),
   ('00000000-0000-0000-0000-0000000000e3', 'zzz-ms-nogrant@test.invalid'),
   ('00000000-0000-0000-0000-0000000000e4', 'zzz-ms-link@test.invalid');
-INSERT INTO user_profiles (user_id, username, full_name, is_admin, is_link_account, can_comment, can_inspect) VALUES
+INSERT INTO user_profiles (user_id, username, full_name, is_admin, is_link_account, is_internal, can_inspect) VALUES
   ('00000000-0000-0000-0000-0000000000e1', 'zzz-ms-admin',   'ZZZ MS Admin',   true,  false, true, true),
   ('00000000-0000-0000-0000-0000000000e2', 'zzz-ms-grantee', 'ZZZ MS Grantee', false, false, true, false),
   ('00000000-0000-0000-0000-0000000000e3', 'zzz-ms-nogrant', 'ZZZ MS NoGrant', false, false, true, false),

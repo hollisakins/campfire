@@ -5,6 +5,7 @@ import { User, Session } from '@supabase/supabase-js';
 import { useQueryClient } from '@tanstack/react-query';
 import { createClient } from '@/lib/supabase/client';
 import { lastLiveAccess, readLiveAccess, rememberLiveAccess } from '@/lib/auth/live-access';
+import { mayComment } from '@/lib/auth/may-comment';
 import { createOncePerUser, type OncePerUser } from '@/lib/auth/once-per-user';
 import { installAuthChannelBfcacheGuard } from '@/lib/supabase/bfcache-auth-channel';
 import { UserProfile } from '@/lib/types';
@@ -25,6 +26,7 @@ interface AuthContextType {
   // false. True until answered; if the answer is late, this browser's last one
   // meanwhile. The database and the API refuse on their own.
   liveAccess: boolean;
+  canComment: boolean; // and edit tags: an internal account, not a shared login
   signIn: (email: string, password: string) => Promise<{ error: Error | null }>;
   signUp: (
     email: string,
@@ -308,6 +310,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     needsProfileSetup,
     isLinkAccount: userProfile?.is_link_account === true,
     liveAccess,
+    canComment: mayComment(userProfile),
     signIn,
     signUp,
     signOut,

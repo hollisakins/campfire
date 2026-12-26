@@ -74,7 +74,7 @@ describe('getAccessContext — mirrors accessible_program_slugs()', () => {
     const ctx = await getAccessContext(
       U,
       fakeDb({
-        user_profiles: [{ user_id: U, is_admin: false, is_link_account: false, can_comment: true, can_inspect: false }],
+        user_profiles: [{ user_id: U, is_admin: false, is_link_account: false, is_internal: true, can_inspect: false }],
         user_program_access: [{ user_id: U, program_slug: 'priv1' }, { user_id: 'someone-else', program_slug: 'priv2' }],
         programs,
       })
@@ -238,7 +238,7 @@ describe('getAccessContext — memo', () => {
     const calls: string[] = [];
     const db = fakeDb(
       {
-        user_profiles: [{ user_id: U, is_admin: false, is_link_account: true, can_comment: false, can_inspect: false }],
+        user_profiles: [{ user_id: U, is_admin: false, is_link_account: true, can_inspect: false }],
         share_links: [{ link_user_id: U, observation: null, field: 'cosmos', allow_download: true, include_drafts: false, revoked_at: null, expires_at: null }],
         programs,
       },
@@ -250,7 +250,7 @@ describe('getAccessContext — memo', () => {
     const after = calls.length;
     // A revocation stamped elsewhere is visible on the very next call.
     const revokedDb = fakeDb({
-      user_profiles: [{ user_id: U, is_admin: false, is_link_account: true, can_comment: false, can_inspect: false }],
+      user_profiles: [{ user_id: U, is_admin: false, is_link_account: true, can_inspect: false }],
       share_links: [{ link_user_id: U, observation: null, field: 'cosmos', allow_download: true, include_drafts: false, revoked_at: '2026-01-01T00:00:00Z', expires_at: null }],
       programs,
     });

@@ -43,7 +43,7 @@ INSERT INTO auth.users (id, email) VALUES
   ('00000000-0000-0000-0000-0000000c0a02', 'zzz-opa-public@test.invalid'),
   ('00000000-0000-0000-0000-0000000c0a03', 'zzz-opa-member@test.invalid'),
   ('00000000-0000-0000-0000-0000000c0a04', 'zzz-opa-link@test.invalid');
-INSERT INTO user_profiles (user_id, username, full_name, is_admin, is_link_account, can_comment, can_inspect) VALUES
+INSERT INTO user_profiles (user_id, username, full_name, is_admin, is_link_account, is_internal, can_inspect) VALUES
   ('00000000-0000-0000-0000-0000000c0a01', 'zzz-opa-admin',  'OPA Admin',  true,  false, true,  true),
   ('00000000-0000-0000-0000-0000000c0a02', 'zzz-opa-public', 'OPA Public', false, false, true,  false),
   ('00000000-0000-0000-0000-0000000c0a03', 'zzz-opa-member', 'OPA Member', false, false, true,  false),

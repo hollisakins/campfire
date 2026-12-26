@@ -7,6 +7,7 @@ import 'server-only';
 
 import type { SupabaseClient } from '@supabase/supabase-js';
 import type { Database } from "@/lib/supabase/database.types";
+import { mayComment } from '@/lib/auth/may-comment';
 import { createServiceClient } from '@/lib/supabase/service';
 import type { ListShareRole, ObjectList, ObjectListWithMembership } from '@/lib/types';
 
@@ -172,11 +173,11 @@ export async function createOwnList(
 
   const { data: profile } = await supabase
     .from('user_profiles')
-    .select('can_comment, is_group_account, username')
+    .select('is_internal, is_admin, is_group_account, is_link_account, username')
     .eq('user_id', userId)
     .single();
-  if (!profile?.can_comment) return refuse('cannot_comment', 'You do not have permission to create tags');
-  if (profile.is_group_account) return refuse('group_account', 'Group accounts cannot create tags');
+  if (profile?.is_group_account) return refuse('group_account', 'Group accounts cannot create tags');
+  if (!profile || !mayComment(profile)) return refuse('cannot_comment', 'You do not have permission to create tags');
 
   let slug = input.slug ?? '';
   if (slug) {

@@ -152,7 +152,7 @@ export async function mintShareLink(params: MintShareLinkParams): Promise<MintSh
       return { error: message };
     };
 
-    // can_comment/can_inspect false is also enforced by the
+    // can_inspect/is_admin false is also enforced by the
     // user_profiles_link_account_readonly CHECK -- passed explicitly here so the
     // intent is legible at the call site, not only in the constraint.
     const { error: profileError } = await service.from('user_profiles').insert({
@@ -160,7 +160,6 @@ export async function mintShareLink(params: MintShareLinkParams): Promise<MintSh
       username: linkUsername(token),
       full_name: params.label.trim(),
       is_admin: false,
-      can_comment: false,
       can_inspect: false,
       is_group_account: false,
       is_link_account: true,
