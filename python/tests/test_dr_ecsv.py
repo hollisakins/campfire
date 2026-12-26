@@ -105,7 +105,7 @@ def test_the_data_model_document_lists_every_table_and_column():
     assert {'catalog_matches', 'photometry', 'photometry_bands'} <= set(M.catalog_tables())
     assert dr_ecsv.data_model_of('lines') == 'spectroscopy/1'
     imaging = dr_ecsv.data_model_markdown('imaging-field')
-    assert [l[3:] for l in imaging.split('\n') if l.startswith('## ')] == ['files', 'mosaics', 'mosaic_inputs', 'fields']
+    assert [l[3:] for l in imaging.split('\n') if l.startswith('## ')] == ['files', 'mosaics', 'mosaic_inputs', 'wcs_lookup_tables', 'fields']
 
 
 def test_a_bitmask_lists_its_bits_under_the_table_and_they_are_the_clients():

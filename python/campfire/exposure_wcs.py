@@ -30,6 +30,11 @@ _LOOKUPS = {'cpdis_tables': ('CPDIS', 'DP', 'WCSDVARR'),
             'd2im_tables': ('D2IMDIS', 'D2IM', 'D2IMARR')}
 
 
+#: Every WCS column of ``exposure_wcs``, ``exposures`` and ``mosaic_inputs``.
+WCS_COLUMNS = ('naxis1', 'naxis2', 'ctype1', 'ctype2', *LINEAR, 'a_order', 'b_order', 'sip_a', 'sip_b',
+               'cpdis_tables', 'd2im_tables', 'footprint')
+
+
 class ExposureWCS(NamedTuple):
     row: dict      #: the WCS columns of ``exposure_wcs``
     tables: dict   #: ``{table_id: row}`` of the ``wcs_lookup_tables`` it names
@@ -134,16 +139,28 @@ def _footprint(wcs, n: int = 8) -> list:
 
 
 def _present(value) -> bool:
-    return value is not None and not np.ma.is_masked(value)
+    # NaN: a missing number in a FITS table
+    return value is not None and not np.ma.is_masked(value) and value == value
+
+
+def _listed(value) -> list:
+    """A list column's values. An ECSV or FITS table holds them as one
+    comma-separated string, with ``null`` for a missing one."""
+    if isinstance(value, bytes):
+        value = value.decode()
+    if isinstance(value, str):
+        value = [None if v == 'null' else v for v in value.split(',')] if value else []
+    return list(value)
 
 
 def table_ids(row: Mapping) -> list:
-    """The ``wcs_lookup_tables`` a row of ``exposures`` names (HST ACS only)."""
-    return sorted({t for column in _LOOKUPS if _present(row[column]) for t in row[column] if t})
+    """The ``wcs_lookup_tables`` a row of ``exposures`` or ``mosaic_inputs`` names (HST ACS only)."""
+    return sorted({t for column in _LOOKUPS if _present(row[column]) for t in _listed(row[column]) if t})
 
 
 def to_wcs(row: Mapping, tables: Optional[Mapping] = None):
-    """The ``astropy.wcs.WCS`` of a row of ``exposures``.
+    """The ``astropy.wcs.WCS`` of a row of ``exposures`` or ``mosaic_inputs``,
+    from the database or from a table of a release.
 
     *tables* holds the ``wcs_lookup_tables`` rows by ``table_id``; only an ACS
     exposure needs them (``Campfire.exposure_wcs`` fetches them). Raises
@@ -168,7 +185,7 @@ def to_wcs(row: Mapping, tables: Optional[Mapping] = None):
             continue
         order = int(row[f'{axis}_order'])
         header[f'{axis.upper()}_ORDER'] = order
-        for i, value in enumerate(row[f'sip_{axis}']):
+        for i, value in enumerate(map(float, _listed(row[f'sip_{axis}']))):
             if value:
                 header[f'{axis.upper()}_{i // (order + 1)}_{i % (order + 1)}'] = float(value)
 
@@ -176,7 +193,7 @@ def to_wcs(row: Mapping, tables: Optional[Mapping] = None):
     for column, (kind, record, extname) in _LOOKUPS.items():
         if not _present(row[column]):
             continue
-        for axis, table_id in enumerate(row[column], start=1):
+        for axis, table_id in enumerate(_listed(row[column]), start=1):
             if table_id is None:
                 continue
             table = (tables or {}).get(table_id)
@@ -185,7 +202,7 @@ def to_wcs(row: Mapping, tables: Optional[Mapping] = None):
             header[f'{kind}{axis}'] = 'LOOKUP'
             for name, value in (('EXTVER', axis), ('NAXES', 2), ('AXIS.1', 1), ('AXIS.2', 2)):
                 header.append(fits.Card(f'{record}{axis}', f'{name}: {value}'), end=True)
-            data = np.asarray(table['table_values'], dtype='f4').reshape(int(table['naxis2']), int(table['naxis1']))
+            data = np.asarray(_listed(table['table_values']), dtype='f4').reshape(int(table['naxis2']), int(table['naxis1']))
             hdu = fits.ImageHDU(data, name=extname, ver=axis)
             for key in _TABLE_CARDS:
                 hdu.header[key.upper()] = float(table[key])

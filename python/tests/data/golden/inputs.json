@@ -1,7 +1,7 @@
 {
  "imaging-field": {
   "objects": {
-   "public/b9b59cb14811872ceed95607b39a7cf0112a62ab5392320d52c5460336849adc/products/nircam/a2744/f277w/mosaic_nircam_f277w_a2744_30mas_full_manifest.json": "{\"schema\": 2, \"instrument\": \"nircam\", \"field\": \"a2744\", \"filter\": \"f277w\", \"tile\": \"full\", \"pixel_scale\": \"30mas\", \"epoch\": \"\", \"pipeline_version\": \"2.3.0\", \"inputs\": [{\"filename\": \"jw02561001001_02101_00001_nrcalong_crf.fits\", \"visit\": \"jw02561001001\", \"detector\": \"nrcalong\", \"date_obs\": \"2022-11-01\", \"program\": \"02561\", \"cal_ver\": \"1.14.0\", \"crds_ctx\": \"jwst_1210.pmap\", \"file_hash\": \"sha256:61290d858e6c5979b85f6e4979310b56befd9178b0ca40d01c6107c69f7f3716\", \"size\": 1, \"mtime_ns\": 1}, {\"filename\": \"jw02561001001_02101_00002_nrcalong_crf.fits\", \"visit\": \"jw02561001001\", \"detector\": \"nrcalong\", \"date_obs\": \"2022-11-01\", \"program\": \"02561\", \"cal_ver\": \"1.14.0\", \"crds_ctx\": \"jwst_1210.pmap\", \"file_hash\": \"sha256:a273a3c5fa13406754e486a819fac9657ed0fda21bbad59a323ba49581afbe03\", \"size\": 1, \"mtime_ns\": 1}, {\"filename\": \"jw02561001001_02101_00003_nrcalong_crf.fits\", \"visit\": \"jw02561001001\", \"detector\": \"nrcalong\", \"date_obs\": \"2022-11-01\", \"program\": \"02561\", \"cal_ver\": \"1.14.0\", \"crds_ctx\": \"jwst_1210.pmap\", \"file_hash\": \"sha256:d4577de24536cc8c6389aa32306b2f07f67a1aed28b6318ef7932bc5e134a7f8\", \"size\": 1, \"mtime_ns\": 1}, {\"filename\": \"jw02561002001_02101_00001_nrcalong_crf.fits\", \"visit\": \"jw02561002001\", \"detector\": \"nrcalong\", \"date_obs\": \"2022-11-02\", \"program\": \"02561\", \"cal_ver\": \"1.14.0\", \"crds_ctx\": \"jwst_1210.pmap\", \"file_hash\": \"sha256:3d14af9c00193019a75fd87806f81211c325c6f7c58caaab69edbb412bc355b9\", \"size\": 1, \"mtime_ns\": 1}, {\"filename\": \"jw02561002001_02101_00002_nrcalong_crf.fits\", \"visit\": \"jw02561002001\", \"detector\": \"nrcalong\", \"date_obs\": \"2022-11-02\", \"program\": \"02561\", \"cal_ver\": \"1.14.0\", \"crds_ctx\": \"jwst_1210.pmap\", \"file_hash\": \"sha256:253c59568aae18adb23bfc6d753c335b2728dbca8b5d165a9272bea66e8cd54e\", \"size\": 1, \"mtime_ns\": 1}, {\"filename\": \"jw02561002001_02101_00003_nrcalong_crf.fits\", \"visit\": \"jw02561002001\", \"detector\": \"nrcalong\", \"date_obs\": \"2022-11-02\", \"program\": \"02561\", \"cal_ver\": \"1.14.0\", \"crds_ctx\": \"jwst_1210.pmap\", \"file_hash\": \"sha256:55832dcc04c9e059e0ea836ad9a5cc7bf63ad7d979dbb40a5e7dc85231e76012\", \"size\": 1, \"mtime_ns\": 1}]}",
+   "public/8b92c57fd9b52f1e93eb30dd58b6e26b8997b072bbf1254ffa7207b2449d20af/products/nircam/a2744/f277w/mosaic_nircam_f277w_a2744_30mas_full_manifest.json": "{\"schema\": 2, \"instrument\": \"nircam\", \"field\": \"a2744\", \"filter\": \"f277w\", \"tile\": \"full\", \"pixel_scale\": \"30mas\", \"epoch\": \"\", \"pipeline_version\": \"2.3.0\", \"inputs\": [{\"filename\": \"jw02561001001_02101_00001_nrcalong_crf.fits\", \"visit\": \"jw02561001001\", \"detector\": \"nrcalong\", \"date_obs\": \"2022-11-01\", \"program\": \"02561\", \"cal_ver\": \"1.14.0\", \"crds_ctx\": \"jwst_1210.pmap\", \"file_hash\": \"sha256:61290d858e6c5979b85f6e4979310b56befd9178b0ca40d01c6107c69f7f3716\", \"size\": 1, \"mtime_ns\": 1, \"wcs_hash\": \"sha256:c45ea13589f0574c948898ff17fb22a28a560385ddc14789c5595ee68060b7cf\"}, {\"filename\": \"jw02561001001_02101_00002_nrcalong_crf.fits\", \"visit\": \"jw02561001001\", \"detector\": \"nrcalong\", \"date_obs\": \"2022-11-01\", \"program\": \"02561\", \"cal_ver\": \"1.14.0\", \"crds_ctx\": \"jwst_1210.pmap\", \"file_hash\": \"sha256:a273a3c5fa13406754e486a819fac9657ed0fda21bbad59a323ba49581afbe03\", \"size\": 1, \"mtime_ns\": 1, \"wcs_hash\": \"sha256:bcae73de104010c6c5bf70ddc4e7e8c6768b0d7a2850c760d66de2b4e63a5a2f\"}, {\"filename\": \"jw02561001001_02101_00003_nrcalong_crf.fits\", \"visit\": \"jw02561001001\", \"detector\": \"nrcalong\", \"date_obs\": \"2022-11-01\", \"program\": \"02561\", \"cal_ver\": \"1.14.0\", \"crds_ctx\": \"jwst_1210.pmap\", \"file_hash\": \"sha256:d4577de24536cc8c6389aa32306b2f07f67a1aed28b6318ef7932bc5e134a7f8\", \"size\": 1, \"mtime_ns\": 1}, {\"filename\": \"jw02561002001_02101_00001_nrcalong_crf.fits\", \"visit\": \"jw02561002001\", \"detector\": \"nrcalong\", \"date_obs\": \"2022-11-02\", \"program\": \"02561\", \"cal_ver\": \"1.14.0\", \"crds_ctx\": \"jwst_1210.pmap\", \"file_hash\": \"sha256:3d14af9c00193019a75fd87806f81211c325c6f7c58caaab69edbb412bc355b9\", \"size\": 1, \"mtime_ns\": 1}, {\"filename\": \"jw02561002001_02101_00002_nrcalong_crf.fits\", \"visit\": \"jw02561002001\", \"detector\": \"nrcalong\", \"date_obs\": \"2022-11-02\", \"program\": \"02561\", \"cal_ver\": \"1.14.0\", \"crds_ctx\": \"jwst_1210.pmap\", \"file_hash\": \"sha256:253c59568aae18adb23bfc6d753c335b2728dbca8b5d165a9272bea66e8cd54e\", \"size\": 1, \"mtime_ns\": 1}, {\"filename\": \"jw02561002001_02101_00003_nrcalong_crf.fits\", \"visit\": \"jw02561002001\", \"detector\": \"nrcalong\", \"date_obs\": \"2022-11-02\", \"program\": \"02561\", \"cal_ver\": \"1.14.0\", \"crds_ctx\": \"jwst_1210.pmap\", \"file_hash\": \"sha256:55832dcc04c9e059e0ea836ad9a5cc7bf63ad7d979dbb40a5e7dc85231e76012\", \"size\": 1, \"mtime_ns\": 1}]}",
    "public/cf75de352683c24c880be906436e0b0efdfef76d43d94d306b50e67d2c32dfb6/products/nircam/a2744/f200w/mosaic_nircam_f200w_a2744_30mas_full_manifest.json": "{\"schema\": 2, \"instrument\": \"nircam\", \"field\": \"a2744\", \"filter\": \"f200w\", \"tile\": \"full\", \"pixel_scale\": \"30mas\", \"epoch\": \"\", \"pipeline_version\": \"2.3.0\", \"inputs\": [{\"filename\": \"jw02561001001_02101_00001_nrcalong_crf.fits\", \"visit\": \"jw02561001001\", \"detector\": \"nrcalong\", \"date_obs\": \"2022-11-01\", \"program\": \"02561\", \"cal_ver\": \"1.14.0\", \"crds_ctx\": \"jwst_1210.pmap\", \"file_hash\": \"sha256:1d0da4c6f4aa06077349f9aba01b030f34f209573cef5332875c62fb3af97cdf\", \"size\": 1, \"mtime_ns\": 1}, {\"filename\": \"jw02561001001_02101_00002_nrcalong_crf.fits\", \"visit\": \"jw02561001001\", \"detector\": \"nrcalong\", \"date_obs\": \"2022-11-01\", \"program\": \"02561\", \"cal_ver\": \"1.14.0\", \"crds_ctx\": \"jwst_1210.pmap\", \"file_hash\": \"sha256:6d8775185722996ff19b587d0d4f7a630bc41d4139100a73a66cb8428e9b1b84\", \"size\": 1, \"mtime_ns\": 1}, {\"filename\": \"jw02561001001_02101_00003_nrcalong_crf.fits\", \"visit\": \"jw02561001001\", \"detector\": \"nrcalong\", \"date_obs\": \"2022-11-01\", \"program\": \"02561\", \"cal_ver\": \"1.14.0\", \"crds_ctx\": \"jwst_1210.pmap\", \"file_hash\": \"sha256:d089ed6294a9cd6f810624e446388e7c66b4aa70daf54d9a8675e2304bcb3269\", \"size\": 1, \"mtime_ns\": 1}, {\"filename\": \"jw02561002001_02101_00001_nrcalong_crf.fits\", \"visit\": \"jw02561002001\", \"detector\": \"nrcalong\", \"date_obs\": \"2022-11-02\", \"program\": \"02561\", \"cal_ver\": \"1.14.0\", \"crds_ctx\": \"jwst_1210.pmap\", \"file_hash\": \"sha256:db3a3f35e5233675aa92c8470351d2fd85afd4c05e6a51f2ed03c7f53157925d\", \"size\": 1, \"mtime_ns\": 1}, {\"filename\": \"jw02561002001_02101_00002_nrcalong_crf.fits\", \"visit\": \"jw02561002001\", \"detector\": \"nrcalong\", \"date_obs\": \"2022-11-02\", \"program\": \"02561\", \"cal_ver\": \"1.14.0\", \"crds_ctx\": \"jwst_1210.pmap\", \"file_hash\": \"sha256:b4d928b0cc1afe19c530aca62a893e4ce598b949a0e08be49d24c682ad85a2b9\", \"size\": 1, \"mtime_ns\": 1}, {\"filename\": \"jw02561002001_02101_00003_nrcalong_crf.fits\", \"visit\": \"jw02561002001\", \"detector\": \"nrcalong\", \"date_obs\": \"2022-11-02\", \"program\": \"02561\", \"cal_ver\": \"1.14.0\", \"crds_ctx\": \"jwst_1210.pmap\", \"file_hash\": \"sha256:38b8e92354de380b9ec627823ab66597a2bfe278292123e59d409ba69ccde1b2\", \"size\": 1, \"mtime_ns\": 1}]}",
    "public/dc3ecaa1a6ac6b8e5c6fcbc683ee17f0d0a40e78c5fc5bba499a62b9f29cf639/products/miri/a2744/f770w/mosaic_miri_f770w_a2744_60mas_full_manifest.json": "{\"schema\": 2, \"instrument\": \"miri\", \"field\": \"a2744\", \"filter\": \"f770w\", \"tile\": \"full\", \"pixel_scale\": \"60mas\", \"epoch\": \"\", \"pipeline_version\": \"2.3.0\", \"inputs\": [{\"filename\": \"jw02561003001_02101_00001_mirimage_crf.fits\", \"visit\": \"jw02561003001\", \"detector\": \"mirimage\", \"date_obs\": \"2022-11-03\", \"program\": \"02561\", \"cal_ver\": \"1.14.0\", \"crds_ctx\": \"jwst_1210.pmap\", \"file_hash\": \"sha256:9408cefb126cd30c9587342bbee3dc7477e2e7a93b358d0d68d64d6e145fd60e\", \"size\": 1, \"mtime_ns\": 1}, {\"filename\": \"jw02561003001_02101_00002_mirimage_crf.fits\", \"visit\": \"jw02561003001\", \"detector\": \"mirimage\", \"date_obs\": \"2022-11-03\", \"program\": \"02561\", \"cal_ver\": \"1.14.0\", \"crds_ctx\": \"jwst_1210.pmap\", \"file_hash\": \"sha256:eeb2edcb20d35e0c704bd8bd76a1956354b8bc89be29d271862185b6bb1a03f2\", \"size\": 1, \"mtime_ns\": 1}]}",
    "public/e41cea568561226e06f1b7b0991fe4113e7b6362d6e45e74d1c507bf56b6ae67/products/nircam/a2744/f200w/mosaic_nircam_f200w_a2744_30mas_full_2022nov_manifest.json": "{\"schema\": 2, \"instrument\": \"nircam\", \"field\": \"a2744\", \"filter\": \"f200w\", \"tile\": \"full\", \"pixel_scale\": \"30mas\", \"epoch\": \"2022nov\", \"pipeline_version\": \"2.3.0\", \"inputs\": [{\"filename\": \"jw02561001001_02101_00001_nrcalong_crf.fits\", \"visit\": \"jw02561001001\", \"detector\": \"nrcalong\", \"date_obs\": \"2022-11-01\", \"program\": \"02561\", \"cal_ver\": \"1.14.0\", \"crds_ctx\": \"jwst_1210.pmap\", \"file_hash\": \"sha256:1d0da4c6f4aa06077349f9aba01b030f34f209573cef5332875c62fb3af97cdf\", \"size\": 1, \"mtime_ns\": 1}, {\"filename\": \"jw02561001001_02101_00002_nrcalong_crf.fits\", \"visit\": \"jw02561001001\", \"detector\": \"nrcalong\", \"date_obs\": \"2022-11-01\", \"program\": \"02561\", \"cal_ver\": \"1.14.0\", \"crds_ctx\": \"jwst_1210.pmap\", \"file_hash\": \"sha256:6d8775185722996ff19b587d0d4f7a630bc41d4139100a73a66cb8428e9b1b84\", \"size\": 1, \"mtime_ns\": 1}, {\"filename\": \"jw02561001001_02101_00003_nrcalong_crf.fits\", \"visit\": \"jw02561001001\", \"detector\": \"nrcalong\", \"date_obs\": \"2022-11-01\", \"program\": \"02561\", \"cal_ver\": \"1.14.0\", \"crds_ctx\": \"jwst_1210.pmap\", \"file_hash\": \"sha256:d089ed6294a9cd6f810624e446388e7c66b4aa70daf54d9a8675e2304bcb3269\", \"size\": 1, \"mtime_ns\": 1}], \"alias_of\": \"mosaic_nircam_f200w_a2744_30mas_full\"}"
@@ -391,19 +391,19 @@
      "storage_key": "data/products/nircam/a2744/f277w/mosaic_nircam_f277w_a2744_30mas_full_err.fits.gz"
     },
     {
-     "archive_key": "public/b9b59cb14811872ceed95607b39a7cf0112a62ab5392320d52c5460336849adc/products/nircam/a2744/f277w/mosaic_nircam_f277w_a2744_30mas_full_manifest.json",
+     "archive_key": "public/8b92c57fd9b52f1e93eb30dd58b6e26b8997b072bbf1254ffa7207b2449d20af/products/nircam/a2744/f277w/mosaic_nircam_f277w_a2744_30mas_full_manifest.json",
      "backend": "osn",
      "bucket": "data",
      "byte_state": "copied",
      "component": "nircam/a2744",
-     "content_hash": "sha256:b9b59cb14811872ceed95607b39a7cf0112a62ab5392320d52c5460336849adc",
+     "content_hash": "sha256:8b92c57fd9b52f1e93eb30dd58b6e26b8997b072bbf1254ffa7207b2449d20af",
      "delivered_hash": null,
      "delivered_size_bytes": null,
      "field": "a2744",
      "product_type": "nircam_mosaic_manifest",
      "program_slug": null,
      "science_hash": null,
-     "size_bytes": 2100,
+     "size_bytes": 2274,
      "spectrum_name": null,
      "stamped_hash": null,
      "storage_key": "data/products/nircam/a2744/f277w/mosaic_nircam_f277w_a2744_30mas_full_manifest.json"
@@ -554,6 +554,118 @@
      "tag": "a2744-v0.1",
      "tiles": [
       "full"
+     ]
+    }
+   ],
+   "exposure_wcs": [
+    {
+     "instrument": "nircam",
+     "field": "a2744",
+     "filter": "f277w",
+     "filename": "jw02561001001_02101_00001_nrcalong_crf",
+     "wcs_hash": "sha256:c45ea13589f0574c948898ff17fb22a28a560385ddc14789c5595ee68060b7cf",
+     "naxis1": 2048,
+     "naxis2": 2048,
+     "ctype1": "RA---TAN-SIP",
+     "ctype2": "DEC--TAN-SIP",
+     "crpix1": 1024.5,
+     "crpix2": 1024.5,
+     "crval1": 3.5,
+     "crval2": -30.4,
+     "cd1_1": -1.75e-05,
+     "cd1_2": 0.0,
+     "cd2_1": 0.0,
+     "cd2_2": 1.75e-05,
+     "a_order": 2,
+     "b_order": 2,
+     "sip_a": [
+      0.0,
+      0.0,
+      1e-06,
+      0.0,
+      2e-06,
+      0.0,
+      -1e-06,
+      0.0,
+      0.0
+     ],
+     "sip_b": [
+      0.0,
+      0.0,
+      3e-06,
+      0.0,
+      -1e-06,
+      0.0,
+      1e-06,
+      0.0,
+      0.0
+     ],
+     "cpdis_tables": null,
+     "d2im_tables": null,
+     "footprint": [
+      3.5208,
+      -30.4179,
+      3.4792,
+      -30.4179,
+      3.4792,
+      -30.382099999999998,
+      3.5208,
+      -30.382099999999998
+     ]
+    },
+    {
+     "instrument": "nircam",
+     "field": "a2744",
+     "filter": "f277w",
+     "filename": "jw02561001001_02101_00002_nrcalong_crf",
+     "wcs_hash": "sha256:bcae73de104010c6c5bf70ddc4e7e8c6768b0d7a2850c760d66de2b4e63a5a2f",
+     "naxis1": 2048,
+     "naxis2": 2048,
+     "ctype1": "RA---TAN-SIP",
+     "ctype2": "DEC--TAN-SIP",
+     "crpix1": 1024.5,
+     "crpix2": 1024.5,
+     "crval1": 3.51,
+     "crval2": -30.4,
+     "cd1_1": -1.75e-05,
+     "cd1_2": 0.0,
+     "cd2_1": 0.0,
+     "cd2_2": 1.75e-05,
+     "a_order": 2,
+     "b_order": 2,
+     "sip_a": [
+      0.0,
+      0.0,
+      1e-06,
+      0.0,
+      2e-06,
+      0.0,
+      -1e-06,
+      0.0,
+      0.0
+     ],
+     "sip_b": [
+      0.0,
+      0.0,
+      3e-06,
+      0.0,
+      -1e-06,
+      0.0,
+      1e-06,
+      0.0,
+      0.0
+     ],
+     "cpdis_tables": null,
+     "d2im_tables": null,
+     "footprint": [
+      3.5307999999999997,
+      -30.4179,
+      3.4892,
+      -30.4179,
+      3.4892,
+      -30.382099999999998,
+      3.5307999999999997,
+      -30.382099999999998
      ]
     }
    ]

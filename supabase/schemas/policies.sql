@@ -1050,7 +1050,7 @@ CREATE POLICY "admin_update_exposures"
 
 
 -- =============================================================================
--- exposure_wcs, wcs_lookup_tables (admin-only; readers use the catalog views).
+-- exposure_wcs, wcs_lookup_tables, mosaic_manifests, mosaic_inputs (admin-only; readers use the catalog views).
 -- Rows are written once: no update or delete policy.
 -- =============================================================================
 
@@ -1076,6 +1076,30 @@ CREATE POLICY "admin_select_wcs_lookup_tables"
 DROP POLICY IF EXISTS "admin_insert_wcs_lookup_tables" ON wcs_lookup_tables;
 CREATE POLICY "admin_insert_wcs_lookup_tables"
   ON wcs_lookup_tables FOR INSERT TO authenticated
+  WITH CHECK ((SELECT public.is_admin()));
+
+ALTER TABLE mosaic_manifests ENABLE ROW LEVEL SECURITY;
+
+DROP POLICY IF EXISTS "admin_select_mosaic_manifests" ON mosaic_manifests;
+CREATE POLICY "admin_select_mosaic_manifests"
+  ON mosaic_manifests FOR SELECT TO authenticated
+  USING ((SELECT public.is_admin()));
+
+DROP POLICY IF EXISTS "admin_insert_mosaic_manifests" ON mosaic_manifests;
+CREATE POLICY "admin_insert_mosaic_manifests"
+  ON mosaic_manifests FOR INSERT TO authenticated
+  WITH CHECK ((SELECT public.is_admin()));
+
+ALTER TABLE mosaic_inputs ENABLE ROW LEVEL SECURITY;
+
+DROP POLICY IF EXISTS "admin_select_mosaic_inputs" ON mosaic_inputs;
+CREATE POLICY "admin_select_mosaic_inputs"
+  ON mosaic_inputs FOR SELECT TO authenticated
+  USING ((SELECT public.is_admin()));
+
+DROP POLICY IF EXISTS "admin_insert_mosaic_inputs" ON mosaic_inputs;
+CREATE POLICY "admin_insert_mosaic_inputs"
+  ON mosaic_inputs FOR INSERT TO authenticated
   WITH CHECK ((SELECT public.is_admin()));
 
 

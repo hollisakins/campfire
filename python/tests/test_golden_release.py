@@ -3,7 +3,10 @@ builder makes today, and they hold together as a reader would use them."""
 import hashlib
 import math
 
+import numpy as np
 import pytest
+
+from campfire.exposure_wcs import to_wcs
 
 from . import golden
 
@@ -77,3 +80,7 @@ def test_the_tree_verifies_and_reads_like_a_release(model):
         assert {tuple(str(v) for v in r) for r in inputs[key]} == {tuple(str(v) for v in r) for r in mosaics[key]}
         assert set(inputs['manifest_path']) <= set(files['path'])
         assert {'program_id', 'calibration_context', 'calibration_software_version'} <= set(inputs.colnames)
+        # the WCS each exposure was drizzled with, where it is recorded
+        with_wcs = [r for r in inputs if not np.ma.is_masked(r['crpix1'])]
+        assert {str(r['filter']) for r in with_wcs} == {'f277w'} and len(with_wcs) == 2
+        assert to_wcs(with_wcs[1]).all_pix2world(1023.5, 1023.5, 0)[0] == pytest.approx(3.51)

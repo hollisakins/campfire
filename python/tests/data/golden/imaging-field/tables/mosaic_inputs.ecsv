@@ -17,23 +17,42 @@
 # - {"name":"calibration_context","datatype":"string","description":"Reference-file context the exposure was calibrated with (for JWST, the CRDS context). Empty when the calibration records none."}
 # - {"name":"mosaic_pipeline_version","datatype":"string","description":"CAMPFIRE pipeline version that built the mosaic."}
 # - {"name":"manifest_path","datatype":"string","description":"Path of the mosaic's manifest file, which holds the full record (files.path)."}
+# - {"name":"naxis1","unit":"pix","datatype":"int64","description":"Width of the image."}
+# - {"name":"naxis2","unit":"pix","datatype":"int64","description":"Height of the image."}
+# - {"name":"ctype1","datatype":"string","description":"Projection of the first axis."}
+# - {"name":"ctype2","datatype":"string","description":"Projection of the second axis."}
+# - {"name":"crpix1","unit":"pix","datatype":"float64","description":"Reference pixel along the first axis, counted from 1."}
+# - {"name":"crpix2","unit":"pix","datatype":"float64","description":"Reference pixel along the second axis, counted from 1."}
+# - {"name":"crval1","unit":"deg","datatype":"float64","description":"Right ascension of the reference pixel (ICRS)."}
+# - {"name":"crval2","unit":"deg","datatype":"float64","description":"Declination of the reference pixel (ICRS)."}
+# - {"name":"cd1_1","unit":"deg/pix","datatype":"float64","description":"Element 1,1 of the linear transformation."}
+# - {"name":"cd1_2","unit":"deg/pix","datatype":"float64","description":"Element 1,2 of the linear transformation."}
+# - {"name":"cd2_1","unit":"deg/pix","datatype":"float64","description":"Element 2,1 of the linear transformation."}
+# - {"name":"cd2_2","unit":"deg/pix","datatype":"float64","description":"Element 2,2 of the linear transformation."}
+# - {"name":"a_order","datatype":"int64","description":"Order of the SIP distortion along the first axis. Empty without one."}
+# - {"name":"b_order","datatype":"int64","description":"Order of the SIP distortion along the second axis. Empty without one."}
+# - {"name":"sip_a","datatype":"string","description":"SIP coefficients of the first axis: A_p_q is element p * (a_order + 1) + q, counted from 0."}
+# - {"name":"sip_b","datatype":"string","description":"SIP coefficients of the second axis: B_p_q is element p * (b_order + 1) + q, counted from 0."}
+# - {"name":"cpdis_tables","datatype":"string","description":"Lookup tables of the distortion the polynomial leaves, one per axis, NULL for an axis without one (HST ACS only; wcs_lookup_tables.table_id)."}
+# - {"name":"d2im_tables","datatype":"string","description":"Lookup tables of the detector-to-image correction, one per axis, NULL for an axis without one (HST ACS only; wcs_lookup_tables.table_id)."}
+# - {"name":"footprint","unit":"deg","datatype":"string","description":"Outline of the image on the sky: the right ascension and declination of 32 points around its edge (8 a side, which follow the distortion). footprint_distance(footprint, ra, dec) is the distance in degrees from a position to it, 0 inside."}
 # meta: {"release":"a2744-v0.1","table":"mosaic_inputs","data_model":"imaging-field/1"}
 # schema: astropy-2.0
-instrument,field,tile,filter,pixel_scale,epoch,exposure,visit,detector,date_obs,program_id,calibration_software_version,calibration_context,mosaic_pipeline_version,manifest_path
-miri,a2744,full,f770w,60mas,,jw02561003001_02101_00001_mirimage_crf.fits,jw02561003001,mirimage,2022-11-03,02561,1.14.0,jwst_1210.pmap,2.3.0,miri/a2744/f770w/mosaic_miri_f770w_a2744_60mas_full_manifest.json
-miri,a2744,full,f770w,60mas,,jw02561003001_02101_00002_mirimage_crf.fits,jw02561003001,mirimage,2022-11-03,02561,1.14.0,jwst_1210.pmap,2.3.0,miri/a2744/f770w/mosaic_miri_f770w_a2744_60mas_full_manifest.json
-nircam,a2744,full,f200w,30mas,,jw02561001001_02101_00001_nrcalong_crf.fits,jw02561001001,nrcalong,2022-11-01,02561,1.14.0,jwst_1210.pmap,2.3.0,nircam/a2744/f200w/mosaic_nircam_f200w_a2744_30mas_full_manifest.json
-nircam,a2744,full,f200w,30mas,,jw02561001001_02101_00002_nrcalong_crf.fits,jw02561001001,nrcalong,2022-11-01,02561,1.14.0,jwst_1210.pmap,2.3.0,nircam/a2744/f200w/mosaic_nircam_f200w_a2744_30mas_full_manifest.json
-nircam,a2744,full,f200w,30mas,,jw02561001001_02101_00003_nrcalong_crf.fits,jw02561001001,nrcalong,2022-11-01,02561,1.14.0,jwst_1210.pmap,2.3.0,nircam/a2744/f200w/mosaic_nircam_f200w_a2744_30mas_full_manifest.json
-nircam,a2744,full,f200w,30mas,,jw02561002001_02101_00001_nrcalong_crf.fits,jw02561002001,nrcalong,2022-11-02,02561,1.14.0,jwst_1210.pmap,2.3.0,nircam/a2744/f200w/mosaic_nircam_f200w_a2744_30mas_full_manifest.json
-nircam,a2744,full,f200w,30mas,,jw02561002001_02101_00002_nrcalong_crf.fits,jw02561002001,nrcalong,2022-11-02,02561,1.14.0,jwst_1210.pmap,2.3.0,nircam/a2744/f200w/mosaic_nircam_f200w_a2744_30mas_full_manifest.json
-nircam,a2744,full,f200w,30mas,,jw02561002001_02101_00003_nrcalong_crf.fits,jw02561002001,nrcalong,2022-11-02,02561,1.14.0,jwst_1210.pmap,2.3.0,nircam/a2744/f200w/mosaic_nircam_f200w_a2744_30mas_full_manifest.json
-nircam,a2744,full,f200w,30mas,2022nov,jw02561001001_02101_00001_nrcalong_crf.fits,jw02561001001,nrcalong,2022-11-01,02561,1.14.0,jwst_1210.pmap,2.3.0,nircam/a2744/f200w/mosaic_nircam_f200w_a2744_30mas_full_2022nov_manifest.json
-nircam,a2744,full,f200w,30mas,2022nov,jw02561001001_02101_00002_nrcalong_crf.fits,jw02561001001,nrcalong,2022-11-01,02561,1.14.0,jwst_1210.pmap,2.3.0,nircam/a2744/f200w/mosaic_nircam_f200w_a2744_30mas_full_2022nov_manifest.json
-nircam,a2744,full,f200w,30mas,2022nov,jw02561001001_02101_00003_nrcalong_crf.fits,jw02561001001,nrcalong,2022-11-01,02561,1.14.0,jwst_1210.pmap,2.3.0,nircam/a2744/f200w/mosaic_nircam_f200w_a2744_30mas_full_2022nov_manifest.json
-nircam,a2744,full,f277w,30mas,,jw02561001001_02101_00001_nrcalong_crf.fits,jw02561001001,nrcalong,2022-11-01,02561,1.14.0,jwst_1210.pmap,2.3.0,nircam/a2744/f277w/mosaic_nircam_f277w_a2744_30mas_full_manifest.json
-nircam,a2744,full,f277w,30mas,,jw02561001001_02101_00002_nrcalong_crf.fits,jw02561001001,nrcalong,2022-11-01,02561,1.14.0,jwst_1210.pmap,2.3.0,nircam/a2744/f277w/mosaic_nircam_f277w_a2744_30mas_full_manifest.json
-nircam,a2744,full,f277w,30mas,,jw02561001001_02101_00003_nrcalong_crf.fits,jw02561001001,nrcalong,2022-11-01,02561,1.14.0,jwst_1210.pmap,2.3.0,nircam/a2744/f277w/mosaic_nircam_f277w_a2744_30mas_full_manifest.json
-nircam,a2744,full,f277w,30mas,,jw02561002001_02101_00001_nrcalong_crf.fits,jw02561002001,nrcalong,2022-11-02,02561,1.14.0,jwst_1210.pmap,2.3.0,nircam/a2744/f277w/mosaic_nircam_f277w_a2744_30mas_full_manifest.json
-nircam,a2744,full,f277w,30mas,,jw02561002001_02101_00002_nrcalong_crf.fits,jw02561002001,nrcalong,2022-11-02,02561,1.14.0,jwst_1210.pmap,2.3.0,nircam/a2744/f277w/mosaic_nircam_f277w_a2744_30mas_full_manifest.json
-nircam,a2744,full,f277w,30mas,,jw02561002001_02101_00003_nrcalong_crf.fits,jw02561002001,nrcalong,2022-11-02,02561,1.14.0,jwst_1210.pmap,2.3.0,nircam/a2744/f277w/mosaic_nircam_f277w_a2744_30mas_full_manifest.json
+instrument,field,tile,filter,pixel_scale,epoch,exposure,visit,detector,date_obs,program_id,calibration_software_version,calibration_context,mosaic_pipeline_version,manifest_path,naxis1,naxis2,ctype1,ctype2,crpix1,crpix2,crval1,crval2,cd1_1,cd1_2,cd2_1,cd2_2,a_order,b_order,sip_a,sip_b,cpdis_tables,d2im_tables,footprint
+miri,a2744,full,f770w,60mas,,jw02561003001_02101_00001_mirimage_crf.fits,jw02561003001,mirimage,2022-11-03,02561,1.14.0,jwst_1210.pmap,2.3.0,miri/a2744/f770w/mosaic_miri_f770w_a2744_60mas_full_manifest.json,,,,,,,,,,,,,,,,,,,
+miri,a2744,full,f770w,60mas,,jw02561003001_02101_00002_mirimage_crf.fits,jw02561003001,mirimage,2022-11-03,02561,1.14.0,jwst_1210.pmap,2.3.0,miri/a2744/f770w/mosaic_miri_f770w_a2744_60mas_full_manifest.json,,,,,,,,,,,,,,,,,,,
+nircam,a2744,full,f200w,30mas,,jw02561001001_02101_00001_nrcalong_crf.fits,jw02561001001,nrcalong,2022-11-01,02561,1.14.0,jwst_1210.pmap,2.3.0,nircam/a2744/f200w/mosaic_nircam_f200w_a2744_30mas_full_manifest.json,,,,,,,,,,,,,,,,,,,
+nircam,a2744,full,f200w,30mas,,jw02561001001_02101_00002_nrcalong_crf.fits,jw02561001001,nrcalong,2022-11-01,02561,1.14.0,jwst_1210.pmap,2.3.0,nircam/a2744/f200w/mosaic_nircam_f200w_a2744_30mas_full_manifest.json,,,,,,,,,,,,,,,,,,,
+nircam,a2744,full,f200w,30mas,,jw02561001001_02101_00003_nrcalong_crf.fits,jw02561001001,nrcalong,2022-11-01,02561,1.14.0,jwst_1210.pmap,2.3.0,nircam/a2744/f200w/mosaic_nircam_f200w_a2744_30mas_full_manifest.json,,,,,,,,,,,,,,,,,,,
+nircam,a2744,full,f200w,30mas,,jw02561002001_02101_00001_nrcalong_crf.fits,jw02561002001,nrcalong,2022-11-02,02561,1.14.0,jwst_1210.pmap,2.3.0,nircam/a2744/f200w/mosaic_nircam_f200w_a2744_30mas_full_manifest.json,,,,,,,,,,,,,,,,,,,
+nircam,a2744,full,f200w,30mas,,jw02561002001_02101_00002_nrcalong_crf.fits,jw02561002001,nrcalong,2022-11-02,02561,1.14.0,jwst_1210.pmap,2.3.0,nircam/a2744/f200w/mosaic_nircam_f200w_a2744_30mas_full_manifest.json,,,,,,,,,,,,,,,,,,,
+nircam,a2744,full,f200w,30mas,,jw02561002001_02101_00003_nrcalong_crf.fits,jw02561002001,nrcalong,2022-11-02,02561,1.14.0,jwst_1210.pmap,2.3.0,nircam/a2744/f200w/mosaic_nircam_f200w_a2744_30mas_full_manifest.json,,,,,,,,,,,,,,,,,,,
+nircam,a2744,full,f200w,30mas,2022nov,jw02561001001_02101_00001_nrcalong_crf.fits,jw02561001001,nrcalong,2022-11-01,02561,1.14.0,jwst_1210.pmap,2.3.0,nircam/a2744/f200w/mosaic_nircam_f200w_a2744_30mas_full_2022nov_manifest.json,,,,,,,,,,,,,,,,,,,
+nircam,a2744,full,f200w,30mas,2022nov,jw02561001001_02101_00002_nrcalong_crf.fits,jw02561001001,nrcalong,2022-11-01,02561,1.14.0,jwst_1210.pmap,2.3.0,nircam/a2744/f200w/mosaic_nircam_f200w_a2744_30mas_full_2022nov_manifest.json,,,,,,,,,,,,,,,,,,,
+nircam,a2744,full,f200w,30mas,2022nov,jw02561001001_02101_00003_nrcalong_crf.fits,jw02561001001,nrcalong,2022-11-01,02561,1.14.0,jwst_1210.pmap,2.3.0,nircam/a2744/f200w/mosaic_nircam_f200w_a2744_30mas_full_2022nov_manifest.json,,,,,,,,,,,,,,,,,,,
+nircam,a2744,full,f277w,30mas,,jw02561001001_02101_00001_nrcalong_crf.fits,jw02561001001,nrcalong,2022-11-01,02561,1.14.0,jwst_1210.pmap,2.3.0,nircam/a2744/f277w/mosaic_nircam_f277w_a2744_30mas_full_manifest.json,2048,2048,RA---TAN-SIP,DEC--TAN-SIP,1024.5,1024.5,3.5,-30.4,-0.0000175,0,0,0.0000175,2,2,"0,0,0.000001,0,0.000002,0,-0.000001,0,0","0,0,0.000003,0,-0.000001,0,0.000001,0,0",,,"3.5208,-30.4179,3.4792,-30.4179,3.4792,-30.382099999999998,3.5208,-30.382099999999998"
+nircam,a2744,full,f277w,30mas,,jw02561001001_02101_00002_nrcalong_crf.fits,jw02561001001,nrcalong,2022-11-01,02561,1.14.0,jwst_1210.pmap,2.3.0,nircam/a2744/f277w/mosaic_nircam_f277w_a2744_30mas_full_manifest.json,2048,2048,RA---TAN-SIP,DEC--TAN-SIP,1024.5,1024.5,3.51,-30.4,-0.0000175,0,0,0.0000175,2,2,"0,0,0.000001,0,0.000002,0,-0.000001,0,0","0,0,0.000003,0,-0.000001,0,0.000001,0,0",,,"3.5307999999999997,-30.4179,3.4892,-30.4179,3.4892,-30.382099999999998,3.5307999999999997,-30.382099999999998"
+nircam,a2744,full,f277w,30mas,,jw02561001001_02101_00003_nrcalong_crf.fits,jw02561001001,nrcalong,2022-11-01,02561,1.14.0,jwst_1210.pmap,2.3.0,nircam/a2744/f277w/mosaic_nircam_f277w_a2744_30mas_full_manifest.json,,,,,,,,,,,,,,,,,,,
+nircam,a2744,full,f277w,30mas,,jw02561002001_02101_00001_nrcalong_crf.fits,jw02561002001,nrcalong,2022-11-02,02561,1.14.0,jwst_1210.pmap,2.3.0,nircam/a2744/f277w/mosaic_nircam_f277w_a2744_30mas_full_manifest.json,,,,,,,,,,,,,,,,,,,
+nircam,a2744,full,f277w,30mas,,jw02561002001_02101_00002_nrcalong_crf.fits,jw02561002001,nrcalong,2022-11-02,02561,1.14.0,jwst_1210.pmap,2.3.0,nircam/a2744/f277w/mosaic_nircam_f277w_a2744_30mas_full_manifest.json,,,,,,,,,,,,,,,,,,,
+nircam,a2744,full,f277w,30mas,,jw02561002001_02101_00003_nrcalong_crf.fits,jw02561002001,nrcalong,2022-11-02,02561,1.14.0,jwst_1210.pmap,2.3.0,nircam/a2744/f277w/mosaic_nircam_f277w_a2744_30mas_full_manifest.json,,,,,,,,,,,,,,,,,,,

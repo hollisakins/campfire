@@ -6,10 +6,13 @@ import json
 import tarfile
 
 import pytest
+from astropy.table import Table
 
 from campfire import dr_bundle as B
+from campfire.exposure_wcs import read_wcs, to_wcs
 
 from .fakes import FakePostgrest
+from .test_exposure_wcs import exposure, sky
 
 TAG = 'nirspec-v1.0'
 
@@ -216,6 +219,11 @@ def test_a_field_bundle_holds_the_fields_file_list():
                                    'center_dec': 2.2, 'filters': ['f444w', 'f770w'], 'tiles': ['full'], 'epochs': [],
                                    'jwst_program_ids': [1727, 6585], 'hst_program_ids': [9822],
                                    'roman_program_ids': [], 'coverage_area_arcmin2': 148.4, 'config': {'x': 1}}]
+    solution = read_wcs(exposure(lookup=True))
+    client.tables['exposure_wcs'] = [
+        {'instrument': 'nircam', 'field': 'cosmos', 'filter': 'f444w', 'filename': 'jw01727002001_02101_00002_nrcalong_crf',
+         'wcs_hash': h, **wcs.row} for h, wcs in (('x', solution), ('later', read_wcs(exposure(CRVAL1=1.0))))]
+    client.tables['wcs_lookup_tables'] = [{**t, 'created_at': 'now'} for t in solution.tables.values()]
     got = _members(B.assemble(rel, B.collect_members(client, s3, 'data', rel)))
     root = 'campfire-cosmos-v1.3/'
     assert root + 'tables/files.ecsv' in got and root + 'tables/objects.ecsv' not in got
@@ -230,8 +238,8 @@ def test_a_field_bundle_holds_the_fields_file_list():
     assert ',nircam_layout,nircam,' in files[-3]
     # the mosaics table: one row per mosaic, built from the file list, in both formats
     assert [t['file'] for t in record['tables']] == ['tables/files.ecsv', 'tables/mosaics.ecsv', 'tables/mosaic_inputs.ecsv',
-                                                    'tables/fields.ecsv']
-    assert record['tables'][1]['rows'] == 2 and record['tables'][2]['rows'] == 2 and record['tables'][3]['rows'] == 1
+                                                    'tables/wcs_lookup_tables.ecsv', 'tables/fields.ecsv']
+    assert [t['rows'] for t in record['tables'][1:]] == [2, 2, 4, 1]
     # the field as it was frozen with the release: its center under the model's names, its lists as text
     fields = got[root + 'tables/fields.ecsv'].decode().splitlines()
     assert fields[-2:] == ['field,display_name,ra,dec,filters,tiles,epochs,jwst_program_ids,hst_program_ids,roman_program_ids,coverage_area_arcmin2',
@@ -241,7 +249,16 @@ def test_a_field_bundle_holds_the_fields_file_list():
     assert inputs[-3].startswith('instrument,field,tile,filter,pixel_scale,epoch,exposure,visit,detector,date_obs,program_id,'
                                  'calibration_software_version,calibration_context,')
     assert inputs[-2] == ('nircam,cosmos,full,f444w,30mas,,jw01727002001_02101_00001_nrcalong_crf.fits,jw01727002001,nrcalong,,,,,2.3.0,'
-                          'nircam/cosmos/f444w/mosaic_nircam_f444w_cosmos_30mas_full_manifest.json')
+                          'nircam/cosmos/f444w/mosaic_nircam_f444w_cosmos_30mas_full_manifest.json' + ',' * 19)   # no WCS recorded
+    # the WCS an exposure was drizzled with, whole: a reader of either format makes the same one of it
+    want = sky(to_wcs(*solution))
+    for ext, fmt in (('ecsv', 'ascii.ecsv'), ('fits', 'fits')):
+        read = [Table.read(io.BytesIO(got[f'{root}tables/{t}.{ext}']), format=fmt) for t in ('mosaic_inputs', 'wcs_lookup_tables')]
+        [row] = [r for r in read[0] if '_00002_' in str(r['exposure'])]
+        lookup = {str(t['table_id']): t for t in read[1]}
+        assert abs(sky(to_wcs(row, lookup)) - want).max() < 1e-12, ext
+        with pytest.raises(ValueError, match='no recorded WCS'):
+            to_wcs([r for r in read[0] if '_00001_' in str(r['exposure'])][0], lookup)
     assert ',2023-01-05,01727,1.14.0,jwst_1210.pmap,2.3.0,' in inputs[-1] and root + 'tables/mosaic_inputs.fits' in got
     # a manifest that is not the frozen bytes, or not archived, stops the bundle
     s3.objects[mkey] = manifest + b' '

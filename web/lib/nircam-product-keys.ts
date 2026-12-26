@@ -48,3 +48,11 @@ export function alignCatalogName(storageKey: string): string {
 export function expmapPlotKey(instrument: string, filter: string): string {
   return `${instrument}/${filter}`;
 }
+
+/** Address of a live mosaic's list of exposures (api/imaging/mosaic-inputs). An
+ *  epoch that is the full mosaic under another name has a list of its own. */
+export function mosaicInputsHref(m: { instrument: string; field: string; tile: string | null; filter: string; pixel_scale: string | null; epoch?: string }): string {
+  const q = new URLSearchParams({ instrument: m.instrument, field: m.field, tile: m.tile ?? '', filter: m.filter, pixel_scale: m.pixel_scale ?? '' });
+  if (m.epoch) q.set('epoch', m.epoch);
+  return `/api/imaging/mosaic-inputs?${q}`;
+}

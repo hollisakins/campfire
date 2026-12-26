@@ -744,6 +744,40 @@ isOneToOne: false
                   Relationships: [
                     
                   ]
+                },"mosaic_inputs": {
+                  Row: {
+                    "calibration_context": string | null,"calibration_software_version": string | null,"date_obs": string | null,"detector": string | null,"filename": string,"manifest_hash": string,"program_id": string | null,"visit": string | null,"wcs_hash": string | null
+                  }
+                  ComputedFields: never
+                  Insert: {
+                    "calibration_context"?: string | null,"calibration_software_version"?: string | null,"date_obs"?: string | null,"detector"?: string | null,"filename": string,"manifest_hash": string,"program_id"?: string | null,"visit"?: string | null,"wcs_hash"?: string | null
+                  }
+                  Update: {
+                    "calibration_context"?: string | null,"calibration_software_version"?: string | null,"date_obs"?: string | null,"detector"?: string | null,"filename"?: string,"manifest_hash"?: string,"program_id"?: string | null,"visit"?: string | null,"wcs_hash"?: string | null
+                  }
+                  Relationships: [
+                    {
+      foreignKeyName: "mosaic_inputs_manifest_hash_fkey"
+      columns: ["manifest_hash"]
+isOneToOne: false
+      referencedRelation: "mosaic_manifests"
+      referencedColumns: ["manifest_hash"]
+    }
+                  ]
+                },"mosaic_manifests": {
+                  Row: {
+                    "created_at": string,"epoch": string,"field": string,"filter": string,"instrument": string,"manifest_hash": string,"pipeline_version": string | null,"pixel_scale": string,"storage_key": string,"tile": string
+                  }
+                  ComputedFields: never
+                  Insert: {
+                    "created_at"?: string,"epoch"?: string,"field": string,"filter": string,"instrument": string,"manifest_hash": string,"pipeline_version"?: string | null,"pixel_scale": string,"storage_key": string,"tile": string
+                  }
+                  Update: {
+                    "created_at"?: string,"epoch"?: string,"field"?: string,"filter"?: string,"instrument"?: string,"manifest_hash"?: string,"pipeline_version"?: string | null,"pixel_scale"?: string,"storage_key"?: string,"tile"?: string
+                  }
+                  Relationships: [
+                    
+                  ]
                 },"mosaics": {
                   Row: {
                     "created_at": string | null,"deploy_status": string,"deployment_id": number | null,"epoch": string,"extension": string,"field": string,"file_path": string,"file_size": number | null,"filter": string,"instrument": string,"mosaic_id": number,"pixel_scale": string,"tile": string

@@ -92,7 +92,7 @@ The matches of objects to external photometric catalogs, their photometry and ph
 
 <!-- /live -->
 
-An imaging release has `mosaics` (one row per instrument, tile, filter, pixel scale and epoch, with the path of each image), `mosaic_inputs` (one row per exposure that went into a mosaic), `fields` (the field's center, filters, tiles, epochs and JWST programs) and `files`.
+An imaging release has `mosaics` (one row per instrument, tile, filter, pixel scale and epoch, with the path of each image), `mosaic_inputs` (one row per exposure that went into a mosaic, with the WCS it was drizzled with), `fields` (the field's center, filters, tiles, epochs and JWST programs) and `files`. A release with HST ACS mosaics also has `wcs_lookup_tables`, the distortion tables that the WCS of their exposures names.
 
 In every table `object_id` and `spectrum_id` are numbers and `object_name` and `spectrum_name` are names. The units and descriptions of every column are in the archive's `docs/data-model.md` and in each ECSV header.
 

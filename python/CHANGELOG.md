@@ -28,6 +28,11 @@ pip install campfire-jwst==X.Y.Z
   astropy WCS of one without downloading it. Both read the new SQL tables
   `exposures` and `wcs_lookup_tables`. Deploys of imaging record the WCS and
   exposure time of every exposure (#309).
+- **What each mosaic was built from, with the WCS of every exposure.** The new
+  SQL table `mosaic_inputs` lists the exposures of each live mosaic and the WCS
+  each was drizzled with; an imaging release's `mosaic_inputs` table has the
+  same columns. `cf.exposure_wcs(row)` takes a row of either. Deploys of imaging
+  record it (#562).
 - **An account that reads the data releases only is told so.** Where a server
   keeps the live catalog to internal accounts, `campfire sync` and
   `campfire pull` stop with the server's message, and the client raises
