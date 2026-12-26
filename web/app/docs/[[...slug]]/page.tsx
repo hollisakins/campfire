@@ -1,4 +1,5 @@
 import React from 'react';
+import type { Metadata } from 'next';
 import Link from 'next/link';
 import { notFound } from 'next/navigation';
 import { ChevronRight } from 'lucide-react';
@@ -73,6 +74,11 @@ export function generateStaticParams(): { slug: string[] }[] {
     // and /docs/overview, which the sidebar and prev/next links still use.
     slug === 'overview' ? [{ slug: [] }, { slug: ['overview'] }] : [{ slug: slug.split('/') }],
   );
+}
+
+export async function generateMetadata({ params }: { params: Promise<{ slug?: string[] }> }): Promise<Metadata> {
+  const doc = findDocBySlug((await params).slug?.join('/') || 'overview');
+  return { title: doc && doc.slug !== 'overview' ? `${doc.title} - CAMPFIRE docs` : 'CAMPFIRE docs' };
 }
 
 export default async function DocsPage({ params }: { params: Promise<{ slug?: string[] }> }) {

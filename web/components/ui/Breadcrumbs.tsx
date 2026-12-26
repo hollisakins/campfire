@@ -26,8 +26,8 @@ export const Breadcrumbs: React.FC<BreadcrumbsProps> = ({ items, className = '' 
   // The row also carries the version control (live or a release) on the pages
   // that can be browsed under a release: one place for it across the site.
   return (
-    <div className={`flex min-h-[34px] items-center justify-between gap-4 ${className}`}>
-    <nav className="flex items-center space-x-2 text-sm">
+    <div className={`flex min-h-[34px] flex-wrap items-center justify-between gap-x-4 gap-y-2 ${className}`}>
+    <nav className="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1 text-sm">
       {items.map((item, index) => {
         const isLast = index === items.length - 1;
 
@@ -41,12 +41,12 @@ export const Breadcrumbs: React.FC<BreadcrumbsProps> = ({ items, className = '' 
                 {item.label}
               </Link>
             ) : (
-              <span className={isLast ? 'text-text-primary font-medium' : 'text-text-secondary'}>
+              <span className={`min-w-0 [overflow-wrap:anywhere] ${isLast ? 'text-text-primary font-medium' : 'text-text-secondary'}`}>
                 {item.label}
               </span>
             )}
             {!isLast && (
-              <ChevronRight className="w-4 h-4 text-text-secondary dark:text-text-tertiary" />
+              <ChevronRight className="w-4 h-4 flex-shrink-0 text-text-secondary dark:text-text-tertiary" />
             )}
           </React.Fragment>
         );

@@ -87,7 +87,7 @@ export const DownloadButtons: React.FC<DownloadButtonsProps> = ({ spectra, targe
         ) : (
           <>
             <Download className="w-4 h-4 mr-2" />
-            Download All ({spectra.length} files)
+            {spectra.length === 1 ? 'Download FITS' : `Download All (${spectra.length} files)`}
           </>
         )}
       </Button>

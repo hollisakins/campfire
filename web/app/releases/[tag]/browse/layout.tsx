@@ -1,12 +1,17 @@
+import type { Metadata } from 'next';
 import { notFound } from 'next/navigation';
 import { SignInPrompt } from '@/components/sources/SignInPrompt';
 import { releaseReadable } from '@/lib/dr-releases';
 import { getReadableRelease } from '@/lib/server/dr-releases';
-import { releaseDataViewer } from '../../gate';
+import { releaseDataViewer, releaseTitle } from '../../gate';
 
 export const dynamic = 'force-dynamic';
 
 const TAG_RE = /^[A-Za-z0-9][A-Za-z0-9._-]{1,63}$/;
+
+export async function generateMetadata({ params }: { params: Promise<{ tag: string }> }): Promise<Metadata> {
+  return { title: `${await releaseTitle(decodeURIComponent((await params).tag))} - CAMPFIRE` };
+}
 
 /**
  * /releases/<tag>/browse: a release's own browser. The address names the

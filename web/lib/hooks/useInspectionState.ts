@@ -228,6 +228,9 @@ export function useInspectionState(
         );
       }
 
+      // The lists that show this object's redshift and quality.
+      for (const key of ['spectra', 'listDetail']) void queryClient.invalidateQueries({ queryKey: [key] });
+
       // Read post-trigger state from the server response: the
       // pin_redshift_on_signoff trigger may have promoted redshift_auto into
       // redshift_inspected and set inspected_used_auto=true if the user

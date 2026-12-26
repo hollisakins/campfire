@@ -13,6 +13,6 @@ CAMPFIRE, the COSMOS Archive of Multi-Program, multi-Field, multi-Instrument Red
 
 ## Getting help
 
-Questions, problems, or feature requests can be reported as [GitHub issues](https://github.com/hollisakins/campfire/issues). Users may also join the CAMPFIRE [slack](TBD), for faster responses to questions and to receive updates on new developments. 
+Questions, problems, or feature requests can be reported as [GitHub issues](https://github.com/hollisakins/campfire/issues). Users may also join the CAMPFIRE [Slack](/slack) for faster responses to questions and to receive updates on new developments. 
 
 CAMPFIRE is developed and maintained by Hollis Akins (Princeton) and Anthony Taylor (UT Austin).

@@ -102,6 +102,11 @@ function SpectraPageContent() {
     }
   }, [spectraResult]);
 
+  // An address past the last page shows the last one.
+  useEffect(() => {
+    if (!isFetching && totalPages > 0 && page > totalPages) setPage(totalPages);
+  }, [isFetching, totalPages, page]);
+
   // Show skeletons whenever fetching (including on filter changes)
   // useTransition keeps inputs responsive during state updates
   const loading = isFetching;
@@ -216,7 +221,7 @@ function SpectraPageContent() {
       />
 
       {/* Page Header — pinned-objects bucket sits top-right, opposite the title */}
-      <div className="mb-6 flex items-start justify-between gap-4">
+      <div className="mb-6 flex flex-wrap items-start justify-between gap-x-4 gap-y-2">
         <div>
           <h1 className="text-2xl font-bold text-text-primary mb-2">NIRSpec Spectra</h1>
           <p className="text-text-secondary">

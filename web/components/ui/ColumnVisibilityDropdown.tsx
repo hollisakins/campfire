@@ -1,6 +1,6 @@
 'use client';
 
-import React, { useState, useRef, useEffect } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Columns3, ChevronDown, RotateCcw, Check, Eye } from 'lucide-react';
 
 export interface ColumnDefinition {
@@ -174,32 +174,32 @@ export function useColumnVisibility(
   columns: ColumnDefinition[],
   storageKey: string = 'campfire-column-visibility'
 ): [Record<string, boolean>, (visibility: Record<string, boolean>) => void] {
-  const [visibility, setVisibility] = useState<Record<string, boolean>>(() => {
-    // SSR-safe: return defaults on server
-    if (typeof window === 'undefined') {
-      return getDefaultColumnVisibility(columns);
-    }
+  // What was chosen, by storage key: one table shows several views, each with its own columns.
+  const [chosen, setChosen] = useState<Record<string, Record<string, boolean>>>({});
+  const stored = useMemo(() => storedVisibility(storageKey), [storageKey]);
+  const saved = chosen[storageKey] ?? stored;
+  const visibility = useMemo(() => {
+    const out = getDefaultColumnVisibility(columns);
+    for (const c of columns) if (!c.alwaysVisible && c.id in saved) out[c.id] = saved[c.id];
+    return out;
+  }, [columns, saved]);
 
-    // Try to load from localStorage
+  const choose = useCallback((next: Record<string, boolean>) => {
+    const all = { ...saved, ...next }; // a column this source lacks keeps its choice
+    setChosen((prev) => ({ ...prev, [storageKey]: all }));
     try {
-      const stored = localStorage.getItem(storageKey);
-      if (stored) {
-        const parsed = JSON.parse(stored);
-        // Merge with defaults to handle new columns
-        const defaults = getDefaultColumnVisibility(columns);
-        return { ...defaults, ...parsed };
-      }
+      localStorage.setItem(storageKey, JSON.stringify(all));
     } catch {}
+  }, [saved, storageKey]);
 
-    return getDefaultColumnVisibility(columns);
-  });
+  return [visibility, choose];
+}
 
-  // Save to localStorage on change
-  useEffect(() => {
-    try {
-      localStorage.setItem(storageKey, JSON.stringify(visibility));
-    } catch {}
-  }, [visibility, storageKey]);
-
-  return [visibility, setVisibility];
+function storedVisibility(storageKey: string): Record<string, boolean> {
+  if (typeof window === 'undefined') return {};
+  try {
+    return JSON.parse(localStorage.getItem(storageKey) ?? '{}') ?? {};
+  } catch {
+    return {};
+  }
 }

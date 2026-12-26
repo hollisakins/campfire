@@ -155,7 +155,7 @@ export function FiltersModal({
         className="absolute left-1/2 top-1/2 -translate-x-1/2 -translate-y-1/2 w-[min(880px,94vw)] max-h-[88vh] flex flex-col bg-background border border-border rounded-2xl shadow-2xl overflow-hidden"
       >
         {/* Header */}
-        <div className="flex items-center gap-2 px-5 py-3 border-b border-border bg-surface-2">
+        <div className="flex items-center gap-2 px-3 sm:px-5 py-3 border-b border-border bg-surface-2">
           <h2 className="text-base font-semibold text-text-primary">{title}</h2>
           {notice && (
             <span className={`inline-flex items-center gap-1 text-xs ${notice.error ? 'text-red-500' : 'text-text-secondary'}`}>
@@ -163,11 +163,11 @@ export function FiltersModal({
             </span>
           )}
           <span className="flex-1" />
-          <button type="button" onClick={copyQuery} className={`${BTN} inline-flex items-center gap-1.5 py-1.5`} title="Copy the query to the clipboard">
-            <Copy className="w-3.5 h-3.5" /> Copy
+          <button type="button" onClick={copyQuery} className={`${BTN} inline-flex items-center gap-1.5 py-1.5`} title="Copy the query to the clipboard" aria-label="Copy">
+            <Copy className="w-3.5 h-3.5" /> <span className="hidden sm:inline">Copy</span>
           </button>
-          <button type="button" onClick={pasteQuery} className={`${BTN} inline-flex items-center gap-1.5 py-1.5`} title="Replace the conditions with the query on the clipboard">
-            <ClipboardPaste className="w-3.5 h-3.5" /> Paste
+          <button type="button" onClick={pasteQuery} className={`${BTN} inline-flex items-center gap-1.5 py-1.5`} title="Replace the conditions with the query on the clipboard" aria-label="Paste">
+            <ClipboardPaste className="w-3.5 h-3.5" /> <span className="hidden sm:inline">Paste</span>
           </button>
           <button type="button" onClick={() => setDraft((d) => ({ ...DEFAULT_FILTERS, search: d.search, search_scope: d.search_scope }))} disabled={conditionCount === 0} className={BTN}>
             Clear

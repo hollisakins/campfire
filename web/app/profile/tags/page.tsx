@@ -4,6 +4,7 @@ import React, { useState } from 'react';
 import Link from 'next/link';
 import { SignInLink } from '@/components/auth/SignInLink';
 import { useRouter } from 'next/navigation';
+import { useQueryClient } from '@tanstack/react-query';
 import { Breadcrumbs } from '@/components/ui/Breadcrumbs';
 import { Card } from '@/components/ui/Card';
 import { Button } from '@/components/ui/Button';
@@ -27,6 +28,7 @@ import {
 
 export default function MyListsPage() {
   const router = useRouter();
+  const queryClient = useQueryClient();
   const { user, userProfile, loading: authLoading } = useAuth();
   const canComment = !!userProfile?.can_comment;
 
@@ -47,6 +49,10 @@ export default function MyListsPage() {
     if (result.error) {
       alert(result.error);
     } else {
+      queryClient.removeQueries({ queryKey: ['listDetail', list.slug] });
+      for (const key of ['listsOverview', 'listsMembership', 'availableLists']) {
+        queryClient.invalidateQueries({ queryKey: [key] });
+      }
       refetch();
     }
     setDeletingId(null);

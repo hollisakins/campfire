@@ -1,16 +1,30 @@
 'use client';
 
-import React, { useState, useRef, useEffect } from 'react';
+import React, { Suspense, useState, useRef, useEffect } from 'react';
 import Link from 'next/link';
 import { SignInLink } from '@/components/auth/SignInLink';
-import { usePathname } from 'next/navigation';
+import { usePathname, useSearchParams } from 'next/navigation';
 import { LogOut, User, Shield, Sun, Moon, Monitor, ChevronDown, Menu, X } from 'lucide-react';
 import { Logo } from '@/components/brand/Logo';
 import { useAuth } from '@/lib/contexts/AuthContext';
 import { useTheme } from '@/lib/contexts/ThemeContext';
 import { drPagesInNav, drPagesMode } from '@/lib/dr-pages';
+import { useReleases } from '@/lib/hooks/useReleases';
+import { navSection, releaseTagOf, type NavSection } from '@/lib/nav-section';
 
-type NavLink = { href: string; label: string; live?: boolean; children?: { href: string; label: string }[] };
+type NavLink = { href: string; label: string; section: NavSection; live?: boolean; children?: { href: string; label: string }[] };
+
+/** Tells the header which section the page is in. Apart, for the suspense that reading the query needs. */
+function SectionProbe({ onSection }: { onSection: (section: NavSection | null) => void }) {
+  const pathname = usePathname();
+  const scopeParam = useSearchParams().get('scope');
+  const { user } = useAuth();
+  const tag = releaseTagOf(pathname);
+  const { data } = useReleases(!!user && tag !== null);
+  const section = navSection(pathname, scopeParam, data?.releases.find((r) => r.tag === tag)?.scope);
+  useEffect(() => onSection(section), [section, onSection]);
+  return null;
+}
 
 function NavDropdown({ link, isActive }: { link: NavLink; isActive: boolean }) {
   const [open, setOpen] = useState(false);
@@ -130,6 +144,9 @@ export const Navigation: React.FC = () => {
   const { user, userProfile, signOut, isLinkAccount, liveAccess } = useAuth();
   const { theme, setTheme } = useTheme();
   const [mobileOpen, setMobileOpen] = useState(false);
+  // a release's section is known in the browser only
+  const [releaseSection, setReleaseSection] = useState<NavSection | null>(null);
+  const section = navSection(pathname, null) ?? releaseSection;
 
   // Close the mobile menu on navigation.
   useEffect(() => {
@@ -145,11 +162,6 @@ export const Navigation: React.FC = () => {
 
   const ThemeIcon = theme === 'dark' ? Moon : theme === 'light' ? Sun : Monitor;
 
-  const isActive = (path: string) => {
-    if (path === '/') return pathname === '/';
-    return pathname.startsWith(path);
-  };
-
   // Data releases (P6): behind NEXT_PUBLIC_DR_PAGES until the first real DR
   const releases = drPagesInNav(drPagesMode(), {
     signedIn: !!user && !isLinkAccount,
@@ -163,30 +175,30 @@ export const Navigation: React.FC = () => {
   // releases.
   const navLinks: NavLink[] = !liveAccess ? [
     ...(releases ? [
-      { href: '/releases?scope=imaging', label: 'Imaging' },
-      { href: '/releases?scope=nirspec', label: 'Spectroscopy' },
+      { href: '/releases?scope=imaging', label: 'Imaging', section: 'imaging' as const },
+      { href: '/releases?scope=nirspec', label: 'Spectroscopy', section: 'nirspec' as const },
     ] : []),
-    { href: '/map', label: 'Map' },
-    { href: '/docs', label: 'Docs' },
+    { href: '/map', label: 'Map', section: 'map' },
+    { href: '/docs', label: 'Docs', section: 'docs' },
   ] : [
     releases
       ? {
-          href: '/imaging', label: 'Imaging', live: true, children: [
+          href: '/imaging', label: 'Imaging', section: 'imaging', live: true, children: [
             { href: '/imaging', label: 'Fields' },
             { href: '/releases?scope=imaging', label: 'Releases' },
           ],
         }
-      : { href: '/imaging', label: 'Imaging', live: true },
+      : { href: '/imaging', label: 'Imaging', section: 'imaging', live: true },
     {
-      href: '/nirspec', label: 'Spectroscopy', live: true, children: [
+      href: '/nirspec', label: 'Spectroscopy', section: 'nirspec', live: true, children: [
         { href: '/nirspec', label: 'Catalog' },
         { href: '/nirspec/tags', label: 'Tags' },
         { href: '/nirspec/metadata', label: 'Metadata' },
         ...(releases ? [{ href: '/releases?scope=nirspec', label: 'Releases' }] : []),
       ],
     },
-    { href: '/map', label: 'Map' },
-    { href: '/docs', label: 'Docs' },
+    { href: '/map', label: 'Map', section: 'map' },
+    { href: '/docs', label: 'Docs', section: 'docs' },
   ];
 
   // The dead-link page (/s/inactive) stands alone. By the time someone lands
@@ -208,6 +220,7 @@ export const Navigation: React.FC = () => {
     );
   }
 
+  const onRelease = pathname.startsWith('/releases');
   const mobileLinkClass = (active: boolean) => `
     block px-3 py-2 rounded-lg text-sm font-medium transition-colors
     ${active
@@ -218,6 +231,7 @@ export const Navigation: React.FC = () => {
 
   return (
     <nav data-slot="app-header" className="bg-header text-header-foreground shadow-md">
+      <Suspense fallback={null}><SectionProbe onSection={setReleaseSection} /></Suspense>
       <div className="container mx-auto px-4 py-4">
         <div className="flex items-center justify-between">
           {/* Logo — mark is decorative; the CAMPFIRE wordmark names the link */}
@@ -230,7 +244,7 @@ export const Navigation: React.FC = () => {
           <div className="hidden md:flex items-center space-x-8">
             {navLinks.map((link) =>
               link.children ? (
-                <NavDropdown key={link.label} link={link} isActive={isActive(link.href.split('?')[0])} />
+                <NavDropdown key={link.label} link={link} isActive={section === link.section} />
               ) : (
                 <Link
                   key={link.href}
@@ -238,7 +252,7 @@ export const Navigation: React.FC = () => {
                   data-live={link.live}
                   className={`
                     text-sm font-medium transition-colors pb-1 border-b-2
-                    ${isActive(link.href)
+                    ${section === link.section
                       ? 'text-header-foreground border-primary'
                       : 'text-header-muted border-transparent hover:text-header-foreground hover:border-header-border'
                     }
@@ -326,14 +340,14 @@ export const Navigation: React.FC = () => {
                     <Link
                       key={child.href}
                       href={child.href}
-                      className={mobileLinkClass(isActive(link.href) && i === 0)}
+                      className={mobileLinkClass(section === link.section && (onRelease ? child.href.startsWith('/releases') : i === 0))}
                     >
                       {i === 0 ? link.label : `${link.label} · ${child.label}`}
                     </Link>
                   ))}
                 </div>
               ) : (
-                <Link key={link.href} href={link.href} data-live={link.live} className={mobileLinkClass(isActive(link.href))}>
+                <Link key={link.href} href={link.href} data-live={link.live} className={mobileLinkClass(section === link.section)}>
                   {link.label}
                 </Link>
               )
@@ -343,11 +357,11 @@ export const Navigation: React.FC = () => {
               {user ? (
                 <>
                   {userProfile?.is_admin && (
-                    <Link href="/admin" className={mobileLinkClass(isActive('/admin'))}>
+                    <Link href="/admin" className={mobileLinkClass(pathname.startsWith('/admin'))}>
                       <span className="flex items-center gap-2"><Shield className="w-4 h-4" /> Admin</span>
                     </Link>
                   )}
-                  <Link href="/profile" className={mobileLinkClass(isActive('/profile'))}>
+                  <Link href="/profile" className={mobileLinkClass(pathname.startsWith('/profile'))}>
                     <span className="flex items-center gap-2">
                       <User className="w-4 h-4" /> {userProfile?.full_name || user.email}
                     </span>

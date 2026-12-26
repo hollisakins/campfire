@@ -80,7 +80,7 @@ export const FloatingInspectionPanel: React.FC<FloatingInspectionPanelProps> = (
   const qualityOptions = REDSHIFT_QUALITY.filter(q => q.value > 0);
 
   return (
-    <div className="fixed bottom-4 left-1/2 -translate-x-1/2 z-40 bg-card border border-border rounded-xl shadow-xl px-5 py-3 max-w-5xl w-auto">
+    <div className="fixed bottom-4 left-1/2 -translate-x-1/2 z-40 bg-card border border-border rounded-xl shadow-xl px-3 sm:px-5 py-3 w-max max-w-[calc(100vw-1rem)] lg:max-w-5xl">
       {canEdit && inspection.versionConflict && inspection.conflictInfo && (
         <div className="mb-2">
           <ConflictBanner
@@ -114,7 +114,7 @@ export const FloatingInspectionPanel: React.FC<FloatingInspectionPanelProps> = (
         {canEdit && (<>
         <div className="h-px bg-border" />
 
-        <div className="flex items-center gap-3">
+        <div className="flex flex-wrap items-center justify-center gap-x-3 gap-y-2">
           <div className="flex items-center gap-2 text-base">
             <span className="text-text-secondary">z:</span>
             {inspection.redshiftQuality === 1 ? (
@@ -141,7 +141,7 @@ export const FloatingInspectionPanel: React.FC<FloatingInspectionPanelProps> = (
             <kbd className="pointer-events-none absolute right-2 top-1/2 -translate-y-1/2 font-mono text-xs text-text-secondary opacity-60">O</kbd>
           </div>
 
-          <div role="radiogroup" aria-label="Redshift quality" className="flex items-center gap-1.5">
+          <div role="radiogroup" aria-label="Redshift quality" className="flex flex-wrap items-center justify-center gap-1.5">
             {qualityOptions.map(q => {
               const isSelected = inspection.redshiftQuality === q.value;
               return (
@@ -166,9 +166,9 @@ export const FloatingInspectionPanel: React.FC<FloatingInspectionPanelProps> = (
             })}
           </div>
 
-          <div className="flex-1" />
+          <div className="hidden md:block flex-1" />
 
-          <div className="min-w-[88px] flex justify-end">
+          <div className="md:min-w-[88px] flex justify-end">
             {inspection.redshiftQuality === 0 ? (
               <span className="text-sm text-amber-600 dark:text-amber-400 flex items-center gap-1">
                 <AlertCircle className="w-3.5 h-3.5" /> Set quality

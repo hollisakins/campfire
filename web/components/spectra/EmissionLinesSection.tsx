@@ -87,8 +87,8 @@ const FitHeader: React.FC<{ fit: ObjectLineFit; observation?: string; showObserv
         <div
           className="text-[11px] text-amber-700 dark:text-amber-400 inline-flex items-center gap-0.5"
           title={fit.stale_redshift
-            ? 'The inspected redshift changed after this fit; re-run linefit + deploy lines'
-            : 'The spectrum was re-deployed after this fit; re-run linefit + deploy lines'}
+            ? 'The inspected redshift changed after this fit'
+            : 'The spectrum was updated after this fit'}
         >
           <AlertTriangle className="w-3 h-3" /> stale
         </div>

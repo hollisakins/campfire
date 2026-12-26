@@ -98,8 +98,8 @@ export default function AdminProgramsPage() {
 
       <div className="mb-6 p-4 bg-blue-50 dark:bg-blue-950 border border-blue-200 dark:border-blue-900 rounded-lg">
         <p className="text-sm text-blue-800 dark:text-blue-300">
-          <strong>Public programs</strong> are visible to all authenticated users.{' '}
-          <strong>Private programs</strong> require users to redeem an access code.
+          <strong>Public programs</strong> are visible to every internal account.{' '}
+          <strong>Private programs</strong> need a grant or an access code.
         </p>
       </div>
 

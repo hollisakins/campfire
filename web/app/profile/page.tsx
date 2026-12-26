@@ -75,7 +75,7 @@ export default function ProfilePage() {
   const fetchProfile = useCallback(async () => {
     if (authLoading || !user) return;
 
-    setLoading(true);
+    // The spinner is the first load's: a later one keeps the page, and the reader's place on it.
     setError(null);
 
     try {
@@ -118,6 +118,7 @@ export default function ProfilePage() {
 
       setIsEditing(false);
       fetchProfile();
+      void refreshProfile(); // the header's name
     } catch (err) {
       setSaveError(err instanceof Error ? err.message : 'Failed to update profile');
     } finally {
@@ -424,7 +425,7 @@ export default function ProfilePage() {
               value={accessCode}
               onChange={(e) => setAccessCode(e.target.value.toUpperCase())}
               placeholder="CAMPFIRE-XXXXXX"
-              className="flex-1 px-4 py-2 border border-border dark:border-border-strong rounded-lg bg-card text-text-primary focus:outline-none focus:ring-2 focus:ring-primary font-mono uppercase"
+              className="min-w-0 flex-1 px-4 py-2 border border-border dark:border-border-strong rounded-lg bg-card text-text-primary focus:outline-none focus:ring-2 focus:ring-primary font-mono uppercase"
               disabled={redeemLoading}
             />
             <Button type="submit" variant="primary" disabled={redeemLoading || !accessCode.trim()}>

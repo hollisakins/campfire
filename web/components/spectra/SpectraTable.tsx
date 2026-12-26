@@ -1071,9 +1071,9 @@ export const SpectraTable: React.FC<SpectraTableProps> = ({
   }, [hasCoordinateSearch, columnConfig]);
 
   return (
-    <Card className="overflow-hidden">
+    <Card>
       {/* Table header with view mode toggle, column visibility, and download dropdowns */}
-      <div className="flex items-center justify-between px-4 py-2 bg-surface-2 border-b border-border">
+      <div className="flex flex-wrap items-center justify-between gap-2 rounded-t-card px-4 py-2 bg-surface-2 border-b border-border">
         <div className="flex items-center gap-3">
           <span className="text-sm text-text-secondary">
             {loading ? 'Loading...' : `${total.toLocaleString()} ${isObjectsMode ? 'unique objects' : 'spectra'}`}
@@ -1100,7 +1100,7 @@ export const SpectraTable: React.FC<SpectraTableProps> = ({
             </>
           )}
         </div>
-        <div className="flex items-center gap-1">
+        <div className="flex flex-wrap items-center gap-1">
           {canInspect && isObjectsMode && spectra.length > 0 && (
             <Link
               href={`/inspect?start=${encodeURIComponent(spectra[0].target_name)}&${currentFilterParams?.toString() || ''}`}
@@ -1117,7 +1117,7 @@ export const SpectraTable: React.FC<SpectraTableProps> = ({
                   total,
                 }, source.key);
               }}
-              className="inline-flex items-center gap-1.5 px-2.5 py-1.5 text-xs font-medium rounded-lg bg-primary hover:bg-primary-hover text-on-primary transition-colors"
+              className="hidden md:inline-flex items-center gap-1.5 px-2.5 py-1.5 text-xs font-medium rounded-lg bg-primary hover:bg-primary-hover text-on-primary transition-colors"
               title="Streamlined fullscreen view for rapid quality inspection. Auto-filters to uninspected objects and supports keyboard shortcuts for efficient review."
             >
               <ScanEye className="w-3.5 h-3.5" />
@@ -1200,9 +1200,6 @@ export const SpectraTable: React.FC<SpectraTableProps> = ({
               <tr>
                 <td colSpan={visibleColumnCount} className="px-4 py-12 text-center text-text-secondary">
                   No results found.
-                  <p className="text-sm mt-2">
-                    If you&apos;re looking for proprietary data, you may need to enter an access code on your profile page.
-                  </p>
                 </td>
               </tr>
             ) : (

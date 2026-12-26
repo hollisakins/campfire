@@ -131,7 +131,7 @@ function MintForm({ onDone }: { onDone: () => void }) {
           value={label}
           onChange={(e) => setLabel(e.target.value)}
           placeholder="e.g. Naidu — cosmos-web f444w"
-          className="w-full px-3 py-2 text-sm rounded border border-border bg-surface-1 text-text-primary"
+          className="w-full px-3 py-2 text-sm rounded border border-border bg-card text-text-primary"
         />
         <p className="mt-1 text-xs text-text-secondary">
           Shown to the visitor as the name of the shared view, and how you will
@@ -145,7 +145,7 @@ function MintForm({ onDone }: { onDone: () => void }) {
           <select
             value={scopeKind}
             onChange={(e) => { setScopeKind(e.target.value as 'observation' | 'field'); setScope(''); }}
-            className="px-3 py-2 text-sm rounded border border-border bg-surface-1 text-text-primary"
+            className="px-3 py-2 text-sm rounded border border-border bg-card text-text-primary"
           >
             <option value="observation">NIRSpec observation</option>
             <option value="field">Imaging field</option>
@@ -156,7 +156,7 @@ function MintForm({ onDone }: { onDone: () => void }) {
           <select
             value={scope}
             onChange={(e) => setScope(e.target.value)}
-            className="w-full px-3 py-2 text-sm rounded border border-border bg-surface-1 text-text-primary"
+            className="w-full px-3 py-2 text-sm rounded border border-border bg-card text-text-primary"
           >
             <option value="">Select…</option>
             {options.map((o) => <option key={o} value={o}>{o}</option>)}
@@ -188,7 +188,7 @@ function MintForm({ onDone }: { onDone: () => void }) {
           type="date"
           value={expiresAt}
           onChange={(e) => setExpiresAt(e.target.value)}
-          className="px-3 py-2 text-sm rounded border border-border bg-surface-1 text-text-primary"
+          className="px-3 py-2 text-sm rounded border border-border bg-card text-text-primary"
         />
         <p className="mt-1 text-xs text-text-secondary">
           Leave empty for a link that never expires. Revoke is the usual way to

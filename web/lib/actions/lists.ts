@@ -376,11 +376,12 @@ export async function getListBySlug(
     .from('object_lists')
     .select('*, object_list_members(count)')
     .eq('slug', slug)
-    .single();
+    .maybeSingle();
 
   if (listError) {
     return { list: null, members: [], totalMembers: 0, error: listError.message };
   }
+  if (!listData) return { list: null, members: [], totalMembers: 0 };
 
   // Creator name + current user's share role (issue #450)
   const { user } = await getRequestIdentity();
