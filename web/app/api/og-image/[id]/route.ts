@@ -1,8 +1,9 @@
 import { NextRequest } from 'next/server';
-import { createServiceClient } from '@/lib/supabase/server';
+import { createServiceClient } from '@/lib/supabase/service';
 import { resolveFieldCutoutSourceResult, sourceMatchesDatasetVersion } from '@/lib/cutout/source';
 import { renderDisplayCutoutPng } from '@/lib/cutout/display';
 import { getAssetVersions } from '@/lib/asset-version';
+import { previewProgramSlugs } from '@/lib/server/public-programs';
 import { cutoutStoreFor, cutoutStoreRead, storeCutoutInBackground } from '@/lib/cutout/store';
 
 // Tile decode + reprojection + PNG encode on a cold instance (#497).
@@ -20,9 +21,9 @@ type Kind = 'object' | 'target';
  *   (lib/asset-version.ts) changes the URL when a field's imagery is
  *   re-deployed, so the week-long shared cache needs no purge path.
  *
- * Anonymous + shared-cached means this route may only ever show what an
- * anonymous visitor could see: the id must resolve to a published row whose
- * program is public (`programs.is_public`), else 404 (#497). `kind` selects
+ * Anonymous + shared-cached means this route may only ever show what may be
+ * shown to anybody: the id must resolve to a published row of a program in
+ * previewProgramSlugs(), else 404 (#497). `kind` selects
  * the catalog (see /api/tile-thumbnail); absent, the legacy targets-then-
  * objects probe applies.
  *
@@ -62,12 +63,7 @@ export async function GET(
     // carry >=1 published spectrum (has_published_spectrum) AND belong to a
     // public program. A target has one program; an object is public when any
     // of its programs is (its coordinates are then already visible).
-    const { data: publicPrograms } = await supabase
-      .from('programs')
-      .select('program_slug')
-      .eq('is_public', true)
-      .is('retired_at', null);
-    const publicSlugs = (publicPrograms ?? []).map((p) => p.program_slug);
+    const publicSlugs = await previewProgramSlugs();
     if (publicSlugs.length === 0) {
       return new Response('Image not found', { status: 404 });
     }

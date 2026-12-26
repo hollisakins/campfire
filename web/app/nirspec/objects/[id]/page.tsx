@@ -34,11 +34,12 @@ export async function generateMetadata({ params }: ObjectDetailPageProps): Promi
   const objectId = decodeURIComponent(id);
 
   // Shares the page body's row lookup (request-memoized) for a signed-in
-  // viewer; a service-role read for everyone else.
+  // viewer; for everyone else, what a link preview may show anybody. The
+  // title alone is the address the visitor already has.
   const metadata = await loadObjectMetadata(objectId);
 
   if (!metadata) {
-    return { title: 'Object Not Found - CAMPFIRE' };
+    return { title: `${objectId} - CAMPFIRE` };
   }
 
   const redshiftText = metadata.redshift !== null

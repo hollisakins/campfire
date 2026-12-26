@@ -4,6 +4,7 @@ import { cache } from 'react';
 import { unstable_rethrow } from 'next/navigation';
 import { getRequestIdentity } from '@/lib/auth/identity';
 import { getAccessContext } from '@/lib/auth/access-context';
+import { previewProgramSlugs } from '@/lib/server/public-programs';
 import { createServiceClient } from '@/lib/supabase/service';
 import type { ObjectHeader, ObjectMemberTarget, ObjectPhotometry, PhotometryBand, Spectrum } from '@/lib/types';
 
@@ -303,8 +304,8 @@ export interface ObjectMetadata {
  * Minimal object metadata for Open Graph tags. A signed-in viewer's page
  * render already holds the row (loadObjectRow is request-memoized), so this
  * costs nothing on top of it; anyone else — link-preview bots, signed-out
- * visitors, a viewer the object is hidden from — gets the service-role read
- * gated on has_published_spectrum, so draft objects return null.
+ * visitors, a viewer the object is hidden from — gets a service-role read of
+ * the published objects of previewProgramSlugs(), and null for any other.
  */
 export async function loadObjectMetadata(objectName: string): Promise<ObjectMetadata | null> {
   try {
@@ -313,12 +314,14 @@ export async function loadObjectMetadata(objectName: string): Promise<ObjectMeta
       return { object_name: r.row.object_name, redshift: r.row.redshift, field: r.row.field };
     }
 
-    const supabase = createServiceClient();
-    const { data, error } = await supabase
+    const slugs = await previewProgramSlugs();
+    if (slugs.length === 0) return null;
+    const { data, error } = await createServiceClient()
       .from('objects')
       .select('object_name, redshift, field')
       .eq('object_name', objectName)
       .eq('has_published_spectrum', true)
+      .overlaps('programs', slugs)
       .single();
     if (error || !data) return null;
     return { object_name: data.object_name, redshift: data.redshift, field: data.field };

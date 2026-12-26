@@ -11,7 +11,7 @@
 // rule; a just-published one renders uncached for a minute).
 import 'server-only';
 
-import { createServiceClient } from '@/lib/supabase/server';
+import { createServiceClient } from '@/lib/supabase/service';
 
 const PUBLIC_PROGRAMS_TTL_MS = 60_000;
 let memo: { slugs: Set<string>; at: number } | null = null;
@@ -39,6 +39,19 @@ export async function publicProgramSlugs(): Promise<Set<string>> {
  * program list) is public — i.e. its coordinates are already public. */
 export function catalogIsPublic(programs: readonly string[], publicSlugs: Set<string>): boolean {
   return programs.some((p) => publicSlugs.has(p));
+}
+
+/** The programs whose objects a link preview may describe to anybody: the
+ * public ones, and none where the live catalog is kept to internal accounts
+ * (live_needs_internal()). Throws on a failed lookup. */
+export async function previewProgramSlugs(): Promise<string[]> {
+  const db = createServiceClient();
+  const [restricted, programs] = await Promise.all([
+    db.rpc('live_needs_internal'),
+    db.from('programs').select('program_slug').eq('is_public', true).is('retired_at', null),
+  ]);
+  if (restricted.error || programs.error) throw restricted.error ?? programs.error;
+  return restricted.data === false ? programs.data.map((p) => p.program_slug) : [];
 }
 
 /** Test hook. */
