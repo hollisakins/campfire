@@ -1401,6 +1401,34 @@ CREATE TRIGGER on_auth_user_created
   FOR EACH ROW EXECUTE FUNCTION public.handle_new_user();
 
 
+-- A share link's account keeps the email and password it was made with. Its
+-- visitors hold an ordinary session, and /s/<token> signs each of them in with
+-- the stored password, so a change through one session would close the link to
+-- everyone. Nothing in the app changes them either: a link is revoked and a
+-- new one made. Guard: check_share_link_scoping.sql.
+CREATE OR REPLACE FUNCTION public.keep_link_account_sign_in() RETURNS trigger
+LANGUAGE plpgsql SECURITY DEFINER
+SET search_path = public
+AS $$
+BEGIN
+    IF EXISTS (SELECT 1 FROM user_profiles WHERE user_id = OLD.id AND is_link_account) THEN
+        RAISE EXCEPTION 'A share link''s sign-in cannot be changed'
+            USING ERRCODE = 'insufficient_privilege';
+    END IF;
+    RETURN NEW;
+END;
+$$;
+
+DROP TRIGGER IF EXISTS keep_link_account_sign_in_trigger ON auth.users;
+CREATE TRIGGER keep_link_account_sign_in_trigger
+  BEFORE UPDATE ON auth.users
+  FOR EACH ROW
+  WHEN (OLD.encrypted_password IS DISTINCT FROM NEW.encrypted_password
+        OR OLD.email IS DISTINCT FROM NEW.email
+        OR (OLD.email_change IS DISTINCT FROM NEW.email_change AND NEW.email_change <> ''))
+  EXECUTE FUNCTION public.keep_link_account_sign_in();
+
+
 -- Role/privilege columns on user_profiles are admin-set only. RLS's
 -- self_update_profile is row-level (user_id = auth.uid()) and cannot withhold
 -- columns, and `authenticated` holds table-wide UPDATE, so without this a user
@@ -1614,6 +1642,7 @@ REVOKE ALL ON FUNCTION public.grant_makes_internal() FROM PUBLIC, anon;
 REVOKE ALL ON FUNCTION public.inspector_is_internal() FROM PUBLIC, anon;
 REVOKE ALL ON FUNCTION public.list_share_needs_reader() FROM PUBLIC, anon;
 REVOKE ALL ON FUNCTION public.handle_new_user() FROM PUBLIC, anon;
+REVOKE ALL ON FUNCTION public.keep_link_account_sign_in() FROM PUBLIC, anon;
 REVOKE ALL ON FUNCTION public.journal_sync_deletions() FROM PUBLIC, anon;
 REVOKE ALL ON FUNCTION public.log_list_member_relink() FROM PUBLIC, anon;
 REVOKE ALL ON FUNCTION public.log_list_membership_change() FROM PUBLIC, anon;
@@ -1634,6 +1663,7 @@ REVOKE ALL ON FUNCTION public.refresh_object_aggregate_mismatches_from_objects()
 -- GoTrue inserts auth.users as supabase_auth_admin; the trigger fires without an
 -- EXECUTE check, but keep the grant explicit so the intent is readable.
 GRANT EXECUTE ON FUNCTION public.handle_new_user() TO supabase_auth_admin;
+GRANT EXECUTE ON FUNCTION public.keep_link_account_sign_in() TO supabase_auth_admin;
 
 -- ---------------------------------------------------------------------------
 -- protect_archive_rows (data releases, P2)

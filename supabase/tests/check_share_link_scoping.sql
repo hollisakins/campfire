@@ -655,6 +655,35 @@ BEGIN
   RAISE NOTICE 'OK: link_password is invisible to authenticated.';
 END $$;
 
+-- ---------------------------------------------------------------------------
+-- 12) A link account keeps its email and password, whoever asks: the auth
+--     service writes them for the visitor's own session. Everyone else's stay
+--     changeable, and so does the rest of a link account's row.
+-- ---------------------------------------------------------------------------
 RESET ROLE;
+DO $$
+DECLARE
+  c_link uuid := '00000000-0000-0000-0000-0000000000b1';
+  c_user uuid := '00000000-0000-0000-0000-0000000000a2';
+  v_col text;
+BEGIN
+  FOREACH v_col IN ARRAY ARRAY['encrypted_password', 'email', 'email_change'] LOOP
+    BEGIN
+      EXECUTE format('UPDATE auth.users SET %I = %L WHERE id = %L', v_col, 'zzz-new@test.invalid', c_link);
+      RAISE EXCEPTION 'a link account''s % was changed', v_col;
+    EXCEPTION WHEN insufficient_privilege THEN
+      NULL;  -- expected
+    END;
+    EXECUTE format('UPDATE auth.users SET %I = %L WHERE id = %L', v_col, 'zzz-new@test.invalid', c_user);
+  END LOOP;
+
+  -- signing in, and the ban of a revoked link
+  UPDATE auth.users SET last_sign_in_at = now(), banned_until = now() + interval '1 day' WHERE id = c_link;
+  IF NOT FOUND THEN
+    RAISE EXCEPTION 'a link account''s row can no longer be updated';
+  END IF;
+
+  RAISE NOTICE 'OK: a link account keeps its sign-in.';
+END $$;
 
 ROLLBACK;
