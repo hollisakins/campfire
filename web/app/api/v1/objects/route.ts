@@ -3,7 +3,7 @@ import { bandFilterRpcParams, distanceReference, getAccessiblePrograms, invalidL
 import { apiFilterTree } from '@/lib/catalog-query/api-params';
 import { createServiceClient } from '@/lib/supabase/server';
 import type { Database, Json } from '@/lib/supabase/database.types';
-import { authenticateApiRequest } from '@/lib/api-auth';
+import { authenticateApiRequest, refuseNonInternal } from '@/lib/api-auth';
 import { upgradeSortColumn, upgradeTree } from '@/lib/column-aliases';
 import { rejectReleaseParam } from '@/lib/server/bearer-release';
 import {
@@ -39,6 +39,8 @@ export async function GET(request: NextRequest) {
   // Live-only by contract: a `dr` parameter is refused, not ignored.
   const dr400 = rejectReleaseParam(request.nextUrl.searchParams);
   if (dr400) return dr400;
+  const refused = await refuseNonInternal(request);
+  if (refused) return refused;
   const principal = await authenticateApiRequest(request);
   const userId = principal?.userId ?? null;
 

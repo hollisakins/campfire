@@ -128,7 +128,7 @@ const SharedViewNav: React.FC<{
 export const Navigation: React.FC = () => {
   const pathname = usePathname();
   const router = useRouter();
-  const { user, userProfile, signOut, isLinkAccount } = useAuth();
+  const { user, userProfile, signOut, isLinkAccount, liveAccess } = useAuth();
   const { theme, setTheme } = useTheme();
   const [mobileOpen, setMobileOpen] = useState(false);
 
@@ -161,8 +161,16 @@ export const Navigation: React.FC = () => {
   // Imaging, spectroscopy, the map, the docs. A release has one scope, so each
   // menu holds its own releases; the page of every release, like
   // everything else that is not a primary destination, is in the footer. The
-  // wordmark is the home link.
-  const navLinks: NavLink[] = [
+  // wordmark is the home link. Without live access the same words lead to the
+  // releases.
+  const navLinks: NavLink[] = !liveAccess ? [
+    ...(releases ? [
+      { href: '/releases?scope=imaging', label: 'Imaging' },
+      { href: '/releases?scope=nirspec', label: 'Spectroscopy' },
+    ] : []),
+    { href: '/map', label: 'Map' },
+    { href: '/docs', label: 'Docs' },
+  ] : [
     releases
       ? {
           href: '/imaging', label: 'Imaging', children: [

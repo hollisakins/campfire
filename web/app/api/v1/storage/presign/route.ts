@@ -3,7 +3,7 @@ import { createServiceClient } from '@/lib/supabase/service';
 import { getAccessiblePrograms, isAdminUser } from '@/lib/api-helpers';
 import { generateDownloadUrls } from '@/lib/r2';
 import { isKnownKey } from '@/lib/layout';
-import { authenticateApiRequest } from '@/lib/api-auth';
+import { authenticateApiRequest, refuseNonInternal } from '@/lib/api-auth';
 import { assertBearerReleaseAccess } from '@/lib/server/bearer-release';
 import { releaseDownloadUrls, resolveReleaseMembersAs } from '@/lib/server/dr-files';
 import { callerClient } from '@/lib/server/caller-client';
@@ -82,6 +82,9 @@ export async function POST(request: NextRequest) {
       }
       return NextResponse.json({ urls });
     }
+
+    const refused = await refuseNonInternal(request);
+    if (refused) return refused;
 
     // Authorize each key against the caller's scope (admins → all active rows).
     const { data: allowedRows, error } = await supabase.rpc('filter_accessible_storage_keys', {

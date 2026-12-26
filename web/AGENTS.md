@@ -62,6 +62,10 @@ widen a value to make a type fit (`?? false`): cast, so the same value is sent.
   session is verified locally against `SUPABASE_JWT_SECRET`; `middleware.ts`
   refreshes it), and `getAccessContext(userId)` for the admin flag and accessible programs.
 - `/api/v1` bearer routes use `validateAuth()` / `authenticateApiRequest()` from `lib/api-auth.ts`.
+  One that serves live data first calls `refuseNonInternal()` (`live-routes.test.ts`).
+- An account may read the releases only (`AccessContext.canReadLive`; `liveAccess`
+  from `useAuth()` in the browser). Its menus and pages offer the releases and
+  never say that anything is withheld; a live page is a plain 404 (`LiveGate`).
 - Never call `supabase.auth.getUser()` or read `SUPABASE_SERVICE_ROLE_KEY`
   directly; ESLint rejects both. Use `createServiceClient()` from
   `lib/supabase/service.ts`, and only where the code scopes rows itself.

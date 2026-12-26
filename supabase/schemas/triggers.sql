@@ -1424,7 +1424,10 @@ BEGIN
        OR OLD.can_comment IS DISTINCT FROM NEW.can_comment
        OR OLD.can_inspect IS DISTINCT FROM NEW.can_inspect
        OR OLD.is_group_account IS DISTINCT FROM NEW.is_group_account
-       OR OLD.is_link_account IS DISTINCT FROM NEW.is_link_account THEN
+       OR OLD.is_link_account IS DISTINCT FROM NEW.is_link_account
+       -- Depth 1 is the user's own UPDATE. Deeper is grant_makes_internal,
+       -- which fires as the user when they redeem an access code.
+       OR (OLD.is_internal IS DISTINCT FROM NEW.is_internal AND pg_trigger_depth() = 1) THEN
         RAISE EXCEPTION 'Only admins may change role columns on user_profiles'
             USING ERRCODE = 'insufficient_privilege';
     END IF;
@@ -1437,6 +1440,65 @@ DROP TRIGGER IF EXISTS enforce_profile_role_update_scope_trigger ON public.user_
 CREATE TRIGGER enforce_profile_role_update_scope_trigger
   BEFORE UPDATE ON public.user_profiles
   FOR EACH ROW EXECUTE FUNCTION public.enforce_profile_role_update_scope();
+
+
+-- =============================================================================
+-- Program grants: proprietary programs only, and each makes its account internal
+-- =============================================================================
+-- A public program needs no grant, so one is never stored: an insert is
+-- skipped (not refused, so a mixed list still grants the rest), and a program
+-- that becomes public drops the ones it had. Granting a proprietary program
+-- sets user_profiles.is_internal, which stays: neither revoking the grant nor
+-- the program becoming public takes it back. Guard: check_live_internal.sql.
+CREATE OR REPLACE FUNCTION public.skip_public_program_grant() RETURNS trigger
+LANGUAGE plpgsql SECURITY DEFINER
+SET search_path = public
+AS $$
+BEGIN
+    -- FOR SHARE: a concurrent flip to public waits, then sees this grant
+    PERFORM 1 FROM programs WHERE program_slug = NEW.program_slug FOR SHARE;
+    IF EXISTS (SELECT 1 FROM programs WHERE program_slug = NEW.program_slug AND is_public) THEN
+        RETURN NULL;
+    END IF;
+    RETURN NEW;
+END;
+$$;
+
+DROP TRIGGER IF EXISTS skip_public_program_grant_trigger ON public.user_program_access;
+CREATE TRIGGER skip_public_program_grant_trigger
+  BEFORE INSERT ON public.user_program_access
+  FOR EACH ROW EXECUTE FUNCTION public.skip_public_program_grant();
+
+CREATE OR REPLACE FUNCTION public.grant_makes_internal() RETURNS trigger
+LANGUAGE plpgsql SECURITY DEFINER
+SET search_path = public
+AS $$
+BEGIN
+    UPDATE user_profiles SET is_internal = true WHERE user_id = NEW.user_id AND NOT is_internal;
+    RETURN NULL;
+END;
+$$;
+
+DROP TRIGGER IF EXISTS grant_makes_internal_trigger ON public.user_program_access;
+CREATE TRIGGER grant_makes_internal_trigger
+  AFTER INSERT ON public.user_program_access
+  FOR EACH ROW EXECUTE FUNCTION public.grant_makes_internal();
+
+CREATE OR REPLACE FUNCTION public.drop_public_program_grants() RETURNS trigger
+LANGUAGE plpgsql SECURITY DEFINER
+SET search_path = public
+AS $$
+BEGIN
+    DELETE FROM user_program_access WHERE program_slug = NEW.program_slug;
+    RETURN NULL;
+END;
+$$;
+
+DROP TRIGGER IF EXISTS drop_public_program_grants_trigger ON public.programs;
+CREATE TRIGGER drop_public_program_grants_trigger
+  AFTER UPDATE OF is_public ON public.programs
+  FOR EACH ROW WHEN (NEW.is_public IS TRUE AND OLD.is_public IS NOT TRUE)
+  EXECUTE FUNCTION public.drop_public_program_grants();
 
 
 -- =============================================================================
@@ -1493,17 +1555,20 @@ CREATE TRIGGER journal_sync_deletions_trigger
 -- ===========================================================================
 REVOKE ALL ON FUNCTION public.bump_object_version() FROM PUBLIC, anon;
 REVOKE ALL ON FUNCTION public.bump_spectra_updated_at() FROM PUBLIC, anon;
+REVOKE ALL ON FUNCTION public.drop_public_program_grants() FROM PUBLIC, anon;
 REVOKE ALL ON FUNCTION public.enforce_object_user_update_scope() FROM PUBLIC, anon;
 REVOKE ALL ON FUNCTION public.enforce_profile_role_update_scope() FROM PUBLIC, anon;
 REVOKE ALL ON FUNCTION public.enforce_spectra_user_update_scope() FROM PUBLIC, anon;
 REVOKE ALL ON FUNCTION public.stamp_do_not_use() FROM PUBLIC, anon;
 REVOKE ALL ON FUNCTION public.set_spectrum_exposure_flags() FROM PUBLIC, anon;
+REVOKE ALL ON FUNCTION public.grant_makes_internal() FROM PUBLIC, anon;
 REVOKE ALL ON FUNCTION public.handle_new_user() FROM PUBLIC, anon;
 REVOKE ALL ON FUNCTION public.journal_sync_deletions() FROM PUBLIC, anon;
 REVOKE ALL ON FUNCTION public.log_list_member_relink() FROM PUBLIC, anon;
 REVOKE ALL ON FUNCTION public.log_list_membership_change() FROM PUBLIC, anon;
 REVOKE ALL ON FUNCTION public.log_object_inspection_changes() FROM PUBLIC, anon;
 REVOKE ALL ON FUNCTION public.log_spectrum_mark_changes() FROM PUBLIC, anon;
+REVOKE ALL ON FUNCTION public.skip_public_program_grant() FROM PUBLIC, anon;
 REVOKE ALL ON FUNCTION public.pin_redshift_on_signoff() FROM PUBLIC, anon;
 REVOKE ALL ON FUNCTION public.propagate_target_publication_to_shutters() FROM PUBLIC, anon;
 REVOKE ALL ON FUNCTION public.sync_observation_pointings() FROM PUBLIC, anon;

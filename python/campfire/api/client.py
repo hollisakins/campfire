@@ -15,6 +15,7 @@ from ..exceptions import (
     APIError,
     AuthenticationError,
     ClientTooOld,
+    ReleasesOnly,
     DownloadError,
     NotFoundError,
     ValidationError,
@@ -236,6 +237,12 @@ def _handle_response_error(response, context: str = "") -> None:
             "Invalid or expired token. Run 'campfire login' to re-authenticate."
         )
     elif response.status_code == 403:
+        try:
+            body = response.json()
+        except ValueError:
+            body = None
+        if isinstance(body, dict) and body.get("code") == "releases_only":
+            raise ReleasesOnly(body.get("error") or "This account reads the data releases only.")
         raise AuthenticationError(f"Access denied{': ' + context if context else ''}")
     elif response.status_code == 404:
         raise NotFoundError(context or "Resource not found")

@@ -275,15 +275,50 @@ $$;
 
 GRANT EXECUTE ON FUNCTION public.readable_program_slugs(text[]) TO authenticated;
 
+-- live_needs_internal(): THE switch for who reads the live catalog. false, as
+-- before the switch existed: any account reads public programs and imaging.
+-- true: only an internal account does (user_profiles.is_internal, or an admin;
+-- a share link keeps its own scope), and any other account reads the data
+-- releases. Turning it on is this line and its migration. Read it through
+-- can_read_live(), never on its own in a rule. Guard: check_live_internal.sql.
+CREATE OR REPLACE FUNCTION public.live_needs_internal()
+RETURNS boolean
+LANGUAGE sql STABLE
+SET search_path = public, pg_temp
+AS $$ SELECT false $$;
+
+REVOKE ALL ON FUNCTION public.live_needs_internal() FROM PUBLIC, anon;
+GRANT EXECUTE ON FUNCTION public.live_needs_internal() TO authenticated, service_role;
+
+-- Whether the caller may read the live catalog at all. Every live table has a
+-- restrictive policy on it (live_is_internal, policies.sql), and
+-- accessible_program_slugs() is empty without it. Executable by anon because
+-- the portal's menus follow it signed out too; anon reads no live table either way.
+CREATE OR REPLACE FUNCTION public.can_read_live()
+RETURNS boolean
+LANGUAGE sql STABLE SECURITY DEFINER
+SET search_path = public, pg_temp
+AS $$
+  SELECT NOT public.live_needs_internal() OR COALESCE(
+    (SELECT is_internal OR is_admin OR is_link_account FROM user_profiles WHERE user_id = auth.uid()),
+    false);
+$$;
+
+REVOKE ALL ON FUNCTION public.can_read_live() FROM PUBLIC;
+GRANT EXECUTE ON FUNCTION public.can_read_live() TO anon, authenticated, service_role;
+
 -- The programs the caller may read in the live catalog: its own, today's
--- public ones, every one for an admin, the scoped one for a share link.
+-- public ones, every one for an admin, the scoped one for a share link; none
+-- for an account that may not read live. The test is here and not in
+-- readable_program_slugs(): release and snapshot rules call that one.
 CREATE OR REPLACE FUNCTION public.accessible_program_slugs()
 RETURNS text[]
 LANGUAGE sql STABLE SECURITY DEFINER
 SET search_path = public
 AS $$
-  SELECT public.readable_program_slugs(
-    COALESCE((SELECT array_agg(program_slug) FROM programs WHERE is_public = true), '{}'::text[]));
+  SELECT CASE WHEN public.can_read_live() THEN public.readable_program_slugs(
+    COALESCE((SELECT array_agg(program_slug) FROM programs WHERE is_public = true), '{}'::text[]))
+  ELSE '{}'::text[] END;
 $$;
 
 GRANT EXECUTE ON FUNCTION public.accessible_program_slugs() TO authenticated;
@@ -2193,6 +2228,7 @@ GRANT ALL ON FUNCTION public.check_device_code_status(text) TO service_role;
 -- access_codes SELECT policy is admin-only); the row lock (FOR UPDATE) makes
 -- the max_uses check + use_count increment atomic under concurrent redemptions.
 -- Returns a jsonb object whose 'status' key the API route maps to HTTP codes.
+-- Grants proprietary programs only ("all programs": every proprietary one).
 CREATE OR REPLACE FUNCTION public.redeem_access_code(p_code text)
 RETURNS jsonb
 LANGUAGE plpgsql SECURITY DEFINER
@@ -2236,9 +2272,10 @@ BEGIN
   END IF;
 
   IF v_code.grants_all_programs THEN
-    SELECT array_agg(program_slug) INTO v_slugs FROM programs;
+    SELECT array_agg(program_slug) INTO v_slugs FROM programs WHERE is_public IS NOT TRUE;
   ELSE
-    v_slugs := v_code.program_slugs;
+    SELECT array_agg(program_slug) INTO v_slugs FROM programs
+    WHERE program_slug = ANY (v_code.program_slugs) AND is_public IS NOT TRUE;
   END IF;
 
   IF v_slugs IS NULL OR array_length(v_slugs, 1) IS NULL THEN

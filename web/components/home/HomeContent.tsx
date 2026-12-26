@@ -11,10 +11,13 @@ import { useAuth } from '@/lib/contexts/AuthContext';
  *  a client component; the surrounding layout and the Updates feed are rendered
  *  by the server `app/page.tsx`. */
 export function HomeContent() {
-  const { user, userProfile, loading } = useAuth();
+  const { user, userProfile, loading, liveAccess } = useAuth();
 
   const isLoggedIn = !!user && !!userProfile;
   const isGroupAccount = userProfile?.is_group_account ?? false;
+  // The live catalog, or the releases for whoever does not read it.
+  const imaging = liveAccess ? isLoggedIn && '/imaging' : '/releases?scope=imaging';
+  const spectra = liveAccess ? isLoggedIn && '/nirspec' : '/releases?scope=nirspec';
 
   return (
     <>
@@ -52,8 +55,8 @@ export function HomeContent() {
               <p className="text-text-secondary mb-6">
                 Browse and download reduced imaging mosaics from multiple survey fields.
               </p>
-              {isLoggedIn ? (
-                <Link href="/imaging">
+              {imaging ? (
+                <Link href={imaging}>
                   <Button variant="secondary" className="w-full">
                     Browse Imaging Data
                   </Button>
@@ -74,8 +77,8 @@ export function HomeContent() {
               <p className="text-text-secondary mb-6">
                 Explore reduced spectroscopy data with interactive tools and quality assessments.
               </p>
-              {isLoggedIn ? (
-                <Link href="/nirspec">
+              {spectra ? (
+                <Link href={spectra}>
                   <Button variant="primary" className="w-full">
                     Browse NIRSpec Spectra
                   </Button>
@@ -137,11 +140,13 @@ export function HomeContent() {
                   <div className="flex items-center mb-3">
                     <LogIn className="w-6 h-6 text-primary mr-2" />
                     <h3 className="text-lg font-semibold text-text-primary">
-                      Access Required
+                      {liveAccess ? 'Access Required' : 'Your Account'}
                     </h3>
                   </div>
                   <p className="text-text-secondary text-sm mb-4">
-                    CAMPFIRE hosts JWST spectra and imaging. Log in or create an account to browse public programs; access codes unlock proprietary data.
+                    {liveAccess
+                      ? 'CAMPFIRE hosts JWST spectra and imaging. Log in or create an account to browse public programs; access codes unlock proprietary data.'
+                      : 'Log in or create an account to browse and download the data releases.'}
                   </p>
                   <div className="flex gap-2">
                     <Link href="/login">

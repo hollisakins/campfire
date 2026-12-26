@@ -16,7 +16,7 @@ type FooterLink = { href: string; label: string; external?: boolean };
  * project links.
  */
 export function Footer() {
-  const { user, userProfile, isLinkAccount } = useAuth();
+  const { user, userProfile, isLinkAccount, liveAccess } = useAuth();
   const releases = drPagesInNav(drPagesMode(), {
     signedIn: !!user,
     isAdmin: !!userProfile?.is_admin,
@@ -27,9 +27,11 @@ export function Footer() {
     {
       title: 'Data',
       links: [
-        { href: '/imaging', label: 'Imaging fields' },
-        { href: '/nirspec', label: 'NIRSpec catalog' },
-        { href: '/nirspec/metadata', label: 'NIRSpec metadata' },
+        ...(liveAccess ? [
+          { href: '/imaging', label: 'Imaging fields' },
+          { href: '/nirspec', label: 'NIRSpec catalog' },
+          { href: '/nirspec/metadata', label: 'NIRSpec metadata' },
+        ] : []),
         { href: '/map', label: 'Map' },
       ],
     },

@@ -801,8 +801,8 @@ def generate_user_profiles_sql() -> str:
     lines.append('')
 
     for user in TEST_USERS:
-        lines.append(f"""INSERT INTO public.user_profiles (user_id, username, full_name, is_admin, can_comment, can_inspect)
-VALUES ({sql_escape(user['id'])}, {sql_escape(user['username'])}, {sql_escape(user['full_name'])}, {sql_escape(user['is_admin'])}, {sql_escape(user['can_comment'])}, {sql_escape(user['can_inspect'])});""")
+        lines.append(f"""INSERT INTO public.user_profiles (user_id, username, full_name, is_admin, can_comment, can_inspect, is_internal)
+VALUES ({sql_escape(user['id'])}, {sql_escape(user['username'])}, {sql_escape(user['full_name'])}, {sql_escape(user['is_admin'])}, {sql_escape(user['can_comment'])}, {sql_escape(user['can_inspect'])}, TRUE);""")
 
     lines.append('')
     lines.append('-- Share-link accounts: read-only by construction (user_profiles_link_account_readonly).')
@@ -1404,20 +1404,20 @@ def generate_share_links_sql(scopes: list[str], observations: list[dict], guard:
     return '\n'.join(lines)
 
 
-def generate_user_program_access_sql(programs: list[dict], guard: PublicGuard) -> str:
-    """Generate INSERT statements for user_program_access."""
+def generate_user_program_access_sql(guard: PublicGuard) -> str:
+    """Generate INSERT statements for user_program_access: the proprietary
+    programs of admin@ and user@. A grant on a public program is never stored,
+    so this follows generate_proprietary_fixtures_sql."""
     lines = ['-- ============================================']
-    lines.append('-- 7. User Program Access')
+    lines.append('-- 10d. User Program Access (proprietary programs only; viewer@ has none)')
     lines.append('-- ============================================')
     lines.append('')
 
-    for user_id in (ADMIN_UUID, USER_UUID, VIEWER_UUID):
-        for p in programs:
-            if user_id == VIEWER_UUID and p['program_slug'] in PROPRIETARY_FIXTURES:
-                continue
-            guard.slug(p['program_slug'], f"program access to {p['program_slug']!r}")
+    for user_id in (ADMIN_UUID, USER_UUID):
+        for slug in PROPRIETARY_FIXTURES:
+            guard.slug(slug, f"program access to {slug!r}")
             lines.append(f"""INSERT INTO public.user_program_access (user_id, program_slug)
-VALUES ({sql_escape(user_id)}, {sql_escape(p['program_slug'])});""")
+VALUES ({sql_escape(user_id)}, {sql_escape(slug)});""")
 
     lines.append('')
     return '\n'.join(lines)
@@ -1614,20 +1614,19 @@ def generate_user_lists_sql(
 def generate_access_codes_sql(guard: PublicGuard) -> str:
     """Generate INSERT statements for access_codes.
 
-    One grants-all code and one program-scoped code. The scoped code names the
-    anchor program (public, always in the sample) so `program_slugs` never
-    references a program the seed does not carry.
+    One grants-all code and one program-scoped code. The scoped code names a
+    proprietary fixture: a code grants proprietary programs only.
     """
     lines = ['-- ============================================']
     lines.append('-- 10. Access Codes')
     lines.append('-- ============================================')
     lines.append('')
 
-    guard.slug(ANCHOR_PROGRAM, 'program-scoped access code')
+    guard.slug(PROPRIETARY_FIXTURES[0], 'program-scoped access code')
     lines.append(f"""INSERT INTO public.access_codes (code, description, grants_all_programs, is_active, created_by)
 VALUES ('CAMPFIRE-DEV', 'Development access code - grants all programs', TRUE, TRUE, {sql_escape(ADMIN_UUID)});""")
     lines.append(f"""INSERT INTO public.access_codes (code, description, grants_all_programs, program_slugs, is_active, created_by)
-VALUES ('SEED-PROGRAM-ACCESS', {sql_escape(f'Access code scoped to {ANCHOR_PROGRAM}')}, FALSE, ARRAY[{sql_escape(ANCHOR_PROGRAM)}], TRUE, {sql_escape(ADMIN_UUID)});""")
+VALUES ('SEED-PROGRAM-ACCESS', {sql_escape(f'Access code scoped to {PROPRIETARY_FIXTURES[0]}')}, FALSE, ARRAY[{sql_escape(PROPRIETARY_FIXTURES[0])}], TRUE, {sql_escape(ADMIN_UUID)});""")
 
     lines.append('')
     return '\n'.join(lines)
@@ -2205,7 +2204,6 @@ SET search_path TO public, auth, extensions;
                                                   nircam, obs_set, real_dep_ids, identity))
     sql_parts.append(generate_line_fits_sql(line_fits, lines_rows, guard))
     sql_parts.append(generate_photometry_sql(photometry, photometry_rows, prod_to_seed_object))
-    sql_parts.append(generate_user_program_access_sql(programs, guard))
     sql_parts.append(generate_share_links_sql(share_scopes, observations, guard))
     sql_parts.append(generate_comments_sql(comments, target_id_map, target_names, identity))
     sql_parts.append(generate_flag_audit_log_sql(flag_entries, target_id_map, identity))
@@ -2217,6 +2215,7 @@ SET search_path TO public, auth, extensions;
     ))
     sql_parts.append(generate_access_codes_sql(guard))
     sql_parts.append(generate_proprietary_fixtures_sql(programs))
+    sql_parts.append(generate_user_program_access_sql(guard))
     sql_parts.append(generate_dr_fixture_sql())
     sql_parts.append(generate_sequence_resets(
         targets, spectra, comments, flag_entries, cross_matched_objects,

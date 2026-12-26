@@ -23,7 +23,7 @@ from campfire.catalog_model import (
     CatalogModelMismatch,
     check_catalog_model,
 )
-from campfire.exceptions import CampfireError, ClientTooOld
+from campfire.exceptions import AuthenticationError, CampfireError, ClientTooOld, ReleasesOnly
 from campfire.sync import CATALOG_MODEL_META, sync_metadata
 
 from .test_sync_concurrent import _make_fake_api, _make_fake_store
@@ -113,6 +113,17 @@ def test_a_426_without_json_still_raises_client_too_old(session):
     session._session.request = MagicMock(return_value=_Resp(426, None, "upgrade"))
     with pytest.raises(ClientTooOld, match="too old"):
         session.get("/objects")
+
+
+def test_a_releases_only_403_carries_the_servers_message(session):
+    body = {"error": "This account reads the data releases.", "code": "releases_only"}
+    session._session.request = MagicMock(return_value=_Resp(403, body))
+    with pytest.raises(ReleasesOnly, match="^This account reads the data releases.$"):
+        APIClient(session).query_objects()
+    session._session.request = MagicMock(return_value=_Resp(403, None, "no"))
+    with pytest.raises(AuthenticationError, match="Access denied") as ei:
+        APIClient(session).query_objects()
+    assert not isinstance(ei.value, ReleasesOnly)
 
 
 def test_other_answers_pass_through_the_session(session):
@@ -247,6 +258,25 @@ def test_campfire_sync_refuses_a_too_old_client_cleanly(cli_api):
     assert res.exit_code == 1 and isinstance(res.exception, SystemExit)
     assert "too old for this server (minimum: v9.0.0)" in res.output
     assert opened == []
+
+
+def test_a_pull_stops_for_an_account_that_reads_the_releases_only(monkeypatch):
+    # not "Sync failed, continuing with existing catalog data", nor a traceback
+    refusal = MagicMock(side_effect=ReleasesOnly("This account reads the data releases."))
+    monkeypatch.setattr("campfire.sync.sync_metadata", refusal)
+    monkeypatch.setattr(cli_mod, "APISession", MagicMock())
+    monkeypatch.setattr(cli_mod, "_open_store", lambda: MagicMock())
+    res = CliRunner().invoke(cli_mod.cli, ["pull", "im", "--all", "--base-url", "https://example.invalid/api/v1"])
+    assert res.exit_code == 1 and isinstance(res.exception, SystemExit), res.output
+    assert res.output.endswith("✗ This account reads the data releases.\n") and "Continuing" not in res.output
+
+
+def test_a_sync_does_not_fall_back_from_the_snapshot_for_that_account(tmp_path):
+    from campfire.sync import _bootstrap_from_snapshot
+    api = MagicMock()
+    api.get_sync_snapshot.side_effect = ReleasesOnly("This account reads the data releases.")
+    with pytest.raises(ReleasesOnly):
+        _bootstrap_from_snapshot(api, MagicMock(), tmp_path, "2026-01-01T00:00:00Z", False, False)
 
 
 def test_any_command_prints_client_too_old_without_a_traceback(monkeypatch):

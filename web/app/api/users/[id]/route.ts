@@ -7,7 +7,7 @@ import { createServiceClient } from '@/lib/supabase/server';
 /**
  * PATCH /api/users/[id]
  *
- * Update a user profile (admin status, program access).
+ * Update a user profile (admin status, internal, program access).
  * Admin only.
  */
 export async function PATCH(
@@ -27,7 +27,7 @@ export async function PATCH(
 
   try {
     const body = await request.json();
-    const { is_admin, can_comment, can_inspect, program_access } = body;
+    const { is_admin, can_comment, can_inspect, is_internal, program_access } = body;
 
     // Use service client for admin mutations on other users' data
     const serviceClient = createServiceClient();
@@ -64,6 +64,7 @@ export async function PATCH(
     if (typeof is_admin === 'boolean') profileUpdates.is_admin = is_admin;
     if (typeof can_comment === 'boolean') profileUpdates.can_comment = can_comment;
     if (typeof can_inspect === 'boolean') profileUpdates.can_inspect = can_inspect;
+    if (typeof is_internal === 'boolean') profileUpdates.is_internal = is_internal;
 
     if (Object.keys(profileUpdates).length > 0) {
       const { error: updateError } = await serviceClient

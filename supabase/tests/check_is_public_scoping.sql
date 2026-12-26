@@ -109,6 +109,8 @@ BEGIN
      OR (SELECT is_public FROM spectra WHERE target_name = 'test-ip-cq') THEN
     RAISE EXCEPTION 'flipping Q private must clear is_public on the Q-only rows and keep C (still in P)';
   END IF;
+  -- becoming public dropped the grantee's grant (check_live_internal.sql)
+  INSERT INTO user_program_access (user_id, program_slug) VALUES ('00000000-0000-0000-0000-0000000000d3', 'zzz_ip_q');
   INSERT INTO programs (program_slug, program_name, is_public) VALUES ('zzz_ip_r', 'Is Public Test R', true);
   SELECT is_public INTO v_pub FROM objects WHERE object_id = v_d;
   IF NOT v_pub THEN RAISE EXCEPTION 'a program row created after an object named it must set the object public'; END IF;

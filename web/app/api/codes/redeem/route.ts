@@ -87,7 +87,7 @@ export async function POST(request: NextRequest) {
     return NextResponse.json({
       success: true,
       message: result.grants_all_programs
-        ? 'Access granted to all programs'
+        ? 'Access granted to all proprietary programs'
         : `Access granted to ${result.programs_granted} program(s)`,
       programs_granted: result.programs_granted,
     });

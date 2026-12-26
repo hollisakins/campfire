@@ -1,6 +1,6 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { createServiceClient } from '@/lib/supabase/service';
-import { authenticateStorageDownloadRequest } from '@/lib/api-auth';
+import { authenticateStorageDownloadRequest, releasesOnlyResponse } from '@/lib/api-auth';
 import { linkMayDownload } from '@/lib/auth/access-context';
 import { generateDownloadUrl } from '@/lib/r2';
 import { isKnownKey } from '@/lib/layout';
@@ -96,6 +96,8 @@ export async function GET(request: NextRequest) {
       }
       return NextResponse.redirect(archived, { status: 302, headers });
     }
+
+    if (!principal.access.canReadLive) return releasesOnlyResponse();
 
     const supabase = createServiceClient();
     const { data: allowedRows, error } = linkScope

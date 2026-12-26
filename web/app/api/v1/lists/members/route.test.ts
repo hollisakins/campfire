@@ -18,7 +18,7 @@ const authenticate = vi.fn(async (req: NextRequest) => {
     access: { isAdmin: admin, isLinkAccount: false, linkScope: null, accessibleSlugs: ['pa', 'pb'] },
   };
 });
-vi.mock('@/lib/api-auth', () => ({ authenticateApiRequest: (req: NextRequest) => authenticate(req) }));
+vi.mock('@/lib/api-auth', () => ({ authenticateApiRequest: (req: NextRequest) => authenticate(req), refuseNonInternal: async () => null }));
 
 const rpc = vi.fn<(name: string, args: Record<string, unknown>) => Promise<{ data: unknown; error: unknown }>>();
 vi.mock('@/lib/supabase/service', () => ({ createServiceClient: () => ({ rpc }) }));

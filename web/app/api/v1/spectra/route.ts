@@ -1,6 +1,6 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { createServiceClient } from '@/lib/supabase/service';
-import { authenticateApiRequest } from '@/lib/api-auth';
+import { authenticateApiRequest, refuseNonInternal } from '@/lib/api-auth';
 import { rejectReleaseParam } from '@/lib/server/bearer-release';
 import { getAccessiblePrograms, isAdminUser } from '@/lib/api-helpers';
 import { generateDownloadUrl } from '@/lib/r2';
@@ -20,6 +20,8 @@ export async function GET(request: NextRequest) {
   // Live-only by contract: a `dr` parameter is refused, not ignored.
   const dr400 = rejectReleaseParam(request.nextUrl.searchParams);
   if (dr400) return dr400;
+  const refused = await refuseNonInternal(request);
+  if (refused) return refused;
   // Validate API key
   const principal = await authenticateApiRequest(request);
   const userId = principal?.userId ?? null;

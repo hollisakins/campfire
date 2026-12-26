@@ -18,6 +18,12 @@ interface AuthContextType {
   // True when this session came from a share link. Drives the stripped nav and
   // suppresses account-oriented UI the visitor has no account for.
   isLinkAccount: boolean;
+  // Whether this session may read the live catalog, by the database's own
+  // answer (can_read_live()); signed out, whether an account would. What the
+  // menus and the home page offer follows it, and nothing says so when it is
+  // false. True until answered, and if it cannot be: the database and the API
+  // refuse on their own.
+  liveAccess: boolean;
   signIn: (email: string, password: string) => Promise<{ error: Error | null }>;
   signUp: (
     email: string,
@@ -36,6 +42,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
   const [session, setSession] = useState<Session | null>(null);
   const [loading, setLoading] = useState(true);
   const [needsProfileSetup, setNeedsProfileSetup] = useState(false);
+  const [liveAccess, setLiveAccess] = useState(true);
 
   // Module singleton (lib/supabase/client.ts) — stable across renders.
   const supabase = createClient();
@@ -79,7 +86,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
       if (session?.user) {
         void profileGate().run(session.user.id);
       } else {
-        setLoading(false);
+        void readLiveAccess().then(setLiveAccess).finally(() => setLoading(false));
       }
     });
 
@@ -98,7 +105,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
       } else {
         profileGate().reset();
         setUserProfile(null);
-        setLoading(false);
+        void readLiveAccess().then(setLiveAccess).finally(() => setLoading(false));
       }
     });
 
@@ -136,14 +143,19 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     };
   }, []);
 
+  const readLiveAccess = async (): Promise<boolean> => {
+    const { data } = await supabase.rpc('can_read_live');
+    return data !== false;
+  };
+
   // Only ever called through `profileGate()`.
   const loadUserProfile = async (userId: string) => {
     try {
-      const { data, error } = await supabase
-        .from('user_profiles')
-        .select('*')
-        .eq('user_id', userId)
-        .single();
+      const [{ data, error }, live] = await Promise.all([
+        supabase.from('user_profiles').select('*').eq('user_id', userId).single(),
+        readLiveAccess(),
+      ]);
+      setLiveAccess(live);
 
       if (error && error.code === 'PGRST116') {
         // Profile doesn't exist - user needs to complete setup via /welcome.
@@ -254,6 +266,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     loading,
     needsProfileSetup,
     isLinkAccount: userProfile?.is_link_account === true,
+    liveAccess,
     signIn,
     signUp,
     signOut,

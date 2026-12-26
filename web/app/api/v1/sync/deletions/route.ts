@@ -1,7 +1,7 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { rejectReleaseParam } from '@/lib/server/bearer-release';
 import { createServiceClient } from '@/lib/supabase/service';
-import { validateAuth } from '@/lib/api-auth';
+import { validateAuth, refuseNonInternal } from '@/lib/api-auth';
 
 /**
  * GET /api/v1/sync/deletions?since=<ISO timestamp>
@@ -28,6 +28,8 @@ export async function GET(request: NextRequest) {
   // Live-only by contract (P6c-2): a `dr` parameter is refused, not ignored.
   const dr400 = rejectReleaseParam(request.nextUrl.searchParams);
   if (dr400) return dr400;
+  const refused = await refuseNonInternal(request);
+  if (refused) return refused;
   const userId = await validateAuth(request);
   if (!userId) {
     return NextResponse.json({ error: 'Invalid or missing authentication' }, { status: 401 });

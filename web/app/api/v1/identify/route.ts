@@ -1,6 +1,6 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { rejectReleaseParam } from '@/lib/server/bearer-release';
-import { authenticateApiRequest } from '@/lib/api-auth';
+import { authenticateApiRequest, refuseNonInternal } from '@/lib/api-auth';
 import { createServiceClient } from '@/lib/supabase/service';
 
 /**
@@ -22,6 +22,8 @@ const HASH_RE = /^sha256:[0-9a-f]{64}$/;
 export async function POST(request: NextRequest) {
   const dr400 = rejectReleaseParam(request.nextUrl.searchParams);
   if (dr400) return dr400;
+  const refused = await refuseNonInternal(request);
+  if (refused) return refused;
   const principal = await authenticateApiRequest(request);
   if (!principal) {
     return NextResponse.json({ error: 'Invalid or missing authentication' }, { status: 401 });
