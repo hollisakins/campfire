@@ -5,7 +5,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 vi.mock('server-only', () => ({}));
 let access: { canReadLive: boolean; isLinkAccount: boolean } | null;
 let signedOutData: boolean;
-let releases: { tag: string; scope: string; state: string }[];
+let releases: { tag: string; scope: string; state: string; field?: string }[];
 let browsable: string[];
 vi.mock('@/lib/auth/identity', () => ({
   getRequestIdentity: async () => ({ supabase: {} }),
@@ -17,14 +17,14 @@ vi.mock('@/lib/server/dr-releases', () => ({
   releaseBrowsable: async (_: unknown, tag: string) => browsable.includes(tag),
 }));
 
-import { mapSource } from './map-source';
+import { mapSource, newestRelease } from './newest-release';
 
 const OUTSIDE = { canReadLive: false, isLinkAccount: false };
 beforeEach(() => {
   access = OUTSIDE;
   signedOutData = false;
   releases = [
-    { tag: 'a2744-v1', scope: 'imaging', state: 'published' },
+    { tag: 'a2744-v1', scope: 'imaging', state: 'published', field: 'a2744' },
     { tag: 'nirspec-v3', scope: 'nirspec', state: 'retired' },
     { tag: 'nirspec-v2', scope: 'nirspec', state: 'published' },
     { tag: 'nirspec-v1', scope: 'nirspec', state: 'published' },
@@ -73,5 +73,14 @@ describe('mapSource', () => {
     const log = vi.spyOn(console, 'error').mockImplementation(() => {});
     expect(await tag()).toBeNull();
     log.mockRestore();
+  });
+});
+
+describe("a field's newest imaging release", () => {
+  it('is the published one of that field', async () => {
+    expect((await newestRelease({ field: 'a2744' }))?.tag).toBe('a2744-v1');
+    expect(await newestRelease({ field: 'cosmos' })).toBeNull();
+    releases[0].state = 'retired';
+    expect(await newestRelease({ field: 'a2744' })).toBeNull();
   });
 });

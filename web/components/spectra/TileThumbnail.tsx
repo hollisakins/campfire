@@ -7,6 +7,7 @@ import { computeShutterRects, type ShutterGeometry } from '@/lib/utils/shutter-o
 import { useAssetVersion } from '@/lib/contexts/AssetVersionContext';
 import { useAuth } from '@/lib/contexts/AuthContext';
 import { useCatalogSource } from '@/lib/sources/client';
+import { mapObjectHref } from '@/lib/sources/source';
 
 /** Which catalog `targetName` names. Target and object names are looked up in
  *  different tables and are not guaranteed disjoint, so the caller must say. */
@@ -110,7 +111,7 @@ export const TileThumbnail: React.FC<TileThumbnailProps> = ({
     );
     return linkToMap ? (
       <Link
-        href={`/map?field=${encodeURIComponent(linkToMap.field)}&ra=${linkToMap.ra}&dec=${linkToMap.dec}&z=8&highlight=${encodeURIComponent(targetName)}`}
+        href={mapObjectHref(source, { ...linkToMap, name: targetName })}
         title="View on map"
       >
         {placeholder}
@@ -185,7 +186,7 @@ export const TileThumbnail: React.FC<TileThumbnailProps> = ({
   if (linkToMap) {
     return (
       <Link
-        href={`/map?field=${encodeURIComponent(linkToMap.field)}&ra=${linkToMap.ra}&dec=${linkToMap.dec}&z=8&highlight=${encodeURIComponent(targetName)}`}
+        href={mapObjectHref(source, { ...linkToMap, name: targetName })}
         className="block"
         title="View on map"
       >

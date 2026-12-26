@@ -1,9 +1,7 @@
-import Link from 'next/link';
 import { preload } from 'react-dom';
 import { notFound } from 'next/navigation';
 import { HydrationBoundary } from '@tanstack/react-query';
-import { Breadcrumbs } from '@/components/ui/Breadcrumbs';
-import { ObjectNavigation } from '@/components/spectra/ObjectNavigation';
+import { ObjectPageFrame } from '@/components/spectra/ObjectPageFrame';
 import { UnifiedObjectPage } from '@/components/spectra/UnifiedObjectPage';
 import { PlotlyPreload } from '@/components/plot/PlotlyPreload';
 import { SignInPrompt } from '@/components/sources/SignInPrompt';
@@ -13,7 +11,6 @@ import type { ObjectPayload } from '@/lib/server/sources/adapter';
 import { dehydrateSidecarUrls } from '@/lib/server/spectrum-sidecars';
 import { sourceOf, sourceUrl } from '@/lib/sources/source';
 import { spectrum1dSources } from '@/lib/spectrum-sidecars';
-import { parseSortingFromURL } from '@/lib/utils/url-params';
 
 /** How many member spectra get a 1-D preload hint from the HTML (as on the live page). */
 const PRELOAD_1D_MAX = 8;
@@ -52,19 +49,6 @@ export async function SourceObjectPage({
   if (!payload) notFound();
   const { object, sidecars, plottable, downloadable } = payload;
 
-  // The list's filters and sort ride on the address, for the way back and
-  // for the previous / next arrows.
-  const urlParams = new URLSearchParams();
-  urlParams.set('view', 'objects');
-  for (const [key, value] of Object.entries(searchParams)) {
-    if (value && key !== 'view' && key !== 'tab' && key !== 'grating' && key !== 'spectrum') {
-      urlParams.set(key, Array.isArray(value) ? value.join(',') : value);
-    }
-  }
-  const filterStr = urlParams.toString();
-  const backHref = `${source.base}?${filterStr}`;
-  const { sortColumn, sortDirection } = parseSortingFromURL(urlParams, 'objects');
-
   const address = { key: source.key, route: (livePath: string) => sourceUrl(source, livePath) };
   for (const fitsPath of plottable.slice(0, PRELOAD_1D_MAX)) {
     const { front, route } = spectrum1dSources(sidecars[fitsPath], fitsPath, address);
@@ -72,24 +56,8 @@ export async function SourceObjectPage({
   }
 
   return (
-    <div className="container mx-auto px-4 py-8">
+    <ObjectPageFrame source={source} objectName={object.object_name} searchParams={searchParams}>
       {plottable.length > 0 && <PlotlyPreload />}
-      <Breadcrumbs
-        items={[
-          { label: 'CAMPFIRE', href: '/' },
-          { label: 'Releases', href: '/releases' },
-          { label: tag, href: `/releases/${encodeURIComponent(tag)}` },
-          { label: 'Objects', href: backHref },
-          { label: object.object_name },
-        ]}
-        className="mb-3"
-      />
-      <div className="mb-6 flex items-center justify-between">
-        <Link href={backHref} className="flex items-center gap-1 text-sm text-primary hover:text-primary-hover">
-          &larr; Back to List
-        </Link>
-        <ObjectNavigation targetId={object.object_name} sortColumn={sortColumn} sortDirection={sortDirection} filterStr={filterStr} />
-      </div>
       <HydrationBoundary state={dehydrateSidecarUrls(new Map(Object.entries(sidecars)), source.key)}>
         <UnifiedObjectPage
           object={object}
@@ -97,6 +65,6 @@ export async function SourceObjectPage({
           releaseFiles={{ plottable, downloadable }}
         />
       </HydrationBoundary>
-    </div>
+    </ObjectPageFrame>
   );
 }

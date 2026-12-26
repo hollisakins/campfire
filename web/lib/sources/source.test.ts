@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { LIVE_SOURCE, hiddenFilterKeys, hiddenListColumns, metadataHref, objectHref, releaseSource, snapshotSource, sourceOf, sourceOfPath, sourceUrl } from './source';
+import { LIVE_SOURCE, hiddenFilterKeys, hiddenListColumns, mapObjectHref, metadataHref, objectHref, releaseSource, snapshotSource, sourceOf, sourceOfPath, sourceUrl } from './source';
 
 describe('the source a page address reads', () => {
   it('is the live catalog everywhere but the release and snapshot addresses', () => {
@@ -31,16 +31,23 @@ describe('the source a page address reads', () => {
     }
   });
 
-  it('only the live catalog has photometry: a release and its proprietary data leave out its controls', () => {
+  it('only the live catalog has photometry, tags and review state: the others leave out their filters and columns', () => {
     expect(LIVE_SOURCE.capabilities.photometry).toBe(true);
     expect(hiddenFilterKeys(LIVE_SOURCE.capabilities)).toEqual([]);
     expect(hiddenListColumns(LIVE_SOURCE.capabilities)).toEqual([]);
     for (const s of [releaseSource('t-1'), snapshotSource('t-1')]) {
       expect(s.capabilities.photometry).toBe(false);
-      // the Photometry table, Photo-z and Has photometry in the filters; the Photo-z column in the list
-      expect(hiddenFilterKeys(s.capabilities).sort()).toEqual(['band', 'has_photometry', 'photo_z']);
-      expect(hiddenListColumns(s.capabilities)).toEqual(['photo_z']);
+      expect(hiddenFilterKeys(s.capabilities).sort()).toEqual(['band', 'has_photometry', 'needs_review', 'photo_z', 'tag']);
+      expect(hiddenListColumns(s.capabilities).sort()).toEqual(['obj_lists', 'photo_z', 'staleness']);
     }
+  });
+
+  it('a release has a map of its own; a snapshot links to the live one', () => {
+    const at = { field: 'cosmos', ra: 150.1, dec: 2.2, name: 'J1+2' };
+    expect(mapObjectHref(LIVE_SOURCE, at)).toBe('/map?field=cosmos&ra=150.1&dec=2.2&z=8&highlight=J1%2B2');
+    expect(mapObjectHref(releaseSource('t-1'), at)).toMatch(/^\/releases\/t-1\/browse\/map\?field=cosmos&/);
+    expect(sourceOfPath(releaseSource('t-1').map)).toMatchObject({ kind: 'release', tag: 't-1' });
+    expect(snapshotSource('t-1')).toMatchObject({ map: '/map', capabilities: { map: false } });
   });
 
   it('gives each source its own cache key', () => {

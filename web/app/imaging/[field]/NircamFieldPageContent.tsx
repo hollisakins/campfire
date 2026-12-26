@@ -157,9 +157,11 @@ interface NircamFieldPageContentProps {
    *  the page shows, loaded by the server from the release's own rows. The
    *  page is then the release's, for anyone who may read it. */
   release?: ReleaseFieldPayload;
+  /** With `release`: whether the map, which draws the current tiles, has the field. */
+  onMap?: boolean;
 }
 
-export function NircamFieldPageContent({ field, release }: NircamFieldPageContentProps) {
+export function NircamFieldPageContent({ field, release, onMap = false }: NircamFieldPageContentProps) {
   const { user, loading: authLoading } = useAuth();
   // A release's view (`release`, loaded by the server from the release's own
   // rows): the summary, the mosaic list, images, exposure maps and downloads
@@ -501,30 +503,28 @@ export function NircamFieldPageContent({ field, release }: NircamFieldPageConten
               {displayName} {single ? `${imagingInstrumentLabel(single)} Imaging` : 'Imaging'}
             </h1>
             <div className="flex-1" />
-            {!readOnly && (
-              <div className="flex items-center gap-2">
-                {hasCutouts && (
-                  <Link
-                    href={`/imaging/${encodeURIComponent(field)}/cutouts`}
-                    className="inline-flex items-center gap-2 px-4 py-2 bg-surface-2 border border-border-strong text-text-primary rounded-lg text-sm font-medium hover:bg-card-hover transition-colors"
-                  >
-                    <Scissors className="w-3.5 h-3.5" />
-                    Cutouts
-                  </Link>
-                )}
-                {/* A field with NIRCam always had the link; a field without
-                    it gets one once its bands are in a map dataset. */}
-                {(instruments.includes('nircam') || viewableFilters.size > 0) && (
-                  <Link
-                    href={`/map?field=${encodeURIComponent(field)}`}
-                    className="inline-flex items-center gap-2 px-4 py-2 bg-primary text-on-primary rounded-lg text-sm font-medium hover:bg-primary-hover transition-colors"
-                  >
-                    Open field in Map
-                    <ExternalLink className="w-3.5 h-3.5" />
-                  </Link>
-                )}
-              </div>
-            )}
+            <div className="flex items-center gap-2">
+              {!readOnly && hasCutouts && (
+                <Link
+                  href={`/imaging/${encodeURIComponent(field)}/cutouts`}
+                  className="inline-flex items-center gap-2 px-4 py-2 bg-surface-2 border border-border-strong text-text-primary rounded-lg text-sm font-medium hover:bg-card-hover transition-colors"
+                >
+                  <Scissors className="w-3.5 h-3.5" />
+                  Cutouts
+                </Link>
+              )}
+              {/* A field with NIRCam always had the link; a field without
+                  it gets one once its bands are in a map dataset. */}
+              {(readOnly ? onMap : instruments.includes('nircam') || viewableFilters.size > 0) && (
+                <Link
+                  href={`/map?field=${encodeURIComponent(field)}`}
+                  className="inline-flex items-center gap-2 px-4 py-2 bg-primary text-on-primary rounded-lg text-sm font-medium hover:bg-primary-hover transition-colors"
+                >
+                  Open field in Map
+                  <ExternalLink className="w-3.5 h-3.5" />
+                </Link>
+              )}
+            </div>
           </div>
 
           {browsed && <FieldReleaseNote release={browsed} />}

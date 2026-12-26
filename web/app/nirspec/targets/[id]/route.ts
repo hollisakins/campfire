@@ -1,7 +1,11 @@
 import { NextRequest } from 'next/server';
 import type { SupabaseClient } from '@supabase/supabase-js';
 import { getRequestIdentity } from '@/lib/auth/identity';
+import { getAccessContext } from '@/lib/auth/access-context';
+import { newestRelease } from '@/lib/server/newest-release';
+import { objectOfTarget } from '@/lib/server/page-in';
 import { previewProgramSlugs } from '@/lib/server/public-programs';
+import { LIVE_SOURCE, objectHref } from '@/lib/sources/source';
 import type { Database } from '@/lib/supabase/database.types';
 import { createServiceClient } from '@/lib/supabase/service';
 
@@ -30,7 +34,14 @@ export async function GET(
   const targetId = decodeURIComponent(id);
 
   const { user, supabase } = await getRequestIdentity();
-  const objectId = user ? await objectOf(supabase, targetId) : await previewObjectOf(targetId);
+  let objectId = user ? await objectOf(supabase, targetId) : await previewObjectOf(targetId);
+  let source = LIVE_SOURCE;
+  if (user && !objectId && !(await getAccessContext(user.id)).canReadLive) {
+    // an account that reads releases: the object of the newest one
+    const release = await newestRelease();
+    objectId = release && await objectOfTarget(release, targetId);
+    source = release ?? source;
+  }
   if (!objectId) {
     // Signed out, every other name leads to the sign-in page, whether or not it exists.
     return user ? notFoundResponse() : redirectTo(`/login?redirect=${encodeURIComponent(request.nextUrl.pathname + request.nextUrl.search)}`);
@@ -44,7 +55,7 @@ export async function GET(
   });
   const qs = forwarded.toString();
 
-  return redirectTo(`/nirspec/objects/${encodeURIComponent(objectId)}${qs ? `?${qs}` : ''}`);
+  return redirectTo(objectHref(source, objectId, qs));
 }
 
 /** The published target's parent object among the rows `db` may read, or in `programs` only. */

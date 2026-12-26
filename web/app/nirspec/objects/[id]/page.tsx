@@ -1,20 +1,16 @@
-import Link from 'next/link';
 import { preload } from 'react-dom';
 import { HydrationBoundary } from '@tanstack/react-query';
-import { SignInLink } from '@/components/auth/SignInLink';
 import { notFound } from 'next/navigation';
 import { Metadata } from 'next';
-import { LogIn } from 'lucide-react';
-import { Breadcrumbs } from '@/components/ui/Breadcrumbs';
-import { ReturnToMapButton } from '@/components/map/ReturnToMapButton';
-import { ObjectNavigation } from '@/components/spectra/ObjectNavigation';
+import { SignInPrompt } from '@/components/sources/SignInPrompt';
+import { ObjectPageFrame } from '@/components/spectra/ObjectPageFrame';
 import { UnifiedObjectPage } from '@/components/spectra/UnifiedObjectPage';
 import { PlotlyPreload } from '@/components/plot/PlotlyPreload';
 import { loadObjectHeader, loadObjectMetadata, loadObjectPhotometry } from '@/lib/server/objects';
 import { dehydrateSidecarUrls, resolveSpectrumSidecars } from '@/lib/server/spectrum-sidecars';
 import { spectrum1dSources } from '@/lib/spectrum-sidecars';
+import { LIVE_SOURCE } from '@/lib/sources/source';
 import { getAssetVersions, assetVersionFor } from '@/lib/asset-version';
-import { parseSortingFromURL } from '@/lib/utils/url-params';
 
 interface ObjectDetailPageProps {
   params: Promise<{ id: string }>;
@@ -82,56 +78,9 @@ export default async function ObjectDetailPage({ params, searchParams }: ObjectD
   const { id } = await params;
   const objectId = decodeURIComponent(id);
 
-  // Preserve filter/sort params for back navigation
-  const searchParamsObj = await searchParams;
-  const urlParams = new URLSearchParams();
-  urlParams.set('view', 'objects');
-  Object.entries(searchParamsObj).forEach(([key, value]) => {
-    if (value && key !== 'view' && key !== 'tab' && key !== 'grating') {
-      urlParams.set(key, Array.isArray(value) ? value.join(',') : value);
-    }
-  });
-  const backHref = `/nirspec?${urlParams.toString()}`;
-
-  // Sorting (for the navigation cache key) and the raw parameter string, which
-  // the navigation links carry and GET /api/objects/adjacent parses itself.
-  const { sortColumn, sortDirection } = parseSortingFromURL(urlParams, 'objects');
-  const filterStr = urlParams.toString();
-
   const { object, isAuthenticated } = await loadObjectHeader(objectId);
 
-  if (!isAuthenticated) {
-    return (
-      <div className="container mx-auto px-4 py-8">
-        <Breadcrumbs
-          items={[
-            { label: 'CAMPFIRE', href: '/' },
-            { label: 'Objects', href: backHref },
-            { label: objectId },
-          ]}
-          className="mb-6"
-        />
-
-        <div className="flex flex-col items-center justify-center py-16 text-center">
-          <div className="w-16 h-16 bg-card rounded-full flex items-center justify-center mb-6">
-            <LogIn className="w-8 h-8 text-text-secondary" />
-          </div>
-          <h2 className="text-2xl font-semibold text-text-primary mb-2">
-            Sign in to view this object
-          </h2>
-          <p className="text-text-secondary mb-6 max-w-md">
-            Access to object details requires authentication.
-          </p>
-          <SignInLink
-            className="inline-flex items-center gap-2 px-6 py-3 bg-primary text-on-primary rounded-lg hover:bg-primary-hover transition-colors"
-          >
-            <LogIn className="w-5 h-5" />
-            Sign In
-          </SignInLink>
-        </div>
-      </div>
-    );
-  }
+  if (!isAuthenticated) return <SignInPrompt title="Sign in to view this object" />;
 
   if (!object) {
     notFound();
@@ -159,37 +108,8 @@ export default async function ObjectDetailPage({ params, searchParams }: ObjectD
   }
 
   return (
-    <div className="container mx-auto px-4 py-8">
+    <ObjectPageFrame source={LIVE_SOURCE} objectName={object.object_name} searchParams={await searchParams}>
       {preloadPaths.length > 0 && <PlotlyPreload />}
-
-      {/* Breadcrumbs (with the version control at the right) */}
-      <Breadcrumbs
-        items={[
-          { label: 'CAMPFIRE', href: '/' },
-          { label: 'Objects', href: backHref },
-          { label: object.object_name },
-        ]}
-        className="mb-3"
-      />
-
-      {/* Back to the list, and the previous / next object */}
-      <div className="flex items-center justify-between mb-6">
-        <div className="flex items-center gap-4">
-          <Link
-            href={backHref}
-            className="text-sm text-primary hover:text-primary-hover flex items-center gap-1"
-          >
-            &larr; Back to List
-          </Link>
-          <ReturnToMapButton />
-        </div>
-        <ObjectNavigation
-          targetId={objectId}
-          sortColumn={sortColumn}
-          sortDirection={sortDirection}
-          filterStr={filterStr}
-        />
-      </div>
 
       {/* Header + cutout + sidebar + panel (all client-managed). The
           hydration boundary hands the resolved sidecar urls to every
@@ -197,6 +117,6 @@ export default async function ObjectDetailPage({ params, searchParams }: ObjectD
       <HydrationBoundary state={dehydrateSidecarUrls(sidecars)}>
         <UnifiedObjectPage object={object} photometry={photometry} />
       </HydrationBoundary>
-    </div>
+    </ObjectPageFrame>
   );
 }

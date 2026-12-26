@@ -35,6 +35,8 @@ export interface SourceCapabilities {
    * carries none.
    */
   photometry: boolean;
+  /** Whether a map draws this catalog (at `map`). */
+  map: boolean;
 }
 
 export interface CatalogSource {
@@ -47,34 +49,40 @@ export interface CatalogSource {
   base: string;
   /** The API prefix its reads go through (null: the live routes). */
   api: string | null;
+  /** The map its pages link to. A snapshot has none of its own: the live one. */
+  map: string;
   capabilities: SourceCapabilities;
 }
 
-const LIVE_CAPABILITIES: SourceCapabilities = { edit: true, bulkDownload: true, navigation: true, liveFilters: true, photometry: true };
-const FROZEN_CAPABILITIES: SourceCapabilities = { edit: false, bulkDownload: false, navigation: true, liveFilters: false, photometry: false };
+const LIVE_CAPABILITIES: SourceCapabilities = { edit: true, bulkDownload: true, navigation: true, liveFilters: true, photometry: true, map: true };
+const FROZEN_CAPABILITIES: SourceCapabilities = { edit: false, bulkDownload: false, navigation: true, liveFilters: false, photometry: false, map: true };
 
-/** The filter keys a source without photometry leaves out: the Photometry table ('band'), Photo-z, Has photometry. */
-export const PHOTOMETRY_FILTER_KEYS = ['band', 'photo_z', 'has_photometry'] as const;
+/**
+ * The filter keys only the live catalog can answer: tags, review state and
+ * photometry (the 'band' table, Photo-z, Has photometry). A test holds the
+ * list to what a release has (lib/catalog-query/release-columns.ts).
+ */
+export const LIVE_FILTER_KEYS = ['tag', 'needs_review', 'band', 'photo_z', 'has_photometry'] as const;
 
-/** The filter keys the cards leave out on a source with these capabilities. */
-export function hiddenFilterKeys(capabilities: Pick<SourceCapabilities, 'photometry'>): string[] {
-  return capabilities.photometry ? [] : [...PHOTOMETRY_FILTER_KEYS];
+/** The filter keys the bar and the cards leave out on a source with these capabilities. */
+export function hiddenFilterKeys(capabilities: Pick<SourceCapabilities, 'liveFilters'>): string[] {
+  return capabilities.liveFilters ? [] : [...LIVE_FILTER_KEYS];
 }
 
-/** The list columns a source without photometry leaves out (Photo-z). */
-export function hiddenListColumns(capabilities: Pick<SourceCapabilities, 'photometry'>): string[] {
-  return capabilities.photometry ? [] : ['photo_z'];
+/** The list columns a release or snapshot leaves out: Photo-z, Tags, and Status (the review state). */
+export function hiddenListColumns(capabilities: Pick<SourceCapabilities, 'liveFilters'>): string[] {
+  return capabilities.liveFilters ? [] : ['photo_z', 'obj_lists', 'staleness'];
 }
 
 export const LIVE_SOURCE: CatalogSource = {
-  kind: 'live', tag: null, key: 'live', base: '/nirspec', api: null, capabilities: LIVE_CAPABILITIES,
+  kind: 'live', tag: null, key: 'live', base: '/nirspec', api: null, map: '/map', capabilities: LIVE_CAPABILITIES,
 };
 
 export function releaseSource(tag: string): CatalogSource {
   const t = encodeURIComponent(tag);
   return {
     kind: 'release', tag, key: `release:${tag}`, base: `/releases/${t}/browse`,
-    api: `/api/catalog/release/${t}`, capabilities: FROZEN_CAPABILITIES,
+    api: `/api/catalog/release/${t}`, map: `/releases/${t}/browse/map`, capabilities: FROZEN_CAPABILITIES,
   };
 }
 
@@ -82,7 +90,7 @@ export function snapshotSource(tag: string): CatalogSource {
   const t = encodeURIComponent(tag);
   return {
     kind: 'snapshot', tag, key: `snapshot:${tag}`, base: `/snapshots/${t}`,
-    api: `/api/catalog/snapshot/${t}`, capabilities: FROZEN_CAPABILITIES,
+    api: `/api/catalog/snapshot/${t}`, map: LIVE_SOURCE.map, capabilities: { ...FROZEN_CAPABILITIES, map: false },
   };
 }
 
@@ -124,6 +132,11 @@ export function sourceUrl(source: CatalogSource, livePath: string): string {
 /** The object page of `objectName` in this source. */
 export function objectHref(source: CatalogSource, objectName: string, query?: string): string {
   return `${source.base}/objects/${encodeURIComponent(objectName)}${query ? `?${query}` : ''}`;
+}
+
+/** The source's map, opened on one object. */
+export function mapObjectHref(source: CatalogSource, at: { field: string; ra: number; dec: number; name: string }): string {
+  return `${source.map}?field=${encodeURIComponent(at.field)}&ra=${at.ra}&dec=${at.dec}&z=8&highlight=${encodeURIComponent(at.name)}`;
 }
 
 /** The metadata pages of this source. */

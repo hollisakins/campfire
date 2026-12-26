@@ -3,6 +3,8 @@
 import React from 'react';
 import Link from 'next/link';
 import { Map } from 'lucide-react';
+import { useCatalogSource } from '@/lib/sources/client';
+import { mapObjectHref } from '@/lib/sources/source';
 
 interface ShowOnMapLinkProps {
   ra: number;
@@ -12,7 +14,7 @@ interface ShowOnMapLinkProps {
 }
 
 export function ShowOnMapLink({ ra, dec, field, objectId }: ShowOnMapLinkProps) {
-  const mapUrl = `/map?field=${encodeURIComponent(field)}&ra=${ra}&dec=${dec}&z=8&highlight=${encodeURIComponent(objectId)}`;
+  const mapUrl = mapObjectHref(useCatalogSource(), { field, ra, dec, name: objectId });
 
   return (
     <Link

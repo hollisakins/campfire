@@ -14,10 +14,12 @@ import type { ListsAvailableResponse } from '@/app/api/lists/available/route';
 export function useAvailableListsQuery(enabled: boolean = true) {
   // lists belong to the live catalog
   const live = useCatalogSource().capabilities.edit;
-  return useQuery<ListsAvailableResponse>({
+  const query = useQuery<ListsAvailableResponse>({
     queryKey: ['availableLists'],
     queryFn: ({ signal }) => fetchJson<ListsAvailableResponse>('/api/lists/available', { signal }),
     staleTime: 60 * 1000,
     enabled: enabled && live,
   });
+  // a disabled query still answers from the cache a live page filled
+  return { data: live ? query.data : undefined };
 }

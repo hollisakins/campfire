@@ -23,6 +23,7 @@ import { useFilterOptionsQuery } from '@/lib/hooks/useFilterOptionsQuery';
 import Link from 'next/link';
 import { useCatalogLinks, useCatalogSource, useSourceAccess, useSourceCrumbs } from '@/lib/sources/client';
 import { activeBandsOf, activeLinesOf, distanceReferenceOf, normalizeFilters, rootOf } from '@/lib/catalog-query/legacy';
+import { filtersFor } from '@/lib/catalog-query/release-columns';
 import { rerootConditions } from '@/lib/catalog-query/vocabulary';
 
 // Inner component that uses useSearchParams (must be wrapped in Suspense)
@@ -41,7 +42,10 @@ function SpectraPageContent() {
 
   // Parse filters, pagination, view mode, and sorting from URL on initial load
   const initialViewMode = useMemo(() => parseViewModeFromURL(searchParams), [searchParams]);
-  const initialFilters = useMemo(() => parseFiltersFromURL(searchParams), [searchParams]);
+  const initialFilters = useMemo(
+    () => filtersFor(source.capabilities, parseFiltersFromURL(searchParams), initialViewMode),
+    [searchParams, source, initialViewMode],
+  );
   const initialPagination = useMemo(() => parsePaginationFromURL(searchParams), [searchParams]);
   const initialSorting = useMemo(() => parseSortingFromURL(searchParams, initialViewMode), [searchParams, initialViewMode]);
 

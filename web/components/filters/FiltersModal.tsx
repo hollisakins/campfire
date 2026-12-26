@@ -21,6 +21,7 @@ import { hiddenFilterKeys, sourceUrl } from '@/lib/sources/source';
 import { filtersToURLParams } from '@/lib/utils/url-params';
 import type { CatalogQueryCountResponse } from '@/app/api/catalog-query/count/route';
 import { rootOf } from '@/lib/catalog-query/legacy';
+import { filtersFor } from '@/lib/catalog-query/release-columns';
 import { encodeConditions, parseConditions, type TreeNode } from '@/lib/catalog-query/tree';
 import { readConditions } from '@/lib/catalog-query/vocabulary';
 import { fetchJson } from '@/lib/fetch-json';
@@ -131,9 +132,10 @@ export function FiltersModal({
     let text: string;
     try { text = (await navigator.clipboard.readText()).trim(); } catch { say('Clipboard not available', true); return; }
     const nodes = parseConditions(text, root);
-    if (!nodes) { say('The clipboard is not a query this catalog knows', true); return; }
-    setDraft((d) => applyConditions(d, nodes, root));
-    say(`Query pasted: ${nodes.length} ${nodes.length === 1 ? 'condition' : 'conditions'}`);
+    const kept = nodes ? filtersFor(source.capabilities, { ...DEFAULT_FILTERS, conditions: nodes }, root).conditions : [];
+    if (!nodes || (nodes.length > 0 && kept.length === 0)) { say('The clipboard is not a query this catalog knows', true); return; }
+    setDraft((d) => applyConditions(d, kept, root));
+    say(`Query pasted: ${kept.length} ${kept.length === 1 ? 'condition' : 'conditions'}`);
   };
 
   if (!isOpen) return null;

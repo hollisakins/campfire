@@ -157,12 +157,22 @@ programs they may read).
   new adapter. Nothing reachable from there may read a live catalog table:
   `isolation.test.ts` walks the imports, and `lib/hooks/source-reads.test.tsx`
   holds the hooks to the source's routes.
-- **The map is one page for everyone** (`/map`, signed out too). Its imagery
-  is public; what it draws over it is the viewer's catalog, chosen by
-  `mapSource()` (`lib/server/map-source.ts`) and pinned with
+- **The map** (`app/map/MapView.tsx`) draws one catalog over public imagery.
+  `/map` is open to everyone, signed out too, and draws the viewer's catalog,
+  chosen by `mapSource()` (`lib/server/newest-release.ts`) and pinned with
   `CatalogSourceProvider`: the live catalog, the newest NIRSpec release, or
-  nothing (`overlays` is then false). Its reads are `/api/map/*` and the
-  release's `map/*`.
+  nothing (`overlays` is then false). `/releases/<tag>/browse/map` draws that
+  release. Its reads are `/api/map/*` and the release's `map/*`. Link to a
+  map with `source.map` / `mapObjectHref`, never `/map`, from a page that has
+  a source.
+- **What a release can be filtered by is declared once**, in
+  `lib/catalog-query/release-columns.ts`: its adapter translates and refuses
+  by it, and pages pass filters that arrive from an address or the clipboard
+  through `filtersFor(source.capabilities, …)`, which drops what only the live
+  catalog has.
+- **The same page in another catalog** (the version menu, an outside account
+  on a live link) is `lib/sources/same-page.ts` for the address and
+  `GET /api/catalog/page` for whether that catalog has the object or program.
 - **Parity.** A release or snapshot page offers every read feature its live
   page has (cutouts, slit overlays, previous / next, measurement columns,
   downloads, exports): leave out only what writes, and photometry (a release

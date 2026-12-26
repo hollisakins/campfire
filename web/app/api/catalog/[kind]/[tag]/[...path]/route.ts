@@ -18,6 +18,7 @@ import {
   parseFiltersFromURL, parsePaginationFromURL, parseSortingFromURL, parseViewModeFromURL,
 } from '@/lib/utils/url-params';
 import { rootOf } from '@/lib/catalog-query/legacy';
+import { filtersFor } from '@/lib/catalog-query/release-columns';
 
 export const runtime = 'nodejs';
 
@@ -66,6 +67,11 @@ function fail(status: number, error: string) {
   return NextResponse.json({ error }, { status, headers: { 'Cache-Control': 'private, no-store' } });
 }
 
+/** The filters an address carries, less what only the live catalog has: the same reading the page made of them. */
+function filtersOf(q: URLSearchParams, view: 'objects' | 'spectra') {
+  return filtersFor({ liveFilters: false }, parseFiltersFromURL(q, rootOf(view)), view);
+}
+
 async function stream(catalog: OpenCatalog, path: string | null, kind: SidecarKind) {
   if (!path) return fail(400, 'path is required');
   const key = await catalog.adapter.sidecarKey(path, kind);
@@ -86,7 +92,7 @@ async function respond(catalog: OpenCatalog, path: string[], request: NextReques
       const { page, pageSize } = parsePaginationFromURL(q);
       const { sortColumn, sortDirection } = parseSortingFromURL(q, viewMode);
       const result = await adapter.list({
-        filters: parseFiltersFromURL(q, rootOf(viewMode)),
+        filters: filtersOf(q, viewMode),
         page, pageSize, sortColumn, sortDirection, viewMode,
         includeCount: q.get('count') !== '0',
       });
@@ -95,7 +101,7 @@ async function respond(catalog: OpenCatalog, path: string[], request: NextReques
     case 'export': {
       const viewMode = parseViewModeFromURL(q);
       const { sortColumn, sortDirection } = parseSortingFromURL(q, viewMode);
-      const out = await exportList(adapter, { filters: parseFiltersFromURL(q, rootOf(viewMode)), sortColumn, sortDirection, viewMode });
+      const out = await exportList(adapter, { filters: filtersOf(q, viewMode), sortColumn, sortDirection, viewMode });
       if ('error' in out) return fail(400, out.error);
       return new Response(out.csv, {
         headers: {
@@ -117,12 +123,12 @@ async function respond(catalog: OpenCatalog, path: string[], request: NextReques
       const id = q.get('object_name') || q.get('id');
       if (!id) return fail(400, 'Missing object_name');
       const { sortColumn, sortDirection } = parseSortingFromURL(q, 'objects');
-      return json(await adapter.adjacent(id, { filters: parseFiltersFromURL(q, 'objects'), sortColumn, sortDirection }));
+      return json(await adapter.adjacent(id, { filters: filtersOf(q, 'objects'), sortColumn, sortDirection }));
     }
     case 'catalog-query/count': {
       const viewMode = parseViewModeFromURL(q);
       const result = await adapter.list({
-        filters: parseFiltersFromURL(q, rootOf(viewMode)), page: 1, pageSize: 1,
+        filters: filtersOf(q, viewMode), page: 1, pageSize: 1,
         sortColumn: viewMode === 'spectra' ? 'spectrum_name' : 'object_name', sortDirection: 'asc', viewMode, includeCount: true,
       });
       return json({ total: result.error ? -1 : result.total, view: viewMode });
@@ -147,7 +153,7 @@ async function respond(catalog: OpenCatalog, path: string[], request: NextReques
     }
     case 'map/names': {
       if (!adapter.map) return fail(404, 'Not found');
-      return json(await adapter.map.names(parseFiltersFromURL(q, 'objects')));
+      return json(await adapter.map.names(filtersOf(q, 'objects')));
     }
     case 'map/shutters': {
       const field = q.get('field');
@@ -174,7 +180,7 @@ async function respond(catalog: OpenCatalog, path: string[], request: NextReques
       // the FITS of a filtered list, for one zipped download
       const viewMode = parseViewModeFromURL(q);
       const { sortColumn, sortDirection } = parseSortingFromURL(q, viewMode);
-      const listed = await adapter.listFits({ filters: parseFiltersFromURL(q, rootOf(viewMode)), viewMode, sortColumn, sortDirection }, BULK_FILE_LIMIT);
+      const listed = await adapter.listFits({ filters: filtersOf(q, viewMode), viewMode, sortColumn, sortDirection }, BULK_FILE_LIMIT);
       if ('error' in listed) return json({ files: null, zipFilename: null, error: listed.error });
       if (listed.total > BULK_FILE_LIMIT) {
         return json({ files: null, zipFilename: null, error: `Too many spectra (${listed.total}); narrow the filters to at most ${BULK_FILE_LIMIT}` });
