@@ -11,10 +11,10 @@ import { useAuth } from '@/lib/contexts/AuthContext';
  *  a client component; the surrounding layout and the Updates feed are rendered
  *  by the server `app/page.tsx`. */
 export function HomeContent() {
-  const { user, userProfile, loading, liveAccess } = useAuth();
+  const { user, userProfile, loading, liveAccess, isLinkAccount } = useAuth();
 
   const isLoggedIn = !!user && !!userProfile;
-  const isGroupAccount = userProfile?.is_group_account ?? false;
+  const hasSettings = !userProfile?.is_group_account && !isLinkAccount;
   // The live catalog, or the releases for whoever does not read it.
   const imaging = liveAccess ? isLoggedIn && '/imaging' : '/releases?scope=imaging';
   const spectra = liveAccess ? isLoggedIn && '/nirspec' : '/releases?scope=nirspec';
@@ -92,11 +92,11 @@ export function HomeContent() {
           </div>
 
           {/* Secondary Cards - depends on auth state */}
-          <div className={`grid gap-6 mb-8 ${isLoggedIn && !isGroupAccount ? 'md:grid-cols-2' : 'md:grid-cols-2'}`}>
+          <div className="grid gap-6 mb-8 md:grid-cols-2">
             {isLoggedIn ? (
               <>
                 {/* Profile Settings Card - only for individual accounts */}
-                {!isGroupAccount && (
+                {hasSettings && (
                   <Card className="p-6">
                     <div className="flex items-center mb-3">
                       <Settings className="w-6 h-6 text-primary mr-2" />

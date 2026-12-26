@@ -1413,6 +1413,9 @@ isOneToOne: false
             "accessible_program_slugs":
 { Args: Record<PropertyKey, never>; Returns: (string)[]
                            },
+"account_reads_live":
+{ Args: { "p_user_id": string }; Returns: boolean
+                           },
 "apply_object_reconciliation":
 { Args: { "p_field": string,"p_inserts"?: Json,"p_orphan_ids"?: (number)[],"p_revivals"?: Json,"p_updated_at"?: string,"p_updates"?: Json }; Returns: Json
                            },

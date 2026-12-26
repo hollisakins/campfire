@@ -1502,6 +1502,55 @@ CREATE TRIGGER drop_public_program_grants_trigger
 
 
 -- =============================================================================
+-- Inspection rights make an account internal
+-- =============================================================================
+-- Inspecting is work on the live catalog, so an account that may inspect may
+-- read it. The flag stays when the right is taken back, as with a grant.
+-- Guard: check_live_internal.sql.
+CREATE OR REPLACE FUNCTION public.inspector_is_internal() RETURNS trigger
+LANGUAGE plpgsql
+SET search_path = public
+AS $$
+BEGIN
+    NEW.is_internal := true;
+    RETURN NEW;
+END;
+$$;
+
+DROP TRIGGER IF EXISTS inspector_is_internal_trigger ON public.user_profiles;
+CREATE TRIGGER inspector_is_internal_trigger
+  BEFORE INSERT OR UPDATE OF can_inspect, is_internal ON public.user_profiles
+  FOR EACH ROW WHEN (NEW.can_inspect IS TRUE AND NOT NEW.is_internal)
+  EXECUTE FUNCTION public.inspector_is_internal();
+
+
+-- =============================================================================
+-- A tag is shared only with an account that can open it
+-- =============================================================================
+-- Tags are live data, and a share link reads none of them. A trigger, not the
+-- insert policy: account_reads_live() is not the granting account's to call.
+-- Guard: check_live_internal.sql.
+CREATE OR REPLACE FUNCTION public.list_share_needs_reader() RETURNS trigger
+LANGUAGE plpgsql SECURITY DEFINER
+SET search_path = public
+AS $$
+BEGIN
+    IF NOT public.account_reads_live(NEW.user_id)
+       OR EXISTS (SELECT 1 FROM user_profiles WHERE user_id = NEW.user_id AND is_link_account) THEN
+        RAISE EXCEPTION 'This account cannot open tags'
+            USING ERRCODE = 'insufficient_privilege';
+    END IF;
+    RETURN NEW;
+END;
+$$;
+
+DROP TRIGGER IF EXISTS list_share_needs_reader_trigger ON public.object_list_shares;
+CREATE TRIGGER list_share_needs_reader_trigger
+  BEFORE INSERT OR UPDATE OF user_id ON public.object_list_shares
+  FOR EACH ROW EXECUTE FUNCTION public.list_share_needs_reader();
+
+
+-- =============================================================================
 -- journal_sync_deletions: hard deletes from the synced tables -> sync_deletions
 -- =============================================================================
 -- Statement-level with a transition table, so a bulk delete (a photometry
@@ -1562,6 +1611,8 @@ REVOKE ALL ON FUNCTION public.enforce_spectra_user_update_scope() FROM PUBLIC, a
 REVOKE ALL ON FUNCTION public.stamp_do_not_use() FROM PUBLIC, anon;
 REVOKE ALL ON FUNCTION public.set_spectrum_exposure_flags() FROM PUBLIC, anon;
 REVOKE ALL ON FUNCTION public.grant_makes_internal() FROM PUBLIC, anon;
+REVOKE ALL ON FUNCTION public.inspector_is_internal() FROM PUBLIC, anon;
+REVOKE ALL ON FUNCTION public.list_share_needs_reader() FROM PUBLIC, anon;
 REVOKE ALL ON FUNCTION public.handle_new_user() FROM PUBLIC, anon;
 REVOKE ALL ON FUNCTION public.journal_sync_deletions() FROM PUBLIC, anon;
 REVOKE ALL ON FUNCTION public.log_list_member_relink() FROM PUBLIC, anon;

@@ -3,24 +3,20 @@ import 'server-only';
 import type { NextRequest } from 'next/server';
 import { authenticateApiRequest } from '@/lib/api-auth';
 import { getRequestPrincipal } from '@/lib/auth/identity';
-import { drPagesAccess, drPagesMode } from '@/lib/dr-pages';
+import { drPagesAccess, drPagesMode, drPagesViewer } from '@/lib/dr-pages';
 import { releaseViewer, type ReleaseViewer } from '@/lib/server/dr-releases';
 import { callerClient } from '@/lib/server/caller-client';
 import { releaseDataReadable } from '@/lib/server/release-data';
 
 /**
  * The viewer of a release route (`/api/dr/*`), or null when the pages flag
- * does not admit this request (flag off, a link account, signed out while
- * the pages need an account). Signed out under `NEXT_PUBLIC_DR_PAGES=public`
+ * does not admit this request (flag off, signed out while the pages
+ * need an account). Signed out under `NEXT_PUBLIC_DR_PAGES=public`
  * it reads as `anon`, under the policies.
  */
 export async function requestReleaseViewer(): Promise<ReleaseViewer | null> {
   const principal = await getRequestPrincipal();
-  const access = drPagesAccess(drPagesMode(), {
-    signedIn: principal !== null,
-    isAdmin: principal?.access.isAdmin ?? false,
-    isLinkAccount: principal?.access.isLinkAccount ?? false,
-  });
+  const access = drPagesAccess(drPagesMode(), drPagesViewer(principal?.access));
   return access === 'show' ? await releaseViewer(principal) : null;
 }
 
@@ -38,7 +34,7 @@ export async function requestReleaseDataViewer(request: NextRequest): Promise<{ 
   if (request.headers.get('authorization')) {
     const principal = await authenticateApiRequest(request);
     if (!principal) return { status: 401 };
-    const access = drPagesAccess(drPagesMode(), { signedIn: true, isAdmin: principal.access.isAdmin, isLinkAccount: false });
+    const access = drPagesAccess(drPagesMode(), drPagesViewer(principal.access));
     if (access !== 'show') return { status: 404 };
     return { viewer: { supabase: await callerClient(principal.userId), signedIn: true } };
   }

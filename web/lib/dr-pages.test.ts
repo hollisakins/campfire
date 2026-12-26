@@ -1,10 +1,9 @@
 import { describe, expect, it } from 'vitest';
-import { drPagesAccess, drPagesInNav, parseDrPagesMode } from './dr-pages';
+import { drPagesAccess, drPagesInNav, drPagesViewer, parseDrPagesMode } from './dr-pages';
 
-const anon = { signedIn: false, isAdmin: false, isLinkAccount: false };
-const user = { signedIn: true, isAdmin: false, isLinkAccount: false };
-const admin = { signedIn: true, isAdmin: true, isLinkAccount: false };
-const link = { signedIn: true, isAdmin: false, isLinkAccount: true };
+const anon = drPagesViewer(null);
+const user = drPagesViewer({ isAdmin: false, isLinkAccount: false });
+const admin = drPagesViewer({ isAdmin: true, isLinkAccount: false });
 
 describe('parseDrPagesMode', () => {
   it('accepts admin and all, case-insensitively', () => {
@@ -36,11 +35,11 @@ describe('drPagesAccess', () => {
     expect(parseDrPagesMode(' Public ')).toBe('public');
     for (const v of [anon, user, admin]) expect(drPagesAccess('public', v)).toBe('show');
     expect(drPagesInNav('public', anon)).toBe(true);
-    expect(drPagesAccess('public', link)).toBe('not-found');
   });
-  it('never shows share-link accounts', () => {
-    expect(drPagesAccess('all', link)).toBe('not-found');
-    expect(drPagesInNav('all', link)).toBe(false);
+  it('takes a share link for a signed-out visitor', () => {
+    expect(drPagesViewer({ isAdmin: false, isLinkAccount: true })).toEqual(anon);
+    expect(user).toEqual({ signedIn: true, isAdmin: false });
+    expect(admin).toEqual({ signedIn: true, isAdmin: true });
   });
   it('offers the nav entry exactly when the page shows', () => {
     expect(drPagesInNav('admin', admin)).toBe(true);

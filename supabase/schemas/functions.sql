@@ -290,19 +290,30 @@ AS $$ SELECT false $$;
 REVOKE ALL ON FUNCTION public.live_needs_internal() FROM PUBLIC, anon;
 GRANT EXECUTE ON FUNCTION public.live_needs_internal() TO authenticated, service_role;
 
--- Whether the caller may read the live catalog at all. Every live table has a
--- restrictive policy on it (live_is_internal, policies.sql), and
--- accessible_program_slugs() is empty without it. Executable by anon because
--- the portal's menus follow it signed out too; anon reads no live table either way.
-CREATE OR REPLACE FUNCTION public.can_read_live()
+-- Whether an account may read the live catalog at all. Not executable by
+-- accounts: whether another one is internal is not theirs to ask.
+CREATE OR REPLACE FUNCTION public.account_reads_live(p_user_id uuid)
 RETURNS boolean
 LANGUAGE sql STABLE SECURITY DEFINER
 SET search_path = public, pg_temp
 AS $$
   SELECT NOT public.live_needs_internal() OR COALESCE(
-    (SELECT is_internal OR is_admin OR is_link_account FROM user_profiles WHERE user_id = auth.uid()),
+    (SELECT is_internal OR is_admin OR is_link_account FROM user_profiles WHERE user_id = p_user_id),
     false);
 $$;
+
+REVOKE ALL ON FUNCTION public.account_reads_live(uuid) FROM PUBLIC, anon, authenticated;
+GRANT EXECUTE ON FUNCTION public.account_reads_live(uuid) TO service_role;
+
+-- The same for the caller. Every live table has a restrictive policy on it
+-- (live_is_internal, policies.sql), and accessible_program_slugs() is empty
+-- without it. Executable by anon because the portal's menus follow it signed
+-- out too; anon reads no live table either way.
+CREATE OR REPLACE FUNCTION public.can_read_live()
+RETURNS boolean
+LANGUAGE sql STABLE SECURITY DEFINER
+SET search_path = public, pg_temp
+AS $$ SELECT public.account_reads_live(auth.uid()) $$;
 
 REVOKE ALL ON FUNCTION public.can_read_live() FROM PUBLIC;
 GRANT EXECUTE ON FUNCTION public.can_read_live() TO anon, authenticated, service_role;
@@ -13197,7 +13208,7 @@ AS $$
   WHERE r.state IN ('published', 'retired') OR (SELECT public.is_admin());
 $$;
 
-COMMENT ON FUNCTION public.dr_visible_tags() IS 'Data-release tags the caller may read: published and retired ones for everyone (link accounts are excluded by the policies themselves), every state for admins. Uncorrelated in the dr_* policies so it is evaluated once per query.';
+COMMENT ON FUNCTION public.dr_visible_tags() IS 'Data-release tags the caller may read: published and retired ones for everyone, every state for admins. Uncorrelated in the dr_* policies so it is evaluated once per query.';
 
 REVOKE ALL ON FUNCTION public.dr_visible_tags() FROM PUBLIC, anon;
 GRANT EXECUTE ON FUNCTION public.dr_visible_tags() TO authenticated, service_role;
@@ -13206,7 +13217,7 @@ GRANT EXECUTE ON FUNCTION public.dr_visible_tags() TO authenticated, service_rol
 -- How many filters ((instrument, filter) pairs) and tiles the published
 -- mosaics of each field release span, and their instruments: the numbers a
 -- release's page shows. Counts only, for whoever may read the release's row
--- (published or retired; every state for admins; never a link account), so
+-- (published or retired; every state for admins), so
 -- the page shows them signed out while the mosaic index itself is read under
 -- its own policies (signed out only while release_data_signed_out()).
 -- SECURITY DEFINER to count rows the caller may not read, scoped here as
@@ -13224,7 +13235,6 @@ AS $$
   JOIN dr_releases r ON r.tag = m.tag
   WHERE m.tag = ANY (p_tags)
     AND m.deploy_status = 'published'
-    AND NOT (SELECT public.is_link_account())
     AND (r.state IN ('published', 'retired') OR (SELECT public.is_admin()))
   GROUP BY m.tag
 $$;
@@ -18525,7 +18535,7 @@ GRANT EXECUTE ON FUNCTION public.release_data_signed_out() TO anon, authenticate
 
 -- The sealed schema of a published release (public.releases), for a caller
 -- that may read the release's rows: any role but anon, and anon only while
--- release_data_signed_out(). NULL otherwise, as for a tag that is no release
+-- release_data_signed_out(); a share link counts as signed out. NULL otherwise, as for a tag that is no release
 -- with a schema. The one lookup release_query, release_neighbors and
 -- release_summary make, so the switch holds for all three. A signed-out
 -- PostgREST request runs as anon (the role setting, and the JWT role claim):
@@ -18540,10 +18550,11 @@ AS $$
   WHERE r.tag = p_tag
     AND (public.release_data_signed_out()
          OR NOT (COALESCE(current_setting('role', true), '') = 'anon'
-                 OR COALESCE((SELECT auth.role()), '') = 'anon'))
+                 OR COALESCE((SELECT auth.role()), '') = 'anon'
+                 OR (SELECT public.is_link_account())))
 $$;
 
-COMMENT ON FUNCTION public.release_data_schema(text) IS 'The sealed schema of a published release, or NULL: for a signed-out caller (anon) while release_data_signed_out() is false, and for a tag that is not a published release with a schema.';
+COMMENT ON FUNCTION public.release_data_schema(text) IS 'The sealed schema of a published release, or NULL: for a signed-out caller (anon) or a share link while release_data_signed_out() is false, and for a tag that is not a published release with a schema.';
 
 REVOKE ALL ON FUNCTION public.release_data_schema(text) FROM PUBLIC, anon;
 GRANT EXECUTE ON FUNCTION public.release_data_schema(text) TO authenticated, service_role;

@@ -23,6 +23,7 @@ import { findAuthUserByEmail } from '@/lib/supabase/paginate';
  *   username?: string,        // derived from full_name/email if omitted
  *   can_comment?: boolean,    // default true
  *   can_inspect?: boolean,    // default false
+ *   is_internal?: boolean,    // default true
  *   program_slugs?: string[],
  * }
  *
@@ -68,6 +69,7 @@ export async function POST(request: NextRequest) {
       username,
       can_comment = true,
       can_inspect = false,
+      is_internal = true,
       program_slugs = [],
     } = body;
 
@@ -256,6 +258,7 @@ export async function POST(request: NextRequest) {
       is_group_account: true,
       can_comment: !!can_comment,
       can_inspect: !!can_inspect,
+      is_internal: !!is_internal,
       is_admin: false,
       is_link_account: false,
     });

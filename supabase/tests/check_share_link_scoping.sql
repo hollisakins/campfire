@@ -1,4 +1,5 @@
--- Guard: a share-link account must see EXACTLY its own scope and nothing else.
+-- Guard: a share-link account must see EXACTLY its own scope, plus what a
+-- signed-out visitor sees, and nothing else.
 --
 -- Share links back each link with a synthetic
 -- but fully real authenticated principal, so that every existing reader in the
@@ -110,6 +111,14 @@ INSERT INTO mosaics (field, tile, filter, pixel_scale, extension, file_path, dep
   ('zzz_sl_field', 'A2', 'F444W', '30mas', 'sci', '/tmp/zzz_shared_drf.fits', 'draft'),
   ('zzz_sl_field', 'A3', 'F444W', '30mas', 'sci', '/tmp/zzz_shared_rvk.fits', 'revoked'),
   ('zzz_sl_other', 'A1', 'F444W', '30mas', 'sci', '/tmp/zzz_other_sci.fits',  'published');
+
+-- What a signed-out visitor sees: the map's datasets and the release pages
+-- (the seed holds no dataset and no release docs).
+INSERT INTO fitsgl_datasets (prefix, field, kind, tiles, pixel_scale, band_scales, fitsgl_json_url, bands, source_hashes, is_default) VALUES
+  ('fitsgl/zzz_sl_other/composite', 'zzz_sl_other', 'field', ARRAY['A1'], '30mas', '{}',
+   'https://tiles.invalid/fitsgl/zzz_sl_other/composite/fitsgl.json', ARRAY['F444W'], '{}', true);
+INSERT INTO dr_docs (tag, slug, title, markdown)
+SELECT min(tag), 'zzz', 'ZZZ', 'zzz' FROM dr_releases WHERE state = 'published';
 
 INSERT INTO map_layers (field, filter, tile_base_url, min_zoom, max_zoom,
                         ra_min, ra_max, dec_min, dec_max, wcs_params, image_width, image_height) VALUES
@@ -350,6 +359,13 @@ BEGIN
     NULL;  -- expected
   END;
 
+  -- Its profile is the link's, the same for everyone who opens it.
+  UPDATE user_profiles SET full_name = 'link wuz here', preferences = '{"theme": "dark"}'
+  WHERE user_id = '00000000-0000-0000-0000-0000000000b1';
+  IF FOUND OR (SELECT full_name FROM user_profiles) <> 'ZZZ Link Obs' THEN
+    RAISE EXCEPTION 'link account edited its profile';
+  END IF;
+
   -- -------------------------------------------------------------------------
   -- 7) Ordinary users are unaffected. The narrowing is ~20 conjuncts spliced
   --    into shared policies, so the regression risk runs in both directions:
@@ -487,6 +503,61 @@ BEGIN
 END $$;
 
 -- ---------------------------------------------------------------------------
+-- 8c) Every row anon reads, any link reads, whatever its scope and even when
+--     revoked: signing out never shows more. Under both values of
+--     release_data_signed_out(), and for the tables of any policy anon has,
+--     so a new one is covered here without an edit.
+-- ---------------------------------------------------------------------------
+CREATE FUNCTION pg_temp.zzz_rows(p_role text, p_uid text, p_sql text) RETURNS text[]
+LANGUAGE plpgsql AS $$
+DECLARE v text[];
+BEGIN
+  PERFORM set_config('request.jwt.claims', CASE WHEN p_uid IS NULL THEN json_build_object('role', p_role)
+                                                ELSE json_build_object('role', p_role, 'sub', p_uid) END::text, true);
+  PERFORM set_config('role', p_role, true);
+  EXECUTE p_sql INTO v;
+  RESET ROLE;
+  RETURN COALESCE(v, '{}');
+END $$;
+
+DO $$
+DECLARE
+  links uuid[] := ARRAY['00000000-0000-0000-0000-0000000000b1', '00000000-0000-0000-0000-0000000000b2', '00000000-0000-0000-0000-0000000000b4'];
+  t record; l uuid; q text; anon_rows text[]; link_rows text[]; open boolean; seen text[] := '{}';
+BEGIN
+  FOREACH open IN ARRAY ARRAY[false, true] LOOP
+    EXECUTE format('CREATE OR REPLACE FUNCTION public.release_data_signed_out() RETURNS boolean
+      LANGUAGE sql STABLE SET search_path = public, pg_temp AS ''SELECT %s''', open::text);
+    FOR t IN
+      SELECT DISTINCT tablename::text AS name, format('SELECT array_agg(ctid::text) FROM public.%I', tablename) AS sql
+      FROM pg_policies WHERE schemaname = 'public' AND 'anon' = ANY (roles) AND cmd IN ('SELECT', 'ALL')
+      UNION ALL SELECT 'dr_imaging_shapes()', 'SELECT array_agg(s::text) FROM public.dr_imaging_shapes(ARRAY(SELECT tag FROM dr_releases)) s'
+    LOOP
+      anon_rows := pg_temp.zzz_rows('anon', NULL, t.sql);
+      IF cardinality(anon_rows) > 0 THEN seen := seen || t.name; END IF;
+      FOREACH l IN ARRAY links LOOP
+        link_rows := pg_temp.zzz_rows('authenticated', l::text, t.sql);
+        IF NOT anon_rows <@ link_rows THEN
+          RAISE EXCEPTION '% (release data signed out: %): link % reads % rows, signed out reads %',
+            t.name, open, l, cardinality(link_rows), cardinality(anon_rows);
+        END IF;
+        -- of a release, nothing more either, but its own program's files
+        IF t.name LIKE 'dr\_%' AND NOT (link_rows <@ anon_rows) AND t.name <> 'dr_manifest' THEN
+          RAISE EXCEPTION '% (release data signed out: %): link % reads more than signed out', t.name, open, l;
+        END IF;
+      END LOOP;
+    END LOOP;
+  END LOOP;
+  -- a table anon reads no row of proves nothing
+  SELECT string_agg(DISTINCT p.tablename::text, ', ') INTO q FROM pg_policies p
+  WHERE p.schemaname = 'public' AND 'anon' = ANY (p.roles) AND p.cmd IN ('SELECT', 'ALL') AND NOT p.tablename::text = ANY (seen);
+  IF q IS NOT NULL OR NOT 'dr_imaging_shapes()' = ANY (seen) THEN
+    RAISE EXCEPTION 'add a fixture anon reads for: %', coalesce(q, 'dr_imaging_shapes()');
+  END IF;
+  RAISE NOTICE 'OK: a share link reads at least what a signed-out visitor reads.';
+END $$;
+
+-- ---------------------------------------------------------------------------
 -- 9) A writable link account must be impossible to create at all.
 --
 -- Assertion 6 above checks that the write policies refuse a link account, but
@@ -522,9 +593,9 @@ END $$;
 -- 10) Role columns are locked against self-service updates.
 --
 -- self_update_profile is row-level and `authenticated` holds table-wide
--- UPDATE, so without the enforce_profile_role_update_scope trigger a link
--- account could clear its own is_link_account -- stepping out of every
--- narrowing conjunct at once -- and any user could set their own is_admin.
+-- UPDATE, so without the enforce_profile_role_update_scope trigger any user
+-- could set their own is_admin. A link account must not clear its own
+-- is_link_account, stepping out of every narrowing conjunct at once.
 -- ---------------------------------------------------------------------------
 SET LOCAL ROLE authenticated;
 
@@ -532,13 +603,12 @@ DO $$
 BEGIN
   -- A link account must not be able to clear its own discriminator.
   PERFORM pg_temp.zzz_as('00000000-0000-0000-0000-0000000000b1');
-  BEGIN
-    UPDATE user_profiles SET is_link_account = false
-    WHERE user_id = '00000000-0000-0000-0000-0000000000b1';
+  -- Its row is out of reach altogether (self_update_profile).
+  UPDATE user_profiles SET is_link_account = false
+  WHERE user_id = '00000000-0000-0000-0000-0000000000b1';
+  IF FOUND OR NOT public.is_link_account() THEN
     RAISE EXCEPTION 'link account cleared its own is_link_account';
-  EXCEPTION WHEN insufficient_privilege THEN
-    NULL;  -- expected
-  END;
+  END IF;
 
   -- An ordinary user must not be able to self-escalate.
   PERFORM pg_temp.zzz_as('00000000-0000-0000-0000-0000000000a2');

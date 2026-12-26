@@ -16,8 +16,8 @@
 --                          public has no members left, so its rows there are
 --                          an admin's)
 --   field-level rows    -> every non-link reader of a visible tag (program_slug NULL)
---   page rows           -> same as field-level rows (component 'page')
---   link accounts       -> nothing, ever; anon -> no grant at all
+--   page rows           -> every reader of a visible tag (component 'page')
+--   link accounts, anon -> the page rows (component 'page', a field's layout figure)
 --   unpublished tag     -> admins only
 --
 -- Run locally:
@@ -118,7 +118,7 @@ DECLARE
                                                      -- release_data_signed_out() is false)
     'nircam/zzz_ms_field,nirspec,page',              -- nogrant: public program + field + page
     'nircam/zzz_ms_field,nirspec,nirspec,page',      -- grantee: + the private program's row
-    '',                                              -- link: nothing
+    'page',                                          -- link: as signed out
     'nircam/zzz_ms_field,nirspec,nirspec,page'];     -- admin: everything
   q constant text := $q$SELECT coalesce(string_agg(component, ',' ORDER BY component), '') FROM dr_manifest WHERE tag = 'DR-zzz-ms'$q$;
   got text; role text; j int;
@@ -157,7 +157,7 @@ BEGIN
   got := pg_temp.zzz_ms_as('authenticated', admin, q);
   IF got <> 'nircam/zzz_ms_field,nirspec,nirspec,page' THEN RAISE EXCEPTION 'admin lost the withdrawn manifest: %', got; END IF;
   UPDATE dr_releases SET state = 'published', withdrawn_at = NULL WHERE tag = 'DR-zzz-ms';
-  RAISE NOTICE 'OK 1: select_dr_manifest (program rows per program; field and page rows for every non-link reader; link nothing; anon the page rows (the program-less rows with the switch open); unpublished and withdrawn admin-only)';
+  RAISE NOTICE 'OK 1: select_dr_manifest (program rows per program; field and page rows for every non-link reader; a link and anon the page rows (the program-less rows with the switch open); unpublished and withdrawn admin-only)';
 
   -- 2. a release's files keep the visibility of its freeze. The private
   -- program is made public in the live archive, which drops its grants: under

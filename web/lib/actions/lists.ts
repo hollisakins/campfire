@@ -548,7 +548,8 @@ export async function getListShares(listId: number): Promise<{
 
 /**
  * Search users to share a tag with (autocomplete). Matches username or full
- * name; excludes the current user.
+ * name; excludes the current user and the accounts a tag cannot be shared with
+ * (list_share_needs_reader): share links, and those that read no live data.
  */
 export async function searchUsersForSharing(query: string): Promise<{
   users: { user_id: string; username: string; full_name: string }[];
@@ -565,13 +566,16 @@ export async function searchUsersForSharing(query: string): Promise<{
   // "Doe, John" would be parsed as two malformed conditions (HTTP 400).
   const escaped = trimmed.replace(/[%_\\]/g, ch => `\\${ch}`).replace(/"/g, '\\"');
 
-  const { data, error } = await supabase
+  let search = supabase
     .from('user_profiles')
     .select('user_id, username, full_name')
     .neq('user_id', user.id)
-    .or(`username.ilike."%${escaped}%",full_name.ilike."%${escaped}%"`)
-    .order('username')
-    .limit(8);
+    .eq('is_link_account', false)
+    .or(`username.ilike."%${escaped}%",full_name.ilike."%${escaped}%"`);
+  // only an explicit false opens the live catalog to every account
+  const { data: needsInternal } = await supabase.rpc('live_needs_internal');
+  if (needsInternal !== false) search = search.or('is_internal.eq.true,is_admin.eq.true');
+  const { data, error } = await search.order('username').limit(8);
 
   if (error) {
     return { users: [], error: error.message };
@@ -614,6 +618,7 @@ export async function addListShare(
     if (error.code === '23505') {
       return { error: 'This tag is already shared with that user' };
     }
+    if (error.code === '42501') return { error: 'This tag cannot be shared with that user' };
     return { error: error.message };
   }
 

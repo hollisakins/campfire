@@ -2,7 +2,7 @@ import 'server-only';
 
 import { getRequestIdentity, getRequestPrincipal } from '@/lib/auth/identity';
 import { releaseScope } from '@/lib/dr-releases';
-import { drPagesAccess, drPagesMode } from '@/lib/dr-pages';
+import { drPagesAccess, drPagesMode, drPagesViewer } from '@/lib/dr-pages';
 import { listReleases, releaseBrowsable } from '@/lib/server/dr-releases';
 import { releaseDataReadable } from '@/lib/server/release-data';
 import { LIVE_SOURCE, releaseSource, type CatalogSource } from '@/lib/sources/source';
@@ -13,12 +13,8 @@ import { LIVE_SOURCE, releaseSource, type CatalogSource } from '@/lib/sources/so
  * no release data, and when the releases cannot be read.
  */
 export async function newestRelease(of: 'nirspec' | { field: string } = 'nirspec'): Promise<CatalogSource | null> {
-  const principal = await getRequestPrincipal();
-  const signedIn = principal !== null;
-  const pages = drPagesAccess(drPagesMode(), {
-    signedIn, isAdmin: principal?.access.isAdmin ?? false, isLinkAccount: principal?.access.isLinkAccount ?? false,
-  });
-  if (pages !== 'show' || !(await releaseDataReadable(signedIn))) return null;
+  const viewer = drPagesViewer((await getRequestPrincipal())?.access);
+  if (drPagesAccess(drPagesMode(), viewer) !== 'show' || !(await releaseDataReadable(viewer.signedIn))) return null;
 
   try {
     const { supabase } = await getRequestIdentity();

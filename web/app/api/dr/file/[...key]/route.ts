@@ -3,7 +3,7 @@ import { GetObjectCommand, HeadObjectCommand } from '@aws-sdk/client-s3';
 import { getSignedUrl } from '@aws-sdk/s3-request-presigner';
 import { authenticateApiRequest } from '@/lib/api-auth';
 import { getRequestPrincipal } from '@/lib/auth/identity';
-import { drPagesAccess, drPagesMode } from '@/lib/dr-pages';
+import { drPagesAccess, drPagesMode, drPagesViewer, type DrPagesViewer } from '@/lib/dr-pages';
 import { archivePool, parseKey, PUBLIC_ROOT } from '@/lib/layout';
 import { RELEASE_SIGN_IN_ERROR, releaseDataSignedOut } from '@/lib/server/release-data';
 import { getDataBucket, getDataClient } from '@/lib/storage';
@@ -46,24 +46,17 @@ async function respond(request: NextRequest, ctx: { params: Promise<{ key: strin
   const noStore = { 'Cache-Control': 'private, no-store' };
   const mode = drPagesMode();
   if (mode === 'off') return notFound();
-  let signedIn: boolean;
+  let viewer: DrPagesViewer;
   if (request.headers.get('authorization')) {
     const principal = await authenticateApiRequest(request);
     if (!principal) return NextResponse.json({ error: 'Invalid or missing authentication' }, { status: 401, headers: noStore });
-    signedIn = true;
-    if (drPagesAccess(mode, { signedIn, isAdmin: principal.access.isAdmin, isLinkAccount: false }) !== 'show') return notFound();
+    viewer = drPagesViewer(principal.access);
   } else {
-    const principal = await getRequestPrincipal();
-    signedIn = principal !== null;
-    const access = drPagesAccess(mode, {
-      signedIn,
-      isAdmin: principal?.access.isAdmin ?? false,
-      isLinkAccount: principal?.access.isLinkAccount ?? false,
-    });
-    if (access !== 'show') return notFound();
+    viewer = drPagesViewer((await getRequestPrincipal())?.access);
   }
+  if (drPagesAccess(mode, viewer) !== 'show') return notFound();
   const signedOutOpen = mode === 'public' && (await releaseDataSignedOut());
-  if (!signedIn && !signedOutOpen) {
+  if (!viewer.signedIn && !signedOutOpen) {
     return NextResponse.json({ error: RELEASE_SIGN_IN_ERROR }, { status: 401, headers: noStore });
   }
   const key = (await ctx.params).key.join('/');
