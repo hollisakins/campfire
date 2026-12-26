@@ -3,7 +3,8 @@ import 'server-only';
 import { notFound } from 'next/navigation';
 import { getRequestPrincipal } from '@/lib/auth/identity';
 import { drPagesAccess, drPagesMode, drPagesViewer } from '@/lib/dr-pages';
-import { releaseViewer, type ReleaseViewer } from '@/lib/server/dr-releases';
+import { releaseLabel } from '@/lib/dr-releases';
+import { getRelease, releaseViewer, type ReleaseViewer } from '@/lib/server/dr-releases';
 import { releaseDataReadable } from '@/lib/server/release-data';
 
 /**
@@ -29,4 +30,12 @@ export async function releaseDataViewer(): Promise<ReleaseViewer | null> {
   const viewer = await releasePagesViewer();
   if (!viewer) return null;
   return (await releaseDataReadable(viewer.signedIn)) ? viewer : null;
+}
+
+/** A release's name for a browser title; signed out, or where the account may not read the release, the
+ *  tag, as in the address. Never a 404: whether the page shows is the page's to decide. */
+export async function releaseTitle(tag: string): Promise<string> {
+  const principal = await getRequestPrincipal();
+  const release = principal && (await getRelease(principal.supabase, tag).catch(() => null));
+  return release ? releaseLabel(release, 'list') : tag;
 }
