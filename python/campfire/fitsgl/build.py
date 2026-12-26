@@ -579,5 +579,4 @@ def run_build(field, *, pixel_scale='30mas', tile=None, processes=None,
     )
     click.echo(f"\n✓ Built {result.dataset_dir}")
     click.echo(f"  Serve it:  fitsgl serve {result.dataset_dir}")
-    click.echo(f"  Then open /prototype/fitsgl and paste a band manifest.json URL.")
     return result.dataset_dir
