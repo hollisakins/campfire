@@ -179,6 +179,24 @@ _WCS_DIGEST_VERSION = b'campfire-wcs-1\n'
 _WCS_HEADER_EXTS = (0, 'SCI')
 
 
+# A WCS can also name lookup tables in other extensions (HST ACS); two exposures
+# can then differ in the tables alone. Their content joins the digest only where
+# the SCI header names them, so every other file keeps the digest it had.
+_WCS_TABLE_CARDS = ('CPDIS1', 'CPDIS2', 'D2IMDIS1', 'D2IMDIS2')
+_WCS_TABLE_EXTS = ('D2IMARR', 'WCSDVARR')
+
+
+def _update_with_wcs_tables(h, hdul):
+    """Add the lookup tables of an open file's WCS, if it names any, to *h*."""
+    if 'SCI' not in hdul or not any(k in hdul['SCI'].header for k in _WCS_TABLE_CARDS):
+        return
+    for hdu in sorted((u for u in hdul if u.name in _WCS_TABLE_EXTS), key=lambda u: (u.name, u.ver)):
+        h.update(f'{hdu.name}|{hdu.ver}|{hdu.data.shape}\n'.encode())
+        for key in ('CRPIX1', 'CRPIX2', 'CRVAL1', 'CRVAL2', 'CDELT1', 'CDELT2'):
+            h.update(f'{key}={hdu.header.get(key)!r}\n'.encode())
+        h.update(hdu.data.astype('<f4').tobytes())
+
+
 def compute_wcs_hash(filepath):
     """SHA-256 over a FITS file's WCS-defining header cards, or ``None``.
 
@@ -196,8 +214,9 @@ def compute_wcs_hash(filepath):
     Digests the FITS (SIP-approximated) WCS that ``update_fits_wcsinfo`` writes
     from the authoritative gwcs on every solve, not the gwcs in the embedded
     ASDF extension — those bytes carry a save timestamp and would churn on every
-    re-save, defeating the point of a partial digest. The two disagree only when
-    ``update_fits_wcsinfo`` fails, which ``align`` logs.
+    re-save, defeating the point of a partial digest. ``align`` refuses a
+    solution whose FITS WCS it cannot refresh, so the two agree. For an HST file
+    whose WCS names lookup tables, their content is part of the digest.
     """
     h = hashlib.sha256()
     h.update(_WCS_DIGEST_VERSION)
@@ -218,6 +237,8 @@ def compute_wcs_hash(filepath):
                         h.update(
                             f'{ext}|{key}={header[key]!r}\n'.encode('utf-8', 'replace'))
                         found = True
+                if found:
+                    _update_with_wcs_tables(h, hdul)
     except Exception:
         return None
     return f'sha256:{h.hexdigest()}' if found else None

@@ -10,7 +10,8 @@ Four kinds of content identity live here:
   a FITS file — the pixel part of the *change-detection* identity for push
   dedup (epic #261, D1). Stable across a science-identical re-save, which is
   exactly why whole-file hashes can't drive "should I re-upload this exposure".
-* **Astrometric** (``wcs_hash``): SHA-256 over the WCS-defining header cards.
+* **Astrometric** (``wcs_hash``): SHA-256 over the WCS-defining header cards
+  (and, for HST ACS, the lookup tables they name).
   The array digests alone are blind to a re-*alignment*: ``align`` (and
   ``wcs_shift``) rewrite an exposure's WCS without touching a single SCI or DQ
   pixel, so a re-aligned exposure used to dedup as "unchanged" and the cloud
@@ -144,6 +145,24 @@ _WCS_DIGEST_VERSION = b'campfire-wcs-1\n'
 _WCS_HEADER_EXTS = (0, 'SCI')
 
 
+# A WCS can also name lookup tables in other extensions (HST ACS); two exposures
+# can then differ in the tables alone. Their content joins the digest only where
+# the SCI header names them, so every other file keeps the digest it had.
+_WCS_TABLE_CARDS = ('CPDIS1', 'CPDIS2', 'D2IMDIS1', 'D2IMDIS2')
+_WCS_TABLE_EXTS = ('D2IMARR', 'WCSDVARR')
+
+
+def _update_with_wcs_tables(h, hdul):
+    """Add the lookup tables of an open file's WCS, if it names any, to *h*."""
+    if 'SCI' not in hdul or not any(k in hdul['SCI'].header for k in _WCS_TABLE_CARDS):
+        return
+    for hdu in sorted((u for u in hdul if u.name in _WCS_TABLE_EXTS), key=lambda u: (u.name, u.ver)):
+        h.update(f'{hdu.name}|{hdu.ver}|{hdu.data.shape}\n'.encode())
+        for key in ('CRPIX1', 'CRPIX2', 'CRVAL1', 'CRVAL2', 'CDELT1', 'CDELT2'):
+            h.update(f'{key}={hdu.header.get(key)!r}\n'.encode())
+        h.update(hdu.data.astype('<f4').tobytes())
+
+
 def _wcs_digest_from_hdul(hdul) -> Optional[str]:
     """``'sha256:<hex>'`` over the WCS cards of an open HDUList, or None.
 
@@ -165,6 +184,8 @@ def _wcs_digest_from_hdul(hdul) -> Optional[str]:
         for key in sorted(k for k in header if _WCS_KEY_RE.match(k)):
             h.update(f'{ext}|{key}={header[key]!r}\n'.encode('utf-8', 'replace'))
             found = True
+    if found:
+        _update_with_wcs_tables(h, hdul)
     return f'sha256:{h.hexdigest()}' if found else None
 
 
@@ -172,17 +193,16 @@ def wcs_hash(path) -> Optional[str]:
     """Return ``'sha256:<hex>'`` over a FITS file's WCS header cards, or None.
 
     The astrometric part of the exposure identity (see
-    :func:`exposure_identity`). Header-only, so it costs a header parse rather
-    than a data read.
+    :func:`exposure_identity`). Header-only but for the small lookup tables of
+    an ACS file, so it costs a header parse rather than a data read.
 
     **Known limit.** This digests the *FITS* WCS — the SIP approximation
     ``jwst.assign_wcs.util.update_fits_wcsinfo`` writes from the authoritative
     gwcs on every solve — not the gwcs in the embedded ASDF extension. The ASDF
     bytes cannot be hashed directly (a datamodel save stamps a fresh
     ``meta.date`` into them, so they churn on every re-save and would defeat
-    the whole point of a partial digest). The two disagree only when
-    ``update_fits_wcsinfo`` fails, which the align step logs loudly as
-    "FITS SIP keywords not refreshed".
+    the whole point of a partial digest). The align step refuses a solution
+    whose FITS WCS it cannot refresh, so the two agree.
     """
     from astropy.io import fits
 

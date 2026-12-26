@@ -337,6 +337,8 @@ class NircamDeployPlan:
     # only then does the plan know every alignment catalog the field still uses.
     whole_field: bool = False
 
+    #: (`exposure_wcs` row, the `wcs_lookup_tables` rows it names), one per exposure with a WCS
+    wcs_records: list[tuple] = field(default_factory=list)
     warnings: list[str] = field(default_factory=list)
 
     # Execution inputs: the exposure FITS tasks (audit counts) and the mosaic keys

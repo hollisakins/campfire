@@ -115,6 +115,15 @@ def _sql_table(result: dict) -> Table:
     return table
 
 
+#: Rows per request of ``query_exposures``: about 2 kB each, and an answer holds 32 MB.
+_EXPOSURE_PAGE = 5000
+
+
+def _sql_literal(value: str) -> str:
+    """A string as a SQL constant."""
+    return "'" + str(value).replace("'", "''") + "'"
+
+
 class Campfire:
     """CAMPFIRE Python API Client.
 
@@ -180,6 +189,7 @@ class Campfire:
         public_only: bool = False,
     ):
         self._dr: Optional[str] = dr or None
+        self._wcs_tables: dict = {}  # wcs_lookup_tables rows fetched so far, by table_id
         self._public_only = bool(public_only)
         self._release: Optional[dict] = None
         if self._dr:
@@ -961,6 +971,106 @@ class Campfire:
         if catalog and catalog != "live":
             table.meta["release"] = catalog
         return table
+
+    def query_exposures(
+        self,
+        ra: Optional[float] = None,
+        dec: Optional[float] = None,
+        radius: float = 0.0,
+        *,
+        fields: Optional[Union[str, Sequence[str]]] = None,
+        filters: Optional[Union[str, Sequence[str]]] = None,
+        instruments: Optional[Union[str, Sequence[str]]] = None,
+        include_excluded: bool = False,
+    ) -> Table:
+        """The calibrated imaging exposures that cover a position, or all of a
+        field or filter, with their WCS.
+
+        Parameters
+        ----------
+        ra, dec : float, optional
+            A position in degrees (ICRS). Without one, every exposure of the
+            other arguments is returned.
+        radius : float
+            Also return exposures that come within this many arcseconds of the
+            position. 0 (the default) returns those whose image contains it.
+        fields, filters, instruments : str or list of str, optional
+            Only these, e.g. ``"uds"``, ``"f444w"``, ``"nircam"``.
+        include_excluded : bool
+            Also return the exposures that are left out of the mosaics.
+
+        Returns
+        -------
+        Table
+            One row per exposure, in the order of ``instrument``, ``field``,
+            ``filter``, ``exposure``. The columns are those of the SQL table
+            ``exposures``. An exposure without a recorded WCS has none of the
+            WCS columns and is never found by position.
+
+        Examples
+        --------
+        >>> t = cf.query_exposures(34.5, -5.2, filters="f444w")
+        >>> wcs = cf.exposure_wcs(t[0])
+        >>> x, y = wcs.all_world2pix(34.5, -5.2, 0)
+        """
+        self._require_live("query_exposures")
+        if (ra is None) != (dec is None):
+            raise ValidationError("give both ra and dec, or neither")
+        where = []
+        if ra is not None:
+            ra, dec, radius = float(ra), float(dec), float(radius)
+            if not (np.isfinite(ra) and -90 <= dec <= 90 and 0 <= radius <= 3600):
+                raise ValidationError("ra and dec are in degrees, and radius is 0 to 3600 arcseconds")
+            where.append(f"footprint_distance(footprint, {ra!r}, {dec!r}) <= {radius / 3600!r}")
+        elif radius:
+            raise ValidationError("radius needs a position (ra, dec)")
+        for column, values in (("field", fields), ("filter", filters), ("instrument", instruments)):
+            if values is None:
+                continue
+            values = [values] if isinstance(values, str) else list(values)
+            if not values:
+                raise ValidationError(f"{column}s is an empty list")
+            where.append(f"{column} IN ({', '.join(_sql_literal(str(v).lower()) for v in values)})")
+        if not where:
+            raise ValidationError("give a position, a field, a filter, or an instrument")
+        if not include_excluded:
+            where.append("excluded IS NOT TRUE")
+
+        # In pages: a whole field can be more than one answer may hold.
+        key = ("instrument", "field", "filter", "exposure")
+        result, after = None, []
+        while True:
+            page = self._api.sql(f"SELECT * FROM exposures WHERE {' AND '.join(where + after)} "
+                                 f"ORDER BY {', '.join(key)} LIMIT {_EXPOSURE_PAGE}")
+            if result is None:
+                result = page
+            else:
+                result["rows"].extend(page["rows"])
+            if len(page["rows"]) < _EXPOSURE_PAGE:
+                break
+            names = [c["name"] for c in page["columns"]]
+            last = [_sql_literal(page["rows"][-1][names.index(k)]) for k in key]
+            after = [f"({', '.join(key)}) > ({', '.join(last)})"]
+        table = _sql_table(result)
+        table.meta["channel"] = "live"
+        return table
+
+    def exposure_wcs(self, row):
+        """The ``astropy.wcs.WCS`` of a row of :meth:`query_exposures`, with
+        its distortion. Pixels count from 0 when asked for with origin 0, as
+        for any astropy WCS."""
+        from .exposure_wcs import table_ids, to_wcs
+
+        missing = [t for t in table_ids(row) if t not in self._wcs_tables]
+        if missing:
+            self._require_live("exposure_wcs")
+            found = self._api.sql("SELECT * FROM wcs_lookup_tables WHERE table_id IN "
+                                  f"({', '.join(map(_sql_literal, missing))})")
+            names = [c["name"] for c in found["columns"]]
+            for values in found["rows"]:
+                table = dict(zip(names, values))
+                self._wcs_tables[table["table_id"]] = table
+        return to_wcs(row, self._wcs_tables)
 
     def get_spectrum(self, spectrum_name: str) -> Optional[dict]:
         """Return a single spectrum row by its name."""

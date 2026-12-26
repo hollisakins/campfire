@@ -68,6 +68,8 @@ These tables hold every program your account can read. A table named without a s
 | `photometry_bands` | Band of a photometric catalog, with its wavelengths in µm |
 | `mosaics` | Published mosaic of any imaging instrument (one row per instrument, field, tile, filter, pixel scale and epoch; `sci_path`, `err_path`, `wht_path` and `srcmask_path` are the paths of its images) |
 | `fields` | Field with a published mosaic |
+| `exposures` | Calibrated imaging exposure (one detector) that can be downloaded, with its WCS: the FITS keywords (`crpix1`, `cd1_1`, ...), the SIP coefficients as arrays (`sip_a`, `sip_b`) and `footprint`, its outline on the sky |
+| `wcs_lookup_tables` | Distortion lookup table named by the WCS of an HST ACS exposure |
 
 <!-- /live -->
 
@@ -94,6 +96,8 @@ Columns worth knowing:
 <!-- live -->
 
 - `photometry.mag` is the AB magnitude, 23.9 − 2.5 log10(flux / µJy), and is empty for a flux that is not positive.
+- `footprint_distance(footprint, ra, dec)` is the distance in degrees from a position to an exposure, and 0 inside it.
+- `exposures.excluded` marks the exposures left out of the mosaics.
 - `SELECT table_name, column_name, unit, description FROM catalog.model_columns WHERE 'catalog' = ANY(surfaces)` lists every column with its description and unit.
 
 <!-- /live -->
@@ -154,6 +158,16 @@ ORDER BY o.redshift;
 Line fluxes are in erg s⁻¹ cm⁻².
 
 <!-- live -->
+
+F444W exposures that cover a position or come within 2″ of it:
+
+```sql
+SELECT instrument, field, exposure, path, date_obs, exposure_time
+FROM exposures
+WHERE filter = 'f444w'
+  AND NOT excluded
+  AND footprint_distance(footprint, 34.5, -5.2) <= 2 / 3600.0;
+```
 
 ## Reproducible results
 
