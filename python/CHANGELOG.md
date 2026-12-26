@@ -33,10 +33,23 @@ pip install campfire-jwst==X.Y.Z
   each was drizzled with; an imaging release's `mosaic_inputs` table has the
   same columns. `cf.exposure_wcs(row)` takes a row of either. Deploys of imaging
   record it (#562).
-- **An account that reads the data releases only is told so.** Where a server
-  keeps the live catalog to internal accounts, `campfire sync` and
-  `campfire pull` stop with the server's message, and the client raises
-  `ReleasesOnly` (an `AuthenticationError`). Releases read as before.
+- **An account that reads the data releases gets the newest one by default.**
+  `campfire sync` fetches its catalog, `campfire pull` takes its files (for
+  imaging, each field's newest release), and `Campfire()` reads it and prints
+  its tag. Accounts that read the live catalog see no change. Name the release
+  (`Campfire(dr=tag)`, `--dr`) in work you publish: the newest one changes. A
+  live route that refuses such an account raises `ReleasesOnly` (an
+  `AuthenticationError`).
+- **A first sync that fails no longer looks like an empty catalog.**
+  `Campfire()` reads the local catalog once a sync has filled it, and
+  `Campfire(data_dir=...).sync()` writes there instead of the default directory.
+- **On a data release, `get_object()` and `get_spectrum()` return `None` for a
+  name it does not hold**, as the documentation says. A `tags` filter raises
+  `DRModeError` instead of returning nothing, and the errors say what a release
+  lacks.
+- **`campfire status` lists the data releases on the machine.**
+- **`campfire pull` with an API key no longer ends in an error** about a browser
+  login after the download succeeded.
 - **A release's copy of the docs leaves out what is about the live catalog**
   (`campfire dr release`).
 - **The data-quality flags are replaced by one mark, `do_not_use`.** An

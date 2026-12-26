@@ -83,7 +83,7 @@ def test_queries_answer_from_the_store_and_carry_the_channel(release_tree, no_se
     # a release carries no photometry: an object has none, and a photometry filter is refused
     assert obj.photometry is None
     for query in (cf.query_objects, cf.query_spectra):
-        with pytest.raises(DRModeError, match=f'photometry is not part of release {TAG}'):
+        with pytest.raises(DRModeError, match=f'release {TAG} has no photometry'):
             query(has_photometry=True)
     with pytest.raises(DRModeError, match='photometry'):
         list(cf.iter_objects(has_photometry=False))
@@ -155,7 +155,7 @@ def test_imaging_is_refused_even_when_the_shared_cache_holds_the_file(release_tr
     for call in (lambda: cf.get_cutout(name), lambda: cf.get_shutters(name),
                  lambda: cf.get_fits_cutout('egs', 214.73, 52.76), lambda: cf.get_cutout_figure('egs', 214.73, 52.76),
                  lambda: cf.get_shutters_region(name), lambda: cf.plot_cutout(name)):
-        with pytest.raises(DRModeError, match='live products'):
+        with pytest.raises(DRModeError, match='has no cutouts'):
             call()
 
 

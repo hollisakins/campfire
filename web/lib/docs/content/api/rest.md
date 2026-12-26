@@ -245,16 +245,24 @@ Downloads any data file by its storage key: it checks that you may read the file
 ```bash
 curl -L -C - -o mosaic_sci.fits.gz \
   -H "Authorization: Bearer sk_your_api_key" \
-  "https://campfire-jwst.org/api/v1/storage/download?key=data%2Fproducts%2Fnircam%2Fcosmos%2Ff444w%2Fmosaic_..._sci.fits.gz"
+  "https://campfire-jwst.org/api/v1/storage/download?dr=cosmos-27.01&key=data%2Fproducts%2Fnircam%2Fcosmos%2Ff444w%2Fmosaic_..._sci.fits.gz"
 ```
 
-A key you may not read and a key that does not exist both answer `404`. This is the endpoint the bulk-download scripts of the imaging field pages call; such a script carries a download token valid for 30 days, which can download what your account can download and nothing else. For large downloads, `campfire pull` skips what you already have.
+The key of a release's file is `data/products/` followed by its `path` in the release's `files` table. A file the release does not hold answers `404`.
+
+<!-- live -->
+
+Without `dr`, the file is the one in the live archive, and a key you may not read answers `404` as well. This is the endpoint the bulk-download scripts of the imaging field pages call; such a script carries a download token valid for 30 days, which can download what your account can download and nothing else.
+
+<!-- /live -->
+
+For large downloads, `campfire pull` skips what you already have.
 
 ### POST /storage/presign
 
 Signed addresses for several files at once.
 
-**Body:** `{"keys": ["data/products/...", ...]}` (at most 200). With `?dr=<tag>`, the files as held by that release.
+**Body:** `{"keys": ["data/products/...", ...]}` (at most 200). `?dr=<tag>` names the release that holds the files.
 
 **Response:** `{"urls": {"<key>": "https://...", ...}}`. Keys you may not read, or that do not exist, are left out.
 

@@ -43,8 +43,6 @@ This installs the `campfire` command and the `campfire` Python package, with spe
 pip install "campfire-jwst[all]"
 ```
 
-<!-- live -->
-
 ## First steps
 
 ```bash
@@ -57,6 +55,15 @@ campfire pull spec --obs ceers1       # the spectra of one observation
 from campfire import Campfire
 
 cf = Campfire()
+secure = cf.query_spectra(observations=['ceers1'], redshift_quality=[4])
+cf.open_spectrum(secure[0]['spectrum_name']).plot()
+```
+
+<!-- live -->
+
+An object comes with its spectra, tags and photometry:
+
+```python
 obj = cf.get_object('J141934.14+525238.7')
 print(obj)
 # Object(J141934.14+525238.7, z=6.6900, egs)

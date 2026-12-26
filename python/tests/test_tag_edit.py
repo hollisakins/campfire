@@ -165,7 +165,7 @@ def test_a_long_list_goes_in_batches(cf):
 
 def test_a_release_client_refuses(cf):
     cf._dr = 'DR-t'
-    with pytest.raises(DRModeError, match='read-only'):
+    with pytest.raises(DRModeError, match='has no tags'):
         cf.tag_objects(SLUG, ['o0'])
     cf._api.edit_tag_members.assert_not_called()
 

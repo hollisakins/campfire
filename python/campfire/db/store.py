@@ -1320,6 +1320,12 @@ class LocalStore:
         ).fetchall()
         return [dict(r) for r in rows]
 
+    def has_catalog(self) -> bool:
+        """Whether a sync ever filled this store (a refused or interrupted
+        first one leaves the tables empty)."""
+        return any(self._conn.execute(f"SELECT 1 FROM {table} LIMIT 1").fetchone()
+                   for table in ("objects", "spectra", "line_fits"))
+
     def get_last_synced_at(self) -> Optional[str]:
         row = self._conn.execute(
             "SELECT MAX(_synced_at) FROM objects"

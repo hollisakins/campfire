@@ -165,6 +165,12 @@ docstring of `deploy/nirspec_flags.py` before changing it;
   What the reducer still has to write is a line that begins with `TODO`
   (`dr_page.PLACEHOLDER_RE`, the database's `dr_page_has_placeholder`; keep
   both the same): a release is not published with one, or with no page text.
+- An account that reads the releases only (`reads_live: false` in
+  `/auth/whoami`; absent means live) gets the newest release wherever it names
+  none: `Campfire()`, `campfire sync`, `campfire pull`. A command that opens
+  the live mirror for a user asks first (`cli._reads_live`), since opening
+  creates it, and the client's messages never send a release reader to the
+  live catalog.
 - A release's data needs an account; reading a release already pulled needs
   none, and no network (`Campfire(dr=tag)`). The client never decides it: a
   signed-out request is answered or refused (401) by the server, and the

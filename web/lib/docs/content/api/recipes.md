@@ -86,7 +86,7 @@ matches = Table({
 print(matches)
 ```
 
-To keep the matches together, put them on a [tag](/docs/api/python-client#metadata-and-tags):
+To keep the matches together, put them on a [tag](/docs/api/python-client#tags):
 
 ```python
 tag = cf.create_tag('My catalog')

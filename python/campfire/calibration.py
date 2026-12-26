@@ -435,6 +435,9 @@ def calibrate_to_photometry(
     else:
         spec_data = spectrum
 
+    if photometry is None:
+        raise ValueError("No photometry to calibrate to: the object has none (a data release carries no photometry).")
+
     wave = spec_data.wavelength
     flux = spec_data.fnu
     flux_err = spec_data.fnu_err

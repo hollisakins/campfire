@@ -54,6 +54,9 @@ class FakeServer:
         self.authors = authors
         self.calls = []
         self.fetches = []
+        self.reads_live = False           # what whoami says of the account
+        self.latest = tag                 # the newest published spectroscopic release
+        self.imaging = []                 # the imaging releases GET /dr lists
         self.snapshot = None              # {table: rows this caller reads}: the snapshot routes
         self.set_bundle(members if members is not None else golden_members())
 
@@ -100,6 +103,11 @@ class FakeServer:
                     import requests
                     raise requests.HTTPError(f'{self.status_code}', response=self)
 
+        if path == '/auth/whoami':
+            return R(200, {'email': 'u@x.test', 'reads_live': server.reads_live,
+                           'latest_dr': server.latest and {'tag': server.latest, 'published_at': '2026-12-02T00:00:00Z'}})
+        if path == '/dr':
+            return R(200, {'releases': [{'tag': server.tag, 'scope': 'nirspec', 'state': 'published'}, *server.imaging]})
         if path == f'/dr/{server.tag}/files':
             return R(200, server.files_answer())
         if path.startswith(f'/dr/{server.tag}/snapshot') and server.snapshot is not None:

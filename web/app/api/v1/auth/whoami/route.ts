@@ -16,10 +16,14 @@ import { fetchLatestPublishedRelease } from '@/lib/server/dr-exports';
  *   email: string,
  *   full_name?: string,
  *   is_admin: boolean,
+ *   reads_live: boolean,                            // false: the account reads the data releases only
  *   created_at: string,
  *   latest_dr: { tag, doi, published_at } | null,   // the newest published data release (P5-3)
  *   access_fingerprint: string                      // sha256 of the caller's program set
  * }
+ *
+ * The client reads `reads_live` and `latest_dr` to choose what an account
+ * reads when it names no release.
  *
  * The two P5-3 fields live here, on the authenticated endpoint, and not on
  * the public, hour-cached /api/v1/version: the fingerprint is per caller,
@@ -65,6 +69,7 @@ export async function GET(request: NextRequest) {
         email: userRes.data.user.email,
         full_name: profile?.full_name || null,
         is_admin: profile?.is_admin || false,
+        reads_live: principal.access.canReadLive,
         created_at: profile?.created_at || userRes.data.user.created_at,
         latest_dr: latest ? { tag: latest.tag, doi: latest.doi, published_at: latest.published_at } : null,
         access_fingerprint: accessFingerprint(principal.access),

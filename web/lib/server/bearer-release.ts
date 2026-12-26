@@ -63,7 +63,7 @@ export async function assertBearerReleaseAccess(
 export function rejectReleaseParam(searchParams: URLSearchParams): NextResponse | null {
   if (!searchParams.has(DR_PARAM)) return null;
   return NextResponse.json(
-    { error: 'dr not supported', details: 'This endpoint serves the live catalog only; a data release is read from its own files (GET /api/v1/dr/<tag>/files).' },
+    { error: 'dr not supported', details: 'This endpoint does not take a data release. Read a release from its own files (GET /api/v1/dr/<tag>/files), or query it with POST /api/v1/sql.' },
     { status: 400, headers: { 'Cache-Control': 'private, no-store' } },
   );
 }

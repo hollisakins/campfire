@@ -12,10 +12,10 @@ The client needs a free account (`campfire login`, or an API key), except to rea
 
 The two main queries:
 
-- **`query_objects`**: one row per object (sky position), with its redshift, redshift quality and tags, and aggregates over its spectra (`max_snr`, `n_spectra`). Use it to select a sample.
+- **`query_objects`**: one row per object (sky position), with its redshift and redshift quality, and aggregates over its spectra (`max_snr`, `n_spectra`). Use it to select a sample.
 - **`query_spectra`**: one row per spectrum, with `spectrum_name`, `grating`, `fits_path`, `do_not_use` and the pipeline versions. Use it to reach individual files.
 
-`cf.get_object(object_name)` returns one object with its spectra and photometry attached, as an [`Object`](#object).
+`cf.get_object(object_name)` returns one object with its spectra attached, as an [`Object`](#object).
 
 ---
 
@@ -33,9 +33,11 @@ Campfire(base_url=None, data_dir=None, auto_refresh=True, dr=None, public_only=F
 | `dr` | str | None | A data release's tag. The client then reads that release from `<data_dir>/dr/<tag>/` and nothing else; see [Reading a data release](#reading-a-data-release). |
 | `public_only` | bool | False | With `dr`: read the public release only, without the proprietary data pulled beside it. |
 
+`Campfire()` without `dr` reads the newest NIRSpec [data release](/docs/releases) and prints its tag. `cf.sync()` (or `campfire sync`) fetches its catalog, and the next release once there is one. Name the release with `dr=` in work you publish, since the newest one changes.
+
 <!-- live -->
 
-When `<data_dir>/meta/campfire.db` exists (written by `campfire sync` or `cf.sync()`), queries are answered from that local catalog. Otherwise they go to the API, with a warning. The client reads and writes spectra under `<data_dir>/products/`, the directory the CAMPFIRE pipeline also writes to, so spectra reduced or downloaded there are not downloaded again.
+Your account reads the live archive, so `Campfire()` reads that instead. When `<data_dir>/meta/campfire.db` exists (written by `campfire sync` or `cf.sync()`), queries are answered from that local catalog. Otherwise they go to the API, with a warning. The client reads and writes spectra under `<data_dir>/products/`, the directory the CAMPFIRE pipeline also writes to, so spectra reduced or downloaded there are not downloaded again.
 
 ```python
 cf = Campfire()
@@ -47,7 +49,7 @@ print(cf.last_synced)    # time of the last sync (ISO 8601), or None
 
 | Attribute | Description |
 |---|---|
-| `is_local` | `True` when a local catalog is open |
+| `is_local` | `True` when a catalog on this machine is open |
 | `last_synced` | Time of the last sync, or `None` |
 | `dr` | The release's tag, or `None` without one |
 | `release` | The release's record (tag, state, DOI, counts, dates), or `None` without one |
@@ -95,21 +97,22 @@ cf.cite(programs=None)
 
 Returns the release's citation: its authors, the month and year it was published, its name and its DOI, as given on the release's page and in its `CITATION.txt`. Proprietary data read with the release is named on a separate line, by its programs and the pipeline versions they were reduced with. See [Citing a release](/docs/releases#citing-a-release).
 
+### Differences of a release
+
+- `open_spectrum()` reads files already downloaded with `campfire pull spec --dr`, and raises `DRModeError` for others.
+- `query_lines()` leaves out stale line fits by default (see [`query_lines()`](#querylines)).
+- A release has no photometry and no tags.
+
 <!-- live -->
 
-### What a release refuses
+A client that reads a release raises `DRModeError` for anything only the live archive answers:
 
-A client opened with `dr=` raises `DRModeError` for anything only the live archive answers:
-
-- `sync()` and `download()` (a release's files are downloaded with `campfire pull ... --dr`);
-- a query with `remote=True`, `q=` or `has_photometry=` (a release carries no photometry);
-- `get_object()` or `get_spectrum()` of a name the release does not hold;
-- `open_spectrum()` of a spectrum whose file is not downloaded;
-- `get_spectrum_data()` and `get_redshift_fit_data()`;
+- `download()`, and `sync()` of a client opened with `dr=` (a release's files are downloaded with `campfire pull ... --dr`);
+- a query with `remote=True`, `q=`, `has_photometry=` or `tags=`;
+- `sql()` of a client opened with `dr=`: it runs on the server, so use `Campfire().sql()` and name the release's schema;
+- `query_exposures()`, `get_spectrum_data()` and `get_redshift_fit_data()`;
 - cutouts and shutter outlines (`get_cutout`, `get_fits_cutout`, `get_cutout_figure`, `get_shutters`, `get_shutters_region`, `plot_cutout`), which are rendered from the live mosaics;
-- `tag_objects()` and `untag_objects()`.
-
-`query_lines()` leaves out stale line fits by default on a release (see [`query_lines()`](#querylines)).
+- creating, editing and deleting tags.
 
 ---
 
@@ -183,19 +186,12 @@ cf.query_objects(
     redshift_quality=None,   # list[int | str], e.g. [3, 4] or ['probable', 'secure']
     max_snr_range=None,      # (min, max) of the object's highest spectrum S/N
     do_not_use=None,         # bool: with a spectrum marked do-not-use (True) or not marked (False)
-    tags=None,               # list[str]: tag slugs, e.g. ['lrd', 'blagn']
     inspected_only=None,     # bool
-    staleness=None,          # bool: objects marked as needing review (local catalog only)
-    has_photometry=None,     # bool
     search=None,             # str: text search on the object name
     cone_search=None,        # (ra, dec, radius_arcsec), degrees and arcseconds
-    limit=None,              # int: no limit locally; 1000 by default through the API
-    offset=0,                # int: deprecated positional offset (API only)
+    limit=None,              # int: the most rows to return
     sort='object_name',      # str: sort column
     sort_dir='asc',          # 'asc' or 'desc'
-    remote=False,            # bool: query the API even with a local catalog
-    cursor=None,             # str: next page through the API
-    q=None,                  # dict: a predicate tree (see below)
 )
 ```
 
@@ -210,16 +206,27 @@ results = cf.query_objects(
     inspected_only=True,
 )
 
-# By tag
-lrds = cf.query_objects(tags=['lrd', 'blagn'])
-
 # Cone search: RA, Dec in degrees, radius in arcseconds
 results = cf.query_objects(cone_search=(150.0832, 2.3511, 30.0))
 ```
 
 <!-- live -->
 
-Through the API, a query returns one page of at most `limit` rows. The table's `meta['pagination']` holds `total` (on the first page) and `next_cursor` (`None` on the last page). Pass `cursor=` with the same filters and sort for the next page, or use `iter_objects()`:
+On the live archive, these arguments apply as well:
+
+```python
+cf.query_objects(
+    tags=None,               # list[str]: tag slugs, e.g. ['lrd', 'blagn']
+    has_photometry=None,     # bool
+    staleness=None,          # bool: objects marked as needing review (local catalog only)
+    remote=False,            # bool: query the API even with a local catalog
+    cursor=None,             # str: next page through the API
+    offset=0,                # int: deprecated positional offset (API only)
+    q=None,                  # dict: a predicate tree (see below)
+)
+```
+
+Through the API, a query returns one page of at most `limit` rows (1000 by default). The table's `meta['pagination']` holds `total` (on the first page) and `next_cursor` (`None` on the last page). Pass `cursor=` with the same filters and sort for the next page, or use `iter_objects()`:
 
 ```python
 page = cf.query_objects(fields=['cosmos'], limit=500, remote=True)
@@ -248,11 +255,11 @@ See [Predicate trees](/docs/api/rest#predicate-trees-q) for the node types and o
 
 ### `query_spectra()`
 
-One row per spectrum. The redshift and inspection filters (`redshift_range`, `redshift_quality`, `inspected_only`, `tags`) apply through the spectrum's object; `do_not_use` applies to each spectrum: `do_not_use=False` leaves out those an inspector marked as [not to use](/docs/inspection/flags) for measurements.
+One row per spectrum. The redshift and inspection filters (`redshift_range`, `redshift_quality`, `inspected_only`) apply through the spectrum's object; `do_not_use` applies to each spectrum: `do_not_use=False` leaves out those an inspector marked as [not to use](/docs/inspection/flags) for measurements.
 
 ```python
 cf.query_spectra(
-    # the filters of query_objects, except staleness, plus:
+    # the filters of query_objects, plus:
     filters=None,            # NIRSpec filters, e.g. ['F070LP'] (G140M is used with F070LP or F100LP)
     cfpipe_version=None,     # str or list[str]: pipeline versions
     crds_context=None,       # str or list[str], e.g. 'jwst_1464.pmap'
@@ -265,7 +272,13 @@ Columns: `spectrum_id`, `spectrum_name`, `target_name`, `object_id`, `object_nam
 
 `wave_min` and `wave_max` are the first and last wavelength with valid data, and `gap_min` and `gap_max` the detector gap, in µm. `extraction`, `has_stuck_shutter` and `has_bkg_override` say [how the spectrum was made](/docs/inspection/flags#what-the-reduction-records); the last two are `None` when the exposures are not recorded.
 
-The pipeline version, CRDS context, `jwst` version, observation date and reduction time are those of each spectrum's FITS file, so a sample can be restricted to one calibration without opening any file. `cfpipe_version`, `crds_context` and `reduced_after` are applied in SQL to a local catalog; through the API they filter the returned page only, so sync first to filter the whole catalog. `obj.spectra.provenance()` summarizes the versions and contexts of a set of spectra and says whether they differ.
+The pipeline version, CRDS context, `jwst` version, observation date and reduction time are those of each spectrum's FITS file, so a sample can be restricted to one calibration without opening any file. `obj.spectra.provenance()` summarizes the versions and contexts of a set of spectra and says whether they differ.
+
+<!-- live -->
+
+`tags` applies through the spectrum's object, and `staleness` is not taken. `cfpipe_version`, `crds_context` and `reduced_after` are applied in SQL to a local catalog; through the API they filter the returned page only, so sync first to filter the whole catalog.
+
+<!-- /live -->
 
 ```python
 good = cf.query_spectra(
@@ -338,27 +351,35 @@ Return every matching row, one at a time. They take the filters of `query_object
 for row in cf.iter_objects(redshift_range=(2.0, 4.0)):
     print(row['object_name'], row['redshift'])
 
-all_lrds = list(cf.iter_objects(tags=['lrd']))
+secure = list(cf.iter_objects(redshift_quality=[4]))
 ```
 
+<!-- live -->
+
 With a local catalog they read it directly. Through the API they follow the cursor page by page; pages are 5000 rows unless you pass `limit=` (at most 10000).
+
+<!-- /live -->
 
 ### `get_object()` and `get_spectrum()`
 
 One record by name, or `None` when there is none.
 
 ```python
-obj = cf.get_object('J141934.14+525238.7')                 # Object, with .spectra and .photometry
+obj = cf.get_object('J141934.14+525238.7')                 # Object, with .spectra
 row = cf.get_spectrum('capers_egs_p3_prism_clear_11585')   # dict: the catalog row
 ```
 
+<!-- live -->
+
 Through the API (no local catalog), `get_object()` returns the object without its spectra and photometry.
+
+<!-- /live -->
 
 ---
 
 ## Working with an Object
 
-`cf.get_object()` returns an `Object` with its spectra and photometry attached: `Object → SpectrumCollection → Spectrum → SpectrumData`, with `Photometry` on the `Object`.
+`cf.get_object()` returns an `Object` with its spectra attached: `Object → SpectrumCollection → Spectrum → SpectrumData`.
 
 ### `Object`
 
@@ -367,8 +388,6 @@ obj = cf.get_object('J141934.14+525238.7')
 print(obj)
 # Object(J141934.14+525238.7, z=6.6900, egs)
 #   12 spectra (G140H, G140M, G235H, G395H, G395M, PRISM)
-#   tags: blagn, hae, lrd, o3e
-#   Photometry(25 bands, UNICORN EGS v0.98)
 ```
 
 | Attribute | Type | Description |
@@ -376,11 +395,21 @@ print(obj)
 | `object_id`, `object_name`, `field`, `ra`, `dec` | | Numeric ID, name and position (degrees) |
 | `redshift`, `redshift_auto`, `redshift_inspected` | float | Adopted, automatic and inspected redshifts |
 | `redshift_quality` | int | 0 (not inspected), 1 (impossible to determine), 2 (tentative), 3 (probable), 4 (secure) |
-| `programs`, `tags` | list[str] | Program slugs and tag slugs |
+| `programs` | list[str] | Program slugs |
 | `n_spectra`, `max_snr`, `max_exposure_time` | | Aggregates over the spectra |
-| `has_photometry`, `photo_z`, `photo_z_err_lo`, `photo_z_err_hi` | | Photometric match and photometric redshift |
 | `spectra` | `SpectrumCollection` | The object's spectra |
+
+<!-- live -->
+
+An object of the live archive also has:
+
+| Attribute | Type | Description |
+|---|---|---|
+| `tags` | list[str] | Tag slugs |
+| `has_photometry`, `photo_z`, `photo_z_err_lo`, `photo_z_err_hi` | | Photometric match and photometric redshift |
 | `photometry` | `Photometry` or `None` | Broadband photometry |
+
+<!-- /live -->
 
 ### `SpectrumCollection`
 
@@ -413,6 +442,8 @@ spec = s.open()       # SpectrumData
 s.plot()              # quick-look plot, the same as s.open().plot()
 ```
 
+<!-- live -->
+
 ### `Photometry`
 
 Broadband photometry as parallel arrays, with one band by name.
@@ -433,6 +464,8 @@ band.flux, band.flux_err, band.wavelength
 phot.to_table()
 ```
 
+<!-- /live -->
+
 ---
 
 ## Opening spectra
@@ -443,7 +476,13 @@ phot.to_table()
 spec = cf.open_spectrum(spectrum_name)
 ```
 
-Opens a spectrum as a `SpectrumData`. A downloaded file is read from disk; otherwise the file is downloaded and kept in the data directory, so the next call reads it from disk.
+Opens a spectrum as a `SpectrumData`. A downloaded file is read from disk.
+
+<!-- live -->
+
+Otherwise the file is downloaded and kept in the data directory, so the next call reads it from disk.
+
+<!-- /live -->
 
 ### `SpectrumData`
 
@@ -582,7 +621,37 @@ A PNG with one labeled panel per band, rendered as on the map, and returns its p
 
 ## Calibration and stacking
 
-`campfire.calibration` scales spectra to broadband photometry and combines spectra on a common wavelength grid.
+`campfire.calibration` combines spectra on a common wavelength grid and computes their synthetic photometry.
+
+### `stack_spectra()`
+
+Resamples spectra onto a common wavelength grid and combines them.
+
+```python
+from campfire import stack_spectra
+
+stacked = stack_spectra(
+    [s.open() for s in prism],
+    method='weighted_mean',   # 'weighted_mean', 'median' or 'mean'
+    # wavelength_grid=None,   # default: the grid of the input with the most pixels
+    object_name=obj.object_name,
+)
+stacked.plot()
+```
+
+### `synthetic_photometry()`
+
+AB synthetic photometry of a spectrum in one band.
+
+```python
+from campfire import synthetic_photometry
+
+flux, err = synthetic_photometry(spec.wavelength, spec.fnu, spec.fnu_err, 'f444w')
+```
+
+<!-- live -->
+
+It also scales spectra to an object's broadband photometry.
 
 ### `calibrate_to_photometry()`
 
@@ -607,22 +676,6 @@ result.bands_used    # bands used in the fit
 result.plot()        # diagnostic plot
 ```
 
-### `stack_spectra()`
-
-Resamples spectra onto a common wavelength grid and combines them.
-
-```python
-from campfire import stack_spectra
-
-stacked = stack_spectra(
-    [s.open() for s in prism],
-    method='weighted_mean',   # 'weighted_mean', 'median' or 'mean'
-    # wavelength_grid=None,   # default: the grid of the input with the most pixels
-    object_name=obj.object_name,
-)
-stacked.plot()
-```
-
 ### `calibrate_and_stack()`
 
 Calibrates each spectrum, resamples and stacks, in one call. Takes a `SpectrumCollection`, a list of `Spectrum` or a list of `SpectrumData`.
@@ -644,15 +697,7 @@ result.input_spectra    # list of SpectrumData, the calibrated inputs
 result.plot()           # three-panel diagnostic
 ```
 
-### `synthetic_photometry()`
-
-AB synthetic photometry of a spectrum in one band.
-
-```python
-from campfire import synthetic_photometry
-
-flux, err = synthetic_photometry(spec.wavelength, spec.fnu, spec.fnu_err, 'f444w')
-```
+<!-- /live -->
 
 ---
 
@@ -693,22 +738,26 @@ lines = get_emission_lines(redshift=6.69, wave_min=1.0, wave_max=5.0)
 
 <!-- /live -->
 
-## Metadata and tags
+## Metadata
+
+What the catalog holds:
 
 ```python
 cf.get_metadata()      # {'programs': [...], 'fields': [...], 'gratings': [...], 'observations': [...]}
-cf.get_programs()      # Table: program_slug, program_name, pi_name, is_public
+cf.get_programs()      # Table: one row per program
 cf.get_fields()        # ['cosmos', 'uds', ...]
 cf.get_gratings()      # ['PRISM', 'G395M', ...]
 cf.get_observations()  # ['ceers1', ...]
-cf.get_tags()          # Table: slug, name, member_count
 ```
 
 <!-- live -->
 
+### Tags
+
 Tags are labels on objects, named by a slug. Community tags (for example `lrd`, `blagn`, `lae`, `hae`, `qg`) are visible to everyone; other tags are private or shared by the account that created them in the [portal](/nirspec/tags). Tags also appear as `Object.tags`.
 
 ```python
+cf.get_tags()          # Table: slug, name, member_count
 results = cf.query_objects(tags=['lrd', 'blagn'])
 ```
 

@@ -499,8 +499,10 @@ class APIClient:
         return list(response.json().get("releases", []))
 
     def whoami(self) -> dict:
-        """The caller (``GET /api/v1/auth/whoami``): user, admin flag and, since
-        P5-3, ``latest_dr`` (the newest published data release, or None) and
+        """The caller (``GET /api/v1/auth/whoami``): user, admin flag,
+        ``reads_live`` (False: the account reads the data releases; absent from
+        an older server, which serves the live catalog to every account) and,
+        since P5-3, ``latest_dr`` (the newest published data release, or None) and
         ``access_fingerprint`` (a hash of the caller's program set)."""
         response = self._session.get("/auth/whoami", timeout=15)
         _handle_response_error(response, "whoami")
