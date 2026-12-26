@@ -229,6 +229,13 @@ INSERT INTO storage_objects (backend, bucket, storage_key, content_hash, size_by
   ('osn', 'data', 'data/products/nircam/zzz_rr_field/f444w/zzz_rr_exp_draft.fits', 'sha256:rr2', 1, 'application/fits', 'nircam_exposure', 'nircam', 'zzz_rr_field', 'f444w', 990012);
 INSERT INTO wcs_lookup_tables (table_id, naxis1, naxis2, crpix1, crpix2, crval1, crval2, cdelt1, cdelt2, table_values)
 VALUES ('sha256:rr', 1, 1, 0, 0, 0, 0, 1, 1, '{0}');
+INSERT INTO storage_objects (backend, bucket, storage_key, content_hash, size_bytes, content_type, product_type, instrument, field, filter, deployment_id) VALUES
+  ('osn', 'data', 'data/products/nircam/zzz_rr_field/f444w/zzz_rr_manifest.json', 'sha256:rrm1', 1, 'application/json', 'nircam_mosaic_manifest', 'nircam', 'zzz_rr_field', 'f444w', 990011),
+  ('osn', 'data', 'data/products/nircam/zzz_rr_field/f200w/zzz_rr_manifest.json', 'sha256:rrm2', 1, 'application/json', 'nircam_mosaic_manifest', 'nircam', 'zzz_rr_field', 'f200w', 990012);
+INSERT INTO mosaic_manifests (manifest_hash, storage_key, instrument, field, tile, filter, pixel_scale) VALUES
+  ('sha256:rrm1', 'data/products/nircam/zzz_rr_field/f444w/zzz_rr_manifest.json', 'nircam', 'zzz_rr_field', 'a', 'f444w', '30mas'),
+  ('sha256:rrm2', 'data/products/nircam/zzz_rr_field/f200w/zzz_rr_manifest.json', 'nircam', 'zzz_rr_field', 'a', 'f200w', '30mas');
+INSERT INTO mosaic_inputs (manifest_hash, filename) VALUES ('sha256:rrm1', 'zzz_rr_exp.fits'), ('sha256:rrm2', 'zzz_rr_exp_draft.fits');
 
 DO $$
 BEGIN
@@ -288,6 +295,8 @@ DECLARE
     ['mosaics:draft',   $q$SELECT count(*) FROM mosaics WHERE field = 'zzz_rr_field' AND filter = 'f200w'$q$,     '0'],
     ['exposures',       $q$SELECT count(*) FROM exposures WHERE field = 'zzz_rr_field'$q$,                        '1'],
     ['exposures:draft', $q$SELECT count(*) FROM exposures WHERE exposure = 'zzz_rr_exp_draft.fits'$q$,            '0'],
+    ['mosaic_inputs',   $q$SELECT count(*) FROM mosaic_inputs WHERE field = 'zzz_rr_field'$q$,                    '1'],
+    ['mosaic_inputs:draft', $q$SELECT count(*) FROM mosaic_inputs WHERE exposure = 'zzz_rr_exp_draft.fits'$q$,    '0'],
     ['objects',         $q$SELECT count(*) FROM objects WHERE object_name LIKE 'ZZZ-RR-%'$q$,                     '3'],
     ['objects:which',   $q$SELECT count(*) FROM objects WHERE object_name IN ('ZZZ-RR-PUB', 'ZZZ-RR-MIXED', 'ZZZ-RR-MIXED-ALLPUB')$q$, '3'],
     ['spectra',         $q$SELECT count(*) FROM spectra WHERE target_name LIKE 'zzz-rr-%'$q$,                     '4'],
@@ -370,6 +379,8 @@ DECLARE
      $q$SELECT DISTINCT (ms.instrument, ms.field, ms.tile, ms.filter, ms.pixel_scale, NULLIF(ms.epoch, '')) FROM public.mosaics ms WHERE ms.deploy_status = 'published'$q$],
     ['exposures', '(instrument, field, filter, exposure)',
      $q$SELECT (e.instrument, e.field, e.filter, e.filename || '.fits') FROM public.exposures e JOIN public.storage_objects so ON so.storage_key = concat_ws('/', 'data/products', e.instrument, e.field, e.filter, e.filename || '.fits') JOIN public.deployments d ON d.id = so.deployment_id WHERE so.status = 'active' AND d.status = 'published' AND d.field IS NOT NULL$q$],
+    ['mosaic_inputs', '(instrument, field, tile, filter, pixel_scale, epoch, exposure)',
+     $q$SELECT (mm.instrument, mm.field, mm.tile, mm.filter, mm.pixel_scale, NULLIF(mm.epoch, ''), mi.filename) FROM public.mosaic_manifests mm JOIN public.mosaic_inputs mi USING (manifest_hash) JOIN public.storage_objects so ON so.storage_key = mm.storage_key AND so.content_hash = mm.manifest_hash JOIN public.deployments d ON d.id = so.deployment_id WHERE so.status = 'active' AND d.status = 'published' AND d.field IS NOT NULL$q$],
     ['wcs_lookup_tables', 'table_id',
      $q$SELECT lt.table_id FROM public.wcs_lookup_tables lt$q$],
     ['fields', 'field',

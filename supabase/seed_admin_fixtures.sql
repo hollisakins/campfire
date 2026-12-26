@@ -455,3 +455,29 @@ FROM (SELECT filename, filter, row_number() OVER (ORDER BY filename) AS i FROM p
       WHERE instrument = 'acswfc' AND field = 'a2744') e
 JOIN public.storage_objects so ON so.storage_key = format('data/products/acswfc/a2744/%s/%s.fits', e.filter, e.filename),
 LATERAL (SELECT -30.40 + 0.005 * (e.i - 1) AS dec) c;
+
+-- --- What each seeded mosaic was built from (catalog.mosaic_inputs) ---
+-- Four exposures behind every manifest above, with the WCS each was drizzled
+-- with; the last one's was not recorded.
+INSERT INTO public.mosaic_manifests (manifest_hash, storage_key, instrument, field, tile, filter, pixel_scale, epoch, pipeline_version)
+SELECT DISTINCT ON (so.storage_key) so.content_hash, so.storage_key, m.instrument, m.field, m.tile, m.filter, m.pixel_scale, m.epoch, '0.9.0'
+FROM public.storage_objects so
+JOIN public.mosaics m ON m.instrument = so.instrument AND m.field = so.field AND m.filter = so.filter AND m.extension = 'sci'
+ AND so.storage_key LIKE '%\_' || m.tile || CASE WHEN m.epoch = '' THEN '' ELSE '\_' || m.epoch END || '\_manifest.json'
+WHERE so.product_type LIKE '%\_mosaic\_manifest' AND so.root = 'live' AND so.status = 'active'
+ORDER BY so.storage_key;
+
+INSERT INTO public.mosaic_inputs (manifest_hash, filename, wcs_hash, visit, detector, date_obs, program_id,
+                                  calibration_software_version, calibration_context)
+SELECT mm.manifest_hash, format('jw00101001001_02101_0000%s_%s.fits', i, d.detector),
+       'sha256:' || md5(mm.filter || i) || md5('wcs'), 'jw00101001001', d.detector, '2024-07-0' || i, '101', '1.20.2', 'jwst_1464.pmap'
+FROM public.mosaic_manifests mm, generate_series(1, 4) i,
+LATERAL (SELECT CASE mm.instrument WHEN 'miri' THEN 'mirimage' ELSE 'nrcalong' END AS detector) d;
+
+INSERT INTO public.exposure_wcs (instrument, field, filter, filename, wcs_hash, naxis1, naxis2, ctype1, ctype2, crpix1, crpix2,
+                                 crval1, crval2, cd1_1, cd1_2, cd2_1, cd2_2, footprint)
+SELECT DISTINCT mm.instrument, mm.field, mm.filter, regexp_replace(mi.filename, '\.fits$', ''), mi.wcs_hash, 2048, 2048,
+       'RA---TAN', 'DEC--TAN', 1024.5, 1024.5, 3.586, -30.40, -1.75e-5, 0, 0, 1.75e-5,
+       ARRAY[3.6067, -30.4179, 3.5653, -30.4179, 3.5653, -30.3821, 3.6067, -30.3821]
+FROM public.mosaic_inputs mi JOIN public.mosaic_manifests mm USING (manifest_hash)
+WHERE mi.filename NOT LIKE '%\_00004\_%';

@@ -1292,6 +1292,51 @@ CREATE TABLE IF NOT EXISTS "public"."wcs_lookup_tables" (
 ALTER TABLE "public"."wcs_lookup_tables" OWNER TO "postgres";
 
 
+-- What a mosaic was built from, as its manifest file says: one row per manifest
+-- a deploy put in the cloud, under the hash of the file, and one per exposure it
+-- names. Written once and never changed; a rebuilt mosaic's manifest is another
+-- file. catalog.mosaic_inputs joins the manifest that is active in
+-- storage_objects, so it always describes the mosaic the cloud holds, and joins
+-- exposure_wcs on the wcs_hash the manifest recorded: the WCS the exposure was
+-- drizzled with. Written by campfire.deploy.mosaic_inputs. Admin-only (RLS).
+CREATE TABLE IF NOT EXISTS "public"."mosaic_manifests" (
+    "manifest_hash" "text" NOT NULL,
+    "storage_key" "text" NOT NULL,
+    "instrument" "text" NOT NULL,
+    "field" "text" NOT NULL,
+    "tile" "text" NOT NULL,
+    "filter" "text" NOT NULL,
+    "pixel_scale" "text" NOT NULL,
+    "epoch" "text" NOT NULL DEFAULT ''::"text",
+    "pipeline_version" "text",
+    "created_at" timestamp with time zone NOT NULL DEFAULT "now"(),
+    CONSTRAINT "mosaic_manifests_pkey" PRIMARY KEY ("manifest_hash"),
+    CONSTRAINT "mosaic_manifests_hash_check" CHECK (("manifest_hash" ~ '^sha256:'::"text"))
+);
+
+ALTER TABLE "public"."mosaic_manifests" OWNER TO "postgres";
+
+CREATE INDEX IF NOT EXISTS "idx_mosaic_manifests_storage_key" ON "public"."mosaic_manifests" USING "btree" ("storage_key");
+
+
+CREATE TABLE IF NOT EXISTS "public"."mosaic_inputs" (
+    "manifest_hash" "text" NOT NULL,
+    "filename" "text" NOT NULL,
+    "wcs_hash" "text",
+    "visit" "text",
+    "detector" "text",
+    "date_obs" "text",
+    "program_id" "text",
+    "calibration_software_version" "text",
+    "calibration_context" "text",
+    CONSTRAINT "mosaic_inputs_pkey" PRIMARY KEY ("manifest_hash", "filename"),
+    CONSTRAINT "mosaic_inputs_manifest_hash_fkey" FOREIGN KEY ("manifest_hash")
+        REFERENCES "public"."mosaic_manifests"("manifest_hash") ON DELETE CASCADE
+);
+
+ALTER TABLE "public"."mosaic_inputs" OWNER TO "postgres";
+
+
 CREATE SEQUENCE IF NOT EXISTS "public"."exposures_id_seq"
     AS integer
     START WITH 1
@@ -3940,6 +3985,16 @@ GRANT ALL ON TABLE "public"."exposure_wcs" TO "service_role";
 REVOKE ALL ON TABLE "public"."wcs_lookup_tables" FROM "anon", "authenticated";
 GRANT SELECT, INSERT ON TABLE "public"."wcs_lookup_tables" TO "authenticated";
 GRANT ALL ON TABLE "public"."wcs_lookup_tables" TO "service_role";
+
+
+REVOKE ALL ON TABLE "public"."mosaic_manifests" FROM "anon", "authenticated";
+GRANT SELECT, INSERT ON TABLE "public"."mosaic_manifests" TO "authenticated";
+GRANT ALL ON TABLE "public"."mosaic_manifests" TO "service_role";
+
+
+REVOKE ALL ON TABLE "public"."mosaic_inputs" FROM "anon", "authenticated";
+GRANT SELECT, INSERT ON TABLE "public"."mosaic_inputs" TO "authenticated";
+GRANT ALL ON TABLE "public"."mosaic_inputs" TO "service_role";
 
 
 -- nirspec_rate_exposures is admin-only (RLS); not granted to anon. Mirrors exposures.

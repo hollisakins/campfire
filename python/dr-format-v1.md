@@ -157,7 +157,13 @@ when no object with a public spectrum needs review, and a fit's
   stream: `campfire dr bundle` reads the release's copy of each mosaic
   manifest file (`<instrument>_mosaic_manifest`), checked against its sha256.
   A field is released only when every mosaic has a manifest of schema 2 or
-  later, the first that names these;
+  later, the first that names these. Each row also has the WCS the exposure was
+  drizzled with, joined from the database (`exposure_wcs`, whose rows never
+  change) on the `wcs_hash` the manifest records: the FITS keywords, the SIP
+  coefficients, and the exposure's `footprint` on the sky. These columns are
+  empty where that WCS was not recorded;
+- a field release whose exposures name distortion lookup tables (HST ACS) also
+  has `wcs_lookup_tables`, one row per distinct table;
 - a field release also has `fields`, the field's record as it was frozen
   with the release (`dr_fields`): its center, filters, tiles, epochs, JWST, HST
   and Roman program numbers and covered area.

@@ -24,7 +24,7 @@ def test_models_and_versions():
     assert model.models() == {'spectroscopy': 1, 'imaging-field': 1}
     assert model.model_version('spectroscopy') == 1
     assert model.model_tag('imaging-field') == 'imaging-field/1'
-    assert model.catalog_version() == (3, 1)
+    assert model.catalog_version() == (3, 2)
     with pytest.raises(KeyError):
         model.model_version('nope')
 
@@ -35,7 +35,7 @@ def test_tables_of_a_model_in_model_order():
     # a release carries no photometry: the photometry tables are the live catalog's alone
     assert not {'catalog_matches', 'photometry', 'photometry_bands', 'photometry_wide', 'photometry_pz'} & set(spec)
     assert model.table_models('photometry') == [] and model.surfaces('photometry') == ['catalog']
-    assert model.tables('imaging-field') == ['files', 'mosaics', 'mosaic_inputs', 'fields']
+    assert model.tables('imaging-field') == ['files', 'mosaics', 'mosaic_inputs', 'wcs_lookup_tables', 'fields']
     assert set(model.tables()) >= set(spec) | set(model.tables('imaging-field'))
     assert model.table_models('files') == ['spectroscopy/1', 'imaging-field/1']
     assert model.model_of_table('mosaics') == 'imaging-field'
@@ -68,7 +68,7 @@ def test_release_from_is_the_source_key():
 
 def test_catalog_and_release_only_tables():
     assert model.release_only_tables('spectroscopy') == ['files']
-    assert model.release_only_tables('imaging-field') == ['files', 'mosaic_inputs']
+    assert model.release_only_tables('imaging-field') == ['files']
     cat = model.catalog_tables('spectroscopy')
     assert 'objects' in cat and 'photometry' not in cat
     assert {'catalog_matches', 'photometry', 'photometry_bands'} <= set(model.catalog_tables())

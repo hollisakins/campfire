@@ -18,7 +18,7 @@
   "files": {
     "count": 19,
     "download_base": "https://download.campfire-jwst.org",
-    "size_bytes": 103568
+    "size_bytes": 103742
   },
   "format_version": 1,
   "frozen_at": "2026-12-01T00:00:00Z",
@@ -34,9 +34,9 @@
     {
       "file": "tables/files.ecsv",
       "fits": "tables/files.fits",
-      "fits_sha256": "sha256:e6db0fcae6b58b5e25bb7603e1aea9522e0c832a784d41dc89668a05813c25bf",
+      "fits_sha256": "sha256:8514c58bfa42fa44f5edcbf6cfd4fcd18ee189d2e57757ebce9d628698d15e73",
       "rows": 19,
-      "sha256": "sha256:4b68ba33bd9a5465ea25cdbb22261c57cd9333d38604724728690aa271f29986"
+      "sha256": "sha256:61ca0e4cf7de39fdd12d57fe9e6f3fb1c573d7e528a1d960af519416542274c2"
     },
     {
       "file": "tables/mosaics.ecsv",
@@ -48,9 +48,9 @@
     {
       "file": "tables/mosaic_inputs.ecsv",
       "fits": "tables/mosaic_inputs.fits",
-      "fits_sha256": "sha256:d00230c5ab11d5501d43870ed836cf09f2efda2a4da70b8d1a8313e7f6753cde",
+      "fits_sha256": "sha256:aab11b8f9ddef6e989da665bf5f28a280190430ab482d52f486ac1b2c933a3b7",
       "rows": 17,
-      "sha256": "sha256:7ee4b9d4e4a41306d7cf801e31d2a484a237515f9b0952c4df7002461ded855c"
+      "sha256": "sha256:3f5a2806b92417bab7e2fbc670e3fa48499f9f52ea59af34c1a1a8f015fc3d48"
     },
     {
       "file": "tables/fields.ecsv",

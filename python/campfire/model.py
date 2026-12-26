@@ -133,7 +133,7 @@ def release_tables(model: Optional[str] = None) -> list[str]:
 
 def release_only_tables(model: Optional[str] = None) -> list[str]:
     """Tables that exist in a release but not on the catalog surface
-    (``files``, ``mosaic_inputs``)."""
+    (``files``)."""
     return _on(tables(model), RELEASE, only=True)
 
 
