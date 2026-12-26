@@ -105,6 +105,8 @@ pip install campfire-jwst==X.Y.Z
 - **`campfire deploy objects rebuild` keeps every comment of a large field.**
   In a field with more objects than the server returns in one response (5,000),
   the comments on the others lost their object and disappeared.
+- **`campfire fitsgl build` no longer points to `/prototype/fitsgl`**, a portal
+  page that is gone. `fitsgl serve` shows the dataset.
 - **A FitsGL dataset with no RGB view opens north up.** `campfire fitsgl
   build` switched north-up off for a field with fewer than three RGB bands;
   it now leaves the orientation to the viewer, as for every other field
