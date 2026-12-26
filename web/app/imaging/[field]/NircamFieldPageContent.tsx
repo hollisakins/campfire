@@ -157,9 +157,11 @@ interface NircamFieldPageContentProps {
    *  the page shows, loaded by the server from the release's own rows. The
    *  page is then the release's, for anyone who may read it. */
   release?: ReleaseFieldPayload;
+  /** With `release`: whether the map, which draws the current tiles, has the field. */
+  onMap?: boolean;
 }
 
-export function NircamFieldPageContent({ field, release }: NircamFieldPageContentProps) {
+export function NircamFieldPageContent({ field, release, onMap = false }: NircamFieldPageContentProps) {
   const { user, loading: authLoading } = useAuth();
   // A release's view (`release`, loaded by the server from the release's own
   // rows): the summary, the mosaic list, images, exposure maps and downloads
@@ -225,8 +227,6 @@ export function NircamFieldPageContent({ field, release }: NircamFieldPageConten
 
   const [viewableFilters, setViewableFilters] = useState<Set<string>>(new Set());
   const [hasCutouts, setHasCutouts] = useState(false);
-  // whether the map has a release's field (it draws the current tiles)
-  const [releaseOnMap, setReleaseOnMap] = useState(false);
   const [filters, setFilters] = useState<NircamFilterOptions>(DEFAULT_NIRCAM_FILTERS);
   const [selectedProducts, setSelectedProducts] = useState<NircamProductRow[]>([]);
   const [loading, setLoading] = useState(true);
@@ -248,11 +248,7 @@ export function NircamFieldPageContent({ field, release }: NircamFieldPageConten
       setProducts(productRows(release.images, release.expmaps));
       setError(null);
       setLoading(false);
-      let left = false;
-      getFitsglDatasets(field)
-        .then((datasets) => { if (!left) setReleaseOnMap(datasets.some((ds) => ds.kind === 'field')); })
-        .catch(() => undefined);
-      return () => { left = true; };
+      return;
     }
     if (authLoading) return;
     let stale = false;
@@ -519,7 +515,7 @@ export function NircamFieldPageContent({ field, release }: NircamFieldPageConten
               )}
               {/* A field with NIRCam always had the link; a field without
                   it gets one once its bands are in a map dataset. */}
-              {(readOnly ? releaseOnMap : instruments.includes('nircam') || viewableFilters.size > 0) && (
+              {(readOnly ? onMap : instruments.includes('nircam') || viewableFilters.size > 0) && (
                 <Link
                   href={`/map?field=${encodeURIComponent(field)}`}
                   className="inline-flex items-center gap-2 px-4 py-2 bg-primary text-on-primary rounded-lg text-sm font-medium hover:bg-primary-hover transition-colors"

@@ -1,5 +1,6 @@
 import { notFound } from 'next/navigation';
 import { NircamFieldPageContent } from '@/app/imaging/[field]/NircamFieldPageContent';
+import { getFitsglDatasets } from '@/lib/actions/map';
 import { releaseReadable, releaseScope } from '@/lib/dr-releases';
 import { getReadableRelease } from '@/lib/server/dr-releases';
 import { loadReleaseField } from '@/lib/server/sources/imaging';
@@ -21,5 +22,6 @@ export default async function ReleaseMosaicsPage({ params }: { params: Promise<{
   if (!release || !releaseReadable(release.state) || releaseScope(release) !== 'imaging') notFound();
   const payload = await loadReleaseField(viewer.supabase, release);
   if (!payload) notFound();
-  return <NircamFieldPageContent field={payload.field} release={payload} />;
+  const onMap = (await getFitsglDatasets(payload.field)).some((d) => d.kind === 'field');
+  return <NircamFieldPageContent field={payload.field} release={payload} onMap={onMap} />;
 }
