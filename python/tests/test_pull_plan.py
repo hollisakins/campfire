@@ -295,7 +295,7 @@ def test_pull_stale_keeps_a_file_changed_on_both_sides(pulled, cli):
                                   ("--force", "im", "--field", "uds", "--dr", "DR1")])
 def test_force_is_refused_for_a_release(cli, args):
     res = cli(*args)
-    assert res.exit_code == 2 and "--force is for the live tree" in res.output
+    assert res.exit_code == 2 and "--force does not apply to a data release" in res.output
 
 
 def test_drift_is_reported_by_the_side_that_changed(pulled, capsys):

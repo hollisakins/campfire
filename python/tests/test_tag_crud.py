@@ -157,7 +157,7 @@ def test_bad_input_and_a_release_are_refused_before_any_request(cf):
             call()
     cf._dr = 'DR-t'
     for call in (lambda: cf.create_tag('New'), lambda: cf.edit_tag(SLUG, name='B'), lambda: cf.delete_tag(SLUG)):
-        with pytest.raises(DRModeError, match='read-only'):
+        with pytest.raises(DRModeError, match='has no tags'):
             call()
     assert not cf._api.method_calls
 

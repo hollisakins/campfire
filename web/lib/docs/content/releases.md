@@ -123,7 +123,15 @@ print(cf.release['doi'])
 print(cf.cite())
 ```
 
-The client then reads the release and nothing else. See [Reading a data release](/docs/api/python-client#reading-a-data-release).
+The client then reads the release and nothing else. `Campfire()` and `campfire pull` without a tag take the newest release. Name the release in work you publish, since the newest one changes.
+
+<!-- live -->
+
+Your account reads the live archive where no release is named.
+
+<!-- /live -->
+
+See [Reading a data release](/docs/api/python-client#reading-a-data-release).
 
 ## Citing a release
 

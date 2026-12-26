@@ -34,7 +34,7 @@ curl -H "Authorization: Bearer sk_your_api_key" -H "Content-Type: application/js
 {"catalog": "nirspec-26.12", "columns": [{"name": "count", "type": "bigint"}], "rows": [[76891]], "truncated": false}
 ```
 
-`catalog` names what a table without a schema was read from. An AI agent can use any of the three: give it this page and an API key, or a machine where `campfire login` was run.
+`catalog` names what a table without a schema was read from. When that is a data release, it is the newest NIRSpec release, and the same query reads the next one once that is published: for results that must not change, name the release's [schema](#data-releases). An AI agent can use any of the three: give it this page and an API key, or a machine where `campfire login` was run.
 
 ## Limits
 

@@ -224,15 +224,36 @@ def _show_local_drift(store) -> None:
                    f"{_own_files(changed)}.")
 
 
-def _sync_tail(api, store, *, full: bool, say=click.echo) -> None:
+def _whoami(api) -> dict:
+    """``/auth/whoami``, or {} when it does not answer: what it says picks a
+    default or prints a notice, and is never a reason to fail a command."""
+    try:
+        return api.whoami() or {}
+    except Exception:  # noqa: BLE001
+        return {}
+
+
+def _reads_live(me: dict) -> bool:
+    """Whether the account reads the live catalog. A server that does not say
+    serves it to every account."""
+    return me.get("reads_live") is not False
+
+
+def _newest_release_tag(me: dict) -> str:
+    """The newest published spectroscopic release; ends the command without one."""
+    tag = (me.get("latest_dr") or {}).get("tag")
+    if not tag:
+        click.echo("No data release is published yet.")
+        sys.exit(0)
+    return tag
+
+
+def _sync_tail(me: dict, store, *, full: bool, say=click.echo) -> None:
     """The tail of ``campfire sync`` (P5-3, design §4.6): the newest published
     data release, and whether the caller's program set moved since the last
     full sync (an incremental sync keys on ``updated_at``, which a grant or a
-    revocation never bumps). Reads ``/auth/whoami``; never raises."""
-    try:
-        me = api.whoami()
-    except Exception:  # noqa: BLE001 - a notice, never a reason to fail a sync
-        return
+    revocation never bumps). *me* is the ``/auth/whoami`` answer from before
+    the sync, so a grant made during it is noticed by the next."""
     latest = me.get("latest_dr") or {}
     tag = latest.get("tag")
     if tag:
@@ -584,6 +605,36 @@ def format_budget_lines(budget: dict) -> list[str]:
     return lines
 
 
+def _show_pulled_releases(data_dir: Path, me: dict) -> None:
+    """The data releases on this machine and, for an account that reads the
+    releases, whether the newest is among them."""
+    from .dr_store import open_store, pulled_releases, release_dir
+    from .exceptions import DRLoadError
+    from .sync import format_size
+
+    releases = pulled_releases(data_dir)
+    if releases:
+        click.echo("\nData releases on this machine:")
+    for release in releases:
+        tag = release["tag"]
+        try:
+            store = open_store(release_dir(data_dir, tag))
+        except DRLoadError as e:
+            click.echo(f"  {tag}: {e}")
+            continue
+        try:
+            n, size = store._conn.execute(
+                "SELECT COUNT(*), COALESCE(SUM(size_bytes), 0) FROM storage_objects "
+                "WHERE local_path IS NOT NULL").fetchone()
+        finally:
+            store.close()
+        click.echo(f"  {tag}: {n} file(s) downloaded ({format_size(size)})")
+    if not _reads_live(me):
+        latest = (me.get("latest_dr") or {}).get("tag")
+        if latest and latest not in {r["tag"] for r in releases}:
+            click.echo(f"\nNewest data release: {latest}. Run: campfire sync")
+
+
 @cli.command()
 # Removed in 0.8: the scoped push-side diff is `campfire push spec|im ... --dry-run`.
 @click.option("--obs", "obs_scope", multiple=True, cls=_VariadicOption, hidden=True)
@@ -620,6 +671,7 @@ def status(obs_scope, field_scope, base_url: Optional[str]):
             timeout=10,
         )
 
+        data = {}
         if response.status_code == 200:
             click.echo("✓ Credentials valid")
             data = response.json()
@@ -645,6 +697,9 @@ def status(obs_scope, field_scope, base_url: Optional[str]):
     data_dir = resolve_data_dir()
     click.echo()
     click.echo(f"Data directory: {data_dir}")
+    _show_pulled_releases(data_dir, data)
+    if not _reads_live(data):
+        return
 
     db_path = _meta_dir(data_dir) / "campfire.db"
     if not db_path.exists():
@@ -740,6 +795,9 @@ def sync_cmd(full: bool, no_snapshot: bool, base_url: Optional[str],
     If the local data directory still uses the pre-#212 layout, sync detects it
     and offers to migrate it in place (products/<obs>/ -> products/nirspec/<obs>/,
     plus raw/ and reference/ when observations.toml is present).
+
+    For an account that reads the data releases, this fetches the catalog of
+    the newest one into dr/TAG/ (as `campfire pull spec --dr TAG` does).
     """
     base_url = base_url or resolve_base_url()
 
@@ -752,6 +810,12 @@ def sync_cmd(full: bool, no_snapshot: bool, base_url: Optional[str],
     except AuthenticationError as e:
         click.echo(f"✗ {e}")
         sys.exit(1)
+
+    me = _whoami(api)
+    if not _reads_live(me):
+        _sync_release(me, api_session)
+        _check_client_version(base_url)
+        return
 
     # The server's catalog model, checked before the mirror is opened: a
     # client written for another major stops here, with nothing touched. An
@@ -818,7 +882,7 @@ def sync_cmd(full: bool, no_snapshot: bool, base_url: Optional[str],
         # Check for client updates (non-blocking), from the answer fetched above
         _check_client_version(base_url, server_version)
         # The newest data release; a changed program set (non-blocking)
-        _sync_tail(api, store, full=not result.get("incremental"))
+        _sync_tail(me, store, full=not result.get("incremental"))
     except (ClientTooOld, CatalogModelMismatch, ReleasesOnly) as e:
         click.echo(f"✗ {e}", err=True)
         sys.exit(1)
@@ -827,6 +891,16 @@ def sync_cmd(full: bool, no_snapshot: bool, base_url: Optional[str],
         sys.exit(1)
     finally:
         store.close()
+
+
+def _sync_release(me: dict, api_session) -> None:
+    """``campfire sync`` of an account that reads the data releases: the
+    catalog of the newest one."""
+    tag = _newest_release_tag(me)
+    report = _load_release(api_session, tag)
+    counts = report.counts
+    click.echo(f"✓ Data release {tag}: {counts.get('objects', 0)} objects, {counts.get('spectra', 0)} spectra.")
+    click.echo("  In Python: Campfire(). Files: campfire pull spec --obs <name>")
 
 
 # ---------------------------------------------------------------------------
@@ -890,6 +964,7 @@ def pull_group(ctx, stale, provenance_file, no_annotations, workers, force, yes,
     Each takes --products (default: the finals), --instrument, its own
     narrowers (spec: --grating; im: --filters, --tile) and --dr TAG for a
     data release. Run a subcommand with no scope to list what is available.
+    An account that reads the data releases gets the newest one without --dr.
 
     A file changed on this machine since it was downloaded or deployed (a new
     reduction, say) is kept and listed. --force takes the archive's version
@@ -945,7 +1020,7 @@ def _merged_transfer(ctx, **local):
 
 def _refuse_release_force(dr_tag, transfer) -> None:
     if dr_tag and transfer["force"]:
-        raise click.UsageError("--force is for the live tree; a release's tree always holds "
+        raise click.UsageError("--force does not apply to a data release: its tree always holds "
                                "the release's own files.")
 
 
@@ -1179,7 +1254,8 @@ def _resolve_scope(sel, store, catalog_obs, *, where: str = "the catalog"):
             target_obs.update(catalog_obs)
         for name in sel.obs:
             if name not in catalog_obs:
-                click.echo(f"✗ Observation '{name}' is not in {where}. Run: campfire sync", err=True)
+                hint = ". Run: campfire sync" if where == "the catalog" else "."
+                click.echo(f"✗ Observation '{name}' is not in {where}{hint}", err=True)
                 sys.exit(1)
             target_obs.add(name)
         for prog in sel.programs:
@@ -1327,6 +1403,15 @@ def _pull_live(sel, *, stale=False, no_annotations=False, workers=4, force=False
         click.echo(f"✗ {e}")
         sys.exit(1)
 
+    me = _whoami(api)
+    if not _reads_live(me):
+        if stale:
+            click.echo("Nothing to update: the files of a data release do not change.")
+            return
+        _refuse_release_force(True, {"force": force})
+        _pull_newest_release(me, api, sel, workers, yes, dry_run, base_url)
+        return
+
     store = _open_store()
     _sync_before_pull(api, store)
 
@@ -1458,6 +1543,61 @@ def _pull_live(sel, *, stale=False, no_annotations=False, workers=4, force=False
     _maybe_pull_annotations(target_obs, target_fields, no_annotations)
 
 
+def _pull_newest_release(me, api, sel, workers, yes, dry_run, base_url) -> None:
+    """`campfire pull <modality>` without --dr for an account that reads the
+    data releases: the newest spectroscopic release, or each field's newest
+    imaging release."""
+    if sel.modality is SPECTROSCOPY:
+        _pull_release(_newest_release_tag(me), sel, workers, yes, dry_run, base_url)
+        return
+    newest: dict = {}
+    published = [r for r in api.list_releases() if r.get("scope") == "imaging" and r.get("state") == "published"]
+    for release in sorted(published, key=lambda r: str(r.get("published_at") or "")):
+        newest[release["field"]] = release["tag"]
+    if not newest:
+        click.echo("No imaging release is published yet.")
+        return
+    if not sel.scoped:
+        click.echo("\nImaging releases:\n")
+        for fld, tag in sorted(newest.items()):
+            click.echo(f"  {fld:<14} {tag}")
+        click.echo("\nPull with: campfire pull im --field ..., or --all.\n")
+        return
+    missing = [f for f in sel.fields if f not in newest]
+    if missing:
+        click.echo(f"✗ No imaging release of {', '.join(missing)}; available: {', '.join(sorted(newest))}.", err=True)
+        sys.exit(1)
+    for fld in sorted(newest if sel.all else set(sel.fields)):
+        one = _Selection(sel.modality, sel.instruments, fields=[fld], filters=sel.filters,
+                         tiles=sel.tiles, products=sel.products)
+        _pull_release(newest[fld], one, workers, yes, dry_run, base_url)
+
+
+def _load_release(api_session, tag, *, proprietary=True):
+    """Fetch the bundle of release *tag* and build its store
+    (``dr_store.load_release``), saying what was done; exits when it fails."""
+    from .config import resolve_data_dir
+    from .dr_store import load_release
+    from .exceptions import CampfireError
+
+    click.echo(f"Loading release {tag}...")
+    try:
+        report = load_release(api_session, tag, data_dir=resolve_data_dir(), log=click.echo, proprietary=proprietary)
+    except (CampfireError, RuntimeError, requests.RequestException) as e:
+        click.echo(f"✗ {e}", err=True)
+        sys.exit(1)
+    if report.rebuilt:
+        counts = ", ".join(f"{v} {k}" for k, v in report.counts.items())
+        click.echo(f"  store built from the release bundle: {counts}")
+    else:
+        click.echo("  store up to date (bundle verified)")
+    if report.part:
+        c = report.part.get("counts") or {}
+        click.echo(f"  Proprietary data included: {', '.join(report.part['programs'])} "
+                   f"({c.get('objects', 0)} objects, {c.get('spectra', 0)} spectra). Not part of the public release.")
+    return report
+
+
 def _pull_release(tag, sel, workers, yes, dry_run, base_url, public_only=False):
     """`campfire pull <modality> --dr TAG` (P5-2): the release's bundle into its own
     store (campfire.dr_store.load_release), then the bytes of the selection
@@ -1473,9 +1613,9 @@ def _pull_release(tag, sel, workers, yes, dry_run, base_url, public_only=False):
     live mirror are never touched."""
     from .config import resolve_data_dir
     from .dr_member import has_part
-    from .dr_store import (ReleaseFiles, SignedOutSession, load_release, open_store, release_dir,
+    from .dr_store import (ReleaseFiles, SignedOutSession, open_store, read_release_json, release_dir,
                            sync_local_state)
-    from .exceptions import CampfireError, DRLoadError
+    from .exceptions import DRLoadError
     from .sync import download_objects, format_size
     from .api.session import create_download_session
 
@@ -1494,27 +1634,12 @@ def _pull_release(tag, sel, workers, yes, dry_run, base_url, public_only=False):
         sys.exit(1)
 
     data_dir = resolve_data_dir()
-    click.echo(f"Loading release {tag}...")
-    try:
-        report = load_release(api_session, tag, data_dir=data_dir, log=click.echo, proprietary=not public_only)
-    except (CampfireError, RuntimeError, requests.RequestException) as e:
-        click.echo(f"✗ {e}", err=True)
-        sys.exit(1)
-    from .dr_store import read_release_json
+    report = _load_release(api_session, tag, proprietary=not public_only)
     if ((read_release_json(release_dir(data_dir, tag)) or {}).get('state') == 'retired'
             and sel.modality is not SPECTROSCOPY and sel.scoped):
         click.echo(f"✗ Release {tag} is retired: its data is no longer available for download.", err=True)
         sys.exit(1)
-    if report.rebuilt:
-        counts = ", ".join(f"{v} {k}" for k, v in report.counts.items())
-        click.echo(f"  store built from the release bundle: {counts}")
-    else:
-        click.echo("  store up to date (bundle verified)")
     part = report.part
-    if part:
-        c = part.get("counts") or {}
-        click.echo(f"  Proprietary data included: {', '.join(part['programs'])} "
-                   f"({c.get('objects', 0)} objects, {c.get('spectra', 0)} spectra). Not part of the public release.")
 
     root = release_dir(data_dir, tag)
     products = root / "products"
@@ -1767,12 +1892,15 @@ def tag_group():
 
 
 def _tag_client(base_url):
+    import contextlib
+    import io
     import warnings
 
     from .client import Campfire
 
-    with warnings.catch_warnings():
-        warnings.simplefilter("ignore")  # "no local catalog" is not news here
+    # which catalog it reads is not news here
+    with warnings.catch_warnings(), contextlib.redirect_stderr(io.StringIO()):
+        warnings.simplefilter("ignore")
         return Campfire(base_url=base_url)
 
 
@@ -2035,11 +2163,14 @@ def provenance_group(ctx, lists, observations, programs, objects, output):
 
     data_dir = resolve_data_dir()
     db = data_dir / "meta" / "campfire.db"
-    if not db.exists():
-        click.echo("✗ No local catalog; run `campfire sync` first.", err=True)
-        sys.exit(1)
     from .db.store import LocalStore
-    store = LocalStore(db)
+    store = LocalStore(db) if db.exists() else None
+    if store is None or not store.has_catalog():
+        from .dr_store import newest_pulled
+        tag = newest_pulled(data_dir)
+        click.echo(f"✗ A data release needs no provenance file: cite it with `campfire cite {tag}`." if tag
+                   else "✗ No local catalog; run `campfire sync` first.", err=True)
+        sys.exit(1)
     try:
         doc = build(store, data_dir, lists=lists, observations=observations, programs=programs, objects=objects,
                     base_url=resolve_base_url(), latest_dr=store.get_meta(_LATEST_DR_META),
@@ -2164,8 +2295,17 @@ def _maybe_pull_annotations(obs_names, imaging_fields, disabled: bool) -> None:
     except ImportError:
         return  # consumer install — annotations are an operator concern
 
+    import contextlib
+    import io
     try:
-        config = load_config(None)
+        # a machine without a deploy login (an API key, say) has none to pull:
+        # load_config says so and exits, which is not the pull's to report
+        with contextlib.redirect_stdout(io.StringIO()):
+            config = load_config(None)
+    except SystemExit:
+        return
+
+    try:
         sb = get_supabase_client(config)
         # Inspected redshifts (for `cfpipe nirspec linefit`) need only program
         # access, so they are pulled before — and regardless of — the admin gate

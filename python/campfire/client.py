@@ -3,6 +3,7 @@
 import hashlib
 import logging
 import os
+import sys
 import warnings
 from pathlib import Path
 from typing import Iterable, Iterator, List, Optional, Sequence, Tuple, Union
@@ -13,7 +14,7 @@ from astropy.table import Column, MaskedColumn, Table
 
 from .api.client import APIClient
 from .api.session import APISession
-from .exceptions import DownloadError, DRModeError, NotFoundError, ValidationError
+from .exceptions import CampfireError, DownloadError, DRModeError, NotFoundError, ValidationError
 from .flags import RedshiftQuality
 from .models import Object, SpectrumData
 
@@ -31,18 +32,30 @@ def _safe_cache_path(cache_dir: Path, filename: str, key: str) -> Path:
 
 
 class _NoRemote:
-    """What ``Campfire(dr=...)`` holds in place of the API client: every
-    remote branch of the client reaches it and fails closed with the reason
-    (a release never falls back to live)."""
+    """What a client that reads a release holds in place of the API client:
+    every remote branch of the client reaches it and fails closed with the
+    reason (a release never falls back to live). *api* is given by
+    ``Campfire()`` when it reads a release: SQL runs on the server, which
+    answers it from the newest one. *pulled* is False while the release is not
+    on this machine."""
 
-    def __init__(self, tag: str):
+    def __init__(self, tag: str, api: Optional[APIClient] = None, pulled: bool = True):
         self._tag = tag
+        self._pulled = pulled
+        if api is not None:
+            self.sql = api.sql
 
     def __getattr__(self, name):
-        raise DRModeError(
-            f"Campfire(dr={self._tag!r}) reads the release from its local store and "
-            f"never queries the live service ({name} would). Open Campfire() for live data."
-        )
+        if name == "sql":
+            raise DRModeError(f"SQL runs on the server, and Campfire(dr={self._tag!r}) reads this machine. "
+                              f"Use Campfire().sql(...).")
+        if not self._pulled:
+            raise DRModeError(f"Data release {self._tag} is not on this machine yet. "
+                              f"Run cf.sync() or `campfire sync` to fetch its catalog.")
+        if name in ("query_objects", "query_spectra", "iter_objects", "iter_spectra"):
+            raise DRModeError(f"Data release {self._tag} is read from this machine: "
+                              f"remote=True and q= do not apply to it.")
+        raise DRModeError(f"{name} is not available for data release {self._tag}, which is read from this machine.")
 
 
 def _normalize_nirspec_filters(filters) -> Optional[List[str]]:
@@ -133,9 +146,11 @@ class Campfire:
     properties) and ``query_spectra`` returns one row per spectrum (for
     download-level metadata).
 
-    When locally synced data is available (from ``campfire sync``), queries
-    are served from the local SQLite database for speed. Otherwise, falls
-    back to the remote API.
+    ``Campfire()`` reads the live catalog, or the newest data release for an
+    account that reads the releases. When locally synced data is available
+    (from ``campfire sync``), queries are served from the local SQLite database
+    for speed. Otherwise a live client falls back to the remote API. Name the
+    release in work you publish (``dr=``): the newest one changes.
 
     Authentication uses stored credentials from ``campfire login``.
 
@@ -177,6 +192,7 @@ class Campfire:
     DEFAULT_BASE_URL = "https://campfire-jwst.org/api/v1"
     # class defaults so a client built without __init__ (tests) is a live one
     _dr: Optional[str] = None
+    _by_default: bool = False   # the release was chosen for the account, not asked for
     _public_only: bool = False
     _release: Optional[dict] = None
 
@@ -203,6 +219,8 @@ class Campfire:
             self._api = APIClient(self._api_session)
             self.base_url = self._api_session.base_url
 
+        from .config import resolve_data_dir
+        self._data_dir = Path(data_dir).expanduser() if data_dir else resolve_data_dir()
         self._local = None
         self._products_dir: Optional[Path] = None
         self._meta_dir: Optional[Path] = None
@@ -210,20 +228,18 @@ class Campfire:
         self._api_download_count = 0
 
         if self._dr:
-            self._open_release(data_dir)
+            self._open_release()
         else:
             self._open_local_catalog(data_dir)
 
-    def _open_release(self, data_dir: Optional[Union[str, Path]]) -> None:
+    def _open_release(self) -> None:
         """Open the release store under ``<data_dir>/dr/<tag>/`` or fail closed.
         A store built by another client is rebuilt from the kept bundle first,
         offline (``dr_store.open_store``)."""
-        from .config import resolve_data_dir
         from .dr_store import bundle_path, open_store, read_release_json, release_dir
         from .exceptions import DRLoadError
 
-        resolved = Path(data_dir).expanduser() if data_dir else resolve_data_dir()
-        root = release_dir(resolved, self._dr)
+        root = release_dir(self._data_dir, self._dr)
         db_path = root / "meta" / "campfire.db"
         if not db_path.exists() and not bundle_path(root, self._dr).exists():
             raise DRModeError(
@@ -238,22 +254,67 @@ class Campfire:
         self._meta_dir = root / "meta"
         self._release = read_release_json(root) or {"tag": self._dr}
 
+    def _open_newest_release(self) -> bool:
+        """Read the newest data release instead of the live catalog, when that
+        is what the account reads (``reads_live`` of ``/auth/whoami``; a server
+        without it serves the live catalog to every account). With no
+        connection, the newest release on this machine. The release on this
+        machine is read until ``sync`` fetches a newer one. False for a client
+        that reads the live catalog."""
+        from .dr_store import newest_pulled, pulled_releases
+
+        pulled = newest_pulled(self._data_dir)
+        latest = None
+        try:
+            me = self._api.whoami()
+        except requests.RequestException:
+            if pulled is None:
+                return False
+        except (CampfireError, ValueError):
+            return False       # the first query says what is wrong
+        else:
+            if me.get("reads_live") is not False:
+                return False
+            latest = (me.get("latest_dr") or {}).get("tag")
+            if any(r["tag"] == latest for r in pulled_releases(self._data_dir)):
+                pulled = latest    # one published after it may have been withdrawn
+        if pulled is None and latest is None:
+            raise DRModeError("No data release is published yet.")
+        self._read_release(pulled or latest, pulled=pulled is not None)
+        note = f"Reading data release {self._dr}."
+        if pulled is None:
+            note += " Its catalog is not on this machine yet: run cf.sync() or `campfire sync`."
+        elif latest and latest != pulled:
+            note += f" The newest is {latest}: cf.sync() or `campfire sync` fetches it."
+        print(note, file=sys.stderr)
+        return True
+
+    def _read_release(self, tag: str, pulled: bool = True) -> None:
+        """Make this ``Campfire()`` read *tag*."""
+        if self._local is not None:
+            self._local.close()
+            self._local = None
+        self._dr, self._by_default = tag, True
+        self._release = {"tag": tag}
+        self._api = _NoRemote(tag, api=APIClient(self._api_session), pulled=pulled)
+        if pulled:
+            self._open_release()
+
     def _open_local_catalog(self, data_dir: Optional[Union[str, Path]]) -> None:
-        """Attempt to open the local SQLite catalog; warn if it can't be used.
+        """Open the local SQLite catalog. Without one, an account that reads
+        the data releases gets the newest (``_open_newest_release``), and
+        anyone else a warning.
 
         Without a local catalog, queries fall back to the remote API and
         ``get_object`` returns no embedded spectra — a common source of
         confusion when ``$CAMPFIRE_ROOT`` points somewhere stale (e.g.
         a path that exists on another machine but not this one).
         """
-        from .config import resolve_data_dir
-
+        resolved = self._data_dir
         if data_dir:
-            resolved = Path(data_dir).expanduser()
             source = f"data_dir={str(data_dir)!r}"
         else:
             env = os.environ.get("CAMPFIRE_ROOT")
-            resolved = resolve_data_dir()
             source = f"$CAMPFIRE_ROOT={env!r}" if env else f"default {resolved}"
 
         db_path = resolved / "meta" / "campfire.db"
@@ -272,10 +333,16 @@ class Campfire:
                     f"run `campfire sync` to rebuild"
                 )
             else:
-                self._products_dir = resolved / "products"
-                self._meta_dir = resolved / "meta"
+                if self._local.has_catalog():
+                    self._products_dir = resolved / "products"
+                    self._meta_dir = resolved / "meta"
+                else:
+                    # a first sync that did not finish: its empty tables are not the catalog
+                    self._local.close()
+                    self._local = None
+                    reason = f"the catalog at {db_path} was never synced"
 
-        if self._local is None:
+        if self._local is None and not self._open_newest_release():
             warnings.warn(
                 f"No local CAMPFIRE catalog ({reason}); "
                 f"falling back to remote API. Some methods (e.g. "
@@ -283,16 +350,6 @@ class Campfire:
                 f"Run `campfire sync` to enable local-first queries.",
                 stacklevel=3,
             )
-
-    @staticmethod
-    def _resolve_data_dir(data_dir: Optional[Union[str, Path]]) -> Optional[Path]:
-        if data_dir:
-            return Path(data_dir).expanduser()
-        from .config import resolve_data_dir
-        resolved = resolve_data_dir()
-        if (resolved / "meta" / "campfire.db").exists():
-            return resolved
-        return None
 
     def _log_local_use(self) -> None:
         if self._local_logged or self._local is None:
@@ -337,23 +394,21 @@ class Campfire:
         loaded; ``release.json`` of the local store), or ``None`` on live."""
         return dict(self._release) if self._release else None
 
-    def _require_live(self, what: str) -> None:
-        """Imaging is a live product (cutouts are rendered from the live
-        mosaics, never frozen), and the cutout cache under the data root is
-        shared with live clients: a release client refuses before reading it."""
+    def _not_in_release(self, what: str) -> None:
+        """Refuse what a release does not have. Imaging is a live product
+        (cutouts are rendered from the live mosaics, never frozen), and the
+        cutout cache under the data root is shared with live clients: a
+        release client refuses before reading it."""
         if self._dr:
-            raise DRModeError(
-                f"{what} are live products, not part of release {self._dr}; "
-                f"open Campfire() for them."
-            )
+            raise DRModeError(f"Data release {self._dr} has no {what}.")
 
-    def _refuse_photometry(self, has_photometry: Optional[bool]) -> None:
-        """A release carries no photometry, so a release client refuses a
-        photometry filter instead of answering it as if no object had any."""
-        if self._dr and has_photometry is not None:
-            raise DRModeError(
-                f"photometry is not part of release {self._dr}; open Campfire() to filter on it."
-            )
+    def _refuse_live_filters(self, filters: dict) -> None:
+        """A release carries no photometry and no tags, so a release client
+        refuses to filter on them instead of answering as if no object had any."""
+        if filters.get("has_photometry") is not None:
+            self._not_in_release("photometry")
+        if filters.get("tags"):
+            self._not_in_release("tags")
 
     def cite(self, programs: Optional[Iterable[str]] = None) -> str:
         """The citation sentence for the release this client reads (design
@@ -392,23 +447,25 @@ class Campfire:
 
         A full sync starts from the server's nightly catalog snapshot when it
         offers one; ``use_snapshot=False`` pages every row instead.
+
+        For an account that reads the data releases, this fetches the catalog
+        of the newest one and reads it from then on.
         """
         from .catalog_model import check_catalog_model
         from .sync import fetch_server_version, sync_metadata
 
+        if self._by_default:
+            return self._sync_release()
         if self._dr:
             raise DRModeError(
                 f"a release is frozen: nothing to sync. `campfire pull spec --dr {self._dr}` "
-                f"refreshes its local store; Campfire() syncs the live catalog."
+                f"refreshes its local store."
             )
         if self._meta_dir is None:
-            from .config import ensure_data_dir, resolve_data_dir
-            resolved = self._resolve_data_dir(None)
-            if resolved is None:
-                resolved = resolve_data_dir()
-            ensure_data_dir(resolved)
-            self._products_dir = resolved / "products"
-            self._meta_dir = resolved / "meta"
+            from .config import ensure_data_dir
+            ensure_data_dir(self._data_dir)
+            self._products_dir = self._data_dir / "products"
+            self._meta_dir = self._data_dir / "meta"
 
         # the server's model is checked before a mirror of another schema is
         # rebuilt: a server this client cannot sync from leaves the mirror as it is
@@ -426,6 +483,19 @@ class Campfire:
             show_progress=show_progress, full=full, use_snapshot=use_snapshot,
             server_version=server_version,
         )
+
+    def _sync_release(self) -> dict:
+        """``sync`` of a ``Campfire()`` that reads a release: the newest one."""
+        from .dr_store import load_release
+
+        me = APIClient(self._api_session).whoami()
+        tag = (me.get("latest_dr") or {}).get("tag") or self._dr
+        report = load_release(self._api_session, tag, data_dir=self._data_dir, proprietary=not self._public_only)
+        if tag != self._dr:
+            print(f"Reading data release {tag}.", file=sys.stderr)
+        self._read_release(tag)
+        return {"release": tag, "stale_count": 0,
+                **{k: report.counts.get(k, 0) for k in ("observations", "objects", "spectra")}}
 
     def download(
         self,
@@ -564,7 +634,7 @@ class Campfire:
         "op": "gte", "v": 5}]}]}``. It selects the rows in place of the filter
         arguments and is evaluated by the server, so it always queries remotely.
         """
-        self._refuse_photometry(has_photometry)
+        self._refuse_live_filters({"has_photometry": has_photometry, "tags": tags})
         if fields:
             fields = [f.lower() for f in fields]
         if gratings:
@@ -645,7 +715,7 @@ class Campfire:
         # a predicate tree (q) is evaluated by the server, so it forces the remote path
         use_local = self._local is not None and not remote and filters.get("q") is None
 
-        self._refuse_photometry(filters.get("has_photometry"))
+        self._refuse_live_filters(filters)
         if use_local:
             self._log_local_use()
             if filters.get("redshift_quality"):
@@ -667,6 +737,8 @@ class Campfire:
             raw = self._local.get_object(object_name)
             if raw:
                 return self._build_object(raw)
+            if self._dr:
+                return None
         # Remote fallback: search on the name (no spectra embedded, no photometry)
         objects, _ = self._api.query_objects(search=object_name, limit=1)
         for raw in objects:
@@ -745,7 +817,7 @@ class Campfire:
         filter the returned page client-side, so sync locally to filter the
         full catalog.
         """
-        self._refuse_photometry(has_photometry)
+        self._refuse_live_filters({"has_photometry": has_photometry, "tags": tags})
         if isinstance(crds_context, str):
             crds_context = [crds_context]
         if isinstance(cfpipe_version, str):
@@ -853,7 +925,7 @@ class Campfire:
         # a predicate tree (q) is evaluated by the server, so it forces the remote path
         use_local = self._local is not None and not remote and filters.get("q") is None
 
-        self._refuse_photometry(filters.get("has_photometry"))
+        self._refuse_live_filters(filters)
         if use_local:
             self._log_local_use()
             if filters.get("redshift_quality"):
@@ -1013,7 +1085,7 @@ class Campfire:
         >>> wcs = cf.exposure_wcs(t[0])
         >>> x, y = wcs.all_world2pix(34.5, -5.2, 0)
         """
-        self._require_live("query_exposures")
+        self._not_in_release("list of imaging exposures")
         if (ra is None) != (dec is None):
             raise ValidationError("give both ra and dec, or neither")
         where = []
@@ -1064,7 +1136,7 @@ class Campfire:
 
         missing = [t for t in table_ids(row) if t not in self._wcs_tables]
         if missing:
-            self._require_live("exposure_wcs")
+            self._not_in_release("distortion tables for these exposures")
             found = self._api.sql("SELECT * FROM wcs_lookup_tables WHERE table_id IN "
                                   f"({', '.join(map(_sql_literal, missing))})")
             names = [c["name"] for c in found["columns"]]
@@ -1079,6 +1151,8 @@ class Campfire:
             row = self._local.get_spectrum(spectrum_name)
             if row:
                 return row
+            if self._dr:
+                return None
         # Remote fallback: query by search on the name
         rows, _ = self._api.query_spectra(search=spectrum_name, limit=1)
         for row in rows:
@@ -1092,7 +1166,7 @@ class Campfire:
     def get_metadata(self) -> dict:
         """The catalog's metadata (programs, fields, gratings, observations);
         on a release, its record plus what the local store holds."""
-        if self._dr:
+        if self._dr and self._local is not None:
             meta = self.release or {}
             meta.update({
                 "programs": [{"program_slug": p} for p in self._local.get_distinct_values("program_slug")],
@@ -1243,10 +1317,7 @@ class Campfire:
         return names
 
     def _refuse_release_tag_edit(self) -> None:
-        if self._dr:
-            raise DRModeError(
-                f"Release {self._dr} is read-only; open Campfire() to edit tags."
-            )
+        self._not_in_release("tags")
 
     @staticmethod
     def _tag_slug(tag) -> str:
@@ -1336,8 +1407,7 @@ class Campfire:
         if self._dr:
             raise DRModeError(
                 f"spectrum {spectrum_name} of release {self._dr} is not on this machine; "
-                f"run `campfire pull spec --dr {self._dr}` (the release's bytes are never "
-                f"fetched one at a time from the live service)."
+                f"run `campfire pull spec --dr {self._dr}` with its --obs."
             )
 
         self._api_download_count += 1
@@ -1405,6 +1475,8 @@ class Campfire:
             row = self._local.get_spectrum(spectrum_name)
             if row:
                 return row
+            if self._dr:
+                raise NotFoundError(f"Spectrum not found in data release {self._dr}: {spectrum_name}")
 
         rows, _ = self._api.query_spectra(search=spectrum_name, limit=5)
         for row in rows:
@@ -1432,7 +1504,7 @@ class Campfire:
         filename = f"{object_name}_fov{fov_str}{size_tag}.png"
 
         from .config import resolve_data_dir
-        self._require_live("cutouts and shutter maps")
+        self._not_in_release("cutouts or shutter maps")
         cutouts = resolve_data_dir() / "cutouts"
 
         dest = _safe_cache_path(cutouts, filename, object_name)
@@ -1510,7 +1582,7 @@ class Campfire:
         )
 
         from .config import resolve_data_dir
-        self._require_live("cutouts and shutter maps")
+        self._not_in_release("cutouts or shutter maps")
         cutouts = resolve_data_dir() / "cutouts"
 
         dest = _safe_cache_path(cutouts, filename, field)
@@ -1621,7 +1693,7 @@ class Campfire:
         )
 
         from .config import resolve_data_dir
-        self._require_live("cutouts and shutter maps")
+        self._not_in_release("cutouts or shutter maps")
         cutouts = resolve_data_dir() / "cutouts"
 
         dest = _safe_cache_path(cutouts, filename, field)
@@ -1658,7 +1730,7 @@ class Campfire:
 
         fov_str = format(fov, "g")
         filename = f"{object_name}_fov{fov_str}_shutters.json"
-        self._require_live("cutouts and shutter maps")
+        self._not_in_release("cutouts or shutter maps")
         cutouts = resolve_data_dir() / "cutouts"
         dest = _safe_cache_path(cutouts, filename, object_name)
 
@@ -1714,7 +1786,7 @@ class Campfire:
         fov_str = format(fov, "g")
         filename = f"{object_name}_fov{fov_str}_shutters.reg"
 
-        self._require_live("cutouts and shutter maps")
+        self._not_in_release("cutouts or shutter maps")
         if output is not None:
             dest = Path(output)
         else:

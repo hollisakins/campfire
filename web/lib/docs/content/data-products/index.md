@@ -1,6 +1,6 @@
 # Data Products
 
-CAMPFIRE distributes science-ready NIRSpec spectra, NIRCam and MIRI mosaics, and various metadata tables. The spectroscopic database is made up of tables of objects (unique on-sky) and spectra (each individual observation of an object), and their associated redshift fitting, inspection, emission line fitting, and photometric information are available in the archive. 
+CAMPFIRE distributes science-ready NIRSpec spectra, NIRCam and MIRI mosaics, and various metadata tables. The spectroscopic database is made up of tables of objects (unique on-sky) and spectra (each individual observation of an object), with their redshift fits, inspections and emission-line fits.
 
 ## Spectroscopy
 
@@ -43,8 +43,6 @@ The spectroscopic catalog is a set of tables:
 | `spectra` | spectrum: one target observed with one grating in one observation |
 | `line_fits` | emission-line fit of a spectrum, with the redshift it was made at and its global results |
 | `lines` | emission line of a line fit |
-| `catalog_matches` | match of an object to a source of an external photometric catalog |
-| `photometry` | band of a match, with its flux |
 | `programs` | program, with its principal investigator and JWST program numbers |
 | `observations` | observation: a set of MSA pointings of one program in one field, reduced together |
 | `pointings` | MSA pointing of an observation, with its position and the outline of the MSA quadrants |
@@ -54,11 +52,18 @@ The imaging tables are `mosaics` (one row per filter of one instrument on one ti
 
 <!-- live -->
 
-`campfire sync` copies the catalog to your machine.
+The live archive also has the photometry of the objects, which a data release does not:
+
+| Table | One row per |
+|-------|-------------|
+| `catalog_matches` | match of an object to a source of an external photometric catalog |
+| `photometry` | band of a match, with its flux |
 
 <!-- /live -->
 
-A [data release](/docs/releases) holds these tables as they were on the date it was frozen, without the photometry, and adds a `files` table listing every data file with its checksum.
+`campfire sync` copies the catalog to your machine.
+
+A [data release](/docs/releases) holds these tables as they were on the date it was frozen, and adds a `files` table listing every data file with its checksum.
 
 <!-- live -->
 

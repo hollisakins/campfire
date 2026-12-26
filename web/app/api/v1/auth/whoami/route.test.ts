@@ -7,13 +7,14 @@ vi.mock('server-only', () => ({}));
 
 let slugs = ['pa'];
 let admin = false;
+let live = true;
 const authenticate = vi.fn(async (req: NextRequest) => {
   const bearer = (req.headers.get('authorization') ?? '').replace(/^Bearer /, '');
   if (bearer !== 'sk_test') return null;
   return {
     userId: 'user-1',
     method: 'api_key',
-    access: { isAdmin: admin, isLinkAccount: false, linkScope: null, accessibleSlugs: slugs },
+    access: { isAdmin: admin, canReadLive: live, isLinkAccount: false, linkScope: null, accessibleSlugs: slugs },
   };
 });
 vi.mock('@/lib/api-auth', () => ({ authenticateApiRequest: (req: NextRequest) => authenticate(req) }));
@@ -41,6 +42,7 @@ function request(token: string | null = 'sk_test') {
 }
 
 beforeEach(() => {
+  live = true;
   slugs = ['pa'];
   admin = false;
   getUserById.mockReset();
@@ -69,6 +71,12 @@ describe('GET /api/v1/auth/whoami', () => {
       latest_dr: { tag: 'DR2026.1', doi: '10.1/x', published_at: '2026-10-05T00:00:00Z' },
     });
     expect(body.access_fingerprint).toMatch(/^sha256:[0-9a-f]{64}$/);
+  });
+
+  it('says whether the account reads the live catalog', async () => {
+    expect((await (await GET(request())).json()).reads_live).toBe(true);
+    live = false;
+    expect((await (await GET(request())).json()).reads_live).toBe(false);
   });
 
   it('the fingerprint follows the program set', async () => {

@@ -4,8 +4,6 @@ The `campfire` command is installed with the Python package (`pip install campfi
 
 Most commands need a free account (`campfire login`). These work without one: `campfire verify`, and `campfire cite` for a release already downloaded. Data of proprietary programs need an account with access to them; see [Getting Started](/docs/getting-started).
 
-<!-- live -->
-
 ## Quick start
 
 ```bash
@@ -14,8 +12,6 @@ campfire sync                           # the catalog, metadata only
 campfire pull spec --obs ceers1         # the spectra of one observation
 campfire status                         # credentials, catalog and downloads
 ```
-
-<!-- /live -->
 
 ---
 
@@ -182,6 +178,16 @@ A data release is downloaded into its own directory, `$CAMPFIRE_ROOT/dr/<tag>/`.
 ### `campfire dr list`
 
 The releases you can read, with their name, tag, state, dates, number of spectra and DOI. `--json` prints them as JSON.
+
+### `campfire sync` and `campfire pull` without a tag
+
+These take the newest release: `campfire sync` fetches the catalog of the newest NIRSpec release, `campfire pull spec` its spectra, and `campfire pull im --field cosmos` the mosaics of the field's newest imaging release. `campfire pull im` alone lists the fields. The command prints the release it reads.
+
+<!-- live -->
+
+An account with the live archive, such as yours, gets that instead, as described above.
+
+<!-- /live -->
 
 ### `campfire pull ... --dr TAG`
 

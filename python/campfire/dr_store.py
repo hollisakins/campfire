@@ -133,6 +133,26 @@ def read_release_json(root: Path) -> Optional[dict]:
         return json.load(f)
 
 
+def pulled_releases(data_dir: Path) -> list[dict]:
+    """The records (``release.json``) of the releases on this machine, newest
+    published first."""
+    records = []
+    for path in sorted((Path(data_dir) / DR_DIRNAME).glob('*/release.json')):
+        try:
+            record = read_release_json(path.parent)
+        except (OSError, ValueError):
+            continue
+        if isinstance(record, dict) and record.get('tag') == path.parent.name:
+            records.append(record)
+    return sorted(records, key=lambda r: str(r.get('published_at') or ''), reverse=True)
+
+
+def newest_pulled(data_dir: Path) -> Optional[str]:
+    """The newest published spectroscopic release on this machine, or None."""
+    return next((r['tag'] for r in pulled_releases(data_dir)
+                 if r.get('published_at') and (r.get('scope') or 'nirspec') == 'nirspec'), None)
+
+
 # ---------------------------------------------------------------------------
 # sessions: a release's data needs an account, unless the server serves it
 # signed out

@@ -285,8 +285,8 @@ function CliAuthContent() {
                       This will allow the Python client to:
                     </p>
                     <ul className="text-sm text-text-primary space-y-1">
-                      <li>• Query objects in your programs</li>
-                      <li>• Download spectra you have access to</li>
+                      <li>• Query the catalog</li>
+                      <li>• Download spectra and mosaics</li>
                     </ul>
                   </div>
 

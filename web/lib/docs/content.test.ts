@@ -49,7 +49,7 @@ describe('what everybody is shown', () => {
   ];
 
   it.each(shown)('%s does not name the live catalog', (_, text) => {
-    expect(text.split('\n').filter((line) => /\blive\b|campfire sync|\.sync\(/i.test(line))).toEqual([]);
+    expect(text.split('\n').filter((line) => /\blive\b/i.test(line))).toEqual([]);
   });
 
   it.each(shown)('%s links to nothing hidden', (name, text) => {

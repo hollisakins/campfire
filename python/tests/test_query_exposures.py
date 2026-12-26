@@ -74,5 +74,5 @@ def test_the_wcs_of_a_row_fetches_its_lookup_tables_once(cf):
 
 def test_a_release_has_no_exposures(cf):
     cf._dr = 'nirspec-26.12'
-    with pytest.raises(DRModeError, match='query_exposures'):
+    with pytest.raises(DRModeError, match='no list of imaging exposures'):
         cf.query_exposures(fields='uds')

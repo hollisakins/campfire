@@ -94,6 +94,8 @@ campfire sync               # Pulls full object/spectra metadata (~seconds)
 
 This downloads the complete catalog into a local SQLite database and exports `objects.csv` + `spectra.csv`. No FITS files are downloaded. Safe to run often — refreshes inspection results, redshifts, and flags. After the first run a sync is incremental: only rows changed since the last sync are fetched, and rows removed on the server (regrouped objects, revoked spectra) are deleted locally. The file index covers the final products the client can download; a pull that asks for `--products exposures` (or `expmaps`) indexes them for its selection on demand. `campfire sync --full` re-walks everything. The tail of a sync names the newest published data release (`DR2026.1 published 2026-11-01; you are on live`) and, when your program access changed since your last full sync, asks for `campfire sync --full` (an incremental sync keys on what changed on the server, and a grant changes nothing there).
 
+An account that reads the data releases gets the newest one wherever it names none: `campfire sync` fetches its catalog into `dr/<tag>/`, `campfire pull` takes its files (for imaging, each field's newest release), and `Campfire()` reads it. `campfire sync` also fetches the next release once it is published.
+
 ### 2. Download data
 
 `campfire pull` takes a modality first: `spectroscopy` (`spec`) or `imaging` (`im`).
@@ -283,7 +285,7 @@ high_z = objects[objects['redshift'] > 3.0]
 
 ## Python Client
 
-The `Campfire` class queries the local catalog when available, falling back to the remote API.
+The `Campfire` class queries the local catalog when available, falling back to the remote API. For an account that reads the data releases, `Campfire()` reads the newest release on the machine and prints its tag; name the release (`Campfire(dr=tag)`) in work you publish.
 
 ```python
 from campfire import Campfire
@@ -448,6 +450,7 @@ which lands the release under `$CAMPFIRE_ROOT/dr/DR2026.1/`), a client opened on
 it reads that store and nothing else: no login, no network, no silent fallback to
 the live catalog. Anything only the live service answers (`remote=True`, a
 predicate tree `q=`, `sync()`, `download()`, cutouts) raises `DRModeError`.
+A name the release does not hold is `None` (`get_object`, `get_spectrum`), as on live.
 
 ```python
 from campfire import Campfire
@@ -461,9 +464,9 @@ dr.open_spectrum("rubies_uds3_prism_12345")  # from dr/DR2026.1/products/, never
 ```
 
 A release holds its public tables, with the columns of its own data model. It
-carries no photometry: the photometric catalogs and photometric redshifts stay
-in the live catalog, so on a release `get_object()` gives an object no
-photometry and a `has_photometry` filter raises `DRModeError`.
+carries no photometry and no tags: these stay in the live catalog, so on a
+release `get_object()` gives an object neither, and a `has_photometry` or
+`tags` filter raises `DRModeError`.
 `files.sha256` is the hash of the file the release hands out (the stamped copy
 when there is one), and `spectra.file_hash` the hash of the file as reduced.
 `campfire.dr_store.load_release(session, tag)` is the
