@@ -124,6 +124,7 @@ def _facts(path):
     sig = '|'.join(str(hdr.get(k)) for k in _INPUT_KEYS)
     return dict(
         subarray=str(hdr.get('SUBARRAY', 'FULL')).upper(), mjd=float(mjd),
+        length=f"{hdr.get('READPATT')} {hdr.get('NGROUPS')}",
         level=hdr.get('SBKGLEV'), stamped='CFP_SBKG' in hdr,
         stamp=str(hdr.get('CFP_SBKG', '')),
         stored='SBKGMASK' in names and str(hdr.get('CFP_SBKG', '')
@@ -168,7 +169,7 @@ def _time_pools(mjd, visit, levels, cfg, auxiliary):
 
 def _build(sci, usable, mjd, visit, cfg, two_scale, levels=None,
            auxiliary=None, region=None, pools=None, match=True,
-           targets=None):
+           targets=None, lengths=None):
     tol = cfg.get('level_tolerance')
     noise = cfg.get('hole_noise', 1.0)
     return superbg.build_templates(
@@ -185,7 +186,8 @@ def _build(sci, usable, mjd, visit, cfg, two_scale, levels=None,
         pools=pools,
         donor_match=int(cfg.get('donor_match', 0)) if match else 0,
         fill_pool=int(cfg.get('fill_pool', 0)) if match else 0,
-        targets=targets)
+        targets=targets, lengths=lengths,
+        length_match=float(cfg.get('length_match', 0)))
 
 
 def _bkg_frame(args):
@@ -227,7 +229,7 @@ def _warm(z, z_all, members, region, covered, nsig):
 
 def _auto_pools(sci, usable, mjd, visit, cfg, filt, levels, auxiliary,
                 n_processes, geometry, region, err, dq, paths, bkg_config,
-                subarray, good, two_scale=False, targets=None):
+                subarray, good, two_scale=False, targets=None, lengths=None):
     """Pools chosen by :func:`superbg.select_pools` on the final masks, each
     checked by the aperture depth of its visit's mosaic after the template
     and the background step, and logged against the time pools. The
@@ -269,6 +271,7 @@ def _auto_pools(sci, usable, mjd, visit, cfg, filt, levels, auxiliary,
     aperture_px = int(visitmask._aperture().sum())
 
     match = int(cfg.get('donor_match', 0))
+    length_match = float(cfg.get('length_match', 0))
 
     def frames_of(pair):
         target, pool = pair
@@ -289,6 +292,11 @@ def _auto_pools(sci, usable, mjd, visit, cfg, filt, levels, auxiliary,
                 t, cov, filled = superbg.exposure_template(
                     z, i, pool, sigma=sigma, hole_fill=hole_fill,
                     hole_noise=hole_noise, region=region)
+            if length_match and lengths is not None:
+                term = superbg.length_term(z, i, pool, lengths, t, cov,
+                                           length_match, match)
+                if term is not None:
+                    t = t + np.where(cov | filled, term, 0.0)
             ts.append(t)
             ok.append(use[i] & cov)
             covs.append(cov)
@@ -389,7 +397,7 @@ def reduce_group(sci, err, good, mjd, visit, filt, cfg, mask_cfg,
                  n_processes=1, levels=None, auxiliary=None, region=None,
                  geometry=None, user_mask=None, dq=None, paths=None,
                  bkg_config=None, subarray='FULL', targets=None,
-                 fixed_mask=None):
+                 fixed_mask=None, lengths=None):
     """Templates, source masks and warm pixels for one stack of exposures.
 
     ``good`` is the fit-eligible pixels of each frame, ``levels`` the
@@ -407,6 +415,7 @@ def reduce_group(sci, err, good, mjd, visit, filt, cfg, mask_cfg,
     to those exposures: the others are donors whose source mask is fixed
     (``fixed_mask``, a bool stack), and they get no template, mask or warm
     pixels of their own.
+    ``lengths`` (a label per exposure) is used with ``length_match``.
     Returns the dict of :func:`superbg.build_templates` plus ``srcmask`` (the
     final source masks), ``warm`` (bool image per exposure, its visit's) and
     ``stacks`` (``{visit: (stack template, warm mask, member indices,
@@ -433,7 +442,7 @@ def reduce_group(sci, err, good, mjd, visit, filt, cfg, mask_cfg,
         # donors, whose roll-off there is twice as deep
         out = _build(sci, good & ~srcmask, mjd, visit, cfg, two_scale=False,
                      levels=levels, auxiliary=auxiliary, region=region,
-                     match=False, targets=targets)
+                     match=False, targets=targets, lengths=lengths)
         tasks = {}
         for i in todo:
             resid = sci[i] - out['template'][i] - out['levels'][i]
@@ -482,13 +491,14 @@ def reduce_group(sci, err, good, mjd, visit, filt, cfg, mask_cfg,
                             dq, paths, bkg_config, subarray, good,
                             two_scale=two_scale,
                             targets=None if targets is None else set(
-                                np.asarray(visit)[want].tolist()))
+                                np.asarray(visit)[want].tolist()),
+                            lengths=lengths)
     elif str(cfg.get('pool', 'time')).lower() != 'time':
         raise ValueError(f"superbg: pool = {cfg['pool']!r}; "
                          f"expected 'time' or 'auto'")
     out = _build(sci, usable, mjd, visit, cfg, two_scale=two_scale,
                  levels=levels, auxiliary=auxiliary, region=region,
-                 pools=pools, targets=targets)
+                 pools=pools, targets=targets, lengths=lengths)
     out['pool_mode'] = 'auto' if pools is not None else 'time'
 
     # Warm pixels and the record of each visit's pool, from its stack.
@@ -819,7 +829,8 @@ def run_superbg(exposure_files, field, filt, step_config, mask_config,
                            user_mask=user_mask, dq=fit_dqs, paths=paths,
                            bkg_config=bkg_config, subarray=subarray,
                            targets=None if targets is None else want,
-                           fixed_mask=fixed)
+                           fixed_mask=fixed,
+                           lengths=[facts[p]['length'] for p in paths])
 
         max_days = max_days_of(cfg)
         min_pool = int(cfg.get('min_pool', 12))
@@ -894,6 +905,8 @@ def run_superbg(exposure_files, field, filt, step_config, mask_config,
                          f"holes={holes:.2%}, "
                          f"unfilled={unfilled:.2%}, "
                          f"warm={int(out['warm'][i].sum())}")
+                if out['length_matched'][i]:
+                    stamp += ", length_match=True"
                 updates = cfp.format(keyset=cfp.MIRI, CFP_SBKG=stamp)
                 if np.isfinite(levels[i]):
                     updates['SBKGLEV'] = (

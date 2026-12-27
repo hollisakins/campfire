@@ -248,6 +248,68 @@ def test_donor_match_removes_the_disk_of_a_subset_of_donors():
     assert np.std((sci[0] - matched['template'][0])[ring]) < 0.4
 
 
+def _mixed_lengths():
+    """Two visits, each with 3 short and 3 long ramps, whose smooth patterns
+    differ by a band; a disk every short ramp masks."""
+    rng = np.random.default_rng(7)
+    n, shape = 12, (96, 96)
+    visit = np.repeat([0, 1], 6)
+    lengths = (['FASTR1 20'] * 3 + ['FASTR1 36'] * 3) * 2
+    fixed = 2.0 * rng.normal(0, 1, shape)
+    sci = rng.normal(0, 0.3, (n,) + shape) + fixed
+    band = np.zeros(shape, bool)
+    band[:, 40:60] = True
+    for i in range(n):
+        if lengths[i].endswith('20'):
+            sci[i][band] -= 1.0
+    yy, xx = np.mgrid[:shape[0], :shape[1]]
+    disk = np.hypot(yy - 50, xx - 80) < 4
+    usable = np.ones(sci.shape, bool)
+    for i in range(n):
+        if lengths[i].endswith('20'):
+            usable[i] &= ~disk
+    return (sci.astype(np.float32), usable, np.zeros(n), visit, lengths,
+            band, disk)
+
+
+def test_length_match_gives_each_ramp_length_its_own_pattern():
+    sci, usable, mjd, visit, lengths, band, disk = _mixed_lengths()
+    kw = dict(min_pool=4, donor_match=16)
+    plain = superbg.build_templates(sci, usable, mjd, visit, **kw)
+    out = superbg.build_templates(sci, usable, mjd, visit, lengths=lengths,
+                                  length_match=2.0, **kw)
+    assert out['length_matched'].all() and not plain['length_matched'].any()
+
+    def step(o, i):
+        r = sci[i] - o['template'][i]
+        return np.median(r[band]) - np.median(r[~band])
+    for i in (0, 3):
+        assert abs(step(plain, i)) > 0.3
+        assert abs(step(out, i)) < 0.1
+        # no noisier than the whole pool's template, pixel by pixel
+        away = ~band & ~disk
+        away[:, 32:68] = False
+        assert (np.std((sci[i] - out['template'][i])[away])
+                < 1.03 * np.std((sci[i] - plain['template'][i])[away]))
+    # masked in every same-length donor: still has the pool's template
+    assert out['cover'][0][disk].all()
+    assert abs(np.median((sci[0] - out['template'][0])[disk])
+               - np.median((sci[0] - out['template'][0])[~band])) < 0.25
+
+
+def test_length_match_leaves_one_length_and_too_few_donors_alone():
+    sci, usable, mjd, visit, lengths, _, _ = _mixed_lengths()
+    kw = dict(min_pool=4, donor_match=16)
+    plain = superbg.build_templates(sci, usable, mjd, visit, **kw)
+    few = ['FASTR1 36'] * 9 + ['FASTR1 20'] * 3      # 2 donors of its length
+    for lab in (['FASTR1 20'] * 12, few):
+        out = superbg.build_templates(sci, usable, mjd, visit, lengths=lab,
+                                      length_match=2.0, **kw)
+        assert not out['length_matched'][-1]
+        np.testing.assert_array_equal(out['template'][-1],
+                                      plain['template'][-1])
+
+
 def test_fill_pool_takes_a_masked_disk_from_all_other_visits():
     """Visit 0 (8 exposures, no dithers) masks the same disk in every one;
     its pool's other visit (4 noisy frames with a pattern of their own) is

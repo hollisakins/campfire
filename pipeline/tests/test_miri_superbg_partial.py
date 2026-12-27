@@ -202,7 +202,7 @@ def _fake_group(calls):
                      n_processes=1, levels=None, auxiliary=None, region=None,
                      geometry=None, user_mask=None, dq=None, paths=None,
                      bkg_config=None, subarray='FULL', targets=None,
-                     fixed_mask=None):
+                     fixed_mask=None, lengths=None):
         n = len(sci)
         want = np.ones(n, bool) if targets is None else targets
         pools = S._time_pools(mjd, visit, levels, cfg, auxiliary)
@@ -222,7 +222,7 @@ def _fake_group(calls):
             warm=z, srcmask=srcmask, pools=pools, short=np.zeros(n, bool),
             n_donors=np.full(n, 3), span_days=np.zeros(n),
             two_scale=np.zeros(n, bool), pool_mode='time',
-            fill_used=np.zeros(n, bool),
+            fill_used=np.zeros(n, bool), length_matched=np.zeros(n, bool),
             stacks={v: [np.zeros(SHAPE), np.zeros(SHAPE, bool), pools[v],
                         np.zeros(SHAPE, np.uint16)]
                     for v in pools if want[np.asarray(visit) == v].any()})

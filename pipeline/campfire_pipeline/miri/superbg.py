@@ -46,6 +46,16 @@ For the exposure being corrected:
    in such a field can supply: the pixel noise of a hole stays that of the
    exposure before subtraction.
 
+5. with ``length_match``, a pool of mixed exposure lengths is corrected to
+   each exposure's own (:func:`length_term`). The pattern depends on the
+   length of the ramp as well as on time: in CEERS F2100W (program 1345),
+   whose visits hold ramps of 20 and of 36 groups, the median of both is
+   wrong for either, with opposite signs: concentric arcs over the imager and
+   a step down the Lyot field that the source mask then took for a source in
+   every 36-group exposure. Splitting the pool by length instead would halve
+   the donors, and leave the pixels every same-length exposure masks without
+   any.
+
 The template is additive: it is subtracted as is, and the exposure's own level
 is left for the ``bkg`` step's pedestal.
 
@@ -356,6 +366,42 @@ def fill_from_all(z, template, cover, visit, cell, donor_match=0,
     return out.astype(np.float32)
 
 
+# Fewer same-length donors than this say too little about their pattern.
+MIN_SAME_LENGTH = 3
+
+
+def length_term(z, i, pool, lengths, template, cover, size, donor_match=0):
+    """What the template of exposure ``i`` lacks for its own ramp length.
+
+    ``lengths`` gives each frame's readout (any label; equal means the same
+    pattern). The term is the median of the donors in ``pool`` of ``i``'s
+    length minus ``template`` (made from the whole pool), smoothed with a
+    Gaussian of ``size`` pixels over the pixels ``cover`` and such a donor
+    give, and carried by the smoothing a few pixels into the others. The
+    smoothing keeps the pixel noise of the few same-length donors out: the
+    template keeps the whole pool's. With ``donor_match`` the donors are
+    matched to one another first (:func:`matched_stack`), never to the other
+    lengths, whose difference is the thing measured.
+
+    Returns a float32 image, or None where there is nothing to correct (a
+    pool of one length) or too little to do it with (fewer than
+    ``MIN_SAME_LENGTH`` donors of the length).
+    """
+    pool = np.asarray(pool)
+    donors = pool[pool != i]
+    same = np.array([j for j in donors if lengths[j] == lengths[i]], int)
+    if len(same) == len(donors) or len(same) < MIN_SAME_LENGTH:
+        return None
+    frames = (matched_stack(z, np.append(same, i), donor_match)[:-1]
+              if donor_match else z[same])
+    diff = _nanmedian(frames) - template
+    known = np.isfinite(diff) & cover
+    w = ndi.gaussian_filter(known.astype(np.float32), size)
+    d = ndi.gaussian_filter(np.where(known, diff, 0.0).astype(np.float32),
+                            size)
+    return np.where(w > 0.05, d / np.maximum(w, 0.05), 0.0).astype(np.float32)
+
+
 def _template_noise_one(z, donors, sigma):
     """:func:`template_noise` of one donor set."""
     sigma = np.asarray(sigma, float)
@@ -509,7 +555,7 @@ def build_templates(sci, usable, mjd, visit, *, max_days=5.0,
                     two_scale=False, highpass_size=25, levels=None,
                     auxiliary=None, hole_fill=0, hole_noise=1.0,
                     region=None, pools=None, donor_match=0, fill_pool=0,
-                    targets=None):
+                    targets=None, lengths=None, length_match=0):
     """Per-exposure super-background templates for one filter.
 
     ``sci`` is the ``(n, ny, nx)`` stack, ``usable`` the background pixels of
@@ -530,6 +576,9 @@ def build_templates(sci, usable, mjd, visit, *, max_days=5.0,
     limits the templates made to those exposures; the others are donors
     only, and their template is 0 with no cover.
 
+    ``length_match`` (pixels; 0: off) corrects each template to its
+    exposure's own ramp length (:func:`length_term`), given in ``lengths``.
+
     ``hole_fill`` (pixels; 0: off) interpolates the template over its holes at
     that scale (:func:`fill_holes`), inside ``region`` (a bool image; None:
     everywhere). With it on, a pixel whose template is more than
@@ -543,7 +592,8 @@ def build_templates(sci, usable, mjd, visit, *, max_days=5.0,
     pool), ``two_scale`` (the visit term was added), ``n_donors``,
     ``span_days`` (largest distance in time of a donor), ``level_span`` (the
     largest relative level difference of a donor; NaN without a positive
-    level), ``levels`` (the median removed from each frame) and
+    level), ``levels`` (the median removed from each frame),
+    ``length_matched`` (per exposure: the length term was added) and
     ``fill_used`` (per exposure: part of its template came from
     :func:`fill_from_all`, so from every other visit).
     """
@@ -592,6 +642,14 @@ def build_templates(sci, usable, mjd, visit, *, max_days=5.0,
         template = fill_from_all(z, template, cover, visit, fill_pool,
                                  donor_match, targets=want)
         fill_used = (template != own).any(axis=(1, 2))
+    used_length = np.zeros(len(z), bool)
+    if length_match and lengths is not None:
+        for i in np.nonzero(want)[0]:
+            term = length_term(z, i, per_exp[i], lengths, template[i],
+                               cover[i], length_match, donor_match)
+            if term is not None:
+                template[i] += np.where(cover[i] | filled[i], term, 0.0)
+                used_length[i] = True
     used_two = np.zeros(len(z), bool)
     if two_scale:
         resid = z - template                       # NaN off the usable pixels
@@ -624,6 +682,7 @@ def build_templates(sci, usable, mjd, visit, *, max_days=5.0,
         'level_span': lspan,
         'levels': removed,
         'fill_used': fill_used,
+        'length_matched': used_length,
     }
 
 
