@@ -53,7 +53,7 @@ interface ProfileData {
 }
 
 export default function ProfilePage() {
-  const { user, loading: authLoading, signOut, refreshProfile, liveAccess } = useAuth();
+  const { user, loading: authLoading, signOut, refreshProfile, liveAccess, canComment } = useAuth();
 
   const [profileData, setProfileData] = useState<ProfileData | null>(null);
   const [loading, setLoading] = useState(true);
@@ -363,13 +363,13 @@ export default function ProfilePage() {
         {liveAccess && <ProfileStatsCard stats={profileData.stats} />}
 
         {/* Comment History */}
-        {liveAccess && <CommentHistory
+        {(canComment || profileData.recent_comments.total_count > 0) && <CommentHistory
           initialComments={profileData.recent_comments.items}
           totalCount={profileData.recent_comments.total_count}
         />}
 
         {/* My Lists */}
-        {liveAccess && <Link href="/profile/tags" className="block">
+        {canComment && <Link href="/profile/tags" className="block">
           <Card className="p-6 hover:bg-card-hover transition-colors cursor-pointer">
             <div className="flex items-center justify-between">
               <div className="flex items-center gap-3">

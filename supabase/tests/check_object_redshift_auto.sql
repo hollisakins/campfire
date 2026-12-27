@@ -110,7 +110,7 @@ END $$;
 
 -- 5. an inspector (not an admin) cannot write the column.
 INSERT INTO auth.users (id, email) VALUES ('00000000-0000-0000-0000-0000000000e7', 'zzz-za-inspector@test.invalid');
-INSERT INTO user_profiles (user_id, username, full_name, is_admin, can_comment, can_inspect)
+INSERT INTO user_profiles (user_id, username, full_name, is_admin, is_internal, can_inspect)
 VALUES ('00000000-0000-0000-0000-0000000000e7', 'zzz-za-inspector', 'ZZZ ZA Inspector', false, true, true);
 
 DO $$

@@ -28,7 +28,7 @@ BEGIN
     ('zzz_mp_pub',  'Match Test Public',  true),
     ('zzz_mp_prop', 'Match Test Private', false);
   INSERT INTO auth.users (id, email) VALUES (c_user, 'zzz-mp-user@test.invalid');
-  INSERT INTO user_profiles (user_id, username, full_name, is_admin, can_comment, can_inspect)
+  INSERT INTO user_profiles (user_id, username, full_name, is_admin, is_internal, can_inspect)
   VALUES (c_user, 'zzz-mp-user', 'ZZZ MP User', false, true, false);
 
   INSERT INTO objects (object_name, field, ra, dec, programs, has_published_spectrum, is_active) VALUES

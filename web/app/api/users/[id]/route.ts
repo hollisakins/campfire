@@ -7,7 +7,7 @@ import { createServiceClient } from '@/lib/supabase/server';
 /**
  * PATCH /api/users/[id]
  *
- * Update a user profile (admin status, internal, program access).
+ * Update a user profile (admin status, inspection rights, internal, program access).
  * Admin only.
  */
 export async function PATCH(
@@ -27,42 +27,14 @@ export async function PATCH(
 
   try {
     const body = await request.json();
-    const { is_admin, can_comment, can_inspect, is_internal, program_access } = body;
+    const { is_admin, can_inspect, is_internal, program_access } = body;
 
     // Use service client for admin mutations on other users' data
     const serviceClient = createServiceClient();
 
-    // Group accounts are never admins: a shared admin credential is
-    // unattributable. The create endpoint refuses it; refuse promotion here
-    // too so the shield toggle can't grant it after the fact. Fail closed:
-    // this check is the sole enforcement of the invariant (there is no DB
-    // constraint), so a failed lookup must block the promotion, not allow it.
-    if (is_admin === true) {
-      const { data: target, error: targetError } = await serviceClient
-        .from('user_profiles')
-        .select('is_group_account')
-        .eq('user_id', userId)
-        .maybeSingle();
-
-      if (targetError) {
-        console.error('Error checking target profile:', targetError);
-        return NextResponse.json(
-          { error: 'Failed to verify the target account — admin status not changed' },
-          { status: 500 }
-        );
-      }
-      if (target?.is_group_account) {
-        return NextResponse.json(
-          { error: 'Group accounts cannot be given admin privileges' },
-          { status: 400 }
-        );
-      }
-    }
-
     // Update profile fields
     const profileUpdates: Record<string, unknown> = {};
     if (typeof is_admin === 'boolean') profileUpdates.is_admin = is_admin;
-    if (typeof can_comment === 'boolean') profileUpdates.can_comment = can_comment;
     if (typeof can_inspect === 'boolean') profileUpdates.can_inspect = can_inspect;
     if (typeof is_internal === 'boolean') profileUpdates.is_internal = is_internal;
 
@@ -72,6 +44,13 @@ export async function PATCH(
         .update(profileUpdates)
         .eq('user_id', userId);
 
+      // 23514: user_profiles_group_account_readonly
+      if (updateError?.code === '23514') {
+        return NextResponse.json(
+          { error: 'A group account cannot be an admin or submit inspections' },
+          { status: 400 }
+        );
+      }
       if (updateError) {
         console.error('Error updating profile:', updateError);
         return NextResponse.json({ error: 'Failed to update profile' }, { status: 500 });

@@ -39,7 +39,7 @@ INSERT INTO fields (field) VALUES ('zzz_fh');
 INSERT INTO auth.users (id, email) VALUES
   ('00000000-0000-0000-0000-0000000000f1', 'zzz-fc-admin@test.invalid'),
   ('00000000-0000-0000-0000-0000000000f2', 'zzz-fc-user@test.invalid');
-INSERT INTO user_profiles (user_id, username, full_name, is_admin, is_link_account, can_comment, can_inspect) VALUES
+INSERT INTO user_profiles (user_id, username, full_name, is_admin, is_link_account, is_internal, can_inspect) VALUES
   ('00000000-0000-0000-0000-0000000000f1', 'zzz-fc-admin', 'ZZZ FC Admin', true,  false, true, true),
   ('00000000-0000-0000-0000-0000000000f2', 'zzz-fc-user',  'ZZZ FC User',  false, false, true, false);
 

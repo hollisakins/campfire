@@ -63,6 +63,7 @@ DECLARE
   q_release text := $q$SELECT (SELECT count(*) FROM public.dr_manifest WHERE program_slug IS NOT NULL) || ' program files, ' || (SELECT count(*) FROM public.dr_mosaics) || ' mosaics'$q$;
 BEGIN
   PERFORM set_config('request.jwt.claims', '{"role":"service_role"}', true);
+  UPDATE user_profiles SET is_internal = true WHERE user_id = u_viewer;  -- the seed's outside account, internal here
 
   -- 1. every readable table is gated or listed
   SELECT string_agg(DISTINCT p.tablename::text, ', ') INTO bad

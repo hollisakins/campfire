@@ -39,7 +39,6 @@ export async function GET() {
         email,
         program_slugs,
         is_admin,
-        can_comment,
         can_inspect,
         is_internal,
         invited_by,
@@ -93,7 +92,7 @@ export async function GET() {
  * POST /api/admin/invites
  *
  * Send an invite to a new user (admin only)
- * Body: { email: string, program_slugs: string[], is_admin?: boolean, can_comment?: boolean, is_internal?: boolean }
+ * Body: { email: string, program_slugs: string[], is_admin?: boolean, can_inspect?: boolean, is_internal?: boolean }
  */
 export async function POST(request: NextRequest) {
   const { user, supabase } = await getRequestIdentity();
@@ -115,7 +114,7 @@ export async function POST(request: NextRequest) {
 
   try {
     const body = await request.json();
-    const { email, program_slugs = [], is_admin = false, can_comment = true, can_inspect = false, is_internal = true } = body;
+    const { email, program_slugs = [], is_admin = false, can_inspect = false, is_internal = true } = body;
 
     // Validate email
     if (!email || typeof email !== 'string' || !email.includes('@')) {
@@ -170,7 +169,6 @@ export async function POST(request: NextRequest) {
         email: normalizedEmail,
         program_slugs,
         is_admin,
-        can_comment,
         can_inspect,
         is_internal,
         invited_by: user.id,

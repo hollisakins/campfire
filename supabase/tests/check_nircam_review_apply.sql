@@ -27,7 +27,7 @@ INSERT INTO auth.users (id, email) VALUES
   ('00000000-0000-0000-0000-0000000f1b01', 'zzz-nr-admin@test.invalid'),
   ('00000000-0000-0000-0000-0000000f1b02', 'zzz-nr-user@test.invalid');
 
-INSERT INTO user_profiles (user_id, username, full_name, is_admin, is_link_account, can_comment, can_inspect) VALUES
+INSERT INTO user_profiles (user_id, username, full_name, is_admin, is_link_account, is_internal, can_inspect) VALUES
   ('00000000-0000-0000-0000-0000000f1b01', 'zzz-nr-admin', 'ZZZ NR Admin', true,  false, true, true),
   ('00000000-0000-0000-0000-0000000f1b02', 'zzz-nr-user',  'ZZZ NR User',  false, false, true, true);
 

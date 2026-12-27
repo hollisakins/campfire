@@ -65,7 +65,7 @@ SELECT gen_random_uuid(), u.id, jsonb_build_object('sub', u.id::text, 'email', u
 FROM auth.users u
 WHERE u.id IN ('11111111-1111-1111-1111-111111111111', '22222222-2222-2222-2222-222222222222', '33333333-3333-3333-3333-333333333333')
   AND NOT EXISTS (SELECT 1 FROM auth.identities i WHERE i.user_id = u.id AND i.provider = 'email');
-INSERT INTO public.user_profiles (user_id, username, full_name, is_admin, can_comment, can_inspect) VALUES
+INSERT INTO public.user_profiles (user_id, username, full_name, is_admin, is_internal, can_inspect) VALUES
   ('11111111-1111-1111-1111-111111111111', 'admin',  'Scale DB Admin',  true,  true, true),
   ('22222222-2222-2222-2222-222222222222', 'user',   'Scale DB User',   false, true, true),
   ('33333333-3333-3333-3333-333333333333', 'viewer', 'Scale DB Viewer', false, true, false)

@@ -49,7 +49,7 @@ INSERT INTO auth.users (id, email) VALUES
   ('00000000-0000-0000-0000-0000000000d3', 'zzz-dr-nogrant@test.invalid'),
   ('00000000-0000-0000-0000-0000000000d4', 'zzz-dr-link@test.invalid'),
   ('00000000-0000-0000-0000-0000000000d5', 'zzz-dr-admin2@test.invalid');
-INSERT INTO user_profiles (user_id, username, full_name, is_admin, is_link_account, can_comment, can_inspect) VALUES
+INSERT INTO user_profiles (user_id, username, full_name, is_admin, is_link_account, is_internal, can_inspect) VALUES
   ('00000000-0000-0000-0000-0000000000d1', 'zzz-dr-admin',   'ZZZ DR Admin',   true,  false, true, true),
   ('00000000-0000-0000-0000-0000000000d2', 'zzz-dr-grantee', 'ZZZ DR Grantee', false, false, true, false),
   ('00000000-0000-0000-0000-0000000000d3', 'zzz-dr-nogrant', 'ZZZ DR NoGrant', false, false, true, false),

@@ -259,7 +259,7 @@ BEGIN
   WHERE o.tag = 'DR-seed' AND o.object_id = abp_id;
   -- a member of A only
   INSERT INTO auth.users (id, email) VALUES (ma, 'zzz-snap-a-only@test.invalid');
-  INSERT INTO user_profiles (user_id, username, full_name, is_admin, is_link_account, can_comment, can_inspect)
+  INSERT INTO user_profiles (user_id, username, full_name, is_admin, is_link_account, is_internal, can_inspect)
   VALUES (ma, 'zzz-snap-a-only', 'ZZZ A only', false, false, true, false);
   INSERT INTO user_program_access (user_id, program_slug) VALUES (ma, priv[1]);
   UPDATE public.programs SET description = 'zzz edited after the freeze';

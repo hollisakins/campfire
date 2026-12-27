@@ -35,6 +35,7 @@
 import type { SupabaseClient } from '@supabase/supabase-js';
 import type { Database } from "@/lib/supabase/database.types";
 import { createServiceClient } from '@/lib/supabase/service';
+import { mayComment } from '@/lib/auth/may-comment';
 
 /**
  * The share-link scope for a link account, or null for an ordinary user.
@@ -126,7 +127,7 @@ async function computeAccessContext(userId: string, db: SupabaseClient<Database>
   const [profileRes, grantsRes, programsRes, switchRes] = await Promise.all([
     db
       .from('user_profiles')
-      .select('is_admin, is_link_account, can_comment, can_inspect, is_internal')
+      .select('is_admin, is_link_account, is_group_account, can_inspect, is_internal')
       .eq('user_id', userId)
       .maybeSingle(),
     db.from('user_program_access').select('program_slug').eq('user_id', userId),
@@ -141,16 +142,14 @@ async function computeAccessContext(userId: string, db: SupabaseClient<Database>
   // maybeSingle: an authenticated user with NO profile row is a real,
   // pre-existing state (invited accounts before /welcome creates it) and must
   // resolve as an ordinary user with no grants — not as a dead link.
-  const profile = profileRes.data as
-    | { is_admin: boolean | null; is_link_account: boolean | null; can_comment: boolean | null; can_inspect: boolean | null; is_internal: boolean }
-    | null;
+  const profile = profileRes.data;
   const grantedSlugs = (grantsRes.data ?? []).map((r: { program_slug: string }) => r.program_slug);
   const programs = (programsRes.data ?? []) as { program_slug: string; is_public: boolean | null }[];
 
   const base = {
     userId,
     isAdmin: profile?.is_admin === true,
-    canComment: profile?.can_comment === true,
+    canComment: mayComment(profile),
     canInspect: profile?.can_inspect === true,
     hasProfile: profile !== null,
     grantedSlugs,

@@ -11,9 +11,9 @@ interface InspectionCommentsProps {
 }
 
 export const InspectionComments: React.FC<InspectionCommentsProps> = ({ targetDbId }) => {
-  const { user, userProfile } = useAuth();
+  const { user, canComment } = useAuth();
   const supabase = createClient();
-  const canEdit = user && userProfile?.can_comment;
+  const canEdit = user && canComment;
 
   const [expanded, setExpanded] = useState(false);
   const [comments, setComments] = useState<CommentWithUser[]>([]);

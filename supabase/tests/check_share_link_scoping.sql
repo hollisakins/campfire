@@ -48,9 +48,9 @@ INSERT INTO auth.users (id, email) VALUES
   ('00000000-0000-0000-0000-0000000000b5', 'zzz-link-nodl@test.invalid'),
   ('00000000-0000-0000-0000-0000000000b6', 'zzz-link-flddrf@test.invalid');
 
--- Link accounts must carry can_comment/can_inspect false; the
+-- Link accounts must carry can_inspect false; the
 -- user_profiles_link_account_readonly CHECK enforces it (asserted below).
-INSERT INTO user_profiles (user_id, username, full_name, is_admin, is_link_account, can_comment, can_inspect) VALUES
+INSERT INTO user_profiles (user_id, username, full_name, is_admin, is_link_account, is_internal, can_inspect) VALUES
   ('00000000-0000-0000-0000-0000000000a1', 'zzz-admin', 'ZZZ Admin', true,  false, true,  true),
   ('00000000-0000-0000-0000-0000000000a2', 'zzz-user',  'ZZZ User',  false, false, true,  false),
   ('00000000-0000-0000-0000-0000000000b1', 'zzz-l-obs', 'ZZZ Link Obs',   false, true, false, false),
@@ -335,7 +335,7 @@ BEGIN
   END IF;
 
   -- -------------------------------------------------------------------------
-  -- 6) Writes. Link accounts have can_comment/can_inspect false, so the write
+  -- 6) Writes. Link accounts may not comment or inspect, so the write
   --    policies already refuse them -- assert it rather than assume it.
   -- -------------------------------------------------------------------------
   PERFORM pg_temp.zzz_as('00000000-0000-0000-0000-0000000000b1');
@@ -558,29 +558,15 @@ BEGIN
 END $$;
 
 -- ---------------------------------------------------------------------------
--- 9) A writable link account must be impossible to create at all.
---
--- Assertion 6 above checks that the write policies refuse a link account, but
--- that only holds because its profile carries can_comment = false -- and
--- can_comment DEFAULTS TO TRUE. So the guarantee cannot rest on every mint path
--- remembering to pass it; the CHECK constraint is what actually makes a
--- read-only link account structural. Assert the constraint itself, since it is
--- the thing standing between a forgotten column and a share link whose holder
--- can comment on the archive.
+-- 9) A writable link account must be impossible to create at all: the CHECK
+--    refuses the role columns, and check_comment_rights.sql covers commenting,
+--    which no column gives.
 -- ---------------------------------------------------------------------------
 DO $$
 BEGIN
   BEGIN
-    INSERT INTO user_profiles (user_id, username, full_name, is_link_account)
-    VALUES ('00000000-0000-0000-0000-0000000000b9', 'zzz-l-bad', 'ZZZ Link Bad', true);
-    RAISE EXCEPTION 'a link account was created with the default can_comment = true';
-  EXCEPTION WHEN check_violation THEN
-    NULL;  -- expected
-  END;
-
-  BEGIN
-    INSERT INTO user_profiles (user_id, username, full_name, is_link_account, can_comment, is_admin)
-    VALUES ('00000000-0000-0000-0000-0000000000b9', 'zzz-l-bad', 'ZZZ Link Bad', true, false, true);
+    INSERT INTO user_profiles (user_id, username, full_name, is_link_account, is_admin)
+    VALUES ('00000000-0000-0000-0000-0000000000b9', 'zzz-l-bad', 'ZZZ Link Bad', true, true);
     RAISE EXCEPTION 'an admin link account was created';
   EXCEPTION WHEN check_violation THEN
     NULL;  -- expected

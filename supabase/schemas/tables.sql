@@ -2728,7 +2728,6 @@ CREATE TABLE IF NOT EXISTS "public"."pending_invites" (
     "id" integer NOT NULL,
     "email" "text" NOT NULL,
     "is_admin" boolean DEFAULT false,
-    "can_comment" boolean DEFAULT true,
     "can_inspect" boolean DEFAULT false,
     "invited_by" "uuid",
     "created_at" timestamp with time zone DEFAULT "now"(),
@@ -2996,7 +2995,6 @@ CREATE TABLE IF NOT EXISTS "public"."user_profiles" (
     "full_name" "text" NOT NULL,
     "created_at" timestamp without time zone DEFAULT "now"(),
     "is_group_account" boolean DEFAULT false,
-    "can_comment" boolean DEFAULT true,
     "can_inspect" boolean DEFAULT false,
     "is_admin" boolean DEFAULT false,
     "preferences" "jsonb" DEFAULT '{}'::"jsonb",
@@ -3014,16 +3012,15 @@ CREATE TABLE IF NOT EXISTS "public"."user_profiles" (
     -- any proprietary program.
     "is_internal" boolean NOT NULL DEFAULT false,
     CONSTRAINT "user_profiles_username_check" CHECK (("username" ~ '^[a-z0-9][a-z0-9._-]{0,38}[a-z0-9]$'::"text")),
-    -- A link account is read-only, structurally. Every write policy already
-    -- gates on can_comment()/can_inspect()/is_admin(), so in principle the mint
-    -- code setting them false is enough -- but `can_comment` DEFAULTS TO TRUE,
-    -- so a mint path that simply forgets to pass it produces a share link whose
-    -- holder can comment on the archive. Enforce it here instead of trusting
-    -- every present and future caller to remember.
+    -- A share link's account and a group login are read-only: neither has a
+    -- person behind it to ask about a change. can_comment() refuses both.
     CONSTRAINT "user_profiles_link_account_readonly" CHECK (
-        NOT ("is_link_account" AND (COALESCE("can_comment", false)
-                                    OR COALESCE("can_inspect", false)
+        NOT ("is_link_account" AND (COALESCE("can_inspect", false)
                                     OR COALESCE("is_admin", false)))
+    ),
+    CONSTRAINT "user_profiles_group_account_readonly" CHECK (
+        NOT (COALESCE("is_group_account", false) AND (COALESCE("can_inspect", false)
+                                                      OR COALESCE("is_admin", false)))
     )
 );
 

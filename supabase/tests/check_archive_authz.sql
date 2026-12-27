@@ -41,7 +41,7 @@ INSERT INTO auth.users (id, email) VALUES
   ('00000000-0000-0000-0000-00000000aa12', 'zzz-aa-link-nodl@test.invalid'),
   ('00000000-0000-0000-0000-00000000aa13', 'zzz-aa-link-drafts@test.invalid');
 
-INSERT INTO user_profiles (user_id, username, full_name, is_admin, is_link_account, can_comment, can_inspect) VALUES
+INSERT INTO user_profiles (user_id, username, full_name, is_admin, is_link_account, is_internal, can_inspect) VALUES
   ('00000000-0000-0000-0000-00000000aa01', 'zzz-aa-admin',   'ZZZ AA Admin',   true,  false, true,  true),
   ('00000000-0000-0000-0000-00000000aa02', 'zzz-aa-nogrant', 'ZZZ AA NoGrant', false, false, true,  false),
   ('00000000-0000-0000-0000-00000000aa03', 'zzz-aa-grantee', 'ZZZ AA Grantee', false, false, true,  false),

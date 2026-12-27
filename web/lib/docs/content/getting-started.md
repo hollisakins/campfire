@@ -7,7 +7,7 @@ Anyone can create an account. Go to [/signup](/signup), enter your name, email a
 
 <!-- live -->
 
-You can also browse the live archive of public data, tag/comment on objects in the spectroscopic database, and explore the imaging mosaics.
+You can also browse the live archive of public data and explore the imaging mosaics.
 
 By default, new accounts cannot submit visual inspections (redshift quality and flags). To contribute inspections, open your [profile](/profile) page and **request inspection access**. If you were given the login of a group account, you can use it to browse, but a group account cannot inspect objects, comment, or create tags.
 

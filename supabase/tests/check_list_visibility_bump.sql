@@ -32,7 +32,7 @@ BEGIN
   VALUES ('zzz_lv_pub', 'List Visibility Test Public', true);
   INSERT INTO auth.users (id, email) VALUES
     (c_owner, 'zzz-lv-owner@test.invalid'), (c_other, 'zzz-lv-other@test.invalid');
-  INSERT INTO user_profiles (user_id, username, full_name, is_admin, can_comment) VALUES
+  INSERT INTO user_profiles (user_id, username, full_name, is_admin, is_internal) VALUES
     (c_owner, 'zzz-lv-owner', 'ZZZ LV Owner', false, true),
     (c_other, 'zzz-lv-other', 'ZZZ LV Other', false, true);
   INSERT INTO objects (object_name, field, ra, dec, programs, has_published_spectrum, is_active) VALUES

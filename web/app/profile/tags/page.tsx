@@ -29,8 +29,7 @@ import {
 export default function MyListsPage() {
   const router = useRouter();
   const queryClient = useQueryClient();
-  const { user, userProfile, loading: authLoading } = useAuth();
-  const canComment = !!userProfile?.can_comment;
+  const { user, canComment, loading: authLoading } = useAuth();
 
   const { data, isLoading, refetch } = useMyListsQuery(!authLoading && !!user);
   const lists = data?.lists ?? [];
@@ -116,12 +115,6 @@ export default function MyListsPage() {
             </Button>
           )}
         </div>
-
-        {!canComment && (
-          <div className="bg-amber-50 dark:bg-amber-950 border border-amber-200 dark:border-amber-800 rounded-lg p-4 text-sm text-amber-700 dark:text-amber-300">
-            You need comment permissions to create and manage tags. Contact an admin for access.
-          </div>
-        )}
 
         {error && (
           <div className="bg-red-50 dark:bg-red-950 border border-red-200 dark:border-red-900 rounded-lg p-4">

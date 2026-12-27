@@ -104,7 +104,7 @@ beforeEach(() => {
       list(4, 'lrd', { created_by: 'me', is_system: true, visibility: 'public_edit' }),
     ],
     object_list_members: [{ id: 1, list_id: 1 }, { id: 2, list_id: 1 }, { id: 3, list_id: 3 }],
-    user_profiles: [{ user_id: 'me', username: 'me.too', can_comment: true, is_group_account: false }],
+    user_profiles: [{ user_id: 'me', username: 'me.too', is_internal: true, is_group_account: false }],
   };
   hidden = [list(9, 'them/secret', { created_by: 'them' })];
 });
@@ -173,7 +173,7 @@ describe('POST', () => {
   it('403 for an account that may not create tags', async () => {
     tables.user_profiles[0].is_group_account = true;
     expect(await call('POST', { name: 'New' })).toMatchObject({ status: 403, body: { code: 'group_account' } });
-    tables.user_profiles[0].can_comment = false;
+    Object.assign(tables.user_profiles[0], { is_group_account: false, is_internal: false });
     expect(await call('POST', { name: 'New' })).toMatchObject({ status: 403, body: { code: 'cannot_comment' } });
   });
 

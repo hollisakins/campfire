@@ -43,7 +43,7 @@ BEGIN
     (c_other, 'zzz-ld-other@test.invalid'),
     (c_group, 'zzz-ld-group@test.invalid'),
     (c_mute,  'zzz-ld-mute@test.invalid');
-  INSERT INTO user_profiles (user_id, username, full_name, is_admin, can_comment, is_group_account) VALUES
+  INSERT INTO user_profiles (user_id, username, full_name, is_admin, is_internal, is_group_account) VALUES
     (c_owner, 'zzz-ld-owner', 'ZZZ LD Owner', false, true,  false),
     (c_other, 'zzz-ld-other', 'ZZZ LD Other', false, true,  false),
     (c_group, 'zzz-ld-group', 'ZZZ LD Group', false, true,  true),

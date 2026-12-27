@@ -27,7 +27,7 @@ INSERT INTO observations (observation, program_slug, jwst_program_id, field) VAL
 
 INSERT INTO auth.users (id, email) VALUES
   ('00000000-0000-0000-0000-0000000000d2', 'zzz-lfsc-user@test.invalid');
-INSERT INTO user_profiles (user_id, username, full_name, is_admin, can_comment, can_inspect) VALUES
+INSERT INTO user_profiles (user_id, username, full_name, is_admin, is_internal, can_inspect) VALUES
   ('00000000-0000-0000-0000-0000000000d2', 'zzz-lfsc-user', 'ZZZ LFSC User', false, true, true);
 
 INSERT INTO objects (object_name, field, ra, dec, programs, observations, has_published_spectrum) VALUES

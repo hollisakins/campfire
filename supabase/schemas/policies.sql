@@ -43,7 +43,7 @@ CREATE POLICY "self_update_profile"
   USING (user_id = (SELECT auth.uid()) AND (SELECT NOT public.is_link_account()))
   WITH CHECK (user_id = (SELECT auth.uid()) AND (SELECT NOT public.is_link_account()));
 
--- Admins can update any profile (is_admin, can_comment toggles).
+-- Admins can update any profile (role toggles).
 DROP POLICY IF EXISTS "admin_update_profile" ON user_profiles;
 CREATE POLICY "admin_update_profile"
   ON user_profiles FOR UPDATE TO authenticated
@@ -617,7 +617,7 @@ CREATE POLICY "select_list_members"
     )
   );
 
--- can_comment users can add members to own lists + public_edit lists +
+-- Users who may comment can add members to own lists + public_edit lists +
 -- editor-role shared lists.
 DROP POLICY IF EXISTS "insert_list_members" ON object_list_members;
 CREATE POLICY "insert_list_members"
@@ -627,7 +627,7 @@ CREATE POLICY "insert_list_members"
     AND list_id IN (SELECT public.member_editable_list_ids())
   );
 
--- can_comment users can update members in member-editable lists: tagging an
+-- Users who may comment can update members in member-editable lists: tagging an
 -- object re-links the coordinate-only member at its position (audited by
 -- track_list_member_relink).
 DROP POLICY IF EXISTS "update_list_members" ON object_list_members;
@@ -642,7 +642,7 @@ CREATE POLICY "update_list_members"
     AND list_id IN (SELECT public.member_editable_list_ids())
   );
 
--- can_comment users can remove members from member-editable lists.
+-- Users who may comment can remove members from member-editable lists.
 DROP POLICY IF EXISTS "delete_list_members" ON object_list_members;
 CREATE POLICY "delete_list_members"
   ON object_list_members FOR DELETE TO authenticated
@@ -884,7 +884,7 @@ CREATE POLICY "select_comments_by_access"
     )
   );
 
--- Users with can_comment permission can insert comments on accessible targets or
+-- Users who may comment can insert comments on accessible targets or
 -- objects, in their own name only: the author is who may delete a comment
 -- (set_comment_deleted).
 DROP POLICY IF EXISTS "insert_comments_by_access" ON comments;
